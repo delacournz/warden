@@ -4,6 +4,7 @@ import { resetCameraFeeds } from "../camera-placeholder";
 import { PENDING_PREFIX } from "../claim";
 import { type Exec, execError } from "../exec";
 import type { PidAlive } from "../liveness";
+import { androidTrustRemoval } from "../netproxy/ca-trust";
 import { androidTools, forgetAndroidEmulator } from "../providers/android";
 import { type Store, wardenHome } from "../store";
 import type { Lease, Platform } from "../types";
@@ -62,6 +63,10 @@ function resetCommands(
 			}
 			case "battery":
 				return [["xcrun", "simctl", "status_bar", serial, "clear"]];
+			// `simctl keychain` can only add a root or reset the whole keychain (app secrets included), so the
+			// warden CA stays trusted on the simulator; it only matters for a certificate warden itself signed
+			case "trust":
+				return [];
 			default:
 				return [];
 		}
@@ -94,6 +99,8 @@ function resetCommands(
 			return androidLocaleResets(base, record, deps);
 		case "battery":
 			return [[...base, "shell", "dumpsys", "battery", "reset"]];
+		case "trust":
+			return record.value.androidHash === undefined ? [] : androidTrustRemoval(adb, serial, record.value.androidHash);
 		default:
 			return [];
 	}

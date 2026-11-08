@@ -120,6 +120,9 @@ export type CameraFeed = { kind: "image"; path: string } | { kind: "video"; path
 /** The simulated camera per facing; a facing left out has no camera (iOS) or the emulator's default (Android). */
 export type CameraCondition = Partial<Record<CameraFacing, CameraFeed>>;
 
+/** The warden CA installed on the device: `androidHash` names the user CA file undo removes (Android only). */
+export type TrustCondition = { certPath: string; androidHash?: string };
+
 /** Everything a lease can have set on its device, one slot per area. */
 export type ConditionValues = {
 	network: NetworkCondition;
@@ -130,6 +133,7 @@ export type ConditionValues = {
 	a11y: A11yCondition;
 	battery: BatteryCondition;
 	camera: CameraCondition;
+	trust: TrustCondition;
 };
 
 export type ConditionArea = keyof ConditionValues;
@@ -144,6 +148,7 @@ export const CONDITION_AREAS: readonly ConditionArea[] = [
 	"a11y",
 	"battery",
 	"camera",
+	"trust",
 ];
 
 /** A process warden spawned to hold a condition (shaping proxy, route ticker); undo kills it. */

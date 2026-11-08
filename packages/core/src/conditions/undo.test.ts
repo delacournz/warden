@@ -461,3 +461,36 @@ describe("android camera", () => {
 		expect(activeConditions(store, l.id)).toHaveLength(1);
 	});
 });
+
+describe("undoConditions trust", () => {
+	test("android: the user CA file is removed as root and the row cleared", async () => {
+		const l = lease("android", "emulator-5554");
+		recordCondition(store, l.id, "trust", { certPath: "/ca/ca.pem", androidHash: "abcd1234" }, 1);
+		const r = await undoConditions(deps(), l);
+		expect(r.success).toBe(true);
+		expect(calls).toEqual([
+			[...ADB, "root"],
+			[...ADB, "wait-for-device"],
+			[...ADB, "shell", "rm", "-f", "/data/misc/user/0/cacerts-added/abcd1234.0"],
+		]);
+		expect(activeConditions(store, l.id)).toEqual([]);
+	});
+
+	test("ios: the row is cleared and the simulator's keychain is left alone (no reset)", async () => {
+		const l = lease("ios", UDID);
+		recordCondition(store, l.id, "trust", { certPath: "/ca/ca.pem" }, 1);
+		const r = await undoConditions(deps(), l);
+		expect(r.success).toBe(true);
+		expect(calls).toEqual([]);
+		expect(activeConditions(store, l.id)).toEqual([]);
+	});
+
+	test("android: a failed removal keeps the row for the retry", async () => {
+		fail = (cmd) => cmd.includes("rm");
+		const l = lease("android", "emulator-5554");
+		recordCondition(store, l.id, "trust", { certPath: "/ca/ca.pem", androidHash: "abcd1234" }, 1);
+		const r = await undoConditions(deps(), l);
+		expect(r.success).toBe(false);
+		expect(activeConditions(store, l.id)).toHaveLength(1);
+	});
+});
