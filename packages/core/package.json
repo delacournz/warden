@@ -17,8 +17,10 @@
 	},
 	"dependencies": {
 		"@delacour/warden-types": "workspace:*",
-		"zod": "^4.4.3",
-		"typescript": "^5.9.3"
+		"@peculiar/x509": "^3.1.0",
+		"reflect-metadata": "^0.2.2",
+		"typescript": "^5.9.3",
+		"zod": "^4.4.3"
 	},
 	"devDependencies": {
 		"@delacour/warden-tsconfig": "workspace:*"
