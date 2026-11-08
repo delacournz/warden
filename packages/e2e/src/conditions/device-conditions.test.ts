@@ -447,6 +447,27 @@ describe("suite baseline", () => {
 		expect(ops.at(-1)).toEqual({ kind: "real" });
 	});
 
+	test("with a request drain, teardown always runs it, makes no driver call and reports the device dirty", async () => {
+		const drained: number[] = [];
+		const driver = fakeDriver({ screens: [snapshotOf([], { platform: "ios" })], platform: "ios" });
+		const c = createDeviceConditions({
+			driver,
+			env,
+			signal: () => undefined,
+			drainNetRequests: () => void drained.push(1),
+		});
+		expect(c.internals.dirty()).toBe(true);
+		const before = driver.calls.length;
+		await c.internals.teardown();
+		await c.internals.teardown();
+		expect(drained).toEqual([1, 1]);
+		expect(driver.calls.length).toBe(before);
+	});
+
+	test("without a drain a quiet device is not dirty", () => {
+		expect(setup().c.internals.dirty()).toBe(false);
+	});
+
 	test("teardown with nothing changed makes no driver call", async () => {
 		const { c, driver, ops } = setup({ conditions: { network: "3g" } });
 		await c.internals.applyBaseline();

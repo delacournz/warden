@@ -37,6 +37,21 @@ describe("faultNotes", () => {
 	test("none for no faults", () => {
 		expect(faultNotes([])).toEqual([]);
 	});
+
+	test("a status fault on a host the proxy decrypts needs no note: https gets the real status", () => {
+		const hosts = { "api.example.com": { host: "127.0.0.1", port: 4599 } };
+		expect(faultNotes([{ match: "api.example.com", action: { kind: "status", code: 503 } }], hosts)).toEqual([]);
+		expect(faultNotes([{ match: "*.example.com", action: { kind: "status", code: 503 } }], hosts)).toEqual([]);
+	});
+
+	test("a fault on another host, or on a host kept as a byte tunnel, still says https is reset", () => {
+		const hosts = {
+			"api.example.com": { host: "127.0.0.1", port: 4599 },
+			"raw.example.com": { host: "127.0.0.1", port: 4599, tls: "passthrough" as const },
+		};
+		expect(faultNotes([{ match: "other.net", action: { kind: "status", code: 503 } }], hosts)).toHaveLength(1);
+		expect(faultNotes([{ match: "raw.example.com", action: { kind: "status", code: 503 } }], hosts)).toHaveLength(1);
+	});
 });
 
 describe("fakeProxy", () => {

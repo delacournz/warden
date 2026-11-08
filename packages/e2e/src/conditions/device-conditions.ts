@@ -235,6 +235,8 @@ export type DeviceConditionsDeps = {
 	recorder?: ConditionRecorder;
 	/** the warden home camera assets are staged under; default `$WARDEN_HOME` / `~/.warden` */
 	wardenHome?: string;
+	/** copies the lease proxy's new request-log lines into the evidence; runs at every teardown, so a suite with `hosts` always has one */
+	drainNetRequests?: () => void;
 	/** the directory a relative camera path is resolved against; default the calling spec file's, else `specsDir`, else cwd */
 	specDir?: () => string | undefined;
 };
@@ -985,6 +987,7 @@ export function createDeviceConditions(deps: DeviceConditionsDeps): DeviceCondit
 			a11yDirty ||
 			batteryDirty ||
 			cameraDirty ||
+			deps.drainNetRequests !== undefined ||
 			runs.size > 0,
 		wantsInject: () =>
 			baseline.network !== undefined ||
@@ -1015,6 +1018,7 @@ export function createDeviceConditions(deps: DeviceConditionsDeps): DeviceCondit
 			for (const step of teardownSteps) {
 				if (step.dirty()) await attempt(step.run);
 			}
+			deps.drainNetRequests?.();
 			if (errors.length > 0) throw errors[0];
 		},
 	};

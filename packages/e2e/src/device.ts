@@ -1,5 +1,6 @@
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { handlePath, requestLogFor } from "@delacour/warden-core/netproxy/handle-file";
 import { registerA11yTarget } from "./a11y/a11y-target";
 import {
 	ACCEPT_BUTTONS,
@@ -29,6 +30,7 @@ import {
 	type TimelineStepInput,
 } from "./conditions/device-conditions";
 import { type ConditionRecorder, leaseRecorderFor } from "./conditions/lease-recorder";
+import { createNetRequestDrain } from "./conditions/net-requests";
 import { createDeviceA11y, type DeviceA11y, withA11yRead } from "./device-a11y";
 import { createDeviceDevtools, type DeviceDevtools } from "./device-devtools";
 import {
@@ -535,6 +537,17 @@ export function createDevice({
 	return device;
 }
 
+/** Copies the lease proxy's request log into the session's `results.jsonl`; only for a suite with `hosts` and a lease. */
+function netRequestDrainFor(session: { results?: { path: string } }, env: E2eEnv): (() => void) | undefined {
+	if (env.leaseId === undefined || session.results === undefined) return undefined;
+	if (env.hosts === undefined || Object.keys(env.hosts).length === 0) return undefined;
+	return createNetRequestDrain({
+		logPath: requestLogFor(handlePath(env.leaseId, process.env)),
+		resultsPath: session.results.path,
+		now: Date.now,
+	});
+}
+
 /** The conditions of one attempt's device: events go to the session's `results.jsonl`, calls honour its signal. */
 export function createSessionConditions(
 	session: FixtureSession,
@@ -543,9 +556,11 @@ export function createSessionConditions(
 	recorder: ConditionRecorder | undefined = leaseRecorderFor(env)
 ): DeviceConditions {
 	const sink = conditionSinkFor(session);
+	const drain = netRequestDrainFor(session, env);
 	return createDeviceConditions({
 		driver,
 		env,
+		...(drain === undefined ? {} : { drainNetRequests: drain }),
 		signal: () => session.signal,
 		...(sink === undefined ? {} : { sink }),
 		...(recorder === undefined ? {} : { recorder }),

@@ -257,7 +257,7 @@ export function createAndroidNetwork(deps: AndroidNetworkDeps & { proxy?: Networ
 				faults = previous;
 				return result;
 			}
-			return { success: true, data: { notes: faultNotes(next) } };
+			return { success: true, data: { notes: faultNotes(next, proxy?.hosts) } };
 		},
 	};
 }

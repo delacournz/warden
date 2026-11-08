@@ -2,9 +2,9 @@ import type { HostFault, NetworkCondition } from "@delacour/warden-core/conditio
 import type { ConditionsUpdate } from "@delacour/warden-core/netproxy/control";
 import { getProxyStatus, setProxyConditions } from "@delacour/warden-core/netproxy/control";
 import { handlePath, readHandleFile } from "@delacour/warden-core/netproxy/handle-file";
-import type { HostRemap } from "@delacour/warden-core/netproxy/hosts";
+import { type HostRemap, terminatorFor } from "@delacour/warden-core/netproxy/hosts";
 import { ensureLeaseProxy, type LeaseProxyDeps, releaseLeaseProxy } from "@delacour/warden-core/netproxy/lease-proxy";
-import { type ProxyConditions, shapingFromCondition } from "@delacour/warden-core/netproxy/shaping";
+import { hostMatches, type ProxyConditions, shapingFromCondition } from "@delacour/warden-core/netproxy/shaping";
 import type { Store } from "@delacour/warden-core/store";
 import type { Lease } from "@delacour/warden-core/types";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
@@ -72,15 +72,19 @@ export function proxyConditionsFor(condition: NetworkCondition, faults: readonly
 }
 
 /**
- * Faults the proxy cannot honour as written. An HTTPS request is a CONNECT tunnel the proxy never reads inside
- * (no MITM), so a `status` fault on a host reaches an https:// request as a reset, not a status code.
+ * Faults the proxy cannot honour as written. An HTTPS request is a CONNECT tunnel the proxy reads inside only for a
+ * host it decrypts (a suite `hosts` entry that terminates TLS on 443); for any other host a `status` fault reaches an
+ * https:// request as a reset, not a status code.
  */
-export function faultNotes(faults: readonly HostFault[]): string[] {
+export function faultNotes(faults: readonly HostFault[], hosts: Readonly<HostRemap> = {}): string[] {
+	const terminates = terminatorFor(hosts);
+	const decrypted = Object.keys(hosts).filter((key) => !key.includes("*") && terminates(key, 443));
 	return faults
 		.filter((f) => f.action.kind === "status")
+		.filter((f) => !decrypted.some((host) => hostMatches(f.match, host)))
 		.map(
 			(f) =>
-				`status ${f.action.kind === "status" ? f.action.code : ""} for ${f.match} answers plain http:// only; https:// requests to it are reset (the proxy does not decrypt TLS)`
+				`status ${f.action.kind === "status" ? f.action.code : ""} for ${f.match} answers plain http:// and https:// hosts the proxy decrypts (a suite \`hosts\` entry); other https:// requests to it are reset`
 		);
 }
 

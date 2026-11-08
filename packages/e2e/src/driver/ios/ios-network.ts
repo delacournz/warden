@@ -206,7 +206,7 @@ export function createIosNetwork(deps: IosNetworkDeps): IosNetwork {
 				if (applied.error.code !== "E_NETWORK_RELAUNCH") faults = previous;
 				return applied;
 			}
-			return { success: true, data: { notes: faultNotes(next) } };
+			return { success: true, data: { notes: faultNotes(next, proxy.hosts) } };
 		},
 		async launchEnv(opts) {
 			const live = await proxy.current();
