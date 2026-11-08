@@ -743,6 +743,12 @@ export interface WardenE2eSuite {
 	 * @example { "api.example.com": "127.0.0.1:{port}", "*.auth.example.com": "127.0.0.1:{port}" }
 	 */
 	hosts?: Record<string, string> | undefined;
+	/**
+	 * Install the warden CA on each leased device when `hosts` has a TLS-terminated entry (default `true`): the iOS
+	 * simulator keychain trusts it, and an Android emulator gets it as a user CA. `false` leaves trust to the app
+	 * (a build that bundles the CA, or one that does not need it). Does nothing without such a host.
+	 */
+	installCa?: boolean | undefined;
 	/** `sh -c` once per run before the specs, in its own process group; killed at the end. `{port}` / `{metroUrl}` are substituted. `--serve` overrides. */
 	serve?: string | undefined;
 	/** Wait for `http://…`, `tcp:PORT` or `file:PATH` (relative to the project root) before starting; `{port}` is the first leased port (`"tcp:{port}"`). Needs `serve`. */

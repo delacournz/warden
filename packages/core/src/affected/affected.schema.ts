@@ -243,6 +243,8 @@ export const e2eSuiteSchema = z
 		env: z.record(z.string(), z.string()).optional(),
 		/** real hosts sent to a local target through the lease's shaping proxy: glob or hostname to `host:port` (`{port}` / `$WARDEN_PORT_<i>` filled from the leased ports) */
 		hosts: hostRemapSchema.optional(),
+		/** install the warden CA on each leased device when `hosts` terminates TLS (default true) */
+		installCa: z.boolean().optional(),
 		/** `sh -c` once per run before the specs (own process group), killed at the end; `--serve` overrides */
 		serve: z.string().min(1).optional(),
 		/** wait for `http://…`, `tcp:PORT` or `file:PATH` before starting; `--serve-ready` overrides */

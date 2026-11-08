@@ -181,3 +181,12 @@ describe("e2e suite runtime", () => {
 		expect(issues({ runtime: "27.0", devices: [{ profile: "iphone-17" }] })).toEqual([]);
 	});
 });
+
+describe("installCa", () => {
+	test("optional boolean: unset by default, true / false accepted, anything else refused", () => {
+		expect(suite().installCa).toBeUndefined();
+		expect(suite({ installCa: false }).installCa).toBe(false);
+		expect(suite({ installCa: true }).installCa).toBe(true);
+		expect(issues({ installCa: "no" })).not.toEqual([]);
+	});
+});
