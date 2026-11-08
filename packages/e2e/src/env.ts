@@ -5,7 +5,12 @@ import {
 	parseCameraFeedsEnv,
 	parseConditionsEnv,
 } from "@delacour/warden-core/conditions/conditions.config";
-import { type HostRemap, hostRemapSchema, resolveHostTargets } from "@delacour/warden-core/netproxy/hosts";
+import {
+	type HostRemap,
+	type HostSpec,
+	hostRemapSchema,
+	resolveHostTargets,
+} from "@delacour/warden-core/netproxy/hosts";
 import type { Result } from "@delacour/warden-types/result";
 import { z } from "zod";
 
@@ -119,7 +124,7 @@ const cameraFeeds = z.string().transform((raw, ctx): CameraSuiteFeeds => {
 });
 
 /** `WARDEN_HOSTS`: JSON of the suite's `hosts` as written; checked here, resolved against the leased ports in `readEnv`. */
-const hosts = z.string().transform((raw, ctx): Record<string, string> => {
+const hosts = z.string().transform((raw, ctx): Record<string, HostSpec> => {
 	let json: unknown;
 	try {
 		json = JSON.parse(raw);

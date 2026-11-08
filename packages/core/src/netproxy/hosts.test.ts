@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { hostRemapSchema, resolveHostTargets, resolverFor } from "./hosts";
+import { hostRemapSchema, resolveHostTargets, resolverFor, terminatorFor } from "./hosts";
 
 describe("resolveHostTargets", () => {
 	test("{port} is the first leased port", () => {
@@ -84,5 +84,59 @@ describe("resolverFor", () => {
 	test("the first matching entry wins", () => {
 		const first = resolverFor({ "*.example.org": { host: "h1", port: 1 }, "a.example.org": { host: "h2", port: 2 } });
 		expect(first("a.example.org", 443)).toEqual({ host: "h1", port: 1 });
+	});
+});
+
+describe("object form", () => {
+	test("{ to, tls } resolves like the string form and keeps the tls mode", () => {
+		const out = resolveHostTargets(
+			{ "a.example.com": { to: "127.0.0.1:{port}", tls: "passthrough" }, "b.example.com": { to: "127.0.0.1:4000" } },
+			{ WARDEN_PORT_0: "4599" }
+		);
+		expect(out).toEqual({
+			success: true,
+			data: {
+				"a.example.com": { host: "127.0.0.1", port: 4599, tls: "passthrough" },
+				"b.example.com": { host: "127.0.0.1", port: 4000 },
+			},
+		});
+	});
+
+	test("the schema takes both forms and refuses a bad tls, a bad `to` and unknown keys", () => {
+		expect(hostRemapSchema.safeParse({ a: "h:1", b: { to: "h:2" }, c: { to: "h:3", tls: "terminate" } }).success).toBe(
+			true
+		);
+		expect(hostRemapSchema.safeParse({ a: { to: "h:2", tls: "maybe" } }).success).toBe(false);
+		expect(hostRemapSchema.safeParse({ a: { to: "h" } }).success).toBe(false);
+		expect(hostRemapSchema.safeParse({ a: { to: "h:2", extra: 1 } }).success).toBe(false);
+		expect(hostRemapSchema.safeParse({ a: 5 }).success).toBe(false);
+	});
+
+	test("the issue path names the entry and the field", () => {
+		const bad = hostRemapSchema.safeParse({ "a.example.com": { to: "h" } });
+		expect(!bad.success && bad.error.issues[0]?.path).toEqual(["a.example.com", "to"]);
+	});
+});
+
+describe("terminatorFor", () => {
+	const map = {
+		"api.example.com": { host: "127.0.0.1", port: 1 },
+		"*.plain.example.com": { host: "127.0.0.1", port: 2, tls: "passthrough" as const },
+		"alt.example.com": { host: "127.0.0.1", port: 3, tls: "terminate" as const },
+	};
+	const terminate = terminatorFor(map);
+
+	test("defaults: port 443 terminates, another port passes through", () => {
+		expect(terminate("api.example.com", 443)).toBe(true);
+		expect(terminate("api.example.com", 8443)).toBe(false);
+	});
+
+	test("an explicit tls wins over the port default", () => {
+		expect(terminate("x.plain.example.com", 443)).toBe(false);
+		expect(terminate("alt.example.com", 8443)).toBe(true);
+	});
+
+	test("an unlisted host is never terminated", () => {
+		expect(terminate("other.example.net", 443)).toBe(false);
 	});
 });

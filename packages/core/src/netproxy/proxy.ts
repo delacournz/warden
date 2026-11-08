@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
+import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { connect, createServer, type Server, type Socket } from "node:net";
+import { mintLeafCert, type WardenCaPaths } from "./ca";
 import { type ConditionsUpdate, type ProxyHandle, type ProxyStats, type ProxyStatus, serveControl } from "./control";
-import { decide } from "./decide";
+import { decide, type Verdict } from "./decide";
 import { Pipe } from "./pipe";
 import { delayMs, faultFor, NO_CONDITIONS, type ProxyConditions, type Rng } from "./shaping";
 
@@ -19,7 +22,9 @@ const REASONS: Record<number, string> = {
 export type ProxyEvent =
 	| { kind: "fault"; host: string; action: "status" | "reset" | "delay" | "blackhole"; note?: "https-status-as-reset" }
 	| { kind: "loss"; outcome: "reset" | "stall"; host: string }
-	| { kind: "offline"; mode: "refuse" | "blackhole" };
+	| { kind: "offline"; mode: "refuse" | "blackhole" }
+	/** a request the proxy decrypted (`tls.terminate`): what was asked and how it ended. Never headers, bodies or the query string. */
+	| { kind: "request"; host: string; method: string; path: string; status: number; ms: number };
 
 export type StartProxyOptions = {
 	/** listen port; 0 (default) = random */
@@ -31,6 +36,12 @@ export type StartProxyOptions = {
 	/** map the requested origin to where to actually connect (tests point fake hosts at local servers) */
 	resolve?: (host: string, port: number) => { host: string; port: number };
 	onEvent?: (event: ProxyEvent) => void;
+	/**
+	 * TLS termination: a `CONNECT` to a host/port `terminate` accepts is answered 200 and then decrypted with a leaf
+	 * certificate signed by `ca` (SAN = the CONNECT host). The decrypted HTTP/1.1 goes to the host's `resolve` target over
+	 * plain HTTP with the original `Host`. Everything else stays a byte tunnel.
+	 */
+	tls?: { ca: WardenCaPaths; terminate: (host: string, port: number) => boolean };
 	/** fixed control token (default random) */
 	token?: string;
 	/** called after `POST /shutdown` has closed the proxy (a detached entry exits here) */
@@ -104,6 +115,30 @@ function reset(socket: Socket): void {
 	else socket.destroy();
 }
 
+const HOP_BY_HOP = new Set([
+	"connection",
+	"keep-alive",
+	"proxy-connection",
+	"proxy-authorization",
+	"te",
+	"trailer",
+	"transfer-encoding",
+	"upgrade",
+]);
+
+/** Headers to pass on, minus the hop-by-hop ones (body framing is redone by each side). */
+function forwardable(headers: IncomingHttpHeaders): Record<string, string | string[]> {
+	const out: Record<string, string | string[]> = {};
+	for (const [name, value] of Object.entries(headers)) {
+		if (value === undefined || HOP_BY_HOP.has(name)) continue;
+		out[name] = value;
+	}
+	return out;
+}
+
+/** The request target without its query string: a query can carry tokens, and this goes in the evidence. */
+const pathOnly = (url: string | undefined): string => (url ?? "/").split("?")[0] ?? "/";
+
 /**
  * Start a shaping forward proxy on loopback: plain-HTTP absolute-URI requests and HTTPS `CONNECT`
  * tunnels (bytes only, no TLS interception). Conditions can change at any time via `setConditions`
@@ -174,8 +209,92 @@ export async function startProxy(options: StartProxyOptions = {}): Promise<Runni
 		client.resume();
 	}
 
-	function openUpstream(client: Socket, target: Target, onReady: (upstream: Socket) => void): void {
-		const where = options.resolve?.(target.host, target.port) ?? target;
+	const terminators = new Map<string, Promise<{ server: HttpsServer; port: number }>>();
+
+	/** Answer one decrypted request: a status fault answers here, anything else goes to the remapped target over HTTP. */
+	function serveDecrypted(host: string, port: number, req: IncomingMessage, res: ServerResponse): void {
+		const started = now();
+		const method = req.method ?? "GET";
+		const path = pathOnly(req.url);
+		const done = (status: number) => emit({ kind: "request", host, method, path, status, ms: now() - started });
+		const fault = faultFor(conditions.faults, host);
+		if (fault?.action.kind === "status") {
+			const { code } = fault.action;
+			stats.faulted += 1;
+			emit({ kind: "fault", host, action: "status" });
+			req.resume();
+			res.writeHead(code, { "content-length": "0", connection: "close" });
+			res.end(() => done(code));
+			return;
+		}
+		const where = options.resolve?.(host, port) ?? { host, port };
+		const up = httpRequest({
+			host: where.host,
+			port: where.port,
+			method,
+			path: req.url ?? "/",
+			headers: { ...forwardable(req.headers), host: req.headers.host ?? host },
+			agent: false,
+		});
+		up.on("response", (reply) => {
+			const status = reply.statusCode ?? 502;
+			res.writeHead(status, forwardable(reply.headers));
+			reply.pipe(res);
+			res.on("close", () => done(status));
+		});
+		up.on("error", () => {
+			if (res.headersSent) {
+				res.destroy();
+				return;
+			}
+			res.writeHead(502, { "content-length": "0", connection: "close" });
+			res.end(() => done(502));
+		});
+		res.on("close", () => up.destroy());
+		req.pipe(up);
+	}
+
+	/** The loopback TLS server that decrypts one `host:port` (certificate for `host`); started on first use. */
+	function decryptorFor(host: string, port: number): Promise<{ server: HttpsServer; port: number }> {
+		const key = `${host.toLowerCase()}:${port}`;
+		const existing = terminators.get(key);
+		if (existing) return existing;
+		const tlsOptions = options.tls;
+		if (!tlsOptions) throw new Error("netproxy: tls termination is not configured");
+		const started = (async () => {
+			const leaf = await mintLeafCert(host, tlsOptions.ca);
+			const server = createHttpsServer({ cert: leaf.cert, key: leaf.key }, (req, res) =>
+				serveDecrypted(host, port, req, res)
+			);
+			server.on("tlsClientError", () => {});
+			server.on("clientError", (_error, socket) => socket.destroy());
+			await new Promise<void>((resolve, reject) => {
+				server.once("error", reject);
+				server.listen({ host: LOOPBACK, port: 0 }, resolve);
+			});
+			const address = server.address();
+			if (address === null || typeof address === "string") throw new Error("netproxy: no tls listen address");
+			return { server, port: address.port };
+		})();
+		terminators.set(key, started);
+		started.catch(() => terminators.delete(key));
+		return started;
+	}
+
+	function openUpstream(client: Socket, target: Target, onReady: (upstream: Socket) => void, terminate = false): void {
+		if (terminate) {
+			decryptorFor(target.host, target.port).then(
+				(local) => openSocket(client, { host: LOOPBACK, port: local.port }, onReady),
+				() => {
+					if (!client.destroyed && !client.writableEnded) respond(client, 502);
+				}
+			);
+			return;
+		}
+		openSocket(client, options.resolve?.(target.host, target.port) ?? target, onReady);
+	}
+
+	function openSocket(client: Socket, where: Target, onReady: (upstream: Socket) => void): void {
 		const upstream = connect({ host: where.host, port: where.port, allowHalfOpen: true });
 		swallow(upstream);
 		open.add(upstream);
@@ -186,9 +305,15 @@ export async function startProxy(options: StartProxyOptions = {}): Promise<Runni
 		});
 	}
 
+	/** `decide`, except that a status fault on a decrypted host opens the tunnel: each decrypted request answers it after the handshake. */
+	function verdictFor(host: string, isConnect: boolean, terminated: boolean): Verdict {
+		const verdict = decide(conditions, host, isConnect && !terminated, rng);
+		return terminated && verdict.act.kind === "status" ? { act: { kind: "go" }, waitMs: 0 } : verdict;
+	}
+
 	/** Apply the verdict for one request: reset, hold, answer with a status, or wait and `go`. */
-	function admit(client: Socket, target: Target, isConnect: boolean, go: () => void): void {
-		const verdict = decide(conditions, target.host, isConnect, rng);
+	function admit(client: Socket, target: Target, isConnect: boolean, go: () => void, terminated = false): void {
+		const verdict = verdictFor(target.host, isConnect, terminated);
 		if (verdict.event) emit(verdict.event);
 		if (verdict.count) stats[verdict.count] += 1;
 		const { act } = verdict;
@@ -206,16 +331,29 @@ export async function startProxy(options: StartProxyOptions = {}): Promise<Runni
 			return;
 		}
 		hosts.set(client, parsed.target.host);
-		admit(client, parsed.target, parsed.kind === "connect", () => {
-			openUpstream(client, parsed.target, (upstream) => {
-				if (parsed.kind === "connect") {
-					client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-					tunnel(client, upstream, undefined, rest);
-				} else {
-					tunnel(client, upstream, parsed.head, rest);
-				}
-			});
-		});
+		const terminated =
+			parsed.kind === "connect" && options.tls?.terminate(parsed.target.host, parsed.target.port) === true;
+		admit(
+			client,
+			parsed.target,
+			parsed.kind === "connect",
+			() => {
+				openUpstream(
+					client,
+					parsed.target,
+					(upstream) => {
+						if (parsed.kind === "connect") {
+							client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+							tunnel(client, upstream, undefined, rest);
+						} else {
+							tunnel(client, upstream, parsed.head, rest);
+						}
+					},
+					terminated
+				);
+			},
+			terminated
+		);
 	}
 
 	function onConnection(client: Socket): void {
@@ -290,6 +428,8 @@ export async function startProxy(options: StartProxyOptions = {}): Promise<Runni
 			control.stop(true);
 			const closed = new Promise<void>((resolve) => server.close(() => resolve()));
 			for (const socket of open) socket.destroy();
+			const decrypting = await Promise.allSettled([...terminators.values()]);
+			for (const result of decrypting) if (result.status === "fulfilled") result.value.server.close();
 			await closed;
 		})();
 		return closing;

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { A11yAuditConfig } from "@delacour/warden-core/a11y/a11y.config";
 import type { CameraSuiteFeeds, ConditionsConfig } from "@delacour/warden-core/conditions/conditions.config";
+import type { HostSpec } from "@delacour/warden-core/netproxy/hosts";
 import type { Platform } from "@delacour/warden-core/types";
 import { ENV_NAMES } from "@delacour/warden-e2e/env";
 import { err, ok, type Result } from "@delacour/warden-types/result";
@@ -101,7 +102,7 @@ export type SpecEnvOptions = {
 	/** the suite's `camera` with absolute paths (`WARDEN_CAMERA_FEEDS`): fed before each spec's first `app.open()` */
 	cameraFeeds?: CameraSuiteFeeds | undefined;
 	/** the suite's `hosts` as written (`WARDEN_HOSTS`): the spec side fills in the leased ports */
-	hosts?: Readonly<Record<string, string>> | undefined;
+	hosts?: Readonly<Record<string, HostSpec>> | undefined;
 };
 
 /** `{ [name]: JSON }` for a value with at least one key, nothing for an absent or empty one. */

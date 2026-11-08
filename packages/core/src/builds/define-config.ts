@@ -738,11 +738,13 @@ export interface WardenE2eSuite {
 	 * hostname or a glob (`*.example.com`, first match wins); values are `host:port`, where `{port}` (or
 	 * `$WARDEN_PORT_<i>`) is a leased port from `ports`. The iOS app is launched with the injected library and the
 	 * Android system `http_proxy` points at the proxy, whenever this is set. Plain HTTP and `CONNECT` tunnels are both
-	 * redirected; a tunnel is passed through as bytes, so an `https://` host needs a TLS-serving target.
+	 * redirected. A `CONNECT` to a remapped host on port 443 is decrypted by the proxy with a leaf signed by the warden CA
+	 * (the device must trust it: `warden ca`) and sent to the target over plain HTTP; any other port is a byte tunnel.
+	 * `{ to, tls: "passthrough" | "terminate" }` overrides that per host.
 	 *
 	 * @example { "api.example.com": "127.0.0.1:{port}", "*.auth.example.com": "127.0.0.1:{port}" }
 	 */
-	hosts?: Record<string, string> | undefined;
+	hosts?: Record<string, string | { to: string; tls?: "terminate" | "passthrough" | undefined }> | undefined;
 	/**
 	 * Install the warden CA on each leased device when `hosts` has a TLS-terminated entry (default `true`): the iOS
 	 * simulator keychain trusts it, and an Android emulator gets it as a user CA. `false` leaves trust to the app

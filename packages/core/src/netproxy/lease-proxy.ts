@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import { recordCondition } from "../conditions/conditions";
@@ -8,7 +9,7 @@ import { claimPorts, isPortFree, releasePorts } from "../ports";
 import type { Store } from "../store";
 import type { Lease } from "../types";
 import { getProxyStatus, type ProxyHandle, setProxyConditions, stopProxy } from "./control";
-import { handlePath, readHandleFile, removeHandleFile } from "./handle-file";
+import { handlePath, readHandleFile, removeHandleFile, requestLogFor } from "./handle-file";
 import type { HostRemap } from "./hosts";
 import type { NetproxyMainArgs } from "./netproxy.main";
 import type { ProxyConditions } from "./shaping";
@@ -180,6 +181,7 @@ export async function releaseLeaseProxy(
 	const stopped = await stopProxy(file);
 	if (!stopped.success && (deps.pidAlive ?? processAlive)(file.pid)) killQuietly(deps.kill, file.pid);
 	removeHandleFile(path);
+	rmSync(requestLogFor(path), { force: true });
 	if (file.portLeaseId) releasePorts(deps.store, { by: "lease", ids: [file.portLeaseId] });
 	return true;
 }
