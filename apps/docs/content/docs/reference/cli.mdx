@@ -334,6 +334,15 @@ iOS only, to carry a golden between machines (a CI cache):
 - `export <dir> [--profile] [--runtime] [--json]` — copy the golden (built first when missing) into `<dir>/<name>/` (`golden.json` + `device/`), replacing an older copy; `--json` → `{ name, key, udid, built, path }`.
 - `import <dir> [--json]` — register each archive in `<dir>` whose key this machine would build; exit 0 when there is nothing to import, the dir is missing, or an archive is stale or broken (each skip has a `reason`). `--json` → `[{ name, profile, imported, udid?, reason? }]`.
 
+### `warden ca path | pin | ensure | rotate`
+
+The warden CA signs the certificates the lease proxy presents for a suite's [`hosts`](/docs/e2e/suites#remap-hosts) that terminate TLS. It lives in `<warden home>/ca` (`ca.pem`, and `ca.key` with mode 0600, in a 0700 directory) and is created on first use; the key never leaves the machine.
+
+- `path`: print the certificate path (`--json`: `{ dir, certPath, keyPath }`).
+- `pin`: print the base64 SHA-256 of the CA's DER SubjectPublicKeyInfo, the pin format HPKP and nitro-fetch use (`--json`: `{ pin }`).
+- `ensure`: create the CA if there is none; a second run changes nothing.
+- `rotate`: replace the CA. Devices must trust the new certificate and apps that pin must take the new pin.
+
 ### `warden check`
 
 Exit 0 if a device (`--udid`) is free or yours, **2** if another owner holds it. `--session <id>` checks against that agent session instead of the caller.

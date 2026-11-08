@@ -118,6 +118,12 @@ export const COMMANDS: readonly CommandEntry[] = [
 		load: async () => (await import("./clone")).cloneCommand,
 	},
 	{
+		name: "ca",
+		group: "Devices",
+		summary: "the warden CA that signs decrypted hosts' certificates: path | pin | ensure | rotate",
+		load: async () => (await import("./ca")).caCommand,
+	},
+	{
 		name: "golden",
 		group: "Devices",
 		summary:

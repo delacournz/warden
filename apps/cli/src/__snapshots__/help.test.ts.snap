@@ -62,6 +62,8 @@ Devices:
                                 (macOS; also runs after iOS claims)
   clone <source>                duplicate a shut-down iOS simulator into
                                 warden's pool (fast: no first boot)
+  ca                            the warden CA that signs decrypted hosts'
+                                certificates: path | pin | ensure | rotate
   golden                        golden iOS images / Android snapshots new
                                 devices start from (fast boots): ensure | ls |
                                 prune | key | export | import
@@ -1739,6 +1741,66 @@ Options:
   --name <name>  the clone's name (default: next free warden-<profile>-N)
   --json         machine-readable output
   -h, --help     display help for command"
+`;
+
+exports[`help output warden ca --help (and nested subcommands) 1`] = `
+"$ warden ca --help
+Usage: warden ca [options] [command]
+
+the warden CA that signs decrypted hosts' certificates: path | pin | ensure |
+rotate
+
+Options:
+  -h, --help      display help for command
+
+Commands:
+  path            print the CA certificate path (PEM), creating the CA if there
+                  is none
+  pin             print the CA's public-key pin: base64 SHA-256 of its DER
+                  SubjectPublicKeyInfo (HPKP / nitro-fetch format)
+  ensure          create the CA if there is none (idempotent) and print its
+                  paths
+  rotate          replace the CA with a new one: devices must trust the new
+                  certificate and apps re-pin
+  help [command]  display help for command
+
+$ warden ca path --help
+Usage: warden ca path [options]
+
+print the CA certificate path (PEM), creating the CA if there is none
+
+Options:
+  --json      machine-readable output: { dir, certPath, keyPath }
+  -h, --help  display help for command
+
+$ warden ca pin --help
+Usage: warden ca pin [options]
+
+print the CA's public-key pin: base64 SHA-256 of its DER SubjectPublicKeyInfo
+(HPKP / nitro-fetch format)
+
+Options:
+  --json      machine-readable output: { pin }
+  -h, --help  display help for command
+
+$ warden ca ensure --help
+Usage: warden ca ensure [options]
+
+create the CA if there is none (idempotent) and print its paths
+
+Options:
+  --json      machine-readable output: { dir, certPath, keyPath }
+  -h, --help  display help for command
+
+$ warden ca rotate --help
+Usage: warden ca rotate [options]
+
+replace the CA with a new one: devices must trust the new certificate and apps
+re-pin
+
+Options:
+  --json      machine-readable output: { dir, certPath, keyPath, pin }
+  -h, --help  display help for command"
 `;
 
 exports[`help output warden golden --help (and nested subcommands) 1`] = `
