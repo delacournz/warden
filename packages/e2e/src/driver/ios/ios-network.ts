@@ -80,7 +80,10 @@ export function createIosNetwork(deps: IosNetworkDeps): IosNetwork {
 	/** a camera was ever in the state: keep sending it (empty when cleared) so a running app drops its feeds */
 	let cameraSent = channel.current().camera !== undefined;
 
-	const routing = () => condition.kind !== "online" || faults.length > 0;
+	const hasHosts = () => Object.keys(proxy.hosts ?? {}).length > 0;
+	/** the lease has a live proxy, or hosts that need one */
+	const networkActive = (live: unknown) => live !== undefined || hasHosts();
+	const routing = () => condition.kind !== "online" || faults.length > 0 || hasHosts();
 	const clockActive = () => clockOffsetMs !== 0 || clockFrozenMs !== undefined;
 	const cameraActive = () => camera.back !== undefined || camera.front !== undefined;
 	const launchClock = (): { clockOffsetMs?: number; clockFrozenMs?: number } => ({
@@ -209,7 +212,7 @@ export function createIosNetwork(deps: IosNetworkDeps): IosNetwork {
 			const live = await proxy.current();
 			if (
 				!shouldInject({
-					networkActive: live !== undefined,
+					networkActive: networkActive(live),
 					clockActive: clockActive(),
 					cameraActive: cameraActive(),
 					requested: opts.inject === true,

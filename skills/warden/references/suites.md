@@ -116,6 +116,7 @@ Paths and globs are relative to `warden.config.ts`. Unknown keys are errors.
 | `project` | config dir | `projects[].name`; specs, serve and setup run in its root |
 | `ports` | none | `["<from>[:<span>]"]`, exported as `WARDEN_PORT_<i>` and `WARDEN_PORTS` |
 | `env` | none | added to serve, setup and spec env |
+| `hosts` | none | Real hostnames sent to a local target by the lease's shaping proxy, so the app keeps its URL: `{ "api.example.com": "127.0.0.1:{port}", "*.auth.example.com": "127.0.0.1:4599" }`. Keys are a hostname or glob (first match wins); values `host:port`, with `{port}` / `$WARDEN_PORT_<i>` filled from the suite's `ports`. Plain HTTP and `CONNECT` are both redirected (tunnel = bytes, no TLS termination: an `https://` host needs a TLS-serving target). iOS launches the app with the injected library and Android sets the system `http_proxy` whenever `hosts` is set |
 | `serve` / `serveReady` / `serveTimeout` | none | `sh -c` once per run before the first spec (own process group), killed once after the last. One process shared by every device, leg, retry, `passes` repeat and shard, never restarted, so its state (users, codes) lives for the whole run and specs must isolate themselves (e.g. a unique user per test). A fixed port still held by a leftover process is not detected by `serveReady`. `serveReady` is `http://...`, `tcp:PORT` or `file:PATH`. Both need `serve` |
 | `setup` | none | `sh -c` once per device before its first spec; `{udid}` is substituted. A non-zero exit drops that device |
 

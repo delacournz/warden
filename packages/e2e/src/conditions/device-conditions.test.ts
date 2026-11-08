@@ -36,7 +36,13 @@ function stuckClock(): TickerClock & { time: number } {
 }
 
 function setup(
-	opts: { platform?: Platform; conditions?: E2eEnv["conditions"]; clockOp?: boolean; log?: string[] } = {}
+	opts: {
+		platform?: Platform;
+		conditions?: E2eEnv["conditions"];
+		hosts?: E2eEnv["hosts"];
+		clockOp?: boolean;
+		log?: string[];
+	} = {}
 ): {
 	c: DeviceConditions;
 	driver: ReturnType<typeof fakeDriver>;
@@ -59,7 +65,12 @@ function setup(
 	const clock = stuckClock();
 	const c = createDeviceConditions({
 		driver,
-		env: { ...env, platform, ...(opts.conditions === undefined ? {} : { conditions: opts.conditions }) },
+		env: {
+			...env,
+			platform,
+			...(opts.conditions === undefined ? {} : { conditions: opts.conditions }),
+			...(opts.hosts === undefined ? {} : { hosts: opts.hosts }),
+		},
 		signal: () => undefined,
 		sink: (e) => void events.push(e),
 		tickerClock: clock,
@@ -398,6 +409,21 @@ describe("suite baseline", () => {
 		expect(networkOps(driver.calls)).toEqual([{ kind: "preset", preset: "3g" }]);
 		expect(driver.callsOf("location")[0]?.op).toEqual({ kind: "point", lat: 1, lon: 2 });
 		expect(ops).toEqual([{ kind: "fixed", at: "2026-03-01T00:00:00.000Z" }]);
+	});
+
+	test("hosts alone apply an online network so the device is routed through the proxy", async () => {
+		const { c, driver } = setup({ hosts: { "api.example.com": { host: "127.0.0.1", port: 4599 } } });
+		await c.internals.applyBaseline();
+		expect(networkOps(driver.calls)).toEqual([{ kind: "online" }]);
+	});
+
+	test("hosts do not override a declared network", async () => {
+		const { c, driver } = setup({
+			conditions: { network: "3g" },
+			hosts: { "api.example.com": { host: "127.0.0.1", port: 4599 } },
+		});
+		await c.internals.applyBaseline();
+		expect(networkOps(driver.calls)).toEqual([{ kind: "preset", preset: "3g" }]);
 	});
 
 	test("nothing declared touches nothing", async () => {

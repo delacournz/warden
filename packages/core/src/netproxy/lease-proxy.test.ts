@@ -43,6 +43,27 @@ afterEach(async () => {
 
 const lease = () => ({ id: leaseId, owner, ttlMs: 60_000 });
 
+describe("ensureLeaseProxy hosts", () => {
+	test("the spawned proxy remaps the requested hosts to their local targets", async () => {
+		const fake = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("from-the-fake") });
+		try {
+			const result = await ensureLeaseProxy(deps, lease(), {
+				condition: { kind: "online" },
+				conditions: { params: {}, faults: [] },
+				hosts: { "*.example.com": { host: "127.0.0.1", port: fake.port ?? 0 } },
+			});
+			if (!result.success) throw new Error(result.error);
+			spawned.push(result.data.handle.pid);
+			const res = await fetch("http://api.example.com/health", {
+				proxy: `http://127.0.0.1:${result.data.handle.port}`,
+			});
+			expect(await res.text()).toBe("from-the-fake");
+		} finally {
+			fake.stop(true);
+		}
+	});
+});
+
 describe("ensureLeaseProxy", () => {
 	test("spawns a detached proxy, claims its port, records the pid for undo", async () => {
 		const result = await ensureLeaseProxy(deps, lease(), {

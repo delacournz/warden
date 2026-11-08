@@ -9,6 +9,7 @@ import type { Store } from "../store";
 import type { Lease } from "../types";
 import { getProxyStatus, type ProxyHandle, setProxyConditions, stopProxy } from "./control";
 import { handlePath, readHandleFile, removeHandleFile } from "./handle-file";
+import type { HostRemap } from "./hosts";
 import type { NetproxyMainArgs } from "./netproxy.main";
 import type { ProxyConditions } from "./shaping";
 
@@ -42,6 +43,8 @@ export type EnsureProxyInput = {
 	conditions: ProxyConditions;
 	/** seeds loss/jitter for a reproducible run */
 	seed?: number;
+	/** hosts the proxy sends to a local target instead (config `hosts`, resolved); fixed when the proxy starts, so a reused live proxy keeps its own */
+	hosts?: HostRemap;
 };
 
 function defaultCommand(): string[] {
@@ -140,6 +143,7 @@ async function startFresh(
 		portLeaseId: portLease.id,
 		conditions: input.conditions as NetproxyMainArgs["conditions"],
 		...(input.seed !== undefined ? { seed: input.seed } : {}),
+		...(input.hosts && Object.keys(input.hosts).length > 0 ? { hosts: input.hosts } : {}),
 	};
 	const argv = [...(deps.command ?? defaultCommand()), JSON.stringify(args)];
 	const pid = (deps.spawn ?? spawnDetached)(argv, deps.env);

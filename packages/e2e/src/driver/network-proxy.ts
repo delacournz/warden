@@ -2,6 +2,7 @@ import type { HostFault, NetworkCondition } from "@delacour/warden-core/conditio
 import type { ConditionsUpdate } from "@delacour/warden-core/netproxy/control";
 import { getProxyStatus, setProxyConditions } from "@delacour/warden-core/netproxy/control";
 import { handlePath, readHandleFile } from "@delacour/warden-core/netproxy/handle-file";
+import type { HostRemap } from "@delacour/warden-core/netproxy/hosts";
 import { ensureLeaseProxy, type LeaseProxyDeps, releaseLeaseProxy } from "@delacour/warden-core/netproxy/lease-proxy";
 import { type ProxyConditions, shapingFromCondition } from "@delacour/warden-core/netproxy/shaping";
 import type { Store } from "@delacour/warden-core/store";
@@ -16,6 +17,8 @@ export type ProxyAddress = { host: string; port: number };
  * opens the driver builds this (`leaseNetworkProxy`) or passes a fake in tests.
  */
 export type NetworkProxyPort = {
+	/** Hosts the proxy sends to a local target (the suite's `hosts`). A non-empty map means the device must be routed through the proxy, with or without a condition or fault. */
+	hosts?: HostRemap | undefined;
 	/** The live proxy's address, `undefined` when this lease has none. */
 	current(): Promise<ProxyAddress | undefined>;
 	/** Start the proxy (or reuse the live one) with `conditions` applied; records `condition` as the lease's network condition. */
@@ -29,7 +32,8 @@ export type NetworkProxyPort = {
 /** `NetworkProxyPort` for one lease over the real store and the detached `netproxy` process. */
 export function leaseNetworkProxy(
 	deps: LeaseProxyDeps,
-	lease: Pick<Lease, "id" | "owner" | "ttlMs">
+	lease: Pick<Lease, "id" | "owner" | "ttlMs">,
+	hosts?: HostRemap
 ): NetworkProxyPort {
 	const handle = () => readHandleFile(handlePath(lease.id, deps.env));
 	const live = async () => {
@@ -37,12 +41,17 @@ export function leaseNetworkProxy(
 		return file && (await getProxyStatus(file)).success ? file : undefined;
 	};
 	return {
+		...(hosts === undefined ? {} : { hosts }),
 		async current() {
 			const file = await live();
 			return file ? { host: file.host, port: file.port } : undefined;
 		},
 		async ensure(condition, conditions) {
-			const started = await ensureLeaseProxy(deps, lease, { condition, conditions });
+			const started = await ensureLeaseProxy(deps, lease, {
+				condition,
+				conditions,
+				...(hosts === undefined ? {} : { hosts }),
+			});
 			return started.success ? ok({ host: started.data.handle.host, port: started.data.handle.port }) : started;
 		},
 		async update(update) {
@@ -83,6 +92,8 @@ export type LazyLeaseProxyOptions = {
 	openStore: () => Result<Store>;
 	/** argv that runs the proxy process (`WARDEN_NETPROXY_COMMAND`); default: `bun netproxy.main.ts` from source */
 	command?: readonly string[] | undefined;
+	/** the suite's resolved `hosts`: the proxy is started with them, and the drivers route the device through it while there are any */
+	hosts?: HostRemap | undefined;
 	/** test seams passed through to `ensureLeaseProxy` (spawn, pid liveness, port range…) */
 	proxyDeps?: Partial<Omit<LeaseProxyDeps, "store" | "env" | "now" | "command">>;
 };
@@ -108,12 +119,14 @@ export function lazyLeaseNetworkProxy(o: LazyLeaseProxyOptions): NetworkProxyPor
 				now: o.now,
 				...(o.command === undefined ? {} : { command: o.command }),
 			},
-			lease
+			lease,
+			o.hosts
 		);
 		return ok(inner);
 	};
 	const hasHandle = () => readHandleFile(handlePath(o.leaseId, o.env)) !== undefined;
 	return {
+		...(o.hosts === undefined ? {} : { hosts: o.hosts }),
 		async current() {
 			if (inner) return inner.current();
 			const file = readHandleFile(handlePath(o.leaseId, o.env));

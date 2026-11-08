@@ -686,6 +686,23 @@ describe("warden e2e", () => {
 			expect(g.jobs()[0]?.opts.env.WARDEN_A11Y).toBeUndefined();
 		});
 
+		test("the suite's hosts reach the spec process as WARDEN_HOSTS, unresolved", async () => {
+			await resuite({ hosts: { "api.example.com": "127.0.0.1:{port}" }, ports: ["8091:5"] });
+			const c = setup(["--files", "src/chat/lazy.tsx"]);
+			const h = harness();
+			expect(await createE2eCommand(h.deps).run(c)).toBe(0);
+			expect(JSON.parse(h.jobs()[0]?.opts.env.WARDEN_HOSTS ?? "null")).toEqual({
+				"api.example.com": "127.0.0.1:{port}",
+			});
+		});
+
+		test("no hosts, no WARDEN_HOSTS", async () => {
+			const c = setup(["--files", "src/chat/lazy.tsx"]);
+			const h = harness();
+			expect(await createE2eCommand(h.deps).run(c)).toBe(0);
+			expect(h.jobs()[0]?.opts.env.WARDEN_HOSTS).toBeUndefined();
+		});
+
 		test("no conditions, no WARDEN_CONDITIONS", async () => {
 			const c = setup(["--files", "src/chat/lazy.tsx"]);
 			const h = harness();

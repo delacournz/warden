@@ -100,7 +100,14 @@ export type SpecEnvOptions = {
 	a11y?: boolean | undefined;
 	/** the suite's `camera` with absolute paths (`WARDEN_CAMERA_FEEDS`): fed before each spec's first `app.open()` */
 	cameraFeeds?: CameraSuiteFeeds | undefined;
+	/** the suite's `hosts` as written (`WARDEN_HOSTS`): the spec side fills in the leased ports */
+	hosts?: Readonly<Record<string, string>> | undefined;
 };
+
+/** `{ [name]: JSON }` for a value with at least one key, nothing for an absent or empty one. */
+function jsonIfAny(name: string, value: object | undefined): Record<string, string> {
+	return value === undefined || Object.keys(value).length === 0 ? {} : { [name]: JSON.stringify(value) };
+}
 
 /**
  * The env contract of one spec process (the per-device `WARDEN_UDID` etc. come from batch). `BUN_BE_BUN=1` makes a
@@ -121,20 +128,15 @@ export function specEnv(o: SpecEnvOptions): Record<string, string> {
 		...(o.bin === undefined ? {} : { [ENV_NAMES.bin]: JSON.stringify(o.bin) }),
 		...(o.iosRunnerRestart === undefined ? {} : { [ENV_NAMES.iosRunnerRestart]: JSON.stringify(o.iosRunnerRestart) }),
 		...(o.perf === undefined ? {} : { [ENV_NAMES.perf]: o.perf.join(",") }),
-		...(o.perfBudgets === undefined || Object.keys(o.perfBudgets).length === 0
-			? {}
-			: { [ENV_NAMES.perfBudgets]: JSON.stringify(o.perfBudgets) }),
-		...(o.conditions === undefined || Object.keys(o.conditions).length === 0
-			? {}
-			: { [ENV_NAMES.conditions]: JSON.stringify(o.conditions) }),
+		...jsonIfAny(ENV_NAMES.perfBudgets, o.perfBudgets),
+		...jsonIfAny(ENV_NAMES.conditions, o.conditions),
 		...(o.netproxyCommand === undefined ? {} : { [ENV_NAMES.netproxyCommand]: JSON.stringify(o.netproxyCommand) }),
 		...(o.biometrics === true ? { [ENV_NAMES.biometrics]: "1" } : {}),
 		...(o.a11yAudit === undefined ? {} : { [ENV_NAMES.a11yAudit]: JSON.stringify(o.a11yAudit) }),
 		...(o.devClientScheme === undefined ? {} : { [ENV_NAMES.devClientScheme]: o.devClientScheme }),
 		...(o.a11y === true ? { [ENV_NAMES.a11y]: "1" } : {}),
-		...(o.cameraFeeds === undefined || Object.keys(o.cameraFeeds).length === 0
-			? {}
-			: { [ENV_NAMES.cameraFeeds]: JSON.stringify(o.cameraFeeds) }),
+		...jsonIfAny(ENV_NAMES.cameraFeeds, o.cameraFeeds),
+		...jsonIfAny(ENV_NAMES.hosts, o.hosts),
 		BUN_BE_BUN: "1",
 	};
 }

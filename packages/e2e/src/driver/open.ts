@@ -39,6 +39,7 @@ export function leaseProxyFor(env: E2eEnv, deps: OpenDriverDeps = {}): NetworkPr
 		now: Date.now,
 		openStore: deps.openStore ?? sharedStoreOpener(process.env),
 		command: env.netproxyCommand,
+		hosts: env.hosts,
 	});
 }
 

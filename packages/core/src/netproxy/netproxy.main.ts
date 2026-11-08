@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { conditionsUpdateSchema } from "./control";
 import { type HandleFile, removeHandleFile, writeHandleFile } from "./handle-file";
+import { resolverFor } from "./hosts";
 import { startProxy } from "./proxy";
 import { seededRng } from "./shaping";
 
@@ -12,6 +13,10 @@ const argvSchema = z.strictObject({
 	conditions: conditionsUpdateSchema.optional(),
 	seed: z.number().int().optional(),
 	portLeaseId: z.string().optional(),
+	/** glob or hostname to the resolved `host:port` it is sent to instead (`resolverFor`) */
+	hosts: z
+		.record(z.string().min(1), z.strictObject({ host: z.string().min(1), port: z.number().int().min(1).max(65_535) }))
+		.optional(),
 });
 
 /** Argv for this entry: one JSON argument (`NetproxyMainArgs`). */
@@ -25,6 +30,7 @@ export async function runNetproxy(raw: string): Promise<void> {
 		port: args.port,
 		onShutdown: () => void stop(),
 		...(args.conditions ? { conditions: args.conditions } : {}),
+		...(args.hosts && Object.keys(args.hosts).length > 0 ? { resolve: resolverFor(args.hosts) } : {}),
 		...(args.seed !== undefined ? { rng: seededRng(args.seed) } : {}),
 	});
 	const file: HandleFile = {

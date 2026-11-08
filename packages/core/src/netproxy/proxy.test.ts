@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { getProxyStatus, setProxyConditions } from "./control";
+import { resolverFor } from "./hosts";
 import { type ProxyEvent, type RunningProxy, startProxy } from "./proxy";
 import { seededRng, shapingFromCondition } from "./shaping";
 
@@ -122,6 +123,73 @@ describe("forwarding", () => {
 		});
 		expect(reply).toStartWith("HTTP/1.1 200 Connection Established");
 		expect(reply).toContain("ping-through-tunnel");
+	});
+});
+
+/** CONNECT through the proxy, send `payload` once the tunnel is up, resolve with everything read back. */
+function connectAndSend(running: RunningProxy, authority: string, payload: string, until: string): Promise<string> {
+	return new Promise((resolve) => {
+		const s = connect({ host: "127.0.0.1", port: running.handle.port });
+		let out = "";
+		const timer = setTimeout(() => {
+			s.destroy();
+			resolve(out);
+		}, 3000);
+		s.on("data", (c) => {
+			out += c.toString();
+			if (out.includes(until)) {
+				clearTimeout(timer);
+				s.destroy();
+				resolve(out);
+			}
+		});
+		s.on("connect", () => {
+			s.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`);
+			setTimeout(() => s.write(payload), 50);
+		});
+	});
+}
+
+describe("host remap", () => {
+	async function startRemapped(hosts: Parameters<typeof resolverFor>[0]): Promise<RunningProxy> {
+		proxy = await startProxy({ resolve: resolverFor(hosts) });
+		return proxy;
+	}
+
+	test("a plain HTTP request to a remapped host reaches the local target", async () => {
+		const p = await startRemapped({ "api.example.com": { host: "127.0.0.1", port: upstream.port ?? 0 } });
+		const reply = ok(await request(p, "/", { host: "api.example.com" }));
+		expect(reply.status).toBe(200);
+		expect(reply.body).toBe("hello");
+	});
+
+	test("a CONNECT to a remapped host:443 is tunnelled to the local target", async () => {
+		const echo = createServer((s) => s.pipe(s));
+		extraServers.push(echo);
+		await new Promise<void>((r) => echo.listen(0, "127.0.0.1", r));
+		const echoPort = (echo.address() as { port: number }).port;
+		const p = await startRemapped({ "api.example.com": { host: "127.0.0.1", port: echoPort } });
+		const out = await connectAndSend(p, "api.example.com:443", "ping-remapped", "ping-remapped");
+		expect(out).toStartWith("HTTP/1.1 200 Connection Established");
+		expect(out).toContain("ping-remapped");
+	});
+
+	test("a glob entry remaps every matching host", async () => {
+		const p = await startRemapped({ "*.example.org": { host: "127.0.0.1", port: upstream.port ?? 0 } });
+		expect(ok(await request(p, "/", { host: "auth.example.org" })).body).toBe("hello");
+		expect(ok(await request(p, "/", { host: "other.example.org" })).body).toBe("hello");
+	});
+
+	test("an unlisted host is not remapped", async () => {
+		const p = await startRemapped({ "api.example.com": { host: "127.0.0.1", port: upstream.port ?? 0 } });
+		const reply = await request(p, "/", { host: "unlisted.invalid", timeoutMs: 3000 });
+		expect("status" in reply && reply.status).toBe(502);
+	});
+
+	test("per-host faults still key on the requested host after a remap", async () => {
+		const p = await startRemapped({ "api.example.com": { host: "127.0.0.1", port: upstream.port ?? 0 } });
+		p.setConditions({ faults: [{ match: "api.example.com", action: { kind: "status", code: 503 } }] });
+		expect(ok(await request(p, "/", { host: "api.example.com" })).status).toBe(503);
 	});
 });
 

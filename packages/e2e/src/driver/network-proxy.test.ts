@@ -115,6 +115,31 @@ describe("lazyLeaseNetworkProxy", () => {
 		expect(opened).toBe(1);
 	});
 
+	test("the hosts are exposed on the port and sent to the proxy process when it starts", async () => {
+		const spawned: (readonly string[])[] = [];
+		const hosts = { "api.example.com": { host: "127.0.0.1", port: 4599 } };
+		const port = proxy(lease.id, {
+			hosts,
+			command: ["/bin/warden", "__netproxy"],
+			proxyDeps: {
+				spawn: (argv) => {
+					spawned.push(argv);
+					return 4321;
+				},
+				pidAlive: () => false,
+				readyTimeoutMs: 30,
+			},
+		});
+		expect(port.hosts).toEqual(hosts);
+		await port.ensure({ kind: "online" }, proxyConditionsFor({ kind: "online" }, []));
+		const args = JSON.parse(spawned[0]?.at(-1) ?? "{}");
+		expect(args.hosts).toEqual(hosts);
+	});
+
+	test("no hosts: the port has none", () => {
+		expect(proxy(lease.id).hosts).toBeUndefined();
+	});
+
 	test("a lease that is not in the store answers with an error naming it", async () => {
 		const result = await proxy("gone").ensure({ kind: "offline" }, proxyConditionsFor({ kind: "offline" }, []));
 		expect(result).toEqual({ success: false, error: expect.stringContaining("gone") });

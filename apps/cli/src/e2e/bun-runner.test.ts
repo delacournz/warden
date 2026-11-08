@@ -164,6 +164,13 @@ describe("specEnv perf", () => {
 		expect("WARDEN_CAMERA_FEEDS" in specEnv(base)).toBe(false);
 	});
 
+	test("WARDEN_HOSTS carries the suite's hosts as written, only when there are some", () => {
+		const hosts = { "api.example.com": "127.0.0.1:{port}" };
+		expect(specEnv({ ...base, hosts }).WARDEN_HOSTS).toBe(JSON.stringify(hosts));
+		expect("WARDEN_HOSTS" in specEnv({ ...base, hosts: {} })).toBe(false);
+		expect("WARDEN_HOSTS" in specEnv(base)).toBe(false);
+	});
+
 	test("WARDEN_BIOMETRICS only for a biometrics suite", () => {
 		expect(specEnv({ ...base, biometrics: true }).WARDEN_BIOMETRICS).toBe("1");
 		expect("WARDEN_BIOMETRICS" in specEnv({ ...base, biometrics: false })).toBe(false);

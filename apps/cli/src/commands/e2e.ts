@@ -949,7 +949,7 @@ function specTimeouts(spec: Suite["config"]["spec"]): Result<SpecPlan["env"]["ti
 	});
 }
 
-/** The spec env fields the suite (and `--biometrics` / `--a11y`) switch on: budgets, conditions, biometrics, a11y, camera feeds. */
+/** The spec env fields the suite (and `--biometrics` / `--a11y`) switch on: budgets, conditions, biometrics, a11y, camera feeds, hosts. */
 function suiteSpecEnv(
 	suite: Suite,
 	platform: Platform,
@@ -962,6 +962,7 @@ function suiteSpecEnv(
 		...(suite.a11y === undefined ? {} : { a11yAudit: suite.a11y }),
 		// the injected library reads hint / actions / order / announcements on iOS: loaded only for a suite that asks (`a11y` key or `--a11y`)
 		...(platform === "ios" && (suite.a11y !== undefined || opts.a11y === true) ? { a11y: true } : {}),
+		...(suite.config.hosts === undefined ? {} : { hosts: suite.config.hosts }),
 		...(suite.config.camera === undefined
 			? {}
 			: { cameraFeeds: resolveCameraConfig(suite.config.camera, suite.configDir) }),

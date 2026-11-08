@@ -5,6 +5,7 @@ import {
 	parseCameraFeedsEnv,
 	parseConditionsEnv,
 } from "@delacour/warden-core/conditions/conditions.config";
+import { type HostRemap, hostRemapSchema, resolveHostTargets } from "@delacour/warden-core/netproxy/hosts";
 import type { Result } from "@delacour/warden-types/result";
 import { z } from "zod";
 
@@ -68,6 +69,8 @@ export const ENV_NAMES = {
 	a11y: "WARDEN_A11Y",
 	/** JSON of the suite's `camera` with absolute paths (`{ back?: { path, loop }, front? }`): staged and fed before the first `app.open()` */
 	cameraFeeds: "WARDEN_CAMERA_FEEDS",
+	/** JSON of the suite's `hosts` as written (`{port}` / `$WARDEN_PORT_<i>` unresolved): the spec side fills in the leased ports */
+	hosts: "WARDEN_HOSTS",
 } as const;
 
 export const DEFAULT_TIMEOUT_MS = 120_000;
@@ -115,6 +118,24 @@ const cameraFeeds = z.string().transform((raw, ctx): CameraSuiteFeeds => {
 	return z.NEVER;
 });
 
+/** `WARDEN_HOSTS`: JSON of the suite's `hosts` as written; checked here, resolved against the leased ports in `readEnv`. */
+const hosts = z.string().transform((raw, ctx): Record<string, string> => {
+	let json: unknown;
+	try {
+		json = JSON.parse(raw);
+	} catch {
+		ctx.addIssue({ code: "custom", message: "must be JSON" });
+		return z.NEVER;
+	}
+	const parsed = hostRemapSchema.safeParse(json);
+	if (parsed.success) return parsed.data;
+	ctx.addIssue({
+		code: "custom",
+		message: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "),
+	});
+	return z.NEVER;
+});
+
 const REQUIRED = "required when WARDEN_UDID is set";
 
 const schema = z.object({
@@ -149,6 +170,7 @@ const schema = z.object({
 	biometrics: toggle.optional(),
 	a11yAudit: a11yAudit.optional(),
 	cameraFeeds: cameraFeeds.optional(),
+	hosts: hosts.optional(),
 });
 
 export type E2eEnv = {
@@ -201,6 +223,8 @@ export type E2eEnv = {
 	a11yAudit?: A11yAuditConfig;
 	/** `WARDEN_CAMERA_FEEDS`: the suite's `camera` (absolute paths), applied before the first `app.open()` */
 	cameraFeeds?: CameraSuiteFeeds;
+	/** `WARDEN_HOSTS`: the suite's `hosts` with the leased ports filled in; the lease proxy sends each to its target, and the device is routed through it */
+	hosts?: HostRemap;
 };
 
 type Parsed = z.infer<typeof schema>;
@@ -221,7 +245,7 @@ function parseArgv(raw: string): string[] {
 	return [raw];
 }
 
-function toEnv(v: Parsed, now: () => Date): E2eEnv {
+function toEnv(v: Parsed, now: () => Date, hosts: HostRemap | undefined): E2eEnv {
 	return {
 		udid: v.udid,
 		platform: v.platform,
@@ -253,6 +277,7 @@ function toEnv(v: Parsed, now: () => Date): E2eEnv {
 		...(v.biometrics === true ? { biometrics: true } : {}),
 		...(v.a11yAudit === undefined ? {} : { a11yAudit: v.a11yAudit }),
 		...(v.cameraFeeds === undefined ? {} : { cameraFeeds: v.cameraFeeds }),
+		...(hosts === undefined || Object.keys(hosts).length === 0 ? {} : { hosts }),
 		...(v.afterReboot === undefined ? {} : { afterReboot: v.afterReboot }),
 		...(v.bin === undefined ? {} : { wardenBin: parseArgv(v.bin) }),
 		...(v.perf === undefined
@@ -292,5 +317,11 @@ export function readEnv(
 		});
 		return { success: false, error: lines.join("\n") };
 	}
-	return { success: true, data: toEnv(parsed.data, opts.now ?? (() => new Date())) };
+	let resolved: HostRemap | undefined;
+	if (parsed.data.hosts !== undefined) {
+		const filled = resolveHostTargets(parsed.data.hosts, env);
+		if (!filled.success) return { success: false, error: `${ENV_NAMES.hosts}: ${filled.error}` };
+		resolved = filled.data;
+	}
+	return { success: true, data: toEnv(parsed.data, opts.now ?? (() => new Date()), resolved) };
 }

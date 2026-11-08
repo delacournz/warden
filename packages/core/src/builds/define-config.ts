@@ -733,6 +733,16 @@ export interface WardenE2eSuite {
 	ports?: string[] | undefined;
 	/** Added to the serve, setup and spec env. */
 	env?: Record<string, string> | undefined;
+	/**
+	 * Real hostnames the app keeps calling, sent to a local target instead by the lease's shaping proxy. Keys are a
+	 * hostname or a glob (`*.example.com`, first match wins); values are `host:port`, where `{port}` (or
+	 * `$WARDEN_PORT_<i>`) is a leased port from `ports`. The iOS app is launched with the injected library and the
+	 * Android system `http_proxy` points at the proxy, whenever this is set. Plain HTTP and `CONNECT` tunnels are both
+	 * redirected; a tunnel is passed through as bytes, so an `https://` host needs a TLS-serving target.
+	 *
+	 * @example { "api.example.com": "127.0.0.1:{port}", "*.auth.example.com": "127.0.0.1:{port}" }
+	 */
+	hosts?: Record<string, string> | undefined;
 	/** `sh -c` once per run before the specs, in its own process group; killed at the end. `{port}` / `{metroUrl}` are substituted. `--serve` overrides. */
 	serve?: string | undefined;
 	/** Wait for `http://…`, `tcp:PORT` or `file:PATH` (relative to the project root) before starting; `{port}` is the first leased port (`"tcp:{port}"`). Needs `serve`. */

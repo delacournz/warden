@@ -1,5 +1,6 @@
 import type { NetworkCondition } from "@delacour/warden-core/conditions/conditions.types";
 import type { ConditionsUpdate } from "@delacour/warden-core/netproxy/control";
+import type { HostRemap } from "@delacour/warden-core/netproxy/hosts";
 import type { ProxyConditions } from "@delacour/warden-core/netproxy/shaping";
 import { err, ok } from "@delacour/warden-types/result";
 import type { NetworkProxyPort, ProxyAddress } from "./network-proxy";
@@ -16,8 +17,9 @@ export type FakeProxy = NetworkProxyPort & {
 	failEnsure?: string;
 };
 
-export function fakeProxy(port = 19_080, live = false): FakeProxy {
+export function fakeProxy(port = 19_080, live = false, hosts?: HostRemap): FakeProxy {
 	const proxy: FakeProxy = {
+		...(hosts === undefined ? {} : { hosts }),
 		calls: [],
 		address: live ? { host: "127.0.0.1", port } : undefined,
 		async current() {

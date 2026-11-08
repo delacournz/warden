@@ -182,6 +182,29 @@ describe("perf env", () => {
 		expect(none.success && none.data && "cameraFeeds" in none.data).toBe(false);
 	});
 
+	test("WARDEN_HOSTS is resolved against the leased ports", () => {
+		const hosts = { "api.example.com": "127.0.0.1:{port}", "*.example.org": "localhost:$WARDEN_PORT_1" };
+		expect(
+			readEnv({ ...base, WARDEN_HOSTS: JSON.stringify(hosts), WARDEN_PORT_0: "4000", WARDEN_PORT_1: "4001" })
+		).toMatchObject({
+			data: {
+				hosts: {
+					"api.example.com": { host: "127.0.0.1", port: 4000 },
+					"*.example.org": { host: "localhost", port: 4001 },
+				},
+			},
+		});
+		const none = readEnv(base);
+		expect(none.success && none.data && "hosts" in none.data).toBe(false);
+	});
+
+	test("WARDEN_HOSTS that is not JSON, has a bad value or needs a port nothing leased is an error", () => {
+		expect(readEnv({ ...base, WARDEN_HOSTS: "{" }).success).toBe(false);
+		expect(readEnv({ ...base, WARDEN_HOSTS: '{"a.example.com":"nope"}' }).success).toBe(false);
+		const unleased = readEnv({ ...base, WARDEN_HOSTS: '{"a.example.com":"127.0.0.1:{port}"}' });
+		expect(!unleased.success && unleased.error).toContain("WARDEN_HOSTS");
+	});
+
 	test("WARDEN_BIN, WARDEN_PERF and WARDEN_PERF_BUDGETS", () => {
 		const r = readEnv({
 			...base,

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { HostRemap } from "@delacour/warden-core/netproxy/hosts";
 import type { DriverResult } from "../driver.types";
 import { fakeProxy } from "../network-proxy.testing";
 import { createInjectChannel, type InjectFs } from "./inject";
@@ -11,7 +12,14 @@ const DAY = 86_400_000;
 
 /** The iOS side, faked: a state-file directory, an app that acks writes when `app` is set, and the lease proxy. */
 function rig(
-	init: { proxyLive?: boolean; running?: string; lastBundle?: string; dylib?: boolean; runningFails?: boolean } = {}
+	init: {
+		proxyLive?: boolean;
+		hosts?: HostRemap;
+		running?: string;
+		lastBundle?: string;
+		dylib?: boolean;
+		runningFails?: boolean;
+	} = {}
 ) {
 	const files = new Map<string, string>();
 	const alive = new Set<number>();
@@ -38,7 +46,7 @@ function rig(
 			t += ms;
 		},
 	});
-	const proxy = fakeProxy(19_090, init.proxyLive);
+	const proxy = fakeProxy(19_090, init.proxyLive, init.hosts);
 	const relaunches: string[] = [];
 	const net = createIosNetwork({
 		proxy,
@@ -267,6 +275,27 @@ describe("launchEnv", () => {
 		const env = await r.net.launchEnv({ inject: true });
 		expect(env.success && env.data?.WARDEN_NET_PROXY).toBe("127.0.0.1:19090");
 		expect(r.proxy.calls[0]).toMatchObject({ op: "ensure", condition: { kind: "online" } });
+	});
+
+	test("hosts alone start the proxy and inject at launch, with no condition or fault", async () => {
+		const r = rig({ hosts: { "api.example.com": { host: "127.0.0.1", port: 4599 } } });
+		const env = await r.net.launchEnv({});
+		expect(env.success && env.data?.WARDEN_NET_PROXY).toBe("127.0.0.1:19090");
+		expect(env.success && env.data?.DYLD_INSERT_LIBRARIES).toBe("/d/libwarden-inject.dylib");
+		expect(r.proxy.calls[0]).toMatchObject({ op: "ensure", condition: { kind: "online" } });
+	});
+
+	test("hosts keep the app routed through the proxy after `online` and empty faults", async () => {
+		const r = rig({ hosts: { "api.example.com": { host: "127.0.0.1", port: 4599 } } });
+		r.attach();
+		const online = await r.net.network({ kind: "online" });
+		expect(online.success && online.data.appliesOnLaunch).toBeUndefined();
+		expect(r.proxy.calls.some((c) => c.op === "ensure")).toBe(true);
+	});
+
+	test("an empty hosts map changes nothing", async () => {
+		const r = rig({ hosts: {} });
+		expect(await r.net.launchEnv({})).toEqual({ success: true, data: undefined });
 	});
 
 	test("a missing dylib fails the launch with the hint", async () => {

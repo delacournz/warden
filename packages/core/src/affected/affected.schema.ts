@@ -4,6 +4,7 @@ import { duration, portSpec, reclaimSchema, slimConfigSchema } from "../batch/pr
 import { appOptionSchema } from "../builds/app-option.schema";
 import { cameraConfigSchema, conditionsConfigSchema } from "../conditions/conditions.config";
 import { DEFAULT_JOB_TIMEOUT_MS, DEFAULT_METRO_PORT_SPEC, DEFAULT_METRO_READY_TIMEOUT } from "../config.defaults";
+import { hostRemapSchema } from "../netproxy/hosts";
 import { validateProfile } from "../sims/slim.profile";
 
 const path = z.string().min(1);
@@ -240,6 +241,8 @@ export const e2eSuiteSchema = z
 		ports: z.array(portSpec).optional(),
 		/** added to the serve, setup and spec env */
 		env: z.record(z.string(), z.string()).optional(),
+		/** real hosts sent to a local target through the lease's shaping proxy: glob or hostname to `host:port` (`{port}` / `$WARDEN_PORT_<i>` filled from the leased ports) */
+		hosts: hostRemapSchema.optional(),
 		/** `sh -c` once per run before the specs (own process group), killed at the end; `--serve` overrides */
 		serve: z.string().min(1).optional(),
 		/** wait for `http://…`, `tcp:PORT` or `file:PATH` before starting; `--serve-ready` overrides */

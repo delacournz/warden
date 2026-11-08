@@ -881,6 +881,7 @@ export function createDeviceConditions(deps: DeviceConditionsDeps): DeviceCondit
 		}
 	}
 
+	const hasHosts = env.hosts !== undefined && Object.keys(env.hosts).length > 0;
 	const declared =
 		baseline.network !== undefined ||
 		baseline.location !== undefined ||
@@ -889,7 +890,8 @@ export function createDeviceConditions(deps: DeviceConditionsDeps): DeviceCondit
 		baseline.locale !== undefined ||
 		baseline.timezone !== undefined ||
 		baseline.a11y !== undefined ||
-		env.cameraFeeds !== undefined;
+		env.cameraFeeds !== undefined ||
+		hasHosts;
 
 	/** Puts the baseline's permissions in place, remembering each state so a later reset knows what to restore. */
 	async function applyBaselinePermissions(): Promise<void> {
@@ -918,7 +920,8 @@ export function createDeviceConditions(deps: DeviceConditionsDeps): DeviceCondit
 			if (baseline.location !== undefined) await applyLocation(baseline.location);
 		},
 		async () => {
-			if (baseline.network !== undefined) await applyNetwork(baseline.network, { relaunch: true });
+			if (baseline.network !== undefined || hasHosts)
+				await applyNetwork(baseline.network ?? { kind: "online" }, { relaunch: true });
 		},
 		async () => {
 			if (env.cameraFeeds !== undefined) await applyCamera(baselineCamera());

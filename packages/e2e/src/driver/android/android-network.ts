@@ -184,7 +184,7 @@ export const HTTP_PROXY_GET_ARGV: readonly string[] = ["settings", "get", "globa
 
 /**
  * Android network conditions, native first: speed, delay and offline stay on the emulator (`applyAndroidNetwork`).
- * What the console cannot do, packet loss and per-host faults, goes through the lease's shaping proxy: the system
+ * What the console cannot do, packet loss, per-host faults and host remaps, goes through the lease's shaping proxy: the system
  * `http_proxy` setting points at it (`10.0.2.2:<port>`) and the proxy applies only `lossPct` and the faults, so the
  * native delay and bandwidth are not applied twice. Apps that honour the system proxy (OkHttp, HttpURLConnection,
  * Chromium WebView, therefore React Native fetch) are covered; raw sockets and apps that set `Proxy.NO_PROXY` are not.
@@ -198,6 +198,7 @@ export function createAndroidNetwork(deps: AndroidNetworkDeps & { proxy?: Networ
 	let condition: NetworkCondition = { kind: "online" };
 	let faults: readonly HostFault[] = [];
 	let routed = false;
+	const hasHosts = () => Object.keys(proxy?.hosts ?? {}).length > 0;
 
 	const setProxy = async (value: string): DriverResult<void> => {
 		const put = await shell(deps, httpProxyPutArgv(value));
@@ -237,7 +238,7 @@ export function createAndroidNetwork(deps: AndroidNetworkDeps & { proxy?: Networ
 			if (!applied.success) return applied;
 			condition = op;
 			if (!applied.data.online) return applied;
-			const wantsProxy = applied.data.needsProxy.includes("loss") || faults.length > 0;
+			const wantsProxy = applied.data.needsProxy.includes("loss") || faults.length > 0 || hasHosts();
 			if (!wantsProxy) {
 				const cleared = await unroute();
 				return cleared.success ? applied : cleared;
@@ -251,7 +252,7 @@ export function createAndroidNetwork(deps: AndroidNetworkDeps & { proxy?: Networ
 			faults = next;
 			const plan = resolveNetwork(condition);
 			const lossPct = plan.online ? plan.shaping.lossPct : 0;
-			const result = next.length > 0 || lossPct > 0 ? await route() : await unroute();
+			const result = next.length > 0 || lossPct > 0 || hasHosts() ? await route() : await unroute();
 			if (!result.success) {
 				faults = previous;
 				return result;

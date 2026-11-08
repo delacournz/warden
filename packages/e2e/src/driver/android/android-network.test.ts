@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { HostRemap } from "@delacour/warden-core/netproxy/hosts";
 import { fakeProxy } from "../network-proxy.testing";
 import { openAdbSession } from "./adb-session";
 import { fakeAndroidHost, type ShellRule } from "./android-host.testing";
@@ -267,7 +268,7 @@ describe("applyAndroidNetwork", () => {
 
 describe("createAndroidNetwork: loss and faults through the lease proxy", () => {
 	/** the device model plus a `settings` store for http_proxy */
-	function proxied(opts: { proxy?: boolean; live?: boolean } = {}) {
+	function proxied(opts: { proxy?: boolean; live?: boolean; hosts?: HostRemap } = {}) {
 		const d = device();
 		let httpProxy = ":0";
 		d.host.shellRules.unshift(
@@ -280,7 +281,7 @@ describe("createAndroidNetwork: loss and faults through the lease proxy", () => 
 			},
 			{ match: "settings get global http_proxy", reply: () => `${httpProxy}\n` }
 		);
-		const proxy = fakeProxy(19_555, opts.live);
+		const proxy = fakeProxy(19_555, opts.live, opts.hosts);
 		const session = openAdbSession({ adb: "adb", serial: "emulator-5554", spawn: d.host.spawn });
 		const net = createAndroidNetwork({
 			session,
@@ -326,6 +327,32 @@ describe("createAndroidNetwork: loss and faults through the lease proxy", () => 
 		const r = proxied({ proxy: false });
 		const result = await r.net.network({ kind: "preset", preset: "lossy" });
 		expect(result.success && result.data.needsProxy).toEqual(["loss"]);
+		expect(r.httpProxy()).toBe(":0");
+		await r.close();
+	});
+
+	test("hosts alone route the system proxy at the host alias on `online`", async () => {
+		const r = proxied({ hosts: { "api.example.com": { host: "127.0.0.1", port: 4599 } } });
+		const result = await r.net.network({ kind: "online" });
+		expect(result.success).toBe(true);
+		expect(r.httpProxy()).toBe("10.0.2.2:19555");
+		expect(r.proxy.calls[0]).toMatchObject({ op: "ensure", conditions: { params: {}, faults: [] } });
+		await r.close();
+	});
+
+	test("hosts keep the proxy routed after a no-loss preset and after faults are cleared", async () => {
+		const r = proxied({ hosts: { "api.example.com": { host: "127.0.0.1", port: 4599 } } });
+		await r.net.network({ kind: "preset", preset: "3g" });
+		expect(r.httpProxy()).toBe("10.0.2.2:19555");
+		await r.net.networkFaults([{ match: "x.example.com", action: { kind: "reset" } }]);
+		await r.net.networkFaults([]);
+		expect(r.httpProxy()).toBe("10.0.2.2:19555");
+		await r.close();
+	});
+
+	test("an empty hosts map still clears the proxy like before", async () => {
+		const r = proxied({ hosts: {} });
+		await r.net.network({ kind: "online" });
 		expect(r.httpProxy()).toBe(":0");
 		await r.close();
 	});

@@ -23,6 +23,31 @@ describe("golden", () => {
 	});
 });
 
+describe("hosts", () => {
+	test("unset by default; a map of host or glob to host:port is kept as written", () => {
+		expect(suite().hosts).toBeUndefined();
+		expect(
+			suite({ hosts: { "api.example.com": "127.0.0.1:{port}", "*.example.org": "127.0.0.1:4599" } }).hosts
+		).toEqual({
+			"api.example.com": "127.0.0.1:{port}",
+			"*.example.org": "127.0.0.1:4599",
+		});
+	});
+
+	test("a bad value or key is refused with its path", () => {
+		expect(issues({ hosts: { "api.example.com": "127.0.0.1" } })).toEqual(["hosts.api.example.com: must be host:port"]);
+		expect(issues({ hosts: { "api.example.com": "127.0.0.1:99999" } })).toEqual([
+			"hosts.api.example.com: port must be 1-65535",
+		]);
+		expect(issues({ hosts: { "https://api.example.com": "127.0.0.1:4599" } })).not.toEqual([]);
+		expect(issues({ hosts: ["api.example.com"] })).not.toEqual([]);
+	});
+
+	test("a placeholder needs a leased port: hosts that use one without `ports` still parse (WARDEN_PORT may come from the shell)", () => {
+		expect(issues({ hosts: { "api.example.com": "127.0.0.1:{port}" } })).toEqual([]);
+	});
+});
+
 describe("suiteIsolation", () => {
 	test("a suite that says nothing runs one spec process per device", () => {
 		expect(suiteIsolation(suite())).toBe("device");

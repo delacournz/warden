@@ -49,9 +49,36 @@ No device to pick, no port to export, no bundler to start first. warden claims t
 - `jobTimeoutMs` (default 600000): per spec. A spec process still going after that long for each spec it runs is screenshotted, killed (SIGTERM, SIGKILL 5 s later, whole process group) and counted failed (exit 124).
 - `retry`, `passes`: rerun a failed spec up to N times; require N consecutive green runs on the same device (`WARDEN_PASS` = 0, 1).
 - `serve` runs once per run: started before the first spec, stopped after the last. Every device, device leg, retry, `passes` repeat and shard talks to the same process, which is never restarted, so its in-memory state lives for the whole run. Specs must isolate their own state (for example a unique user per test); a fixed port also needs to be free before the run, because `serveReady` cannot tell a leftover process from yours.
+- `hosts`: send real hostnames to a local fake without changing the app's URL. See [Remap hosts](#remap-hosts).
 - `serve`, `serveReady`, `serveTimeout`, `ports`, `env`, `setup`, `slim`: a local API, per-device setup, simulator slimming (on by default) and spare ports; see [Affected e2e](/docs/e2e/affected#per-device-setup) and the [field reference](/docs/reference/configuration#e2e).
 
 The first run of a native fingerprint builds the app (minutes); later runs reuse the cache.
+
+## Remap hosts
+
+`hosts` points a real hostname at a local target through the lease's shaping proxy, so the app under test keeps its production URL:
+
+```ts
+e2e: {
+  api: {
+    specsDir: "e2e",
+    ports: ["4599"],
+    serve: "bun e2e/fake-api.ts --port {port}",
+    serveReady: "tcp:{port}",
+    hosts: {
+      "api.example.com": "127.0.0.1:{port}",
+      "*.auth.example.com": "127.0.0.1:{port}",
+    },
+  },
+}
+```
+
+- Keys are a hostname or a glob (`*` matches any run of characters, case-insensitive). The first matching key wins; a host no key matches is untouched.
+- Values are `host:port`. `{port}` is the first leased port, `$WARDEN_PORT_<i>` the i-th (both need `ports`). A bad key or value fails config load, naming the entry.
+- Plain `http://` requests and `CONNECT` tunnels are both redirected. A tunnel is passed through as bytes, with no TLS termination, so an `https://` host needs a target that serves TLS the app trusts.
+- Setting `hosts` routes the device through the proxy: an iOS app is launched with the injected library, and Android's system `http_proxy` points at the proxy. Only traffic that honours the proxy is covered: NSURLSession on iOS, clients that use the system proxy on Android. Browser sessions (`ASWebAuthenticationSession`) run outside the app and are not.
+- Per-host `faults` match the requested host, not the target.
+- The proxy reads `hosts` when it starts; one that is already running for the lease keeps the ones it started with.
 
 ## Device legs
 
