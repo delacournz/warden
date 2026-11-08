@@ -16,7 +16,10 @@ import { formatDuration, parseDuration } from "@delacour/warden-core/duration";
 import { bunExec, execError } from "@delacour/warden-core/exec";
 import { readGitFacts, readGitFactsSync } from "@delacour/warden-core/git-facts";
 import { resolveHeadless } from "@delacour/warden-core/headless";
+import { ensureWardenCa } from "@delacour/warden-core/netproxy/ca";
+import { trustCaOnDevice } from "@delacour/warden-core/netproxy/ca-trust";
 import { isPortFree } from "@delacour/warden-core/ports";
+import { androidTools } from "@delacour/warden-core/providers/android";
 import { PRIORITY } from "@delacour/warden-core/queue";
 import { slimSimulator } from "@delacour/warden-core/sims/slim";
 import type { SlimProfile } from "@delacour/warden-core/sims/slim.profile";
@@ -1106,6 +1109,17 @@ async function prepareDevices(
 		cwd,
 		logDir,
 		spawn: (argv, o) => deps.spawn(argv, o),
+		installCa: (device) =>
+			trustCaOnDevice(
+				{
+					exec: ctx.exec,
+					store: ctx.store(),
+					now: ctx.now,
+					adb: androidTools(ctx.env).adb,
+					ensureCa: () => ensureWardenCa({ home: wardenHome(ctx.env) }),
+				},
+				{ platform, id: device.udid, leaseId: (device as Device).leaseId }
+			),
 		// a simulator op, so never off iOS
 		...(platform === "ios" ? { slim } : {}),
 		track: (proc) => {
@@ -1116,6 +1130,8 @@ async function prepareDevices(
 	});
 	for (const d of setups) {
 		if (d.slim && "error" in d.slim) warn(ctx, `warden ${name}: slim ${d.udid}: ${d.slim.error}`);
+		if (d.trust && "error" in d.trust)
+			warn(ctx, `warden ${name}: trusting the warden CA on ${d.udid}: ${d.trust.error}`);
 		if (!d.ok) reportError(ctx, name, `setup failed on ${d.udid} (exit ${d.exitCode}) — log: ${d.log}`);
 	}
 	return { live: devices.filter((d) => setups.find((s) => s.worker === d.worker)?.ok), setups };

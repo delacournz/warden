@@ -9,6 +9,8 @@ export type DeviceSetupSpec = {
 	command?: string;
 	/** iOS: switch off the simulator daemons specs never need, before `command`; a profile keeps categories / labels running */
 	slim?: boolean | SlimProfile;
+	/** trust the warden CA on the device (after `slim`, before `command`): the suite remaps a TLS-terminated host */
+	trustCa?: boolean;
 };
 
 /** One device's setup outcome (`e2e-report.json` → `setup`). */
@@ -22,6 +24,8 @@ export type DeviceSetup = {
 	log?: string;
 	/** `slim`: the jobs switched off, or why it failed (a failed slim only warns) */
 	slim?: { jobs: number } | { error: string };
+	/** `trustCa`: the warden CA is installed, or why not (a failed install only warns: specs on a host the app pins or does not trust fail on their own) */
+	trust?: { installed: true } | { error: string };
 	/** why a device that passed its setup was still dropped before its first job (it cannot reach Metro, 12-7) */
 	error?: string;
 };
@@ -40,6 +44,8 @@ export type SetupRun = {
 	) => Proc;
 	/** `spec.slim`: slim one device (with `spec.slim`'s profile when it is one) */
 	slim?: (udid: string, profile?: SlimProfile) => AsyncResult<string[]>;
+	/** `spec.trustCa`: install the warden CA on one device (and record it for release) */
+	installCa?: (device: BatchWorker) => AsyncResult<void>;
 	/** tracked so SIGINT can stop a running setup */
 	track?: (proc: Proc) => () => void;
 };
@@ -55,16 +61,33 @@ async function slimDevice(run: SetupRun, udid: string): Promise<DeviceSetup["sli
 	}
 }
 
+/** Trust the warden CA on one device when asked; never throws. */
+async function trustDevice(run: SetupRun, device: BatchWorker): Promise<DeviceSetup["trust"]> {
+	if (!run.spec.trustCa || !run.installCa) return undefined;
+	try {
+		const res = await run.installCa(device);
+		return res.success ? { installed: true } : { error: res.error };
+	} catch (error) {
+		return { error: error instanceof Error ? error.message : String(error) };
+	}
+}
+
 /**
- * Per device, in parallel: slim (if asked), then run `spec.command`. A spawn failure or non-zero
- * exit marks that device not ok; a failed slim only shows up in the outcome.
+ * Per device, in parallel: slim (if asked), trust the CA (if asked), then run `spec.command`. A spawn failure or non-zero
+ * exit marks that device not ok; a failed slim or CA install only shows up in the outcome.
  */
 export async function setupDevices(run: SetupRun): Promise<DeviceSetup[]> {
 	const { command } = run.spec;
 	return Promise.all(
 		run.devices.map(async (device): Promise<DeviceSetup> => {
 			const slim = await slimDevice(run, device.udid);
-			const base = { worker: device.worker, udid: device.udid, ...(slim ? { slim } : {}) };
+			const trust = await trustDevice(run, device);
+			const base = {
+				worker: device.worker,
+				udid: device.udid,
+				...(slim ? { slim } : {}),
+				...(trust ? { trust } : {}),
+			};
 			if (command === undefined) return { ...base, ok: true };
 			const log = join(run.logDir, `setup-${device.worker}.log`);
 			let proc: Proc;

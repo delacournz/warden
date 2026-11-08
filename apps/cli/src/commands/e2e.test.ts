@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { e2eSuiteSchema } from "@delacour/warden-core/affected/affected.schema";
 import { bunExec, type Exec } from "@delacour/warden-core/exec";
 import { fakeSimctl, OWNER_ENV, wardenSim } from "../simctl.testing";
 import { scriptedUi, testContext } from "../testing";
 import { harness } from "./batch.testing";
-import { createE2eCommand, type E2eReport } from "./e2e";
+import { createE2eCommand, deviceSetup, type E2eReport } from "./e2e";
 import {
 	BUN,
 	bunTest,
@@ -785,5 +786,25 @@ describe("warden e2e", () => {
 			expect(await createE2eCommand(harness().deps).run(w)).toBe(1);
 			expect(w.stderr.join("\n")).toContain("e2e.mobile.warmRunners was removed: renamed to warmDrivers");
 		});
+	});
+});
+
+describe("deviceSetup CA trust", () => {
+	const suite = (extra: Record<string, unknown>) => e2eSuiteSchema.parse({ specsDir: "specs", ...extra });
+	const hosts = { "api.example.com": "127.0.0.1:4599" };
+
+	test("a TLS-terminated host asks for the CA on a simulator or emulator", () => {
+		expect(deviceSetup(suite({ hosts }), "ios")).toEqual({ trustCa: true });
+		expect(deviceSetup(suite({ hosts }), "android")).toEqual({ trustCa: true });
+	});
+
+	test("no hosts, installCa: false and a physical device ask for nothing", () => {
+		expect(deviceSetup(suite({}), "ios")).toBeUndefined();
+		expect(deviceSetup(suite({ hosts, installCa: false }), "ios")).toBeUndefined();
+		expect(deviceSetup(suite({ hosts }), "ios", true)).toBeUndefined();
+	});
+
+	test("keeps the suite's own setup command next to the CA", () => {
+		expect(deviceSetup(suite({ hosts, setup: "echo hi" }), "android")).toEqual({ trustCa: true, command: "echo hi" });
 	});
 });

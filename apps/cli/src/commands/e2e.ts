@@ -21,6 +21,7 @@ import {
 } from "@delacour/warden-core/config.defaults";
 import { parseDuration } from "@delacour/warden-core/duration";
 import { resolveHeadless } from "@delacour/warden-core/headless";
+import { needsCaTrust } from "@delacour/warden-core/netproxy/ca-trust";
 import { checkIosRuntime } from "@delacour/warden-core/providers/ios";
 import { DEFAULT_SLIM_PROFILE, type SlimProfile, validateProfile } from "@delacour/warden-core/sims/slim.profile";
 import type { Platform } from "@delacour/warden-core/types";
@@ -298,11 +299,14 @@ function slimProfile(slim: NonNullable<E2eSuiteConfig["slim"]>): SlimProfile {
 }
 
 /** The per-device prep a suite asks for (`slim` on iOS, then `setup`); undefined when there is none on this platform. */
-function deviceSetup(suite: E2eSuiteConfig, platform: Platform, physical = false): DeviceSetupSpec | undefined {
+export function deviceSetup(suite: E2eSuiteConfig, platform: Platform, physical = false): DeviceSetupSpec | undefined {
 	// a phone has no simulator daemons to slim; the suite's `setup` command still runs
 	const slim = slimsDevices(suite, platform) && !physical;
-	if (suite.setup === undefined && !slim) return undefined;
+	// a phone's keychain / user CA store cannot be written headlessly: the app has to trust the CA itself
+	const trustCa = !physical && needsCaTrust(suite.hosts, suite.installCa);
+	if (suite.setup === undefined && !slim && !trustCa) return undefined;
 	return {
+		...(trustCa ? { trustCa } : {}),
 		...(suite.setup !== undefined ? { command: suite.setup } : {}),
 		...(slim && suite.slim !== undefined ? { slim: slimProfile(suite.slim) } : {}),
 	};
