@@ -36,7 +36,7 @@ e2e: {
 
 On a `CONNECT` to a terminated host the proxy completes a TLS handshake itself, using a leaf certificate minted for the requested server name and signed by the warden CA (cached per host). The decrypted request goes to the target over plain HTTP. The app sees a valid chain for the real hostname as long as it trusts the CA.
 
-Warden logs each remapped request's host, method, path and status to `results.jsonl`. It never logs headers or bodies.
+Warden logs each decrypted request's host, method, path (query stripped), status and duration to `results.jsonl` as a `net-request` event. It never logs headers or bodies. Plain-HTTP remaps are not logged.
 
 ## The CA
 
