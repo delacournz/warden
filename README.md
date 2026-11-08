@@ -211,6 +211,8 @@ Dev-client suites add `metro: {}`: `warden e2e <suite>` then leases a port, star
 
 Specs are `*.e2e.ts` specs written with `@delacour/warden-e2e` (`bun add -d @delacour/warden-e2e`, same version as warden) and run by `bun test --preload @delacour/warden-e2e/preload` (or a `bunfig.toml` preload): `test("…", async ({ app, device, screen }) => { await expect(screen.getByTestId("x")).toBeVisible(); })`. `warden e2e` leases the devices, installs the build, sets `WARDEN_UDID` / `WARDEN_BUNDLE_ID` / `WARDEN_LAUNCH_ARGS` and friends, and judges each spec from the spec's `results.jsonl`; `spec: { bundleId, launchArgs, timeout, actionTimeout, assertionTimeout }` on the suite tunes it, `warmDrivers: false` (or `--no-warm`) skips the iOS helper pre-warm. A failed test leaves `failure.png`, `screen-at-failure.txt` and `trace.jsonl` under `<batchDir>/e2e/<worker>-<seq>/`. See the docs guide *Write specs* (`e2e/specs`).
 
+To keep an app's real hostnames in e2e, `hosts` on a suite sends them to a local fake through the lease proxy, with TLS terminated by a per-machine warden CA that simulators and emulators trust (`installCa`). See the docs guide *Remap hosts* (`e2e/remap-hosts`).
+
 ### Benchmarks
 
 `packages/e2e-bench` runs the same 8-test suite through warden, Maestro, Detox and the retired Argent, agent-device and tester.army on one leased device and writes a Markdown + HTML report (suite and per-test timings, cold start, resources, residue).

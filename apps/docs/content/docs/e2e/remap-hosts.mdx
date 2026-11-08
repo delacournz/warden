@@ -1,0 +1,90 @@
+---
+title: Remap hosts
+description: Run an app against its real hostnames while a local fake answers, with TLS terminated by a warden CA the device trusts.
+icon: Shuffle
+---
+
+An app that talks to `https://api.example.com` can run in e2e against a local fake without a build flag that swaps the URL. The suite's `hosts` sends the real hostname to a local `host:port` through the lease's shaping proxy, and warden answers the TLS handshake with a certificate signed by a per-machine CA that the leased device trusts.
+
+## Configure `hosts`
+
+```ts title="warden.config.ts"
+e2e: {
+  api: {
+    specsDir: "e2e",
+    ports: ["4599"],
+    serve: "bun e2e/fake-api.ts --port {port}",
+    serveReady: "tcp:{port}",
+    hosts: {
+      "api.example.com": "127.0.0.1:{port}",
+      "*.auth.example.com": { to: "127.0.0.1:{port}", tls: "terminate" },
+      "cdn.example.com": { to: "127.0.0.1:{port}", tls: "passthrough" },
+    },
+  },
+}
+```
+
+- A string value is shorthand for `{ to, tls: "terminate" }`.
+- `to` is `host:port`. `{port}` is the first leased port, `$WARDEN_PORT_<i>` the i-th (both need `ports`).
+- `tls: "terminate"` (default): warden decrypts the connection and forwards plain HTTP/1.1 to `to`. The device must trust the warden CA.
+- `tls: "passthrough"`: the tunnel is forwarded as bytes, so `to` must serve TLS the app already trusts. No CA is involved.
+- Keys are a hostname or glob (`*` matches any run of characters, case-insensitive). The first matching key wins, and an unmatched host is untouched. A bad key or value fails config load, naming the entry.
+- Per-host `faults` match the requested host, not the target.
+- Setting `hosts` routes the device through the proxy: an iOS app is launched with the injected library, and Android's system `http_proxy` points at the proxy.
+
+## How TLS termination works
+
+On a `CONNECT` to a terminated host the proxy completes a TLS handshake itself, using a leaf certificate minted for the requested server name and signed by the warden CA (cached per host). The decrypted request goes to the target over plain HTTP. The app sees a valid chain for the real hostname as long as it trusts the CA.
+
+Warden logs each remapped request's host, method, path and status to `results.jsonl`. It never logs headers or bodies.
+
+## The CA
+
+The CA is created on first use at `~/.warden/ca/` (`ca.pem` and `ca.key`, key mode `0600`). It never leaves the machine.
+
+| Command | Does |
+|---|---|
+| `warden ca path` | Print the certificate path |
+| `warden ca pin` | Print the CA's SPKI SHA-256, base64 (the pin format) |
+| `warden ca rotate` | Replace the CA. Devices need the new one: the next `warden e2e` installs it, and anything bundled or pinned must be rebuilt |
+
+## Device trust
+
+When a suite has a terminated host, `warden e2e` installs the CA on each leased device once, before the specs.
+
+- **iOS simulator: automatic.** `xcrun simctl keychain <udid> add-root-cert` adds it as a trusted root. Every app on that simulator trusts it. Releasing the lease leaves it: `simctl keychain` can only add a root or reset the whole keychain, which would also erase app secrets.
+- **Android emulator: installed automatically, trusted by the app.** The cert is written into the user CA directory under `adb root`, so the emulator needs a `google_apis` image (a Play image cannot be rooted; the install then warns and the specs run without trust). Releasing the lease removes it. Apps that target API 24+ ignore user CAs by default, so the app's debug build needs a network security config:
+
+```xml title="res/xml/network_security_config.xml (debug only)"
+<network-security-config>
+  <base-config>
+    <trust-anchors>
+      <certificates src="system" />
+      <certificates src="user" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>
+```
+
+Or bundle the CA itself with `<certificates src="@raw/warden_ca" />`, copying `warden ca path` to `res/raw/warden_ca.pem` at build time. Reference the file from `android:networkSecurityConfig` on `<application>`, and keep it out of release builds.
+
+To manage trust yourself, set `installCa: false` on the suite. Physical devices are never touched.
+
+## Apps that pin certificates
+
+Pinning rejects the warden CA, which is the point of pinning, so an e2e build needs one extra pin. Do this at build time, only when an e2e flag is set:
+
+1. In the build config, when the flag is on, read `warden ca pin` (warden can pass it into the suite's build `env`) and add it to the pinned host's SPKI list next to the real pins. The pinning code path still runs.
+2. Keep the real pins. Never replace them.
+3. Make release checks fail on a store build that has any pin beyond the committed list, so the e2e pin cannot ship.
+4. If the app does not pin, skip all of it.
+
+The pin depends on the machine's CA, so a build that includes it is cached per CA: a new machine or a `warden ca rotate` rebuilds once.
+
+## Limits
+
+- iOS coverage is `NSURLSession` in an app launched with the injected library. Other stacks (a raw socket, a networking library with its own TLS) bypass the proxy.
+- Browser flows run outside the app and are not covered: `ASWebAuthenticationSession`, `SFSafariViewController`, the system browser.
+- Android covers clients that honour the system `http_proxy`.
+- The proxy reads `hosts` when it starts. A proxy already running for the lease keeps the hosts it started with.
+- Only HTTP/1.1 is decrypted; a target must speak plain HTTP.

@@ -12,6 +12,7 @@
 		"accessibility",
 		"---Run suites---",
 		"suites",
+		"remap-hosts",
 		"affected",
 		"debugging",
 		"ci",
