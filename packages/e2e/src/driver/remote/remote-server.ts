@@ -1,4 +1,5 @@
 import { unlinkSync } from "node:fs";
+import { ensureSocketDir, listenOwnerOnly, restrictSocket } from "@delacour/warden-core/private-fs";
 import type { Driver, DriverError, DriverResult, Logger } from "../driver.types";
 import { driverError } from "../errors";
 import { createLineSplitter } from "../ios/simd-protocol";
@@ -362,21 +363,26 @@ export async function serveDriver(options: ServeDriverOptions): Promise<RemoteSe
 	};
 	const service = driverService(options, () => armIdle());
 
+	const socketDir = ensureSocketDir(socketPath);
+	if (!socketDir.success) throw new Error(socketDir.error);
 	try {
 		unlinkSync(socketPath);
 	} catch {
 		// not there
 	}
-	const listener = Bun.listen({
-		unix: socketPath,
-		socket: {
-			open: (socket) => service.open(socket),
-			data: (socket, chunk) => service.data(socket, chunk),
-			drain: (socket) => service.drain(socket),
-			close: (socket) => service.close(socket),
-			error: (socket) => service.close(socket),
-		},
-	});
+	const listener = listenOwnerOnly(() =>
+		Bun.listen({
+			unix: socketPath,
+			socket: {
+				open: (socket) => service.open(socket),
+				data: (socket, chunk) => service.data(socket, chunk),
+				drain: (socket) => service.drain(socket),
+				close: (socket) => service.close(socket),
+				error: (socket) => service.close(socket),
+			},
+		})
+	);
+	restrictSocket(socketPath);
 	armIdle();
 
 	return {
