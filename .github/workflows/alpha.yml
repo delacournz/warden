@@ -121,11 +121,12 @@ jobs:
       - name: Build warden-stream
         run: bun run --cwd packages/e2e native:stream
 
-      - name: Build release binaries
-        run: bun run --cwd apps/cli build:release
-
+      # Packed before the binaries, which carry the tarball's sha256 (same as release.yml).
       - name: Pack warden-simd release asset
         run: bun run --cwd apps/cli build:helper-asset
+
+      - name: Build release binaries
+        run: bun run --cwd apps/cli build:release --require-helper-asset
 
       - name: Stage npm packages
         env:
