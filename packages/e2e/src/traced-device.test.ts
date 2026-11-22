@@ -42,6 +42,7 @@ describe("traceDevice", () => {
 		await device.orientation();
 		await device.appearance();
 		await device.biometrics.status();
+		await device.biometrics.reenroll();
 		await device.clipboard();
 		await device.setClipboard("x");
 		await device.snapshot();
@@ -52,6 +53,7 @@ describe("traceDevice", () => {
 			"device.orientation",
 			"device.appearance",
 			"device.biometrics.status",
+			"device.biometrics.reenroll",
 			"device.clipboard",
 			"device.setClipboard",
 			"device.snapshot",
@@ -160,5 +162,21 @@ describe("traceDevice", () => {
 	test("without a span runner the device is returned as is", () => {
 		const device = setup().device;
 		expect(traceDevice(device, undefined)).toBe(device);
+	});
+});
+
+describe("traceDevice platform fields", () => {
+	test("os / isIOS / isAndroid pass through without spans", () => {
+		const { device, spans } = setup("android");
+		expect([device.os, device.isIOS, device.isAndroid]).toEqual(["android", false, true]);
+		expect(spans()).toEqual([]);
+	});
+});
+
+describe("traceDevice select", () => {
+	test("select passes through without a span", () => {
+		const { device, spans } = setup("android");
+		expect(device.select({ ios: "a", android: "b" })).toBe("b");
+		expect(spans()).toEqual([]);
 	});
 });

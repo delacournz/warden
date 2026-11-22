@@ -12,7 +12,10 @@ const ROOT = join(import.meta.dir, "..", "..");
 const WORKFLOWS = join(ROOT, ".github", "workflows");
 
 type Trigger = { branches?: string[]; tags?: string[] } | null;
-type Workflow = { on: Record<string, Trigger> };
+type Workflow = {
+	on: Record<string, Trigger>;
+	concurrency?: { group: string; "cancel-in-progress": boolean };
+};
 
 async function load(file: string): Promise<{ text: string; workflow: Workflow }> {
 	const text = await Bun.file(join(WORKFLOWS, file)).text();
@@ -70,9 +73,43 @@ describe("pipeline wiring", () => {
 		expect(text).not.toContain("compare/main...");
 	});
 
+	test("ci.yml dispatches on develop for different SHAs never cancel each other", async () => {
+		const { workflow } = await load("ci.yml");
+		expect(workflow.concurrency?.["cancel-in-progress"]).toBe(true);
+		expect(workflow.concurrency?.group).toStartWith("ci-");
+		expect(workflow.concurrency?.group).toContain("github.ref }}");
+		expect(workflow.concurrency?.group).toContain("github.ref == 'refs/heads/develop'");
+		expect(workflow.concurrency?.group).toContain("inputs.signoff-sha");
+	});
+
 	test("release.yml refuses a tag that is not on main", async () => {
 		const { text } = await load("release.yml");
 		expect(text).toContain("merge-base --is-ancestor");
 		expect(text).toContain("origin/main");
+	});
+});
+
+describe("release.yml publish order", () => {
+	type Step = { name?: string; run?: string };
+	async function publishSteps(): Promise<Step[]> {
+		const text = await Bun.file(join(WORKFLOWS, "release.yml")).text();
+		const parsed = Bun.YAML.parse(text) as { jobs: { publish: { steps: Step[] } } };
+		return parsed.jobs.publish.steps;
+	}
+
+	test("the GitHub release (with the ATF jar asset) goes up before npm, and the run waits until npm serves", async () => {
+		const names = (await publishSteps()).map((step) => step.name ?? "");
+		const release = names.indexOf("Publish GitHub release");
+		const npm = names.indexOf("Publish to npm");
+		const wait = names.indexOf("Wait until npm serves every package");
+		expect(release).toBeGreaterThanOrEqual(0);
+		expect(npm).toBeGreaterThan(release);
+		expect(wait).toBeGreaterThan(npm);
+	});
+
+	test("the wait asks the registry, not npm's metadata cache", async () => {
+		const wait = (await publishSteps()).find((step) => step.name === "Wait until npm serves every package");
+		expect(wait?.run).toContain("--prefer-online");
+		expect(wait?.run).toContain("dist/npm/warden-e2e/");
 	});
 });

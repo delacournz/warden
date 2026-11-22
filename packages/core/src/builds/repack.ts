@@ -1,5 +1,7 @@
 import {
 	closeSync,
+	constants,
+	copyFileSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -13,7 +15,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
-import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
+import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 import type { Exec } from "../exec";
 import { findNodeBin } from "../node-bin";
 import type { Platform } from "../types";
@@ -32,7 +34,8 @@ import {
 import { type EnsureKindInput, ensureKindBuild, LOCAL_PROFILE } from "./ensure";
 import { type GitContext, gitContext, readRepackMeta, writeRepackMeta } from "./js-key";
 import { computeKindKey, type KindKeys } from "./kind-key";
-import { buildLockKey, withBuildLock } from "./lock";
+import { type BuildLockDeps, buildLockKey, withBuildLock } from "./lock";
+import { metroCacheDir, prepareMetroCache } from "./metro-cache";
 import type { ApplyRepack, BundleOutput } from "./repack.types";
 import { androidKeepsSigner } from "./repack-android";
 
@@ -61,6 +64,8 @@ export type RepackResult =
 			jsKey: string;
 			/** bundle + Hermes compile time; absent when a reused repack has no readable `meta.json` */
 			bundleMs?: number;
+			/** `repacked` only: the Android base built in this run embeds this JS, so its apk is the repack (no bundle ran) */
+			fromBase?: true;
 	  }
 	| { kind: "fallback"; reason: string };
 
@@ -75,6 +80,8 @@ export type RepackInput = Omit<EnsureKindInput, "key" | "buildKey" | "deviceId" 
 	scratchRoot?: string;
 	/** is the cached repack signed by its base's key? default: Android compares the apks' certificates, iOS true */
 	keepsSigner?: (platform: Platform, baseArtifact: string, repackArtifact: string) => Promise<boolean>;
+	/** finds or builds the simulator base; default `ensureKindBuild` */
+	ensureBase?: typeof ensureKindBuild;
 };
 
 type Env = Record<string, string | undefined>;
@@ -114,6 +121,14 @@ function packageMain(root: string): string | undefined {
 /**
  * The bundler flags that shape the bundle and not where it is written: the `bundlerFlags` of `computeKindKey` (so
  * they are in the JS key). The entry is root-relative so two checkouts of one commit share a key.
+ *
+ * `--minify false`: `hermesc -O` optimises the bytecode itself, so minifying first costs ~30% of the bundler's time for
+ * the same bytecode (React Native's own Hermes build does the same, `react-native-xcode.sh` "Hermes doesn't require JS
+ * minification"). A JSC base runs the unminified bundle: same code, bigger file.
+ *
+ * No `--reset-cache` here: Metro keeps its cache between repacks in a dir warden owns per project and bundle env
+ * (`bundleCache`), so a JS edit transforms only the files it changed. `bundleArgv` adds the reset only while that dir
+ * holds no Metro store (`MetroCache.resetCache`). `force` empties the dir.
  */
 export function bundlerFlags(platform: Platform, framework: "expo" | "react-native", entryRel: string): string[] {
 	return [
@@ -123,20 +138,20 @@ export function bundlerFlags(platform: Platform, framework: "expo" | "react-nati
 		"--dev",
 		"false",
 		"--minify",
-		"true",
+		"false",
 		"--entry-file",
 		entryRel,
-		"--reset-cache",
 	];
 }
 
-/** The bundler argv: `bundlerFlags` plus the scratch output paths. */
+/** The bundler argv: `bundlerFlags` plus the scratch output paths, and `--reset-cache` when `resetCache`. */
 export function bundleArgv(
 	bin: string,
 	flags: readonly string[],
 	entry: string,
 	platform: Platform,
-	scratch: string
+	scratch: string,
+	resetCache = false
 ): string[] {
 	const [command = "", ...rest] = flags;
 	const bundle = join(scratch, BUNDLE_FILE[platform]);
@@ -151,6 +166,7 @@ export function bundleArgv(
 		join(scratch, "assets"),
 		"--sourcemap-output",
 		`${bundle}.map`,
+		...(resetCache ? ["--reset-cache"] : []),
 	];
 }
 
@@ -167,15 +183,6 @@ export function findHermesc(
 		]) {
 			if (exists(candidate)) return candidate;
 		}
-		if (dirname(dir) === dir) return undefined;
-	}
-}
-
-/** `node_modules/react-native/scripts/compose-source-maps.js` nearest to `root`. */
-function findComposeScript(root: string, exists: (path: string) => boolean = existsSync): string | undefined {
-	for (let dir = root; ; dir = dirname(dir)) {
-		const script = join(dir, "node_modules", "react-native", "scripts", "compose-source-maps.js");
-		if (exists(script)) return script;
 		if (dirname(dir) === dir) return undefined;
 	}
 }
@@ -217,13 +224,18 @@ type BundleStep = {
 	flags: readonly string[];
 	entry: string;
 	env: Env;
+	/** pass `--reset-cache` (`MetroCache.resetCache`) */
+	resetCache?: boolean;
 	scratch: string;
 	hermes: boolean;
 	log: (line: string) => void;
 	output?: (line: string) => void;
 };
 
-/** Hermes-compile `bundle` (hermesc, then the composed source map) into the scratch dir. */
+/**
+ * Hermes-compile `bundle` into the scratch dir, with hermesc's own source map beside it. The two maps are not composed
+ * (`compose-source-maps.js` cost ~6 s a repack for a file nothing read); `BundleOutput` says how to compose them.
+ */
 async function compileHermes(step: BundleStep, bundle: string, assetsDir: string): AsyncResult<BundleOutput> {
 	const { exec, root, scratch } = step;
 	const hermesc = findHermesc(root);
@@ -234,25 +246,26 @@ async function compileHermes(step: BundleStep, bundle: string, assetsDir: string
 	if (compile.exitCode !== 0)
 		return err(`repack: hermesc failed: ${(compile.stderr || compile.stdout).trim().slice(-2000)}`);
 	if (!hasHbcMagic(hbc)) return err("repack: hermesc output is not Hermes bytecode (bad magic bytes)");
-	let sourcemap = `${bundle}.map`;
-	const compose = findComposeScript(root);
-	if (compose && existsSync(`${hbc}.map`)) {
-		const composed = join(scratch, `${basename(bundle)}.composed.map`);
-		const merged = await exec(["node", compose, `${bundle}.map`, `${hbc}.map`, "-o", composed], { cwd: root });
-		if (merged.exitCode === 0 && existsSync(composed)) sourcemap = composed;
-		else step.log("composing source maps failed: keeping the JS source map");
-	}
-	return ok({ bundle: hbc, assetsDir, sourcemap, hermes: true });
+	return ok({
+		bundle: hbc,
+		assetsDir,
+		sourcemap: `${bundle}.map`,
+		hermes: true,
+		...(existsSync(`${hbc}.map`) ? { bytecodeSourcemap: `${hbc}.map` } : {}),
+	});
 }
 
-/** Bundle the JS into `scratch`, then Hermes-compile it when the base runs Hermes. */
-async function bundleJs(step: BundleStep): AsyncResult<BundleOutput> {
+/** The bundler's plain JS output in the scratch dir, before any Hermes compile. */
+type RawBundle = { bundle: string; assetsDir: string };
+
+/** Run the bundler (Metro via `expo export:embed` / `react-native bundle`) into `scratch`. Needs no base. */
+async function runBundler(step: Omit<BundleStep, "hermes">): AsyncResult<RawBundle> {
 	const { exec, root, platform, scratch } = step;
 	const binName = step.framework === "expo" ? "expo" : "react-native";
 	const bin = findNodeBin(root, binName);
 	if (!bin) return err(`repack: no ${binName} binary under ${root}/node_modules/.bin (install dependencies)`);
 	const bundle = join(scratch, BUNDLE_FILE[platform]);
-	const argv = bundleArgv(bin, step.flags, step.entry, platform, scratch);
+	const argv = bundleArgv(bin, step.flags, step.entry, platform, scratch, step.resetCache);
 	step.log(`bundling ${platform} JS (${binName} ${argv[1]})`);
 	const run = await exec(argv, {
 		cwd: root,
@@ -265,10 +278,26 @@ async function bundleJs(step: BundleStep): AsyncResult<BundleOutput> {
 		return err(`repack: the bundler wrote no ${basename(bundle)}`);
 	const assetsDir = join(scratch, "assets");
 	mkdirSync(assetsDir, { recursive: true });
-	if (!step.hermes) return ok({ bundle, assetsDir, sourcemap: `${bundle}.map`, hermes: false });
-
-	return compileHermes(step, bundle, assetsDir);
+	return ok({ bundle, assetsDir });
 }
+
+/** The bundle as the repacker takes it: Hermes-compiled when the base runs Hermes, else the plain JS. */
+function finishBundle(step: BundleStep, raw: RawBundle): AsyncResult<BundleOutput> {
+	if (!step.hermes) return Promise.resolve(ok({ ...raw, sourcemap: `${raw.bundle}.map`, hermes: false }));
+	return compileHermes(step, raw.bundle, raw.assetsDir);
+}
+
+/**
+ * The bundler run while the simulator base builds: it needs only the worktree's JS, so it overlaps the native build
+ * instead of following it. Its own scratch dir, quiet (the build's output is what streams). When the worktree has a
+ * `hermesc`, the bundle is also Hermes-compiled right away (`hermes`), before the base says whether Hermes is on: the
+ * compile leaves the critical path, and a JSC base just gets the plain bundle.
+ */
+type EarlyBundle = {
+	scratch: string;
+	startedAt: number;
+	done: Promise<{ raw: Result<RawBundle, string>; hermes?: Result<BundleOutput, string>; endedAt: number }>;
+};
 
 /**
  * Why a cached repack cannot be reused over `basePath`, if it cannot: it is valid over the exact base it was cloned
@@ -350,21 +379,65 @@ export async function repackApp(input: RepackInput): AsyncResult<RepackResult> {
 	const early = await reuse();
 	if (early) return ok(early);
 
-	const base = await ensureKindBuild({
-		...input,
-		key: keys.data.key,
-		buildKey: keys.data.buildKey,
-		native: keys.data.native,
-	});
-	if (!base.success) return base;
-	const baseRecord = findSimulatorBase(store, { projectKey, platform, nativeFp: repack.nativeFp });
-	const baseArtifact = baseRecord?.path ?? base.data.appPath;
-	if (!baseArtifact || !existsSync(baseArtifact))
-		return err(`repack: the simulator base build is missing (${baseHash})`);
-	touchBuild(store, projectKey, platform, baseHash, input.now());
+	const baseKey = keys.data.key;
+	const earlyBundle = baseWillBuild(input, baseKey, repack.nativeFp)
+		? startEarlyBundle(input, flags, entry, keys.data)
+		: undefined;
+	try {
+		const base = await (input.ensureBase ?? ensureKindBuild)({
+			...input,
+			key: baseKey,
+			buildKey: keys.data.buildKey,
+			native: keys.data.native,
+		});
+		if (!base.success) return base;
+		const baseRecord = findSimulatorBase(store, { projectKey, platform, nativeFp: repack.nativeFp });
+		const baseArtifact = baseRecord?.path ?? base.data.appPath;
+		if (!baseArtifact || !existsSync(baseArtifact))
+			return err(`repack: the simulator base build is missing (${baseHash})`);
+		touchBuild(store, projectKey, platform, baseHash, input.now());
 
-	const lock = {
-		store,
+		const made: Made = { keys: keys.data, repack, flags, entry, hash, baseHash, baseArtifact, reason };
+		const fromBase = platform === "android" && base.data.source === "build";
+		return await withBuildLock(lockDeps(input), buildLockKey(projectKey, platform, repack.jsKey), async () => {
+			const again = await reuse();
+			if (again) return ok(again);
+			made.reason = reason;
+			if (fromBase && (await embedsBundle(input.exec, baseArtifact))) return adoptBase(input, made);
+			return makeRepack(input, made, earlyBundle);
+		});
+	} finally {
+		if (earlyBundle) {
+			await earlyBundle.done;
+			rmSync(earlyBundle.scratch, { recursive: true, force: true });
+		}
+	}
+}
+
+/**
+ * Is an iOS simulator base about to be built (none cached, builds on)? Then the bundle can overlap it. Android builds
+ * its base with the bundle embedded (adopted as the repack), so it is never raced. Registers a base a CI cache
+ * restored without its row first, as `ensureApp` would.
+ */
+function baseWillBuild(input: RepackInput, baseKey: KindKeys["key"], nativeFp: string): boolean {
+	const { store, platform, projectKey } = input;
+	if (platform !== "ios" || !input.build) return false;
+	adoptKindDir(store, {
+		env: input.env,
+		projectKey,
+		platform,
+		profile: `${input.project.eas?.profile ?? LOCAL_PROFILE}:simulator`,
+		key: baseKey,
+		now: input.now(),
+	});
+	const cached = findSimulatorBase(store, { projectKey, platform, nativeFp });
+	return !(cached && existsSync(cached.path));
+}
+
+/** The repack's build lock deps (one bundle per `(project, platform, jsKey)` at a time). */
+function lockDeps(input: RepackInput): BuildLockDeps {
+	return {
+		store: input.store,
 		owner: input.owner,
 		pid: input.pid,
 		now: input.now,
@@ -373,11 +446,111 @@ export async function repackApp(input: RepackInput): AsyncResult<RepackResult> {
 		log: input.log,
 		...(input.lockPollMs !== undefined ? { pollMs: input.lockPollMs } : {}),
 	};
-	return withBuildLock(lock, buildLockKey(projectKey, platform, repack.jsKey), async () => {
-		const again = await reuse();
-		if (again) return ok(again);
-		return makeRepack(input, { keys: keys.data, repack, flags, entry, hash, baseHash, baseArtifact, reason });
+}
+
+/**
+ * The bundler's env and reset: the run's env, the kind's env, and Metro's store pinned to the project's persistent
+ * cache for this bundle env (`metroCacheDir`), readied now and emptied first on `force`. `TMPDIR` places Metro's
+ * default FileStore and file map; Expo's FileStore follows `EXPO_METRO_CACHE_OUTPUT_DIR` instead when set (EAS sets
+ * it, with a restore dir that would switch store), so both are pinned.
+ */
+function bundleCache(
+	input: RepackInput,
+	kindEnv: Record<string, string>,
+	flags: readonly string[]
+): Pick<BundleStep, "env" | "resetCache"> {
+	const dir = metroCacheDir({
+		env: input.env,
+		kindEnv,
+		root: input.project.root,
+		projectKey: input.projectKey,
+		platform: input.platform,
+		flags,
 	});
+	const cache = prepareMetroCache(dir, { now: input.now(), ...(input.force ? { reset: true } : {}) });
+	return {
+		env: {
+			...input.env,
+			...kindEnv,
+			TMPDIR: cache.tmpdir,
+			EXPO_METRO_CACHE_OUTPUT_DIR: cache.storeDir,
+			EXPO_METRO_CACHE_RESTORE_DIR: "",
+		},
+		resetCache: cache.resetCache,
+	};
+}
+
+/** Start the bundler in its own scratch dir, now; never rejects (`done` carries the result). */
+function startEarlyBundle(input: RepackInput, flags: readonly string[], entry: string, keys: KindKeys): EarlyBundle {
+	const scratchRoot = input.scratchRoot ?? tmpdir();
+	mkdirSync(scratchRoot, { recursive: true });
+	const scratch = mkdtempSync(join(scratchRoot, "warden-repack-"));
+	const startedAt = input.now();
+	input.log(`bundling ${input.platform} JS while the simulator base builds`);
+	const step: BundleStep = {
+		exec: input.exec,
+		root: input.project.root,
+		platform: input.platform,
+		framework: input.project.framework,
+		flags,
+		entry,
+		...bundleCache(input, keys.settings.env, flags),
+		scratch,
+		hermes: true,
+		log: () => {},
+	};
+	const failed = (error: unknown) => err(`repack: ${error instanceof Error ? error.message : String(error)}`);
+	const done = (async () => {
+		const raw = await runBundler(step).catch((error: unknown): Result<RawBundle, string> => failed(error));
+		if (!raw.success || !findHermesc(step.root)) return { raw, endedAt: input.now() };
+		const hermes = await compileHermes(step, raw.data.bundle, raw.data.assetsDir).catch(
+			(error: unknown): Result<BundleOutput, string> => failed(error)
+		);
+		return { raw, hermes, endedAt: input.now() };
+	})();
+	return { scratch, startedAt, done };
+}
+
+/** Does the apk carry `assets/index.android.bundle` (the RN Gradle plugin's bundle of a Release build)? */
+async function embedsBundle(exec: Exec, apk: string): Promise<boolean> {
+	const listing = await exec(["unzip", "-Z1", apk]);
+	return listing.exitCode === 0 && listing.stdout.split("\n").includes("assets/index.android.bundle");
+}
+
+/**
+ * The Android base this run just built (`assembleRelease` bundles the worktree's JS into it, with the kind's env) is
+ * already the repack of that JS: its apk is copied into the repack dir and recorded, with no second bundle, apply or
+ * re-sign. Only a base built here: one another warden built (or a cached one) may hold another checkout's JS.
+ */
+async function adoptBase(input: RepackInput, made: Made): AsyncResult<RepackResult> {
+	const { platform, projectKey, env } = input;
+	const { repack, hash, baseHash, baseArtifact } = made;
+	const finalDir = repackDir(env, projectKey, platform, repack.nativeFp, repack.jsKey);
+	let staging: string | undefined;
+	try {
+		mkdirSync(dirname(finalDir), { recursive: true });
+		staging = mkdtempSync(join(dirname(finalDir), ".staging-"));
+		const git = await gitContext(input.exec, input.project.root, input.git);
+		if (!git.success) return git;
+		const baseId = await baseIdentity(platform, baseArtifact);
+		const name = basename(baseArtifact);
+		copyFileSync(baseArtifact, join(staging, name), constants.COPYFILE_FICLONE);
+		const artifact = commitRepack(input, made, { staging, finalDir, name, git: git.data, bundleMs: 0, baseId });
+		input.log("using the JS bundle the fresh Android base build embeds as the repack (no second bundle)");
+		return ok({
+			kind: "repacked",
+			artifact,
+			hash,
+			baseHash,
+			jsKey: repack.jsKey,
+			fromBase: true,
+			...(made.reason ? { reason: made.reason } : {}),
+		});
+	} catch (error) {
+		return err(`repack: ${error instanceof Error ? error.message : String(error)}`);
+	} finally {
+		if (staging) rmSync(staging, { recursive: true, force: true });
+	}
 }
 
 type Made = {
@@ -412,8 +585,82 @@ function recordMade(input: RepackInput, made: Made, git: GitContext, artifact: s
 	});
 }
 
-/** Bundle, apply, stage, move into `repackDir`, write `meta.json`, record. Scratch and staging dirs always go. */
-async function makeRepack(input: RepackInput, made: Made): AsyncResult<RepackResult> {
+type Staged = {
+	staging: string;
+	finalDir: string;
+	/** the artifact's file / dir name inside `staging` */
+	name: string;
+	git: GitContext;
+	bundleMs: number;
+	baseId: string | undefined;
+};
+
+/**
+ * Write `meta.json` beside the staged artifact, swap `staging` in as `finalDir` and record the repack; returns the
+ * artifact's final path. Devices that ran the repack this one replaces must install the new one, so their install
+ * records of it are forgotten.
+ */
+function commitRepack(input: RepackInput, made: Made, staged: Staged): string {
+	const { staging, finalDir, git, baseId } = staged;
+	writeRepackMeta(staging, {
+		worktree: git.worktree,
+		...(git.branch ? { branch: git.branch } : {}),
+		head: git.head,
+		createdAt: input.now(),
+		bundleMs: staged.bundleMs,
+		...(baseId !== undefined ? { baseId } : {}),
+	});
+	if (existsSync(finalDir)) forgetInstallsAt(input.store, input.platform, [made.hash]);
+	rmSync(finalDir, { recursive: true, force: true });
+	renameSync(staging, finalDir);
+	const artifact = join(finalDir, staged.name);
+	recordMade(input, made, git, artifact);
+	return artifact;
+}
+
+/**
+ * The repacker's bundle, timed: the `early` bundle's run (with the Hermes compile it already made when the base runs
+ * Hermes), or a bundle run now. `bundleMs` is bundler + Hermes time either way, not the wait for the base.
+ */
+async function bundleFor(
+	step: BundleStep,
+	early: EarlyBundle | undefined,
+	now: () => number
+): AsyncResult<{ bundled: BundleOutput; bundleMs: number }> {
+	if (early) return earlyBundleFor(step, early, now);
+	const started = now();
+	const raw = await runBundler(step);
+	if (!raw.success) return raw;
+	const bundled = await finishBundle(step, raw.data);
+	if (!bundled.success) return bundled;
+	return ok({ bundled: bundled.data, bundleMs: Math.max(0, now() - started) });
+}
+
+/** `bundleFor` over the `early` bundle: its Hermes compile when the base runs Hermes and it made one, else finished now. */
+async function earlyBundleFor(
+	step: BundleStep,
+	early: EarlyBundle,
+	now: () => number
+): AsyncResult<{ bundled: BundleOutput; bundleMs: number }> {
+	const result = await early.done;
+	const earlyMs = Math.max(0, result.endedAt - early.startedAt);
+	if (!result.raw.success) return result.raw;
+	if (step.hermes && result.hermes) {
+		if (!result.hermes.success) return result.hermes;
+		step.log("Hermes bytecode compiled while the base built");
+		return ok({ bundled: result.hermes.data, bundleMs: earlyMs });
+	}
+	const started = now();
+	const bundled = await finishBundle(step, result.raw.data);
+	if (!bundled.success) return bundled;
+	return ok({ bundled: bundled.data, bundleMs: earlyMs + Math.max(0, now() - started) });
+}
+
+/**
+ * Bundle (or take the `early` bundle made while the base built), apply, stage, move into `repackDir`, write
+ * `meta.json`, record. Scratch and staging dirs always go (the `early` scratch is the caller's).
+ */
+async function makeRepack(input: RepackInput, made: Made, early?: EarlyBundle): AsyncResult<RepackResult> {
 	const { exec, platform, project, projectKey, env } = input;
 	const { repack, hash, baseHash, baseArtifact } = made;
 	const finalDir = repackDir(env, projectKey, platform, repack.nativeFp, repack.jsKey);
@@ -423,50 +670,46 @@ async function makeRepack(input: RepackInput, made: Made): AsyncResult<RepackRes
 	try {
 		mkdirSync(dirname(finalDir), { recursive: true });
 		mkdirSync(scratchRoot, { recursive: true });
-		scratch = mkdtempSync(join(scratchRoot, "warden-repack-"));
+		scratch = early?.scratch ?? mkdtempSync(join(scratchRoot, "warden-repack-"));
 		staging = mkdtempSync(join(dirname(finalDir), ".staging-"));
 		const baseId = await baseIdentity(platform, baseArtifact);
 		const git = await gitContext(exec, project.root, input.git);
 		if (!git.success) return git;
 		const hermes = await (input.hermes ?? detectHermes)(exec, platform, baseArtifact);
-		const started = input.now();
 		input.onPhase?.({ phase: "repacking", platform, jsKey: repack.jsKey });
-		const bundled = await bundleJs({
+		const step: BundleStep = {
 			exec,
 			root: project.root,
 			platform,
 			framework: project.framework,
 			flags: made.flags,
 			entry: made.entry,
-			env: { ...input.env, ...made.keys.settings.env },
+			...(early
+				? { env: { ...input.env, ...made.keys.settings.env } }
+				: bundleCache(input, made.keys.settings.env, made.flags)),
 			scratch,
 			hermes,
 			log: input.log,
 			...(input.buildOutput ? { output: input.buildOutput } : {}),
-		});
-		if (!bundled.success) return bundled;
-		const bundleMs = Math.max(0, input.now() - started);
+		};
+		const timed = await bundleFor(step, early, input.now);
+		if (!timed.success) return timed;
+		const { bundled, bundleMs } = timed.data;
 
-		const applied = await input.repackers[platform]({ exec, baseArtifact, outDir: staging, bundle: bundled.data });
+		const applied = await input.repackers[platform]({ exec, baseArtifact, outDir: staging, bundle: bundled });
 		if (!applied.success) return err(`repack: ${applied.error}`);
 		if ("fallback" in applied.data) return ok({ kind: "fallback", reason: applied.data.reason });
 
 		const stagedArtifact = applied.data.artifact;
 		if (!existsSync(stagedArtifact)) return err(`repack: the repacker wrote no artifact (${stagedArtifact})`);
-		const artifact = join(finalDir, basename(stagedArtifact));
-		writeRepackMeta(staging, {
-			worktree: git.data.worktree,
-			...(git.data.branch ? { branch: git.data.branch } : {}),
-			head: git.data.head,
-			createdAt: input.now(),
+		const artifact = commitRepack(input, made, {
+			staging,
+			finalDir,
+			name: basename(stagedArtifact),
+			git: git.data,
 			bundleMs,
-			...(baseId !== undefined ? { baseId } : {}),
+			baseId,
 		});
-		// devices that ran the repack this one replaces must install the new one, not trust their record of the old
-		if (existsSync(finalDir)) forgetInstallsAt(input.store, platform, [hash]);
-		rmSync(finalDir, { recursive: true, force: true });
-		renameSync(staging, finalDir);
-		recordMade(input, made, git.data, artifact);
 		return ok({
 			kind: "repacked",
 			artifact,

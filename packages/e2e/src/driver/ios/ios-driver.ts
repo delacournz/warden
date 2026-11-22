@@ -1,17 +1,21 @@
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { DEFAULT_KEYBOARD_MODE } from "@delacour/warden-core/conditions/conditions.types";
 import {
 	launchSettingsPath,
 	readLaunchSettings,
 	writeLaunchSettings,
 } from "@delacour/warden-core/conditions/launch-settings";
+import { passkeyStorePath } from "@delacour/warden-core/conditions/passkey-paths";
 import type { Exec } from "@delacour/warden-core/exec";
 import { wardenHome as resolveWardenHome } from "@delacour/warden-core/store";
 import { ok, type Result } from "@delacour/warden-types/result";
+import { dedupeAlertButtons } from "../../alert-buttons";
 import type { E2eEnv } from "../../env";
 import type { ReadsA11yEvents } from "../a11y-events";
 import type { ReadsA11y } from "../a11y-read";
 import type { AlertBackend, ProbesFrontmost, ReadsAlertOn } from "../alerts";
+import type { AxWedgeState, RecoversAxWedge } from "../ax-wedge";
 import { bridgeStallSchema, formatBridgeStall, noteBridgeStall, toBridgeStall } from "../bridge-stall";
 import type { ClockRecorder } from "../clock-recorder";
 import type {
@@ -30,15 +34,18 @@ import type {
 } from "../driver.types";
 import { driverErr, driverError } from "../errors";
 import { DEFAULT_RADIUS, type GesturePlan, planGesture, rotatePlan } from "../gesture-geometry";
+import { keyboardVisible } from "../keyboard-state";
+import type { ControlsKeychainAcl } from "../keychain-acl";
 import type { AuditsNatively } from "../native-audit";
 import type { NetworkProxyPort } from "../network-proxy";
 import { readDeadlineRemaining } from "../read-deadline";
 import { hashFallbackQuietMs, type SettleDetail, settleByHash, snapshotHash } from "../settle";
 import { noteSpanDetail } from "../span-detail";
-import type { PastesText, SelectsAll } from "../typing";
+import type { PastesText, SelectsAll, TypesQuickly } from "../typing";
 import { createInjectChannel, INJECT_DYLIB_ENV, type InjectFs, injectStatePath, locateInjectDylib } from "./inject";
 import { createIosA11y, type IosA11y } from "./ios-a11y";
 import { createIosNativeAudit, type IosNativeAudit, type IosNativeAuditOptions } from "./ios-audit";
+import { createIosKeyboard, type IosKeyboard } from "./ios-keyboard";
 import { createIosNetwork, type IosNetwork } from "./ios-network";
 import { type SwappableClient, swappableClient } from "./ios-session";
 import { createIosSettings, type IosSettings, type StagedSettings, withStagedSettings } from "./ios-settings";
@@ -46,9 +53,17 @@ import { resolveHelper } from "./locate-helper";
 import { normalizeElement, normalizeElements, toSnapshot } from "./normalize";
 import { createSimctl, type Simctl } from "./simctl";
 import { connectSimd, type RequestOptions, type SimdClient, spawnSimd } from "./simd-client";
-import type { AlertButtonsData, HealthData, OpData, RebindData, SettleData, SnapshotData } from "./simd-protocol";
+import type {
+	AlertButtonsData,
+	AxWedgeData,
+	HealthData,
+	OpData,
+	RebindData,
+	SettleData,
+	SnapshotData,
+} from "./simd-protocol";
 import type { SimdSpawn } from "./simd-transport";
-import { typeTextBudgetMs } from "./type-budget";
+import { keyPacingSet, QUICK_KEY_PACING, typeTextBudgetMs } from "./type-budget";
 
 /**
  * The iOS `Driver`: input, AX and app launch / terminate / openUrl through `warden-simd` (socket when
@@ -64,8 +79,11 @@ export type IosDriverEnv = Pick<E2eEnv, "simd" | "simdSocket" | "helperDir"> & P
 export type IosDriver = Driver &
 	SelectsAll &
 	PastesText &
+	Partial<TypesQuickly> &
 	ReadsAlertOn &
 	ProbesFrontmost &
+	RecoversAxWedge &
+	ControlsKeychainAcl &
 	ReadsA11y &
 	ReadsA11yEvents &
 	AuditsNatively;
@@ -114,6 +132,11 @@ export type OpenIosDriverOptions = {
 	stagedSettings?: StagedSettings;
 	/** state-file operations of the injected dylib's control channel, injected for tests */
 	injectFs?: InjectFs;
+	/**
+	 * Where the `WARDEN_SIMD_*` key pacing variables are read (default `process.env`): any of them set turns
+	 * `typeTextQuick` off, so every key uses the pacing the user chose.
+	 */
+	keyPacingEnv?: Readonly<Record<string, string | undefined>>;
 	/**
 	 * Launch apps with the injected library so `readA11y` works (hint, custom actions, order). Default: `WARDEN_A11Y=1`.
 	 * Off, a launch pays nothing for it.
@@ -343,7 +366,27 @@ function healthDetail(d: HealthData): Record<string, unknown> {
 		...(d.socket ? { socket: d.socket } : {}),
 		...(d.xcode ? { xcode: d.xcode } : {}),
 		...(d.state ? { state: d.state } : {}),
+		...(d.axWedge ? { axWedge: toAxWedgeState(d.axWedge) } : {}),
 	};
+}
+
+/** The wedge check's log read (≤ 20 s), restart (≤ 20 s) and SpringBoard wait (≤ 15 s), with room. */
+const AX_WEDGE_RECOVER_MS = 75_000;
+
+/** Only the fields the driver knows. */
+function toAxWedgeState(d: AxWedgeData): AxWedgeState {
+	const state: AxWedgeState = {
+		restarts: d.restarts,
+		maxRestarts: d.maxRestarts,
+		recovering: d.recovering,
+		...(d.checked !== undefined ? { checked: d.checked } : {}),
+	};
+	const last = d.last;
+	if (last?.outcome === "restarted")
+		state.last = { outcome: "restarted", agoMs: last.agoMs, ...(last.ms !== undefined ? { ms: last.ms } : {}) };
+	else if (last?.outcome === "not-wedged") state.last = { outcome: "not-wedged", agoMs: last.agoMs };
+	else if (last?.outcome === "failed") state.last = { outcome: "failed", agoMs: last.agoMs, error: last.error };
+	return state;
 }
 
 /** Carries a `DriverError` out of a `settleByHash` poll callback. */
@@ -378,6 +421,7 @@ type AppOp = "launch" | "terminate" | "openUrl";
 async function launchWithInjection(
 	net: IosNetwork | undefined,
 	a11y: IosA11y | undefined,
+	keyboard: IosKeyboard | undefined,
 	requested: LaunchOptions | undefined
 ): Promise<Result<LaunchOptions | undefined, DriverError>> {
 	const injected = net ? await net.launchEnv(requested ?? {}) : undefined;
@@ -385,7 +429,9 @@ async function launchWithInjection(
 	// a network/clock launch already carries the dylib (an a11y read rides on it); otherwise an a11y read may ask for it
 	const forA11y = injected?.data || !a11y ? undefined : await a11y.launchEnv(requested ?? {});
 	if (forA11y && !forA11y.success) return forA11y;
-	const env = injected?.data ?? forA11y?.data;
+	const carried = injected?.data ?? forA11y?.data;
+	// the keyboard mode rides on a launch that carries the dylib already, else it loads the dylib itself
+	const env = keyboard ? (carried ? { ...carried, ...keyboard.launchMode() } : keyboard.launchEnv()) : carried;
 	return { success: true, data: env ? { ...requested, env: { ...requested?.env, ...env } } : requested };
 }
 
@@ -401,10 +447,14 @@ export function createIosDriver(
 		coldBridgeBudgetMs?: number;
 		/** told about every successful `clock` op */
 		clockRecorder?: ClockRecorder;
+		/** offer `typeTextQuick` (`QUICK_KEY_PACING`); off when the user set the helper's key pacing */
+		quickTyping?: boolean;
 		/** device settings (`ios-settings.ts`); absent: those ops answer `E_UNSUPPORTED` */
 		settings?: (ctx: { lastBundle: () => string | undefined }) => IosSettings;
 		/** screen-reader facts from the injected dylib (`ios-a11y.ts`); absent: `readA11y` answers `E_UNSUPPORTED` */
 		a11y?: () => IosA11y;
+		/** the on-screen keyboard mode (`ios-keyboard.ts`); absent: `keyboard` answers `E_UNSUPPORTED` */
+		keyboard?: () => IosKeyboard;
 		/** per-app network conditions (`ios-network.ts`); absent: `network` answers `E_UNSUPPORTED` */
 		/** the XCUITest audit (`ios-audit.ts`); absent: `auditNatively` skips with a reason */
 		nativeAudit?: (ctx: { lastBundle: () => string | undefined }) => IosNativeAudit;
@@ -432,6 +482,7 @@ export function createIosDriver(
 			driverRef ? driverRef.app.launch(bundleId, { relaunch: true, inject: true }) : noLeaseProxy(),
 	});
 	const a11y = opts.a11y?.();
+	const kbd = opts.keyboard?.();
 	const nativeAudit = opts.nativeAudit?.({ lastBundle: () => lastLaunched });
 	const { client } = swap;
 	let axFailures = 0;
@@ -673,8 +724,9 @@ export function createIosDriver(
 		return result;
 	}
 
-	async function typeText(text: string): DriverResult<void> {
-		const typed = await sendVoid("typeText", { text }, typeTextBudgetMs(text));
+	/** `typeText` at the helper's pacing; `pacing` (per request) replaces it, e.g. `QUICK_KEY_PACING` for `typeTextQuick`. */
+	async function typeText(text: string, pacing?: typeof QUICK_KEY_PACING): DriverResult<void> {
+		const typed = await sendVoid("typeText", { text, ...pacing }, typeTextBudgetMs(text));
 		if (typed.success || typed.error.code !== "E_UNSUPPORTED_TEXT") return typed;
 		const rest = restOf(typed.error, text);
 		if (rest === undefined) return typed;
@@ -723,6 +775,8 @@ export function createIosDriver(
 		if (loaded && !loaded.success) return loaded.error;
 		const a11yLoaded = await a11y?.confirmLoaded();
 		if (a11yLoaded && !a11yLoaded.success) return a11yLoaded.error;
+		const kbdLoaded = await kbd?.confirmLoaded();
+		if (kbdLoaded && !kbdLoaded.success) return kbdLoaded.error;
 		return undefined;
 	}
 
@@ -822,7 +876,7 @@ export function createIosDriver(
 
 	function toAlertInfo(data: NonNullable<AlertButtonsData>): AlertInfo {
 		const { title, message, buttons } = data;
-		const info: AlertInfo = { buttons: normalizeElements(buttons, client.ready.screen).elements };
+		const info: AlertInfo = { buttons: dedupeAlertButtons(normalizeElements(buttons, client.ready.screen).elements) };
 		if (title !== undefined) info.title = title;
 		if (message !== undefined) info.message = message;
 		return info;
@@ -845,6 +899,19 @@ export function createIosDriver(
 		if (!bridgeUp) return fail(driverError("E_UNSUPPORTED", "frontmost needs the axbridge backend"));
 		const result = await request("frontmost", { bundleId }, { timeoutMs: FRONTMOST_TIMEOUT_MS });
 		return result.success ? { success: true, data: result.data.frontmost } : result;
+	}
+
+	/** The helper's wedged-accessibility-service check; `recover` runs it now (log read + restart: up to ~60 s). */
+	async function axWedge(o?: { recover?: boolean }): DriverResult<AxWedgeState> {
+		const recover = o?.recover === true;
+		const result = await request("axWedge", { recover }, { timeoutMs: recover ? AX_WEDGE_RECOVER_MS : 5_000 });
+		if (result.success) return { success: true, data: toAxWedgeState(result.data) };
+		if (predatesOp(result.error)) {
+			return driverErr("E_UNSUPPORTED", "this warden-simd predates the axWedge op", {
+				detail: { reason: "helper_outdated" },
+			});
+		}
+		return result;
 	}
 
 	async function health(): DriverResult<HealthInfo> {
@@ -929,7 +996,8 @@ export function createIosDriver(
 			),
 		rotate: (center, degrees, o) => sendGesture(rotatePlan(center, degrees, o, DEFAULT_RADIUS)),
 		gesture: (paths, o) => sendGesture(planGesture(paths, o, 2)),
-		typeText,
+		typeText: (text) => typeText(text),
+		...(opts.quickTyping ? { typeTextQuick: (text: string) => typeText(text, QUICK_KEY_PACING) } : {}),
 		key: (key, modifiers) => sendVoid("key", params({ usage: KEY_USAGE[key], modifiers: modifiers && [...modifiers] })),
 		selectAll: () => sendVoid("selectAll"),
 		pasteText,
@@ -940,6 +1008,7 @@ export function createIosDriver(
 		alert,
 		alertOn,
 		isFrontmost,
+		axWedge,
 		readA11y: async (snapshot) =>
 			a11y
 				? a11y.read(snapshot)
@@ -961,12 +1030,41 @@ export function createIosDriver(
 		locale: (tag, o) => (settings ? settings.locale(tag, o) : noSettings()),
 		a11y: (op) => (settings ? settings.a11y(op) : noSettings()),
 		battery: (op) => (settings ? settings.battery(op) : noSettings()),
+		keyboard: async (mode) =>
+			kbd
+				? kbd.keyboard(mode)
+				: driverErr("E_UNSUPPORTED", "this iOS driver was opened without the injected library channel"),
+		async dismissKeyboard() {
+			const resigned = kbd ? await kbd.dismiss() : undefined;
+			if (resigned !== undefined && !resigned.success) return resigned;
+			if (resigned?.data.attached) return { success: true, data: { via: "resign" } };
+			opts.log?.(
+				"[ios] keyboard dismissed with Enter: the app was launched without libwarden-inject.dylib, so Return may submit the focused field"
+			);
+			const pressed = await sendVoid("key", params({ usage: KEY_USAGE.Enter }));
+			return pressed.success ? { success: true, data: { via: "key" } } : pressed;
+		},
+		async keyboardState() {
+			const taken = await snapshot();
+			if (!taken.success) return taken;
+			return {
+				success: true,
+				data: { mode: kbd?.mode() ?? DEFAULT_KEYBOARD_MODE, visible: keyboardVisible(taken.data) },
+			};
+		},
 		camera: async (op) =>
 			net
 				? net.camera(op)
 				: driverErr(
 						"E_UNSUPPORTED",
 						"the simulated camera on iOS needs a device lease for the injected dylib: run the spec with `warden e2e`, or `warden ui`; a bare `bun test` has no lease"
+					),
+		passkeys: async (op) =>
+			net
+				? net.passkeys(op)
+				: driverErr(
+						"E_UNSUPPORTED",
+						"the simulated passkeys on iOS need a device lease for the injected dylib: run the spec with `warden e2e`, or `warden ui`; a bare `bun test` has no lease"
 					),
 		memoryWarning: (o) => (settings ? settings.memoryWarning(o) : noSettings()),
 		push: (payload, o) => (settings ? settings.push(payload, o) : noSettings()),
@@ -976,7 +1074,20 @@ export function createIosDriver(
 			if (result.success) opts.clockRecorder?.(op);
 			return result;
 		},
-		biometrics: (op) => simctl.biometrics(op),
+		async biometrics(op) {
+			const state = await simctl.biometrics(op);
+			if (op !== "reenroll" || !state.success || !net) return state;
+			// a new enrolment invalidates `.biometryCurrentSet` items: the shim compares their generation with this one
+			const generation = await net.keychainAclReenrolled();
+			return generation === undefined ? state : { success: true, data: { ...state.data, generation } };
+		},
+		keychainAcl: async (op) =>
+			net
+				? net.keychainAcl(op)
+				: driverErr(
+						"E_UNSUPPORTED",
+						"the Keychain ACL shim on iOS needs a device lease for the injected dylib: run the spec with `warden e2e`, or `warden ui`; a bare `bun test` has no lease"
+					),
 		async clipboard(set) {
 			if (set === undefined) return simctl.pbpaste();
 			const copied = await simctl.pbcopy(set);
@@ -985,7 +1096,7 @@ export function createIosDriver(
 		app: {
 			launch: async (bundleId, plain) => {
 				const requested = settings ? withStagedSettings(plain, settings.launchSettings()) : plain;
-				const withEnv = await launchWithInjection(net, a11y, requested);
+				const withEnv = await launchWithInjection(net, a11y, kbd, requested);
 				if (!withEnv.success) return withEnv;
 				const o = withEnv.data;
 				const viaHelper = await appOp(
@@ -1116,7 +1227,8 @@ function helperPreflight(o: OpenIosDriverOptions): { success: false; error: Driv
 }
 
 /**
- * Open the iOS driver for `udid`. Writes `AutomationEnabled` (best effort) while the helper starts.
+ * Open the iOS driver for `udid`. Writes `AutomationEnabled` and turns the keyboard's typing aids off (autocorrect,
+ * prediction, spell check: they rewrite typed text) while the helper starts, both best effort.
  * `E_HELPER_MISSING` (with the `warden doctor` hint) when no helper binary can be found.
  */
 export async function openIosDriver(o: OpenIosDriverOptions): DriverResult<Driver> {
@@ -1131,8 +1243,13 @@ export async function openIosDriver(o: OpenIosDriverOptions): DriverResult<Drive
 	const connecting = o.client
 		? Promise.resolve<Result<SimdClient, DriverError>>({ success: true, data: o.client })
 		: connect(o, log);
-	const [client, automation] = await Promise.all([connecting, simctl.enableAutomation()]);
+	const [client, automation, typingAids] = await Promise.all([
+		connecting,
+		simctl.enableAutomation(),
+		simctl.disableTypingAids(),
+	]);
 	if (!automation.success) log(`[ios] could not enable AX automation: ${automation.error.message}`);
+	if (!typingAids.success) log(`[ios] could not turn the keyboard's typing aids off: ${typingAids.error.message}`);
 	if (!client.success) return client;
 	const swap = swappableClient(client.data, {
 		now,
@@ -1152,9 +1269,11 @@ export async function openIosDriver(o: OpenIosDriverOptions): DriverResult<Drive
 			...(o.coldBridgeBudgetMs !== undefined ? { coldBridgeBudgetMs: o.coldBridgeBudgetMs } : {}),
 			...(network ? { network } : {}),
 			a11y: () => iosA11yFor(o, now, sleep),
+			keyboard: () => iosKeyboardFor(o, now, sleep),
 			nativeAudit: (ctx) => nativeAuditFor(o, exec, log, ctx),
 			settings: (ctx) => settingsFor(o, exec, ctx),
 			...(o.clockRecorder ? { clockRecorder: o.clockRecorder } : {}),
+			quickTyping: !keyPacingSet(o.keyPacingEnv ?? process.env),
 		}),
 	};
 }
@@ -1187,21 +1306,48 @@ function iosNetworkFactory(
 				bundleId: ctx.lastBundle,
 				...(o.injectFs ? { fs: o.injectFs } : {}),
 			}),
-			dylib: () =>
-				locateInjectDylib({
-					env: { [INJECT_DYLIB_ENV]: process.env[INJECT_DYLIB_ENV], WARDEN_HELPER_DIR: o.env?.helperDir },
-					execPath: o.execPath ?? process.execPath,
-					importDir: o.importDir ?? import.meta.dir,
-					wardenHome,
-					exists: o.exists ?? existsSync,
-					realpath: o.realpath ?? realpathSync,
-					...(o.version ? { version: o.version } : {}),
-				}),
+			...(o.injectFs ? { fs: o.injectFs } : {}),
+			passkeyStore: passkeyStorePath(wardenHome, o.udid),
+			dylib: () => injectDylibFor(o),
 			isRunning: (bundleId) => simctl.isRunning(bundleId),
 			lastBundle: ctx.lastBundle,
 			relaunch: ctx.relaunch,
 			...(o.debug ? { debug: true } : {}),
 		});
+}
+
+/**
+ * `libwarden-inject.dylib` for `o`. The version falls back to `WARDEN_VERSION` like `locateHelper` does: a spec process
+ * run by a source warden has bun as its `execPath`, so only the version names the helper dir `warden doctor
+ * --fetch-helper` filled; without it every app launched without the dylib and `device.keyboard` did nothing.
+ */
+export function injectDylibFor(o: OpenIosDriverOptions): Result<string, DriverError> {
+	const version = o.version ?? o.env?.wardenVersion;
+	return locateInjectDylib({
+		env: { [INJECT_DYLIB_ENV]: process.env[INJECT_DYLIB_ENV], WARDEN_HELPER_DIR: o.env?.helperDir },
+		execPath: o.execPath ?? process.execPath,
+		importDir: o.importDir ?? import.meta.dir,
+		wardenHome: o.wardenHome ?? resolveWardenHome(),
+		exists: o.exists ?? existsSync,
+		realpath: o.realpath ?? realpathSync,
+		...(version ? { version } : {}),
+	});
+}
+
+/** The keyboard mode layer of `o`: its own handle on the device's state file. */
+function iosKeyboardFor(o: OpenIosDriverOptions, now: () => number, sleep: (ms: number) => Promise<void>): IosKeyboard {
+	const wardenHome = o.wardenHome ?? resolveWardenHome();
+	return createIosKeyboard({
+		channel: createInjectChannel({
+			statePath: injectStatePath(wardenHome, o.udid),
+			now,
+			sleep,
+			...(o.bundleId ? { bundleId: () => o.bundleId } : {}),
+			...(o.injectFs ? { fs: o.injectFs } : {}),
+		}),
+		dylib: () => injectDylibFor(o),
+		...(o.debug ? { debug: true } : {}),
+	});
 }
 
 /** The injected-library accessibility reader of `o`: its own handle on the device's state file. */
@@ -1216,16 +1362,7 @@ function iosA11yFor(o: OpenIosDriverOptions, now: () => number, sleep: (ms: numb
 			...(o.injectFs ? { fs: o.injectFs } : {}),
 		}),
 		...(o.injectFs ? { fs: o.injectFs } : {}),
-		dylib: () =>
-			locateInjectDylib({
-				env: { [INJECT_DYLIB_ENV]: process.env[INJECT_DYLIB_ENV], WARDEN_HELPER_DIR: o.env?.helperDir },
-				execPath: o.execPath ?? process.execPath,
-				importDir: o.importDir ?? import.meta.dir,
-				wardenHome,
-				exists: o.exists ?? existsSync,
-				realpath: o.realpath ?? realpathSync,
-				...(o.version ? { version: o.version } : {}),
-			}),
+		dylib: () => injectDylibFor(o),
 		requested: () => o.a11y ?? process.env.WARDEN_A11Y === "1",
 		...(o.debug ? { debug: true } : {}),
 	});

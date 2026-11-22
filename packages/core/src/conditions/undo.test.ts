@@ -9,6 +9,7 @@ import type { Lease, Owner } from "../types";
 import { activeConditions, recordCondition } from "./conditions";
 import { injectStatePath } from "./inject-state";
 import { launchSettingsPath, writeLaunchSettings } from "./launch-settings";
+import { passkeyStorePath } from "./passkey-paths";
 import { type UndoDeps, undoConditions } from "./undo";
 
 const owner: Owner = { kind: "agent", sessionId: "s1", cwd: "/tmp" };
@@ -145,6 +146,46 @@ describe("undoConditions", () => {
 			[...ADB, "shell", "settings", "put", "secure", "font_weight_adjustment", "0"],
 			[...ADB, "shell", "dumpsys", "battery", "reset"],
 		]);
+	});
+
+	test("android keyboard reset puts the recorded IMEs back exactly and drops the stash", async () => {
+		const l = lease("android", "emulator-5554");
+		const enabled = "a.b/.LatinIME;12:c.d/.Voice";
+		recordCondition(
+			store,
+			l.id,
+			"keyboard",
+			{ mode: "hardware", previousIme: { enabled, default: "a.b/.LatinIME" } },
+			1
+		);
+		const result = await undoConditions(deps(), l);
+		expect(result.success).toBe(true);
+		expect(calls).toEqual([
+			[...ADB, "shell", "settings", "put", "secure", "enabled_input_methods", `'${enabled}'`],
+			[...ADB, "shell", "settings", "put", "secure", "default_input_method", "a.b/.LatinIME"],
+			[...ADB, "shell", "settings", "delete", "global", "warden_ime_enabled"],
+			[...ADB, "shell", "settings", "delete", "global", "warden_ime_default"],
+		]);
+	});
+
+	test("android keyboard reset without a recorded state restores from the device-side stash", async () => {
+		const l = lease("android", "emulator-5554");
+		recordCondition(store, l.id, "keyboard", { mode: "hardware" }, 1);
+		const result = await undoConditions(deps(), l);
+		expect(result.success).toBe(true);
+		expect(calls).toHaveLength(3);
+		expect(calls[0]?.slice(0, 5)).toEqual([...ADB, "shell", "sh"]);
+		expect(calls[0]?.join(" ")).toContain("warden_ime_enabled");
+		expect(calls[1]).toEqual([...ADB, "shell", "settings", "delete", "global", "warden_ime_enabled"]);
+	});
+
+	test("ios keyboard has no simctl reset command and its row clears", async () => {
+		const l = lease("ios", UDID);
+		recordCondition(store, l.id, "keyboard", { mode: "hardware" }, 1);
+		const result = await undoConditions(deps(), l);
+		expect(result.success).toBe(true);
+		expect(calls).toEqual([]);
+		expect(activeConditions(store, l.id)).toEqual([]);
 	});
 
 	test("android locale puts the timezone back to the recorded one and clears the app locale", async () => {
@@ -364,6 +405,30 @@ describe("undoConditions", () => {
 		expect(activeConditions(store, l.id)).toEqual([]);
 	});
 
+	test("ios keyboard release puts software back in a running injected app's state file", async () => {
+		const home = join(dir, "home");
+		const path = injectStatePath(home, UDID);
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, JSON.stringify({ seq: 7, keyboard: "hardware" }));
+		const l = lease("ios", UDID);
+		recordCondition(store, l.id, "keyboard", { mode: "hardware" }, 1);
+		const res = await undoConditions({ ...deps(), env: { WARDEN_HOME: home } }, l);
+		expect(res.success).toBe(true);
+		expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({ seq: 8, keyboard: "software" });
+		expect(activeConditions(store, l.id)).toEqual([]);
+	});
+
+	test("an ios clock release leaves the keyboard mode in the state file alone", async () => {
+		const home = join(dir, "home");
+		const path = injectStatePath(home, UDID);
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, JSON.stringify({ seq: 7, keyboard: "hardware", clockOffsetMs: 5 }));
+		const l = lease("ios", UDID);
+		recordCondition(store, l.id, "clock", { kind: "offset", ms: 5 }, 1);
+		await undoConditions({ ...deps(), env: { WARDEN_HOME: home } }, l);
+		expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({ seq: 8, keyboard: "hardware", clockOffsetMs: 0 });
+	});
+
 	test("ios camera blanks the injected app's feeds, removes the staged files and clears the row", async () => {
 		const home = join(dir, "home");
 		const path = injectStatePath(home, UDID);
@@ -491,6 +556,110 @@ describe("undoConditions trust", () => {
 		recordCondition(store, l.id, "trust", { certPath: "/ca/ca.pem", androidHash: "abcd1234" }, 1);
 		const r = await undoConditions(deps(), l);
 		expect(r.success).toBe(false);
+		expect(activeConditions(store, l.id)).toHaveLength(1);
+	});
+});
+
+describe("passkeys", () => {
+	const PKG = "nz.co.delacour.warden.passkeys";
+	const GMS =
+		"com.google.android.gms/com.google.android.gms.auth.api.credentials.credman.service.PasswordAndPasskeyService";
+
+	function seedStore(home: string, device: string): string {
+		const path = passkeyStorePath(home, device);
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, JSON.stringify({ version: 1, credentials: [] }));
+		return path;
+	}
+
+	test("ios: turns the authenticator off in a running injected app, removes the store, clears the row", async () => {
+		const home = join(dir, "home");
+		const state = injectStatePath(home, UDID);
+		mkdirSync(dirname(state), { recursive: true });
+		writeFileSync(state, JSON.stringify({ seq: 2, passkeys: { mode: "auto", uv: "match", storePath: "/s" } }));
+		const store_ = seedStore(home, UDID);
+		const l = lease("ios", UDID);
+		recordCondition(store, l.id, "passkeys", { mode: "auto", uv: "match" }, 1);
+		const res = await undoConditions({ ...deps(), env: { WARDEN_HOME: home } }, l);
+		expect(res).toEqual({ success: true, data: { reset: ["passkeys"], killed: [] } });
+		const written = JSON.parse(readFileSync(state, "utf8"));
+		expect(written.seq).toBe(3);
+		expect("passkeys" in written).toBe(false);
+		expect(existsSync(store_)).toBe(false);
+		expect(calls).toEqual([]);
+		expect(activeConditions(store, l.id)).toEqual([]);
+	});
+
+	test("ios: releasing another injected area keeps the running app's authenticator on", async () => {
+		const home = join(dir, "home");
+		const state = injectStatePath(home, UDID);
+		mkdirSync(dirname(state), { recursive: true });
+		const passkeys = { mode: "cancel", uv: "skip", storePath: "/s" };
+		writeFileSync(state, JSON.stringify({ seq: 2, clockOffsetMs: 5, passkeys }));
+		const l = lease("ios", UDID);
+		recordCondition(store, l.id, "clock", { kind: "offset", ms: 5 }, 1);
+		await undoConditions({ ...deps(), env: { WARDEN_HOME: home } }, l);
+		expect(JSON.parse(readFileSync(state, "utf8"))).toMatchObject({ seq: 3, clockOffsetMs: 0, passkeys });
+	});
+
+	test("android: uninstalls the provider, then puts the recorded provider settings back", async () => {
+		const home = join(dir, "home");
+		const store_ = seedStore(home, "emulator-5554");
+		const l = lease("android", "emulator-5554");
+		recordCondition(
+			store,
+			l.id,
+			"passkeys",
+			{ mode: "auto", uv: "match", previousProvider: { service: GMS, primary: GMS } },
+			1
+		);
+		const res = await undoConditions({ ...deps(), env: { WARDEN_HOME: home } }, l);
+		expect(res.success).toBe(true);
+		expect(calls).toEqual([
+			[...ADB, "shell", "sh", "-c", `'pm uninstall ${PKG} >/dev/null 2>&1; true'`],
+			[...ADB, "shell", "settings", "put", "secure", "credential_service", `'${GMS}'`],
+			[...ADB, "shell", "settings", "put", "secure", "credential_service_primary", `'${GMS}'`],
+		]);
+		expect(existsSync(store_)).toBe(false);
+		expect(activeConditions(store, l.id)).toEqual([]);
+	});
+
+	test("android: a setting that was unset before is deleted, never left blank", async () => {
+		const l = lease("android", "emulator-5554");
+		recordCondition(
+			store,
+			l.id,
+			"passkeys",
+			{ mode: "auto", uv: "match", previousProvider: { service: null, primary: null } },
+			1
+		);
+		await undoConditions(deps(), l);
+		expect(calls.slice(1)).toEqual([
+			[...ADB, "shell", "settings", "delete", "secure", "credential_service"],
+			[...ADB, "shell", "settings", "delete", "secure", "credential_service_primary"],
+		]);
+	});
+
+	test("android: without recorded settings (provider never enabled) only the uninstall runs", async () => {
+		const l = lease("android", "emulator-5554");
+		recordCondition(store, l.id, "passkeys", { mode: "auto", uv: "match" }, 1);
+		await undoConditions(deps(), l);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.join(" ")).toContain(`pm uninstall ${PKG}`);
+	});
+
+	test("android: a failed settings restore keeps the row for the retry", async () => {
+		const l = lease("android", "emulator-5554");
+		recordCondition(
+			store,
+			l.id,
+			"passkeys",
+			{ mode: "auto", uv: "match", previousProvider: { service: GMS, primary: GMS } },
+			1
+		);
+		fail = (cmd) => cmd.includes("credential_service");
+		const res = await undoConditions(deps(), l);
+		expect(res.success).toBe(false);
 		expect(activeConditions(store, l.id)).toHaveLength(1);
 	});
 });

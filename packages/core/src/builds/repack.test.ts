@@ -12,12 +12,15 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { err, ok } from "@delacour/warden-types/result";
 import { bunExec, type Exec, type ExecResult } from "../exec";
 import { openStore, type Store } from "../store";
+import type { Platform } from "../types";
 import { fakeApp, testProject } from "./builds.testing";
 import { findRepack, getBuild, getInstall, kindDir, kindHash, recordInstall, storeArtifact } from "./cache";
+import type { ensureKindBuild } from "./ensure";
+import { readRepackMeta } from "./js-key";
 import { computeKindKey } from "./kind-key";
 import {
 	bundlerFlags,
@@ -29,6 +32,7 @@ import {
 	resolveEntryFile,
 } from "./repack";
 import type { ApplyRepack } from "./repack.types";
+import type { ResolveSource } from "./resolve";
 
 let dir: string;
 let root: string;
@@ -69,15 +73,43 @@ afterEach(() => {
 type Host = { exec: Exec; calls: string[][] };
 
 /** hermesc: fails, or writes bytecode (with bad magic when asked) plus its map at `out` */
-function fakeHermesc(over: { hermescFails?: boolean; hermescBadMagic?: boolean }, out: string): ExecResult {
+function fakeHermesc(
+	over: { hermescFails?: boolean; hermescBadMagic?: boolean; events?: string[] },
+	out: string
+): ExecResult {
+	over.events?.push("hermesc");
 	if (over.hermescFails) return { exitCode: 1, stdout: "", stderr: "hermesc boom" };
 	writeFileSync(out, over.hermescBadMagic ? new Uint8Array(10) : HBC);
 	writeFileSync(`${out}.map`, "{}");
 	return { exitCode: 0, stdout: "", stderr: "" };
 }
 
+/** the bundler: logs its start / end to `events`, fails, or writes the bundle and its map */
+async function fakeBundler(over: HostOver, args: string[]): Promise<ExecResult> {
+	const flagOf = (name: string) => args[args.indexOf(name) + 1] ?? "";
+	over.events?.push("bundle");
+	await Bun.sleep(5);
+	over.events?.push("bundle:end");
+	if (over.bundleFails) return { exitCode: 1, stdout: "", stderr: "metro exploded" };
+	writeFileSync(flagOf("--bundle-output"), "JS");
+	writeFileSync(flagOf("--sourcemap-output"), "{}");
+	return { exitCode: 0, stdout: "", stderr: "" };
+}
+
 /** git is real; the project's fingerprint command, the bundler, hermesc and the compose script are fake */
-function host(over: { bundleFails?: boolean; hermescFails?: boolean; hermescBadMagic?: boolean } = {}): Host {
+type HostOver = {
+	bundleFails?: boolean;
+	hermescFails?: boolean;
+	hermescBadMagic?: boolean;
+	/** "bundle" is pushed when the bundler starts, "bundle:end" when it returns */
+	events?: string[];
+	/** what `unzip -Z1 <apk>` lists */
+	apkEntries?: string[];
+	/** the env each bundler run got */
+	bundlerEnvs?: Record<string, string | undefined>[];
+};
+
+function host(over: HostOver = {}): Host {
 	const calls: string[][] = [];
 	const done: ExecResult = { exitCode: 0, stdout: "", stderr: "" };
 	const flagOf = (args: string[], name: string) => args[args.indexOf(name) + 1] ?? "";
@@ -87,11 +119,10 @@ function host(over: { bundleFails?: boolean; hermescFails?: boolean; hermescBadM
 		if (bin === "git") return bunExec(cmd, opts);
 		calls.push([...cmd]);
 		if (bin.endsWith("/.bin/expo") || bin.endsWith("/.bin/react-native")) {
-			if (over.bundleFails) return { exitCode: 1, stdout: "", stderr: "metro exploded" };
-			writeFileSync(flagOf(args, "--bundle-output"), "JS");
-			writeFileSync(flagOf(args, "--sourcemap-output"), "{}");
-			return done;
+			over.bundlerEnvs?.push({ ...opts?.env });
+			return fakeBundler(over, args);
 		}
+		if (bin === "unzip" && over.apkEntries) return { ...done, stdout: `${over.apkEntries.join("\n")}\n` };
 		if (bin.endsWith("/hermesc")) return fakeHermesc(over, flagOf(args, "-out"));
 		if (bin === "node") {
 			writeFileSync(args[args.indexOf("-o") + 1] ?? "", "{}");
@@ -115,6 +146,11 @@ function applier(applied: Applied, over: { fail?: boolean; fallback?: string } =
 			return err("codesign exploded");
 		}
 		if (over.fallback) return ok({ fallback: true, reason: over.fallback });
+		if (baseArtifact.endsWith(".apk")) {
+			const apk = join(outDir, basename(baseArtifact));
+			writeFileSync(apk, "REPACKED");
+			return ok({ artifact: apk });
+		}
 		const target = join(outDir, "App.app");
 		cpSync(baseArtifact, target, { recursive: true });
 		writeFileSync(join(target, "main.jsbundle"), "REPACKED");
@@ -147,6 +183,55 @@ async function seedBase(binary = "binary!"): Promise<void> {
 		now: 1,
 	});
 	if (!stored.success) throw new Error(stored.error);
+}
+
+/** A fake Android base: an apk file. */
+function fakeApk(parent: string, body = "apk-bytes"): string {
+	mkdirSync(parent, { recursive: true });
+	const apk = join(parent, "app-release.apk");
+	writeFileSync(apk, body);
+	return apk;
+}
+
+/**
+ * `ensureKindBuild` that "builds" the simulator base: pushes "base:start", waits `delayMs`, caches a fake `.app` /
+ * `.apk` at the base's kind dir, pushes "base:end" and reports `source`.
+ */
+function baseBuilder(
+	events: string[],
+	platform: Platform,
+	over: { source?: ResolveSource; delayMs?: number; fails?: string } = {}
+): typeof ensureKindBuild {
+	return async (inp) => {
+		events.push("base:start");
+		await Bun.sleep(over.delayMs ?? 40);
+		if (over.fails) {
+			events.push("base:end");
+			return err(over.fails);
+		}
+		const src = mkdtempSync(join(dir, "built-"));
+		let artifact: string;
+		if (platform === "ios") {
+			artifact = fakeApp(src);
+			mkdirSync(join(artifact, "Frameworks", "hermesvm.framework"), { recursive: true });
+		} else artifact = fakeApk(src);
+		const hash = kindHash(inp.key);
+		const stored = await storeArtifact({
+			store,
+			env,
+			projectKey: KEY,
+			platform,
+			profile: "local:simulator",
+			hash,
+			artifact,
+			source: "build",
+			layout: { dir: kindDir(env, KEY, platform, inp.key), kind: "simulator-base" },
+			now: 1,
+		});
+		if (!stored.success) throw new Error(stored.error);
+		events.push("base:end");
+		return ok({ appPath: stored.data.path, hash, source: over.source ?? "build", installed: false });
+	};
 }
 
 function input(h: Host, applied: Applied, over: Partial<RepackInput> = {}): RepackInput {
@@ -218,10 +303,15 @@ describe("repackApp", () => {
 		});
 		expect(existsSync(join(dirname(first.data.artifact), "meta.json"))).toBe(true);
 		const bundler = h.calls.find((c) => c[0]?.endsWith("/.bin/expo"));
-		expect(bundler?.slice(1, 8)).toEqual(["export:embed", "--platform", "ios", "--dev", "false", "--minify", "true"]);
+		// Hermes compiles its own optimised bytecode: a minified input buys nothing (React Native's own Hermes path)
+		expect(bundler?.slice(1, 8)).toEqual(["export:embed", "--platform", "ios", "--dev", "false", "--minify", "false"]);
+		// Metro keeps its cache between repacks (warden's own dir per bundle env); reset only while that dir has no store
+		expect(bundlerFlags("ios", "expo", "index.ts")).not.toContain("--reset-cache");
 		expect(bundler).toContain("--reset-cache");
 		expect(h.calls.some((c) => c[0]?.endsWith("/hermesc") && c.includes("-emit-binary"))).toBe(true);
-		expect(h.calls.some((c) => c[0] === "node" && c.includes("-o"))).toBe(true);
+		// the bytecode map is written, but composing it with Metro's (~6 s, read by nothing) is left to whoever needs it
+		expect(h.calls.some((c) => c[0]?.endsWith("/hermesc") && c.includes("-output-source-map"))).toBe(true);
+		expect(h.calls.some((c) => c[0] === "node")).toBe(false);
 		expect(stagingLeft()).toEqual([]);
 		expect(existsSync(join(dir, "scratch")) ? readdirSync(join(dir, "scratch")) : []).toEqual([]);
 
@@ -344,6 +434,36 @@ describe("repackApp", () => {
 		await seedBase("base B");
 		await repackApp(input(h, applied, { hermes: async () => false }));
 		expect(getInstall(store, "ios", "SIM-1", "com.x.app")).toBeUndefined();
+	});
+
+	test("Metro gets a persistent cache dir per project and bundle env as its TMPDIR; force empties it", async () => {
+		await seedBase();
+		const bundlerEnvs: Record<string, string | undefined>[] = [];
+		const h = host({ bundlerEnvs });
+		const run = (over: Partial<RepackInput> = {}) =>
+			repackApp(input(h, fresh(), { hermes: async () => false, ...over }));
+		await run();
+		const tmp = bundlerEnvs[0]?.TMPDIR ?? "";
+		expect(tmp.startsWith(join(dir, "home", "metro-cache"))).toBe(true);
+		expect(tmp.endsWith("/")).toBe(true);
+		// Expo's FileStore root is EXPO_METRO_CACHE_OUTPUT_DIR when set (EAS sets it): pinned to the same store
+		expect(bundlerEnvs[0]?.EXPO_METRO_CACHE_OUTPUT_DIR).toBe(join(tmp, "metro-cache"));
+		expect(bundlerEnvs[0]?.EXPO_METRO_CACHE_RESTORE_DIR).toBe("");
+		const resets = () => h.calls.filter((c) => c[0]?.endsWith("/.bin/expo")).map((c) => c.includes("--reset-cache"));
+		mkdirSync(join(tmp, "metro-cache"));
+		writeFileSync(join(tmp, "metro-cache", "cached-transform"), "x");
+		writeFileSync(join(root, "src", "a.ts"), "edited");
+		await run();
+		expect(bundlerEnvs[1]?.TMPDIR).toBe(tmp);
+		expect(existsSync(join(tmp, "metro-cache", "cached-transform"))).toBe(true);
+		// the first bundle into the empty dir reset for free; the store Metro wrote is kept from then on
+		expect(resets()).toEqual([true, false]);
+		await run({ env: { ...env, EXPO_PUBLIC_API: "other" } });
+		expect(bundlerEnvs[2]?.TMPDIR).not.toBe(tmp);
+		await run({ force: true });
+		expect(bundlerEnvs[3]?.TMPDIR).toBe(tmp);
+		expect(existsSync(join(tmp, "metro-cache", "cached-transform"))).toBe(false);
+		for (const e of bundlerEnvs) expect(e.TMPDIR?.startsWith(join(dir, "home", "metro-cache"))).toBe(true);
 	});
 
 	test("force rebuilds a cached repack", async () => {
@@ -469,6 +589,201 @@ describe("repackApp", () => {
 	});
 });
 
+describe("repackApp: a base built in this run", () => {
+	const scratchLeft = () => (existsSync(join(dir, "scratch")) ? readdirSync(join(dir, "scratch")) : []);
+
+	test("iOS: the JS is bundled and Hermes-compiled while the base builds; the base then says which to apply", async () => {
+		const events: string[] = [];
+		const bundlerEnvs: Record<string, string | undefined>[] = [];
+		const h = host({ events, bundlerEnvs });
+		const applied = fresh();
+		mkdirSync(join(root, "node_modules", "hermes-compiler", "hermesc", "osx-bin"), { recursive: true });
+		writeFileSync(join(root, "node_modules", "hermes-compiler", "hermesc", "osx-bin", "hermesc"), "");
+		const hermes = async (_e: Exec, _p: Platform, base: string) => {
+			events.push("hermes?");
+			return existsSync(base);
+		};
+		const res = await repackApp(input(h, applied, { build: true, hermes, ensureBase: baseBuilder(events, "ios") }));
+		if (!res.success || res.data.kind !== "repacked") throw new Error(JSON.stringify(res));
+		expect(events.indexOf("bundle")).toBeLessThan(events.indexOf("base:end"));
+		// hermesc no longer waits for the base: it runs off the critical path, right after the bundler
+		expect(events.indexOf("hermesc")).toBeGreaterThan(events.indexOf("bundle:end"));
+		expect(events.indexOf("hermesc")).toBeLessThan(events.indexOf("base:end"));
+		expect(events.indexOf("hermes?")).toBeGreaterThan(events.indexOf("base:end"));
+		expect(applied).toEqual({ count: 1, bundles: [true] });
+		expect(h.calls.filter((c) => c[0]?.endsWith("/.bin/expo"))).toHaveLength(1);
+		expect(h.calls.filter((c) => c[0]?.endsWith("/hermesc"))).toHaveLength(1);
+		expect(bundlerEnvs[0]?.TMPDIR?.startsWith(join(dir, "home", "metro-cache"))).toBe(true);
+		expect(res.data.bundleMs).toBeGreaterThan(0);
+		expect(res.data.fromBase).toBeUndefined();
+		expect(getBuild(store, KEY, "ios", res.data.hash)).toMatchObject({ kind: "simulator-repack" });
+		expect(stagingLeft()).toEqual([]);
+		expect(scratchLeft()).toEqual([]);
+	});
+
+	test("iOS: a JSC base built alongside gets the plain bundle; the speculative bytecode is dropped", async () => {
+		const events: string[] = [];
+		const h = host({ events });
+		const applied = fresh();
+		mkdirSync(join(root, "node_modules", "hermes-compiler", "hermesc", "osx-bin"), { recursive: true });
+		writeFileSync(join(root, "node_modules", "hermes-compiler", "hermesc", "osx-bin", "hermesc"), "");
+		const res = await repackApp(
+			input(h, applied, { build: true, hermes: async () => false, ensureBase: baseBuilder(events, "ios") })
+		);
+		expect(res).toMatchObject({ success: true, data: { kind: "repacked" } });
+		expect(applied.bundles).toEqual([false]);
+		expect(scratchLeft()).toEqual([]);
+	});
+
+	test("iOS: a speculative hermesc failure only fails a Hermes base", async () => {
+		mkdirSync(join(root, "node_modules", "hermes-compiler", "hermesc", "osx-bin"), { recursive: true });
+		writeFileSync(join(root, "node_modules", "hermes-compiler", "hermesc", "osx-bin", "hermesc"), "");
+		const jsc = fresh();
+		const ok1 = await repackApp(
+			input(host({ hermescFails: true }), jsc, {
+				build: true,
+				hermes: async () => false,
+				ensureBase: baseBuilder([], "ios"),
+			})
+		);
+		expect(ok1).toMatchObject({ success: true, data: { kind: "repacked" } });
+		expect(jsc.bundles).toEqual([false]);
+		rmSync(join(dir, "home", "builds"), { recursive: true, force: true });
+		store.db.run("DELETE FROM builds");
+		const hermesBase = fresh();
+		const failed = await repackApp(
+			input(host({ hermescFails: true }), hermesBase, {
+				build: true,
+				hermes: async () => true,
+				ensureBase: baseBuilder([], "ios"),
+			})
+		);
+		expect(!failed.success && failed.error).toContain("hermesc boom");
+		expect(hermesBase.count).toBe(0);
+		expect(scratchLeft()).toEqual([]);
+	});
+
+	test("iOS: without hermesc in node_modules nothing is compiled ahead; a Hermes base then reports it", async () => {
+		const events: string[] = [];
+		const res = await repackApp(
+			input(host({ events }), fresh(), {
+				build: true,
+				hermes: async () => true,
+				ensureBase: baseBuilder(events, "ios"),
+			})
+		);
+		expect(events).not.toContain("hermesc");
+		expect(!res.success && res.error).toContain("hermesc was not found");
+	});
+
+	test("iOS: a cached base is never raced (bundled after, as before)", async () => {
+		await seedBase();
+		const events: string[] = [];
+		const res = await repackApp(
+			input(host({ events }), fresh(), {
+				build: true,
+				hermes: async () => false,
+				ensureBase: baseBuilder(events, "ios", { source: "cache" }),
+			})
+		);
+		expect(res).toMatchObject({ success: true, data: { kind: "repacked" } });
+		expect(events.indexOf("bundle")).toBeGreaterThan(events.indexOf("base:end"));
+	});
+
+	test("iOS: a failed bundle still waits for the base (cached for next time) and cleans up", async () => {
+		const events: string[] = [];
+		const applied = fresh();
+		const res = await repackApp(
+			input(host({ events, bundleFails: true }), applied, {
+				build: true,
+				hermes: async () => false,
+				ensureBase: baseBuilder(events, "ios"),
+			})
+		);
+		expect(res).toMatchObject({ success: false });
+		expect(!res.success && res.error).toContain("metro exploded");
+		expect(events).toContain("base:end");
+		expect(applied.count).toBe(0);
+		expect(stagingLeft()).toEqual([]);
+		expect(scratchLeft()).toEqual([]);
+	});
+
+	test("iOS: a failed base build discards the bundle made alongside it", async () => {
+		const events: string[] = [];
+		const res = await repackApp(
+			input(host({ events }), fresh(), {
+				build: true,
+				hermes: async () => false,
+				ensureBase: baseBuilder(events, "ios", { fails: "xcodebuild exploded" }),
+			})
+		);
+		expect(!res.success && res.error).toContain("xcodebuild exploded");
+		expect(scratchLeft()).toEqual([]);
+	});
+
+	test("Android: a base built here embeds this JS, so it becomes the repack with no second bundle", async () => {
+		const events: string[] = [];
+		const h = host({ events, apkEntries: ["AndroidManifest.xml", "assets/index.android.bundle", "classes.dex"] });
+		const applied = fresh();
+		const res = await repackApp(
+			input(h, applied, { platform: "android", build: true, ensureBase: baseBuilder(events, "android") })
+		);
+		if (!res.success || res.data.kind !== "repacked") throw new Error(JSON.stringify(res));
+		expect(res.data.fromBase).toBe(true);
+		expect(h.calls.some((c) => c[0]?.endsWith("/.bin/expo"))).toBe(false);
+		expect(applied.count).toBe(0);
+		expect(readFileSync(res.data.artifact, "utf8")).toBe("apk-bytes");
+		const base = getBuild(store, KEY, "android", res.data.baseHash);
+		expect(res.data.artifact).not.toBe(base?.path);
+		expect(getBuild(store, KEY, "android", res.data.hash)).toMatchObject({
+			kind: "simulator-repack",
+			baseHash: res.data.baseHash,
+			jsKey: res.data.jsKey,
+		});
+		const meta = await readRepackMeta(dirname(res.data.artifact));
+		expect(meta?.baseId).toMatch(/^sha256:/);
+		expect(stagingLeft()).toEqual([]);
+
+		const again = await repackApp(input(h, applied, { platform: "android" }));
+		expect(again).toMatchObject({ success: true, data: { kind: "reused", artifact: res.data.artifact } });
+	});
+
+	test("Android: a base built here without an embedded bundle is bundled and repacked as usual", async () => {
+		const events: string[] = [];
+		const h = host({ events, apkEntries: ["AndroidManifest.xml", "classes.dex"] });
+		const applied = fresh();
+		const res = await repackApp(
+			input(h, applied, {
+				platform: "android",
+				build: true,
+				hermes: async () => false,
+				ensureBase: baseBuilder(events, "android"),
+			})
+		);
+		expect(res).toMatchObject({ success: true, data: { kind: "repacked" } });
+		expect(res.success && res.data.kind === "repacked" && res.data.fromBase).toBeFalsy();
+		expect(events.indexOf("bundle")).toBeGreaterThan(events.indexOf("base:end"));
+		expect(applied.count).toBe(1);
+	});
+
+	test("Android: a base another warden built (cache) may hold other JS: bundled and repacked as usual", async () => {
+		const events: string[] = [];
+		const h = host({ events, apkEntries: ["assets/index.android.bundle"] });
+		const applied = fresh();
+		const res = await repackApp(
+			input(h, applied, {
+				platform: "android",
+				build: true,
+				hermes: async () => false,
+				ensureBase: baseBuilder(events, "android", { source: "cache" }),
+			})
+		);
+		expect(res).toMatchObject({ success: true, data: { kind: "repacked" } });
+		expect(applied.count).toBe(1);
+		expect(h.calls.some((c) => c[0]?.endsWith("/.bin/expo"))).toBe(true);
+	});
+});
+
 describe("helpers", () => {
 	test("resolveEntryFile: main file, extension-less main, index fallback, none", () => {
 		expect(resolveEntryFile(root)).toBe(join(root, "index.js"));
@@ -483,9 +798,7 @@ describe("helpers", () => {
 
 	test("bundlerFlags carry no scratch path; the entry is root-relative", () => {
 		const flags = bundlerFlags("android", "expo", "index.ts");
-		expect(flags.join(" ")).toBe(
-			"export:embed --platform android --dev false --minify true --entry-file index.ts --reset-cache"
-		);
+		expect(flags.join(" ")).toBe("export:embed --platform android --dev false --minify false --entry-file index.ts");
 	});
 
 	test("findHermesc prefers hermes-compiler, falls back to react-native/sdks", () => {

@@ -6,7 +6,8 @@ const expoConfig: ExpoConfig = {
 	owner: "delacour",
 	scheme: "warden-example",
 	version: "0.0.0",
-	orientation: "portrait",
+	// Turns with the device, so `app/landscape` can tap a landscape interface; every other spec keeps the device upright.
+	orientation: "default",
 	userInterfaceStyle: "automatic",
 	platforms: ["ios", "android"],
 	ios: {
@@ -58,16 +59,6 @@ const expoConfig: ExpoConfig = {
 			"expo-dev-client",
 			{
 				launchMode: "most-recent",
-			},
-		],
-		// Xcode 27's iOS SDK requires the UIScene lifecycle; the SDK 57 prebuild template has none, so an app built
-		// with it traps at launch (NoSceneLifecycleAdoption). The plugin adds the scene manifest and delegate.
-		[
-			"expo-build-properties",
-			{
-				ios: {
-					enableSceneSupport: true,
-				},
 			},
 		],
 	],

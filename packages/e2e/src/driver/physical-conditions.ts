@@ -12,9 +12,12 @@ export const PHYSICAL_CONDITION_OPS = [
 	"locale",
 	"a11y",
 	"battery",
+	"keyboard",
+	"keyboardState",
 	"memoryWarning",
 	"push",
 	"camera",
+	"passkeys",
 ] as const satisfies readonly (keyof Driver)[];
 
 type PhysicalConditionOps = Pick<Driver, (typeof PHYSICAL_CONDITION_OPS)[number]>;
@@ -41,8 +44,11 @@ export function physicalConditionOps(device: string): PhysicalConditionOps {
 		locale: () => refuse("locale"),
 		a11y: () => refuse("a11y"),
 		battery: () => refuse("battery"),
+		keyboard: () => refuse("keyboard"),
+		keyboardState: () => refuse("keyboardState"),
 		memoryWarning: () => refuse("memoryWarning"),
 		push: () => refuse("push"),
 		camera: () => refuse("camera"),
+		passkeys: () => refuse("passkeys"),
 	};
 }

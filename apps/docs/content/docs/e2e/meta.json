@@ -5,11 +5,13 @@
 	"root": true,
 	"pages": [
 		"index",
+		"add-to-existing-app",
 		"how-it-works",
 		"---Write specs---",
 		"specs",
 		"author-specs",
 		"accessibility",
+		"conditions",
 		"---Run suites---",
 		"suites",
 		"remap-hosts",

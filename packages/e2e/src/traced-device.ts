@@ -12,9 +12,13 @@ import type { SpanRunner } from "./runner/span";
  */
 export function traceDevice(device: Device, span: SpanRunner | undefined): Device {
 	if (span === undefined) return device;
-	const { network, location, clock, permissions, camera } = device;
+	const { network, location, clock, permissions, camera, passkeys } = device;
 	const { screenReader } = device;
 	const traced: Device = {
+		os: device.os,
+		isIOS: device.isIOS,
+		isAndroid: device.isAndroid,
+		select: (options) => device.select(options),
 		a11yAudit: (options) => span("device.a11yAudit", () => device.a11yAudit(options)),
 		announcements: (options) => span("device.announcements", () => device.announcements(options)),
 		screenReader: {
@@ -61,10 +65,21 @@ export function traceDevice(device: Device, span: SpanRunner | undefined): Devic
 		locale: (tag, options) => span("device.locale", () => device.locale(tag, options)),
 		a11y: (op) => span("device.a11y", () => device.a11y(op)),
 		battery: (op) => span("device.battery", () => device.battery(op)),
+		keyboard: (mode) => span("device.keyboard", () => device.keyboard(mode)),
+		keyboardVisible: () => span("device.keyboardVisible", () => device.keyboardVisible()),
 		camera: {
 			set: (path, options) => span("device.camera.set", () => camera.set(path, options)),
 			clear: (facing) => span("device.camera.clear", () => camera.clear(facing)),
 			status: () => span("device.camera.status", () => camera.status()),
+		},
+		passkeys: {
+			set: (options) => span("device.passkeys.set", () => passkeys.set(options)),
+			off: () => span("device.passkeys.off", () => passkeys.off()),
+			add: (input) => span("device.passkeys.add", () => passkeys.add(input)),
+			remove: (credentialId) => span("device.passkeys.remove", () => passkeys.remove(credentialId)),
+			clear: () => span("device.passkeys.clear", () => passkeys.clear()),
+			list: (options) => span("device.passkeys.list", () => passkeys.list(options)),
+			status: () => span("device.passkeys.status", () => passkeys.status()),
 		},
 		memoryWarning: (options) => span("device.memoryWarning", () => device.memoryWarning(options)),
 		push: (payload, options) => span("device.push", () => device.push(payload, options)),
@@ -79,6 +94,7 @@ export function traceDevice(device: Device, span: SpanRunner | undefined): Devic
 			status: () => span("device.biometrics.status", () => device.biometrics.status()),
 			enroll: () => span("device.biometrics.enroll", () => device.biometrics.enroll()),
 			unenroll: () => span("device.biometrics.unenroll", () => device.biometrics.unenroll()),
+			reenroll: () => span("device.biometrics.reenroll", () => device.biometrics.reenroll()),
 			match: () => span("device.biometrics.match", () => device.biometrics.match()),
 			fail: () => span("device.biometrics.fail", () => device.biometrics.fail()),
 		},

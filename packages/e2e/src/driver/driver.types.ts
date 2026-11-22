@@ -2,12 +2,19 @@ import type {
 	CameraCondition,
 	ClockCondition,
 	HostFault,
+	ImeState,
+	KeyboardMode,
 	LocationCondition,
 	NetworkCondition,
+	PasskeyCredential,
+	PasskeyMode,
+	PasskeyProviderSettings,
+	PasskeyUv,
 	PermissionName,
 	PermissionState,
 	TextSize,
 } from "@delacour/warden-core/conditions/conditions.types";
+import type { PasskeyView } from "@delacour/warden-core/conditions/passkey-store";
 import type { AsyncResult } from "@delacour/warden-types/result";
 import type { ScreenReaderState } from "../a11y/a11y.types";
 import type { BridgeStall } from "./bridge-stall";
@@ -48,7 +55,11 @@ export type DriverErrorCode =
 	// a network / clock condition needs the app launched with the warden dylib and the app is running without it
 	| "E_NETWORK_RELAUNCH"
 	// the camera op needs an Android emulator launched with a camera source (`--camera`) and this one was not
-	| "E_CAMERA_DEVICE";
+	| "E_CAMERA_DEVICE"
+	// passkeys need Android 14 (API 34) or later: the Credential Manager provider API
+	| "E_PASSKEY_API"
+	// the virtual authenticator's credential store does not read or write
+	| "E_PASSKEY_STORE";
 
 export type DriverError = { code: DriverErrorCode; message: string; retryable: boolean; detail?: unknown };
 
@@ -195,11 +206,18 @@ export type KeyName = "Enter" | "Backspace" | "Tab" | "Space" | "Escape" | "Dele
 
 export type Modifier = "shift" | "cmd" | "alt" | "ctrl";
 
-/** What `Driver.biometrics` does: read the enrollment, (un)enroll, or present a matching / non-matching biometric. */
-export type BiometricOp = "status" | "enroll" | "unenroll" | "match" | "fail";
+/**
+ * What `Driver.biometrics` does: read the enrollment, (un)enroll, re-enroll (a new enrolment, like removing and adding
+ * a face), or present a matching / non-matching biometric.
+ */
+export type BiometricOp = "status" | "enroll" | "unenroll" | "reenroll" | "match" | "fail";
 
-/** `modality`: what the device scans, iOS Face ID (`face`) or Touch ID and Android (`fingerprint`). */
-export type BiometricState = { enrolled: boolean; modality: "face" | "fingerprint" };
+/**
+ * `modality`: what the device scans, iOS Face ID (`face`) or Touch ID and Android (`fingerprint`). `generation`: after
+ * `reenroll` on an iOS simulator with the Keychain ACL shim on, the enrolment generation `.biometryCurrentSet` items
+ * are checked against (absent otherwise).
+ */
+export type BiometricState = { enrolled: boolean; modality: "face" | "fingerprint"; generation?: number };
 
 export type AlertInfo = { title?: string; message?: string; buttons: Element[] };
 
@@ -361,6 +379,21 @@ export interface Driver {
 	 * OS and the app. iOS: status bar override only (`cosmetic: true`): the app still reads the real battery.
 	 */
 	battery(op: BatteryOp | null): DriverResult<BatteryState>;
+	/**
+	 * The on-screen keyboard mode (KBD-2): `software` keeps it up while warden types, `hardware` hides it (input as from
+	 * a connected keyboard). Live, no relaunch. iOS simulator: the injected dylib (`appliesOnLaunch` when the running
+	 * app was launched without it). Android: disables the soft IMEs (stashed on the device, restored by `software` and on release). Physical iOS:
+	 * `E_UNSUPPORTED`.
+	 */
+	keyboard(mode: KeyboardMode): DriverResult<KeyboardResult>;
+	/** The mode in force and whether a keyboard is on screen now (a `keyboard` element in the accessibility tree). */
+	keyboardState(): DriverResult<KeyboardState>;
+	/**
+	 * Takes the on-screen keyboard down without a keystroke that could submit a form. iOS simulator: the injected
+	 * dylib resigns the first responder (`via: "resign"`); an app launched without it falls back to Enter (`via:
+	 * "key"`, with a warning in the log). Android: back. Physical iPhone: Enter.
+	 */
+	dismissKeyboard(): DriverResult<DismissKeyboardResult>;
 	/** Android: `am send-trim-memory RUNNING_CRITICAL` to the running app. iOS: `E_UNSUPPORTED` (no way verified to reach an app). */
 	memoryWarning(opts?: SettingOptions): DriverResult<void>;
 	/** iOS: `simctl push` of an APNs payload (needs `aps`) to the app. Android: `E_UNSUPPORTED`. */
@@ -374,6 +407,14 @@ export interface Driver {
 	 * emulator: the emulator's `imagefile:` / `videofile:` camera. Physical devices: `E_UNSUPPORTED`.
 	 */
 	camera(op: CameraCondition | null, opts?: SettingOptions): DriverResult<CameraState>;
+	/**
+	 * The virtual authenticator: an app's passkey create / sign-in calls are answered by warden with test keys, no
+	 * iCloud / Google account. iOS: the injected dylib answers `ASAuthorizationController` (live; an app launched
+	 * without it gets it from the next launch, `appliesOnLaunch`). Android (API 34+, else `E_PASSKEY_API`): warden's
+	 * credential provider app, enabled as the device's provider. Credentials last for the lease. Physical devices:
+	 * `E_UNSUPPORTED`.
+	 */
+	passkeys(op: PasskeyOp, opts?: SettingOptions): DriverResult<PasskeyState>;
 	readonly app: AppCommands;
 	close(): Promise<void>;
 }
@@ -456,6 +497,14 @@ export type A11yState = {
 	screenReaderPrevious?: { services: string | null; enabled: string | null };
 };
 
+/** `previousIme` (Android `hardware`): the input methods switched off, for the lease record. */
+export type KeyboardResult = { mode: KeyboardMode; appliesOnLaunch?: boolean; previousIme?: ImeState };
+
+/** `via`: how the keyboard was dismissed; `key` (Enter) can submit the focused field. */
+export type DismissKeyboardResult = { via: "resign" | "key" | "back" };
+
+export type KeyboardState = { mode: KeyboardMode; visible: boolean };
+
 export type BatteryOp = { level?: number; charging?: boolean };
 
 export type BatteryState = { level?: number; charging?: boolean; cosmetic: boolean };
@@ -470,6 +519,35 @@ export type CameraState = {
 	appliesOnLaunch?: boolean;
 	appliesOnCameraOpen?: boolean;
 	rebooted?: boolean;
+};
+
+/**
+ * One change to the virtual authenticator. `set` turns it on (and changes mode / uv; a field left out keeps its value,
+ * `auto` / `match` the first time); `add` stores a credential as if the app had created it (a backend fixture's key);
+ * `off` turns the authenticator off and keeps the credentials; `list` / `status` change nothing.
+ */
+export type PasskeyOp =
+	| { kind: "set"; mode?: PasskeyMode; uv?: PasskeyUv }
+	| { kind: "add"; credential: PasskeyCredential }
+	| { kind: "remove"; credentialId: string }
+	| { kind: "clear" }
+	| { kind: "list"; rpId?: string; withKeys?: boolean }
+	| { kind: "status" }
+	| { kind: "off" };
+
+/**
+ * The authenticator after the op. `credentials` (newest first, filtered by a `list` op's rp) carry their private key
+ * only for `list` with `withKeys`. `appliesOnLaunch`: no running app has the authenticator yet, the next launch picks
+ * it up (iOS). `previousProvider` (Android, only on the op that first enabled warden's provider): the device's
+ * credential-provider settings before, for the lease record, so release restores them.
+ */
+export type PasskeyState = {
+	enabled: boolean;
+	mode: PasskeyMode;
+	uv: PasskeyUv;
+	credentials: PasskeyView[];
+	appliesOnLaunch?: boolean;
+	previousProvider?: PasskeyProviderSettings;
 };
 
 /** An APNs payload: an object with an `aps` key (4096 bytes at most). */

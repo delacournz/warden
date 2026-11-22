@@ -63,10 +63,14 @@ export const DRIVER_OPS = [
 	"locale",
 	"a11y",
 	"battery",
+	"keyboard",
+	"keyboardState",
+	"dismissKeyboard",
 	"memoryWarning",
 	"push",
 	"biometrics",
 	"camera",
+	"passkeys",
 ] as const;
 export type DriverOp = (typeof DRIVER_OPS)[number];
 

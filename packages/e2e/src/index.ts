@@ -1,4 +1,11 @@
 export type {
+	KeyboardMode,
+	PasskeyCredential,
+	PasskeyMode,
+	PasskeyUv,
+} from "@delacour/warden-core/conditions/conditions.types";
+export type { PasskeyInput, PasskeyView } from "@delacour/warden-core/conditions/passkey-store";
+export type {
 	A11yAuditOptions,
 	A11yAuditResult,
 	A11yEvent,
@@ -23,16 +30,18 @@ export type {
 	DeviceClock,
 	DeviceLocation,
 	DeviceNetwork,
+	DevicePasskeys,
 	DevicePermissions,
 	Duration,
 	FlapOptions,
 	LocationPoint,
 	NetworkSetOptions,
 	NetworkStatus,
+	PasskeySetOptions,
 	RouteOptions,
 	TimelineStepInput,
 } from "./conditions/device-conditions";
-export type { BiometricState, DeviceBiometrics } from "./device";
+export type { BiometricState, DeviceBiometrics, PlatformSelect } from "./device";
 export type {
 	A11yAnnouncement,
 	A11yAnnouncements,
@@ -42,7 +51,14 @@ export type {
 	DeviceScreenReader,
 	ScreenReaderSpokenOptions,
 } from "./device-a11y";
-export type { A11yOp, A11yState, CameraState } from "./driver/driver.types";
+export type {
+	A11yOp,
+	A11yState,
+	CameraState,
+	KeyboardResult,
+	KeyboardState,
+	PasskeyState,
+} from "./driver/driver.types";
 export { E2eError } from "./errors";
 export type { AnnouncedOptions, PassA11yAuditOptions } from "./expect/a11y-matchers";
 export { expect } from "./expect/expect";

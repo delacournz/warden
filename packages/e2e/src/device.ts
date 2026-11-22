@@ -13,6 +13,8 @@ import {
 	findButton,
 	firstOf,
 	isAutofillSaveSheet,
+	isFaceIdRetryButton,
+	lastUnlessDismiss,
 	nameOf,
 } from "./alert-buttons";
 import { createAlertReader } from "./alert-reader";
@@ -25,6 +27,7 @@ import {
 	type DeviceConditions,
 	type DeviceLocation,
 	type DeviceNetwork,
+	type DevicePasskeys,
 	type DevicePermissions,
 	registerConditions,
 	type TimelineStepInput,
@@ -105,7 +108,8 @@ export type { BiometricState };
 /**
  * Simulated Face ID / Touch ID / fingerprint (simulators and emulators only). Every method answers the state after the op.
  * iOS: the first prompt per app shows an "Allow X to use Face ID?" alert; answer it with `device.alert("accept")`.
- * Enroll before installing or launching the app: a new enrollment invalidates biometry-bound keys.
+ * Enroll before installing or launching the app: a new enrollment invalidates biometry-bound keys (`reenroll` does that
+ * on purpose; with the Keychain ACL shim on, `.biometryCurrentSet` Keychain items written before it stop reading).
  * Android: `enroll` / `unenroll` throw `ACTION_FAILED` (driver `E_UNSUPPORTED`); enrollment comes from the golden snapshot, so set
  * the profile's `biometrics: true`.
  */
@@ -115,13 +119,45 @@ export type DeviceBiometrics = {
 	enroll(): Promise<BiometricState>;
 	/** iOS: removes the enrollment. Android: unsupported. */
 	unenroll(): Promise<BiometricState>;
+	/**
+	 * iOS: a new enrolment (unenroll + enroll), like removing and adding a face. With the Keychain ACL shim on the
+	 * answer carries the new `generation`: `.biometryCurrentSet` items written before read `errSecItemNotFound`
+	 * (`-25300`), or ask for the passcode when their ACL allows it. Android: unsupported.
+	 */
+	reenroll(): Promise<BiometricState>;
 	/** Presents a matching face / finger to the pending prompt. */
 	match(): Promise<BiometricState>;
 	/** Presents a non-matching face / finger to the pending prompt. */
 	fail(): Promise<BiometricState>;
 };
 
+/**
+ * Values per platform for `device.select`: both `ios` and `android`, or a `default` for whichever is left out.
+ * A platform key wins over `default` even when its value is `undefined`.
+ */
+export type PlatformSelect<T> = { ios: T; android: T; default?: T } | { ios?: T; android?: T; default: T };
+
+/** The value of `options` for `platform`: its own key when present, else `default`. */
+export function selectForPlatform<T>(platform: Platform, options: PlatformSelect<T>): T {
+	if (Object.hasOwn(options, platform)) return options[platform] as T;
+	return options.default as T;
+}
+
 export type Device = DeviceA11y & {
+	/**
+	 * The platform under test (`"ios"` | `"android"`), like React Native's `Platform.OS`. Branch a flow on it:
+	 * `if (device.isAndroid) await device.back();`. To skip a whole test use `test(title, { platforms: ["ios"] }, …)`.
+	 */
+	readonly os: Platform;
+	/** `device.os === "ios"`. */
+	readonly isIOS: boolean;
+	/** `device.os === "android"`. */
+	readonly isAndroid: boolean;
+	/**
+	 * The value for the platform under test, like React Native's `Platform.select`:
+	 * `screen.getByText(device.select({ ios: "Done", android: "OK" }))`. Give both platforms, or a `default`.
+	 */
+	select<T>(options: PlatformSelect<T>): T;
 	/**
 	 * Answers the system alert / sheet on top. `accept` presses the first present of OK, Allow, Open,
 	 * Continue, Yes, Done, Allow While Using App, Allow Once (else the last button); `dismiss` the first
@@ -144,13 +180,13 @@ export type Device = DeviceA11y & {
 	back(): Promise<void>;
 	orientation(set?: Orientation): Promise<Orientation>;
 	appearance(set?: "light" | "dark"): Promise<"light" | "dark">;
-	/** Simulated biometrics: `status`, `enroll`, `unenroll`, `match`, `fail`; see {@link DeviceBiometrics}. */
+	/** Simulated biometrics: `status`, `enroll`, `unenroll`, `reenroll`, `match`, `fail`; see {@link DeviceBiometrics}. */
 	readonly biometrics: DeviceBiometrics;
 	clipboard(): Promise<string>;
 	setClipboard(text: string): Promise<void>;
 	/**
-	 * Dismisses the soft keyboard when the snapshot shows one, else does nothing. iOS presses Enter
-	 * (which may submit the focused field); Android presses back.
+	 * Dismisses the soft keyboard when the snapshot shows one, else does nothing. iOS resigns the first responder
+	 * (an app launched without the injected library gets Enter, which may submit the field); Android presses back.
 	 */
 	hideKeyboard(): Promise<void>;
 	/** Saves `<attemptDir>/screenshots/NNN-<name>.png` and returns the path. */
@@ -194,11 +230,25 @@ export type Device = DeviceA11y & {
 	/** Battery level and charging: real on Android emulators, status bar only on iOS (`cosmetic: true`). */
 	battery: DeviceConditions["battery"];
 	/**
+	 * The on-screen keyboard mode: `"software"` (the default: it stays up while the spec types), `"hardware"` (hidden,
+	 * as with a connected keyboard) or `"toggle"`. Live. Put back to the suite's `conditions.keyboard` when the test
+	 * ends. Physical iPhones: `E_UNSUPPORTED`.
+	 */
+	keyboard: DeviceConditions["keyboard"];
+	/** Whether the on-screen keyboard is up now, read from the accessibility tree. `expect(device).toHaveKeyboard()` polls it. */
+	keyboardVisible(): Promise<boolean>;
+	/**
 	 * Simulated camera: `set("fixtures/qr.png", { facing })`, `clear`, `status`. The asset (png, jpg, heic, mp4, mov; path relative
 	 * to the spec file) plays in the app's real camera. iOS: live in an app launched with the camera, else from the next launch.
 	 * Android: a `--camera` device; an image shows on the next camera open, a video feed reboots the emulator.
 	 */
 	readonly camera: DeviceCamera;
+	/**
+	 * Simulated passkeys (a virtual authenticator, test keys only): `set({ mode, uv })`, `off`, `add`, `remove`, `clear`,
+	 * `list`, `status`. The app's real passkey create / sign-in calls are answered by warden. iOS: live in an app launched
+	 * with it, else from the next launch. Android: API 34+. Credentials stay for the lease; mode and uv go back at test end.
+	 */
+	readonly passkeys: DevicePasskeys;
 	/** Android: a critical trim-memory signal to the app. iOS: `E_UNSUPPORTED`. */
 	memoryWarning: DeviceConditions["memoryWarning"];
 	/** iOS: delivers an APNs payload to the app. Android: `E_UNSUPPORTED`. */
@@ -249,17 +299,24 @@ function buttonNames(info: AlertInfo): string {
 	return info.buttons.map((b) => nameOf(b) ?? "?").join(", ");
 }
 
+function acceptTarget(buttons: readonly Element[], platform: Platform): Element | undefined {
+	const found =
+		platform !== "android"
+			? (firstOf(buttons, ACCEPT_BUTTONS) ?? lastUnlessDismiss(buttons))
+			: (androidButton(buttons, ANDROID_PERMISSION_ALLOW_IDS) ??
+				firstOf(buttons, ACCEPT_BUTTONS) ??
+				androidButton(buttons, [ANDROID_POSITIVE_ID]) ??
+				lastUnlessDismiss(buttons));
+	if (found === undefined && buttons.length > 0) {
+		const names = buttons.map((b) => nameOf(b) ?? "?").join(", ");
+		throw new E2eError("ACTION_FAILED", `alert has no affirmative button to accept (buttons: ${names})`);
+	}
+	return found;
+}
+
 function alertTarget(info: AlertInfo, action: AlertAction, platform: Platform): Element | undefined {
 	const { buttons } = info;
-	if (action === "accept") {
-		if (platform !== "android") return firstOf(buttons, ACCEPT_BUTTONS) ?? buttons[buttons.length - 1];
-		return (
-			androidButton(buttons, ANDROID_PERMISSION_ALLOW_IDS) ??
-			firstOf(buttons, ACCEPT_BUTTONS) ??
-			androidButton(buttons, [ANDROID_POSITIVE_ID]) ??
-			buttons[buttons.length - 1]
-		);
-	}
+	if (action === "accept") return acceptTarget(buttons, platform);
 	// Cancel on "Open in …?" only throws away a link the test opened: open it
 	if (action === "dismiss" && isOpenInSheet(info)) return findButton(buttons, "Open");
 	if (action === "dismiss") {
@@ -385,6 +442,10 @@ export function createDevice({
 	}
 
 	const device: Device = {
+		os: driver.platform,
+		isIOS: driver.platform === "ios",
+		isAndroid: driver.platform === "android",
+		select: (options) => selectForPlatform(driver.platform, options),
 		a11yAudit: a11y.a11yAudit,
 		screenReader: a11y.screenReader,
 		announcements: a11y.announcements,
@@ -400,7 +461,12 @@ export function createDevice({
 		locale: conditions.locale,
 		a11y: conditions.a11y,
 		battery: conditions.battery,
+		keyboard: conditions.keyboard,
+		async keyboardVisible() {
+			return (await unwrap(() => driver.keyboardState(), "read the keyboard", signal())).visible;
+		},
 		camera: conditions.camera,
+		passkeys: conditions.passkeys,
 		memoryWarning: conditions.memoryWarning,
 		push: conditions.push,
 		timeline: (steps) => conditions.timeline(steps),
@@ -419,7 +485,8 @@ export function createDevice({
 			const target = alertTarget(info, action, driver.platform);
 			if (target === undefined) return false;
 			await pressAlertButton(target, "press alert button");
-			if (driver.platform === "ios") await confirmAlertGone(info, target);
+			// the Face ID retry button leaves its sheet up on a simulator: one press, no "still showing" check
+			if (driver.platform === "ios" && !isFaceIdRetryButton(target)) await confirmAlertGone(info, target);
 			return true;
 		},
 
@@ -469,6 +536,7 @@ export function createDevice({
 			status: () => biometric("status"),
 			enroll: () => biometric("enroll"),
 			unenroll: () => biometric("unenroll"),
+			reenroll: () => biometric("reenroll"),
 			match: () => biometric("match"),
 			fail: () => biometric("fail"),
 		},
@@ -482,10 +550,8 @@ export function createDevice({
 		},
 
 		async hideKeyboard() {
-			const snapshot = await readSnapshot();
-			if (!snapshot.flat.some((element) => element.role === "keyboard")) return;
-			if (driver.platform === "ios") await unwrap(() => driver.key("Enter"), "hide keyboard", signal());
-			else await unwrap(() => driver.pressButton("back"), "hide keyboard", signal());
+			if (!(await device.keyboardVisible())) return;
+			await unwrap(() => driver.dismissKeyboard(), "hide keyboard", signal());
 		},
 
 		async screenshot(name) {

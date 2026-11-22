@@ -392,6 +392,11 @@ struct BridgeStallReport: Sendable, Equatable {
   var recycles = 0
   /// Every recycle this helper may do was spent before this read (`BridgeReaper.exhausted`).
   var recyclesExhausted = false
+  /// backboardd restarts this helper made before this read (`AXWedgeRecovery.restarts`).
+  var axWedgeRestarts = 0
+  /// `checking`: both readers were silent on this read, and the helper checks the sim for a wedged accessibility
+  /// server (and restarts backboardd when it is).
+  var axWedge: String?
 
   var json: JSON {
     var fields: [String: JSON] = ["stage": .string(stage.rawValue), "cold": .bool(cold), "probes": .int(probes)]
@@ -401,6 +406,8 @@ struct BridgeStallReport: Sendable, Equatable {
     if let cooldownRemainingMs { fields["cooldownRemainingMs"] = .int(cooldownRemainingMs) }
     if recycles > 0 { fields["recycles"] = .int(recycles) }
     if recyclesExhausted { fields["recyclesExhausted"] = .bool(true) }
+    if axWedgeRestarts > 0 { fields["axWedgeRestarts"] = .int(axWedgeRestarts) }
+    if let axWedge { fields["axWedge"] = .string(axWedge) }
     return .object(fields)
   }
 }
@@ -503,13 +510,25 @@ extension Session {
     now: @escaping @Sendable () -> Double,
     log: @escaping @Sendable (String) -> Void,
     bridgeName: String,
-    guestAgeSeconds: @Sendable () -> Double? = { nil }
+    guestAgeSeconds: @Sendable () -> Double? = { nil },
+    wedge: AXWedgeRecovery? = nil
   ) async throws -> AXOutcome<Value> {
+    if let wedge, await wedge.waitWhileRecovering(ms: AXWedgeRecovery.waitWhileRecoveringMs) {
+      throw wedge.recoveringError()
+    }
     if requested == .ax {
       guard let host else {
         throw WireError(.axUnavailable, "the host accessibility (ax) reader could not be created")
       }
-      return AXOutcome(value: try await host(), backend: .ax, fallback: nil)
+      do {
+        let value = try await host()
+        wedge?.readersAnswered()
+        return AXOutcome(value: value, backend: .ax, fallback: nil)
+      } catch {
+        // an explicit ax read has no bridge to ask: its silence alone counts towards the wedge check
+        if AXWedgeRecovery.isServiceSilent(error) { wedge?.suspect() }
+        throw error
+      }
     }
 
     let cold = warmth.isCold
@@ -519,11 +538,16 @@ extension Session {
         stage: stage, readMs: readMs, deadlineMs: deadlineMs,
         guestAgeMs: guestAgeSeconds().map { Int(($0 * 1000).rounded()) }, cold: cold,
         cooldownRemainingMs: gate.cooldownRemainingMs(now: now(), cooldownSeconds: policy.cooldownSeconds),
-        probes: gate.failuresInARow, recycles: recycled.count, recyclesExhausted: recycled.exhausted)
+        probes: gate.failuresInARow, recycles: recycled.count, recyclesExhausted: recycled.exhausted,
+        axWedgeRestarts: wedge?.restarts ?? 0)
     }
 
     let reason: String
-    let stall: BridgeStallReport
+    var stall: BridgeStallReport
+    /// The bridge was silent (stalled, skipped after a stall, or joined a stalled warm-up), not just failing.
+    var bridgeSilent = true
+    /// This read already counted towards the wedge check (the guest said the service itself did not answer).
+    var suspected = false
     let probe = { () -> Task<BridgeProbe.Outcome, Never>? in
       guard let recovery else { return nil }
       return startProbe(
@@ -568,6 +592,7 @@ extension Session {
           warmth.noteSuccess(generation: generation)
           health.recordSuccess()
           gate.recordSuccess()
+          wedge?.readersAnswered()
           return AXOutcome(value: value, backend: .axbridge, fallback: nil)
         } catch {
           let readMs = Session.elapsedMs(since: started)
@@ -581,7 +606,18 @@ extension Session {
             gate.recordFailure()
           }
           stall = report(.read, readMs: readMs, deadlineMs: deadlineMs)
-          guard requested == nil, isBridgeFailure(error), host != nil else {
+          // the guest's own AX query timed out: the in-sim accessibility service did not answer it. Counted now, so a
+          // caller's deadline that ends the ax fallback below still leaves the read counted (an ax answer clears it).
+          let serviceSilent = AXWedgeRecovery.isServiceSilent(error)
+          if serviceSilent, let wedge, wedge.suspect() != nil {
+            stall.axWedge = "checking"
+          }
+          suspected = serviceSilent
+          // a cold guest's query timing out is a warming service on a fresh boot, not a dead bridge: its retryable
+          // error goes back (counted above, so a real wedge still reaches the check) instead of asking the same
+          // warming service again through ax, which kept a fresh sim's service from coming up
+          let fallBackOnSilence = serviceSilent && !coldAtStart
+          guard requested == nil, isBridgeFailure(error) || fallBackOnSilence, host != nil else {
             if var stalled = error as? BridgeStalled {
               stalled.report = stall
               throw stalled
@@ -589,6 +625,7 @@ extension Session {
             throw error
           }
           reason = WireError.from(error).message
+          bridgeSilent = error is BridgeStalled || isGuestSilent(error) || serviceSilent
         }
       }
     } else {
@@ -597,14 +634,25 @@ extension Session {
       }
       reason = "axbridge reader unavailable (bridge \(bridgeName))"
       stall = report(.connect)
+      bridgeSilent = false
     }
     log("axbridge -> ax fallback: \(reason)")
     do {
       let value = try await host!()
+      wedge?.readersAnswered()
       return AXOutcome(value: value, backend: .ax, fallback: Fallback(reason: reason, stall: stall))
     } catch {
+      // both readers silent: the accessibility server itself may have wedged
+      if !suspected, bridgeSilent, AXWedgeRecovery.isServiceSilent(error), let wedge, wedge.suspect() != nil {
+        stall.axWedge = "checking"
+      }
       throw AXReadersFailed(bridgeReason: reason, host: error, stall: stall)
     }
+  }
+
+  /// The backend's word for a guest that did not answer.
+  static func isGuestSilent(_ error: any Error) -> Bool {
+    (error as? GuestError)?.isGuestSilent ?? false
   }
 
   /// What a stalled bridge read leaves behind. A cold guest's first stall is exempt (asked again next read); any

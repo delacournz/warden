@@ -47,6 +47,23 @@ describe("warden e2e", () => {
 		expect(c.stderr.join("\n")).toContain("2/2 spec(s) passed — gate passed");
 	});
 
+	test("the report and the last lines carry the run's setup / tests / teardown split", async () => {
+		write("src/chat/lazy.tsx", "export const x = 2;\n");
+		const c = setup([]);
+		let clock = 1_000_000;
+		c.now = () => {
+			clock += 1_000;
+			return clock;
+		};
+		const h = harness();
+		expect(await createE2eCommand(h.deps).run(c)).toBe(0);
+		const timing = reportOf(h.files, c).timing;
+		expect(timing?.testsMs).toBeGreaterThan(0);
+		expect(timing?.setupMs).toBeGreaterThan(0);
+		expect((timing?.setupMs ?? 0) + (timing?.testsMs ?? 0) + (timing?.teardownMs ?? 0)).toBe(timing?.totalMs ?? -1);
+		expect(c.stderr.at(-1)).toMatch(/^warden e2e: took \S+ — setup \S+ · tests \S+ · teardown \S+$/);
+	});
+
 	test("an optional spec failing doesn't fail the gate; a required one does", async () => {
 		write("src/chat/lazy.tsx", "export const x = 2;\n");
 		write("src/settings/form.tsx", "export const y = 2;\n");
@@ -702,6 +719,29 @@ describe("warden e2e", () => {
 			const h = harness();
 			expect(await createE2eCommand(h.deps).run(c)).toBe(0);
 			expect(h.jobs()[0]?.opts.env.WARDEN_HOSTS).toBeUndefined();
+		});
+
+		test("the suite's keychainAcl (over the top-level one) is WARDEN_KEYCHAIN_ACL on iOS; --keychain-acl / --no-keychain-acl win", async () => {
+			await resuite({ keychainAcl: false }, { keychainAcl: true });
+			const suite = setup(["--files", "src/chat/lazy.tsx"]);
+			const h = harness();
+			expect(await createE2eCommand(h.deps).run(suite)).toBe(0);
+			expect(h.jobs()[0]?.opts.env.WARDEN_KEYCHAIN_ACL).toBe("0");
+			const on = setup(["--files", "src/chat/lazy.tsx", "--keychain-acl"]);
+			const g = harness();
+			expect(await createE2eCommand(g.deps).run(on)).toBe(0);
+			expect(g.jobs()[0]?.opts.env.WARDEN_KEYCHAIN_ACL).toBe("1");
+		});
+
+		test("no keychainAcl anywhere, no WARDEN_KEYCHAIN_ACL; --no-keychain-acl sends 0", async () => {
+			const plain = setup(["--files", "src/chat/lazy.tsx"]);
+			const h = harness();
+			expect(await createE2eCommand(h.deps).run(plain)).toBe(0);
+			expect(h.jobs()[0]?.opts.env.WARDEN_KEYCHAIN_ACL).toBeUndefined();
+			const off = setup(["--files", "src/chat/lazy.tsx", "--no-keychain-acl"]);
+			const g = harness();
+			expect(await createE2eCommand(g.deps).run(off)).toBe(0);
+			expect(g.jobs()[0]?.opts.env.WARDEN_KEYCHAIN_ACL).toBe("0");
 		});
 
 		test("no conditions, no WARDEN_CONDITIONS", async () => {

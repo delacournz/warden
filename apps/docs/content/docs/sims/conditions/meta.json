@@ -8,9 +8,11 @@
 		"biometrics",
 		"permissions",
 		"camera",
+		"passkeys",
 		"locale",
 		"accessibility",
 		"battery",
+		"keyboard",
 		"events"
 	]
 }
