@@ -44,7 +44,9 @@ describe.skipIf(sshdSkipReason(process.env) !== undefined)("warden host over a l
 		expect(readFileSync(join(loop.sshd.dir, "authorized_keys"), "utf8")).toContain("__host-serve --key SHA256:");
 
 		const doctor = await host(loop, ["doctor", "loop", "--json"]);
-		expect(doctor.json).toMatchObject({ checks: [{ name: "warden", ok: true }, { name: "leases" }] });
+		expect(doctor.json).toMatchObject({
+			checks: [{ name: "warden", ok: true }, { name: "leases" }, { name: "stream" }],
+		});
 
 		if (record === undefined) throw new Error("no record");
 		const refused = await runOnHost(loop.laptop, record, [record.wardenPath ?? "warden", "gc", "--json"]);

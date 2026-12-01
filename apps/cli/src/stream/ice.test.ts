@@ -22,7 +22,7 @@ describe("resolveIce mode", () => {
 			expect(r.success).toBe(false);
 			if (!r.success) {
 				expect(r.error.code).toBe("USAGE");
-				expect(r.error.message).toContain("needs warden login (warden cloud)");
+				expect(r.error.message).toContain("needs a Warden Cloud account");
 			}
 		}
 	});
