@@ -58,7 +58,8 @@ fn error(code: &str, message: impl Into<String>) -> Out {
 fn main() -> ExitCode {
     init_log();
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    let args = match args::parse(&argv) {
+    let env_ice = std::env::var(args::ICE_SERVERS_ENV).ok();
+    let args = match args::parse_with_env(&argv, env_ice.as_deref()) {
         Ok(a) => a,
         Err(ArgsError::Help) => {
             eprint!("{}", args::USAGE);
