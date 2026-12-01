@@ -62,6 +62,20 @@ describe("liveInput", () => {
 		expect(logs.length).toBe(3);
 	});
 
+	test("a move or up for a finger that is not down is dropped quietly (moves ride an unordered channel)", async () => {
+		const t = target();
+		const logs: string[] = [];
+		const input = liveInput({ driver: t.driver, live: t.live, screen: portrait, log: (l) => logs.push(l) });
+		await input.apply('{"type":"touch","phase":"move","x":5,"y":5}');
+		await input.apply('{"type":"touch","phase":"down","x":1,"y":1}');
+		await input.apply('{"type":"touch","phase":"move","x":2,"y":2}');
+		await input.apply('{"type":"touch","phase":"up","x":3,"y":3}');
+		await input.apply('{"type":"touch","phase":"move","x":4,"y":4}');
+		await input.apply('{"type":"touch","phase":"up","x":4,"y":4}');
+		expect(t.calls).toEqual(["down 1,1#0", "move 2,2#0", "up 3,3#0"]);
+		expect(logs).toEqual([]);
+	});
+
 	test("end() lifts a finger still down, and nothing when none is", async () => {
 		const t = target();
 		const input = liveInput({ driver: t.driver, live: t.live, screen: portrait, log: () => undefined });

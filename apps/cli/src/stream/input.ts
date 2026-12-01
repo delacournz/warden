@@ -3,6 +3,7 @@ import {
 	applyTouchOps,
 	type LiveTouch,
 	type TouchOp,
+	type TouchPointer,
 	type TouchScreen,
 	viewerFrameToTouch,
 } from "@delacour/warden-e2e/driver/live-touch";
@@ -31,6 +32,21 @@ function frameOf(data: string): unknown {
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * The ops to send: moves ride `input-moves` (unordered) and can beat their finger's down on `input`, so a move or up
+ * for a pointer that is not down is dropped.
+ */
+function dueOps(ops: readonly TouchOp[], held: ReadonlySet<TouchPointer>): TouchOp[] {
+	return ops.filter((op) => op.op === "cancel" || op.op === "down" || held.has(op.pointer));
+}
+
+/** `held` after `op` was sent. */
+function track(held: Set<TouchPointer>, op: TouchOp): void {
+	if (op.op === "cancel") held.clear();
+	else if (op.op === "down") held.add(op.pointer);
+	else if (op.op === "up") held.delete(op.pointer);
 }
 
 /**
@@ -70,7 +86,8 @@ async function applyOther(deps: InputDeps, type: string, frame: unknown): Promis
  */
 export function liveInput(deps: InputDeps): LiveInput {
 	const { live, screen, log } = deps;
-	let down = false;
+	/** pointers down on the device, as far as this side knows */
+	const held = new Set<TouchPointer>();
 	let warnedNoTouch = false;
 	const applyTouch = async (ops: readonly TouchOp[]) => {
 		if (live === undefined) {
@@ -78,9 +95,9 @@ export function liveInput(deps: InputDeps): LiveInput {
 			warnedNoTouch = true;
 			return;
 		}
-		const last = ops.at(-1);
-		const sent = await applyTouchOps(live, ops);
-		if (last !== undefined && last.op !== "cancel") down = last.op !== "up";
+		const due = dueOps(ops, held);
+		const sent = await applyTouchOps(live, due);
+		for (const op of due) track(held, op);
 		if (!sent.success) log(`input: ${sent.error.code} ${sent.error.message}`);
 	};
 	return {
@@ -92,8 +109,8 @@ export function liveInput(deps: InputDeps): LiveInput {
 			else await applyOther(deps, touch.type, frame);
 		},
 		async end() {
-			if (!down || live === undefined) return;
-			down = false;
+			if (held.size === 0 || live === undefined) return;
+			held.clear();
 			await live.touchCancel();
 		},
 	};
