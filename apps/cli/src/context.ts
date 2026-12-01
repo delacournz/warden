@@ -32,6 +32,8 @@ export type CommandContext = {
 	hostFacts?: () => Promise<HostFacts>;
 	/** where `reportError` records a failure, for the `--json` error envelope `runProgram` prints */
 	failure?: FailureSink;
+	/** wall-clock wait (polling loops); unset = `Bun.sleep` */
+	sleep?: (ms: number) => Promise<void>;
 	/** anonymous usage telemetry for this invocation; unset in tests, so nothing is ever recorded there */
 	tracker?: Tracker;
 };
