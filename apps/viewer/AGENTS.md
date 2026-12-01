@@ -65,7 +65,7 @@ This build wires no kind (`warden` lands with the self-hosted stream). A kind's 
 
 ### `warden` kind
 
-Parsed and refused in this build (contract above). It lands with the self-hosted stream: `warden-stream` on the device's Mac offers WebRTC, the webview's own `RTCPeerConnection` answers it (Rust relays signalling only), and touch rides its data channel.
+Parsed and refused in this build (contract above); it lands with the self-hosted stream (`warden-stream`).
 
 ## Window chrome
 
