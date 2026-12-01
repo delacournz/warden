@@ -67,8 +67,46 @@ export type HostCommand = { name: HostCommandName; argv: string[] };
 
 const SHELL_META = /[;&|`$<>\n\r\\]/;
 
+/** Flags whose value is a secret (TURN credentials): never echoed in a refusal or written to the serve log. */
+const SECRET_FLAGS = ["--ice-servers"] as const;
+export const REDACTED = "<redacted>";
+
+/**
+ * `argv` with every secret flag's value replaced by {@link REDACTED}: `--flag value` and `--flag=value`. A value split on
+ * whitespace (the raw ssh line) is hidden up to the next word that starts with `--`.
+ */
+export function redactArgv(argv: readonly string[]): string[] {
+	const out: string[] = [];
+	let hiding = false;
+	for (const word of argv) {
+		if (hiding && !word.startsWith("--")) {
+			if (out.at(-1) !== REDACTED) out.push(REDACTED);
+			continue;
+		}
+		hiding = false;
+		const flag = SECRET_FLAGS.find((f) => word === f || word.startsWith(`${f}=`));
+		if (flag === undefined) out.push(word);
+		else if (word === flag) {
+			out.push(word);
+			hiding = true;
+		} else out.push(`${flag}=${REDACTED}`);
+	}
+	return out;
+}
+
 function isAllowed(name: string): name is HostCommandName {
 	return Object.hasOwn(ALLOWED, name);
+}
+
+/** Why `words` is refused for a shell character, never quoting a secret flag's value; undefined when none has one. */
+function shellRefusal(words: readonly string[]): string | undefined {
+	const bad = words.findIndex((w) => SHELL_META.test(w));
+	if (bad < 0) return undefined;
+	const shown = redactArgv(words);
+	if (shown.length !== words.length || shown[bad] !== words[bad]) {
+		return `refused: a ${SECRET_FLAGS.join(" / ")} value holds a shell character (set it in the host's env instead)`;
+	}
+	return `refused: \`${words[bad]}\` holds a shell character`;
 }
 
 /** The warden argv a forced-command line may run, or why not. A leading `warden` (or a path to it) is dropped. */
@@ -88,8 +126,8 @@ export function checkHostCommand(line: string): Result<HostCommand> {
 			`refused: \`${name} ${sub ?? ""}\` is not allowed over warden host (allowed: ${rule.subcommands.map((s) => `${name} ${s}`).join(", ")})`
 		);
 	}
-	const bad = words.find((w) => SHELL_META.test(w));
-	if (bad !== undefined) return err(`refused: \`${bad}\` holds a shell character`);
+	const shell = shellRefusal(words);
+	if (shell !== undefined) return err(shell);
 	for (const flag of rule.refuse) {
 		if (words.some((w) => w === flag || w.startsWith(`${flag}=`))) {
 			return err(`refused: \`${name} ${flag}\` is not allowed over warden host`);
