@@ -130,12 +130,20 @@ describe("the privacy policy's claims", () => {
 
 	test("names the hosts the CLI updates itself from", () => {
 		const registry = readFileSync(join(REPO, "apps", "cli", "src", "update", "npm-registry.ts"), "utf-8");
-		const helper = readFileSync(join(REPO, "apps", "cli", "src", "update", "fetch-helper.ts"), "utf-8");
+		const assets = readFileSync(join(REPO, "apps", "cli", "src", "update", "fetch-asset.ts"), "utf-8");
 
 		expect(registry).toContain("https://registry.npmjs.org");
-		expect(helper).toContain("/releases/download/");
+		expect(assets).toContain("/releases/download/");
 		expect(EVERYTHING).toContain("registry.npmjs.org");
 		expect(EVERYTHING).toContain("github.com/delacournz/warden/releases");
+	});
+
+	test("names the desktop viewer download, fetched from the same releases", () => {
+		const viewer = readFileSync(join(REPO, "apps", "cli", "src", "viewer", "locate.ts"), "utf-8");
+
+		expect(viewer).toContain("fetchReleaseAsset");
+		expect(viewer).toContain("releaseBaseUrl");
+		expect(EVERYTHING).toContain("device viewer");
 	});
 
 	/**
