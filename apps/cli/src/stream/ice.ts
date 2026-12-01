@@ -16,7 +16,7 @@ export type IceError = { code: "USAGE"; message: string };
 export type ResolvedIce = { mode: IceMode; servers: IceServer[] };
 
 const TURN_NEEDS_CLOUD =
-	"--ice turn needs a Warden Cloud account (relayed TURN credentials); use --ice auto or lan, or bring your own TURN servers with --ice-servers / WARDEN_STREAM_ICE_SERVERS";
+	"--ice turn needs warden login (warden cloud); use --ice auto or lan, or bring your own TURN servers with --ice-servers / WARDEN_STREAM_ICE_SERVERS";
 
 function usage(message: string): Result<never, IceError> {
 	return { success: false, error: { code: "USAGE", message } };

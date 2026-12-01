@@ -142,7 +142,7 @@ describe("warden __device-stream: refusals (one error line on stdout)", () => {
 		const w = wire();
 		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(2);
 		expect(lines(w.stdout)).toEqual([
-			{ t: "error", code: "USAGE", message: expect.stringContaining("needs a Warden Cloud account") },
+			{ t: "error", code: "USAGE", message: expect.stringContaining("needs warden login (warden cloud)") },
 		]);
 		expect(w.spawned).toEqual([]);
 		expect(w.ops).toEqual([]);
