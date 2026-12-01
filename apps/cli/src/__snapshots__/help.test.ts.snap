@@ -5383,3 +5383,18 @@ exports[`help output unknown command suggests the closest registered one 1`] = `
 (Did you mean claim?)
 (add --help for usage)"
 `;
+
+exports[`help output warden __device-stream --help (and nested subcommands) 1`] = `
+"$ warden __device-stream --help
+Usage: warden __device-stream [options]
+
+stream a leased device live over WebRTC, signalling on stdin/stdout (internal)
+
+Options:
+  --lease <id>
+  --ice <mode>          auto | lan
+  --ice-servers <json>  BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS
+  --fps <n>             frame rate cap, 1-60 (default 60)
+  --check               print the publisher this host would run, then exit
+  -h, --help            display help for command"
+`;

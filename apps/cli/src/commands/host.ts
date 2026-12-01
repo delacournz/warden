@@ -9,7 +9,16 @@ import type { AttachFlags } from "../hosts/attach-run";
 import type { FetchSpawn } from "../hosts/evidence";
 import { grantKey, revokeKey } from "../hosts/grant";
 import type { PassthroughSpawn } from "../hosts/passthrough";
-import { hostVersion, lookupHost, remoteFailure, wardenJson } from "../hosts/remote";
+import {
+	hostVersion,
+	lastLines,
+	lookupHost,
+	parseJsonOutput,
+	remoteFailure,
+	runOnHost,
+	wardenArgv,
+	wardenJson,
+} from "../hosts/remote";
 import { ensureLaptopKey, laptopKeyPath, setupHost, type UploadFile } from "../hosts/setup";
 import { formatSshTarget, hostKnownHosts, parseSshTarget } from "../hosts/ssh";
 import { emit, note, reportError, success, table, warn } from "../output";
@@ -182,7 +191,30 @@ function leasesCheck(ran: Awaited<ReturnType<typeof wardenJson>>): Check {
 }
 
 /**
- * Reach, auth and version (`version --json`), then the host's own lease drift report (`doctor --leases --json`).
+ * Live view on the host (`__device-stream --check`): the `warden-stream` it would run. Never fails the doctor (a
+ * host without it still drives devices); a warning names the fix.
+ */
+async function streamCheck(ctx: CommandContext, host: HostRecord): Promise<Check> {
+	const ran = await runOnHost(ctx, host, wardenArgv(host, ["__device-stream", "--check"]));
+	const warning = (detail: string): Check => ({ name: "stream", ok: true, warning: true, detail });
+	if (!ran.success) return warning(ran.error);
+	const line = parseJsonOutput(ran.data.stdout);
+	const field = (key: string): unknown =>
+		typeof line === "object" && line !== null ? Reflect.get(line, key) : undefined;
+	if (field("t") === "check" && typeof field("publisher") === "string") {
+		return { name: "stream", ok: true, detail: `warden-stream at ${String(field("publisher"))}` };
+	}
+	if (field("t") === "error" && typeof field("message") === "string") {
+		return warning(`live view unavailable: ${String(field("message"))}`);
+	}
+	return warning(
+		`live view unavailable: the host's warden has no \`__device-stream\` (${lastLines(ran.data.stderr || ran.data.stdout) || `exit ${ran.data.exitCode}`}); \`warden host setup ${host.name}\` again`
+	);
+}
+
+/**
+ * Reach, auth and version (`version --json`), then the host's own lease drift report (`doctor --leases --json`) and
+ * its live-view publisher (`__device-stream --check`, a warning at worst).
  * Exit 1 only for the link; drift on the host is a `warn` line.
  */
 async function doctor(ctx: CommandContext, name: string, opts: { json?: true }): Promise<number> {
@@ -197,6 +229,7 @@ async function doctor(ctx: CommandContext, name: string, opts: { json?: true }):
 		const ran = await wardenJson(ctx, host.data, ["doctor", "--leases", "--json"]);
 		leases = ran.success ? ran.data.json : undefined;
 		checks.push(leasesCheck(ran));
+		checks.push(await streamCheck(ctx, host.data));
 	}
 	const okAll = checks.every((c) => c.ok);
 	const label = (c: Check) => (!c.ok ? "FAIL" : c.warning ? "warn" : "ok  ");

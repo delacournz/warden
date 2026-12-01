@@ -98,6 +98,7 @@ The grant is a forced command in the host's `~/.ssh/authorized_keys`: `command="
 | `claim … --json` | the session selector refused; no `--ttl` = `WARDEN_REMOTE_TTL` on the host (default `90s`) |
 | `heartbeat … --json`, `release … --json` | the session selector, `--all` and `--udid` refused; a lease id held by another owner refused |
 | `__driver-serve --lease <id>` | the driver of the caller's own device lease, on stdio |
+| `__device-stream --lease <id> [--ice auto\|lan] [--ice-servers <json>] [--fps <n>]`, `__device-stream --check` | live WebRTC video of the caller's own device lease: `warden-stream`'s NDJSON signalling on stdio, viewer input applied as live touch; `--ice turn` exits 2 (warden cloud only); `--check` names the publisher the host would run |
 | `__host-recv … --json` | an app build as a tar on stdin, named by its content hash: unpacked into the host's uploads only if its content matches; `app ensure` asks first whether the host has it |
 | `port claim … --json`, `port release … --json`, `port ls --json` | the host end of `dev --host`'s forward; `port release --force` refused |
 | `perf <sub>`, `golden ls\|ensure`, `builds ls`, `capacity`, `queue` (text or `--json`) | `host run`; see above |

@@ -38,7 +38,7 @@ function stdoutWrite(): (bytes: Uint8Array) => void {
 }
 
 /** The caller's live device lease `id`, or why it cannot be served. */
-function leasedDevice(ctx: CommandContext, id: string): Result<UiDevice, string> {
+export function leasedDevice(ctx: CommandContext, id: string): Result<UiDevice, string> {
 	const lease = ctx.store().getLease(id);
 	if (lease === undefined) return { success: false, error: `no lease ${id}` };
 	if (!isLeaseAlive(lease, ctx.now(), processAlive)) return { success: false, error: `lease ${id} has expired` };

@@ -81,9 +81,11 @@ describe("warden doctor", () => {
 		c.env = installEverything(c.cwd, c.env);
 		const helper = join(c.cwd, "warden-simd");
 		writeFileSync(helper, "#!/bin/sh\n");
+		writeFileSync(join(c.cwd, "warden-stream"), "#!/bin/sh\n");
 		c.env = { ...c.env, WARDEN_SIMD: helper };
 		expect(await doctorCommand.run(c)).toBe(0);
 		expect(checks(c).filter((x) => x.status !== "ok")).toEqual([]);
+		expect(byName(c)["stream-publisher"]?.detail).toContain(join(c.cwd, "warden-stream"));
 		expect(byName(c)["sim-helper"]?.detail).toContain(helper);
 	});
 

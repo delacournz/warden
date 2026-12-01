@@ -26,7 +26,7 @@ export function wardenArgv(host: HostRecord, args: readonly string[]): string[] 
 	return [host.wardenPath ?? "warden", ...args];
 }
 
-function lastLines(text: string, n = 3): string {
+export function lastLines(text: string, n = 3): string {
 	return text.trim().split("\n").slice(-n).join(" | ");
 }
 

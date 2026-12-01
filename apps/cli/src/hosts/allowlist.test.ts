@@ -31,6 +31,20 @@ describe("checkHostCommand", () => {
 		expect(ok("warden __driver-serve --lease L1")).toMatchObject({ success: true, data: { name: "__driver-serve" } });
 	});
 
+	test("__device-stream needs no --json (stdout is the stream's signalling) and takes its ICE flags", () => {
+		expect(ok("warden __device-stream --lease L1 --ice lan --fps 60")).toMatchObject({
+			success: true,
+			data: { name: "__device-stream", argv: ["__device-stream", "--lease", "L1", "--ice", "lan", "--fps", "60"] },
+		});
+		expect(ok("warden __device-stream --check")).toMatchObject({ success: true });
+		const servers = `'[{"urls":"turn:t.example:3478","username":"u","credential":"c"}]'`;
+		const byo = ok(`warden __device-stream --lease L1 --ice-servers ${servers}`);
+		expect(byo.success && byo.data.argv.at(-1)).toBe(
+			'[{"urls":"turn:t.example:3478","username":"u","credential":"c"}]'
+		);
+		expect(ok("warden __device-stream --lease L1 --ice-servers $(cat creds)").success).toBe(false);
+	});
+
 	test("anything else is refused", () => {
 		for (const line of [
 			"",

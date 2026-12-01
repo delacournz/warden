@@ -126,6 +126,7 @@ describe("warden host doctor", () => {
 		expect(calls.map((c) => c.slice(-3).join(" "))).toEqual([
 			"/u/me/.local/bin/warden version --json",
 			"doctor --leases --json",
+			"/u/me/.local/bin/warden __device-stream --check",
 		]);
 	});
 
@@ -162,6 +163,48 @@ describe("warden host doctor", () => {
 		putHost(ctx.db, { name: "mac", ssh: { hostname: "mac" }, addedAt: 1 });
 		expect(await run(ctx)).toBe(0);
 		expect(ctx.stdout.join("\n")).toContain("warn leases: 1 finding(s) on the host: 1 device_missing");
+	});
+
+	/** ssh answers version, no lease drift, and `__device-stream --check` with `stream`. */
+	function streamExec(stream: { exitCode: number; stdout: string; stderr?: string }): Exec {
+		return async (cmd) => {
+			const line = cmd.join(" ");
+			if (line.includes("__device-stream --check")) return { stderr: "", ...stream };
+			if (line.includes("doctor --leases")) return { exitCode: 0, stdout: '{"ok":true,"findings":[]}', stderr: "" };
+			return { exitCode: 0, stdout: `{"version":"${VERSION}"}`, stderr: "" };
+		};
+	}
+
+	test("stream: the publisher the host would run; missing or an old host is a warning, never a failure", async () => {
+		const cases = [
+			[
+				{ exitCode: 0, stdout: '{"t":"check","publisher":"/h/warden-stream","source":"helper"}' },
+				false,
+				"/h/warden-stream",
+			],
+			[
+				{
+					exitCode: 2,
+					stdout: '{"t":"error","code":"UNSUPPORTED","message":"no warden-stream beside /h/warden-simd"}',
+				},
+				true,
+				"live view unavailable: no warden-stream",
+			],
+			[
+				{ exitCode: 2, stdout: "", stderr: "warden __host-serve: refused: `__device-stream` is not allowed" },
+				true,
+				"warden host setup mac",
+			],
+		] as const;
+		for (const [stream, warned, detail] of cases) {
+			const ctx = context(["doctor", "mac", "--json"], streamExec(stream));
+			putHost(ctx.db, { name: "mac", ssh: { hostname: "mac" }, addedAt: 1 });
+			expect(await run(ctx)).toBe(0);
+			const check = JSON.parse(ctx.stdout.join("")).checks[2];
+			expect(check).toMatchObject({ name: "stream", ok: true });
+			expect(check.warning === true).toBe(warned);
+			expect(check.detail).toContain(detail);
+		}
 	});
 
 	test("a host that refuses or breaks doctor --leases still fails", async () => {

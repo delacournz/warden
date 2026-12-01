@@ -198,6 +198,12 @@ export const COMMANDS: readonly CommandEntry[] = [
 		load: async () => (await import("./driver-serve")).driverServeCommand,
 	},
 	{
+		name: "__device-stream",
+		summary: "stream a leased device live over WebRTC, signalling on stdin/stdout (internal)",
+		hidden: true,
+		load: async () => (await import("./device-stream")).deviceStreamCommand,
+	},
+	{
 		name: "__host-keepalive",
 		summary: "renew a host's leases while the local ones live; end them when the host can't back them (internal)",
 		hidden: true,

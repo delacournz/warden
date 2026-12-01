@@ -42,6 +42,8 @@ const ALLOWED = {
 	doctor: { json: true, refuse: ["--fix", "--fetch-helper"] },
 	port: { json: true, refuse: ["--force"] },
 	"__driver-serve": { json: false, refuse: [] },
+	// NDJSON signalling on stdio (its own protocol, never --json); the lease is held to the caller's by the command
+	"__device-stream": { json: false, refuse: [] },
 	"__host-recv": { json: true, refuse: [] },
 	"__host-tunnel": { json: true, refuse: [] },
 	// passthrough (`warden host run`): text or --json, a device only through the caller's own --lease
