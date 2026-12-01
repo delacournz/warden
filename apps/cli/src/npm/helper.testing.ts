@@ -18,6 +18,7 @@ export function fakeHelperDist(
 		binary?: boolean;
 		inject?: boolean;
 		emud?: boolean;
+		stream?: boolean;
 	} = {}
 ): void {
 	const { frameworks = ["CoreSimulatorStub.framework", "AccessibilityPlatformTranslationStub.framework"] } = opts;
@@ -34,5 +35,6 @@ export function fakeHelperDist(
 	}
 	if (opts.inject) writeFileSync(join(dir, "libwarden-inject.dylib"), "dylib");
 	if (opts.emud) writeFileSync(join(dir, "warden-emud"), "#!/bin/sh\n", { mode: 0o644 });
+	if (opts.stream) writeFileSync(join(dir, "warden-stream"), "#!/bin/sh\n", { mode: 0o644 });
 	if (opts.manifest !== false) writeFileSync(join(dir, "manifest.json"), `${JSON.stringify(FAKE_HELPER_MANIFEST)}\n`);
 }
