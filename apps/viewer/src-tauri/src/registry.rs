@@ -1,13 +1,14 @@
-//! Every open device window, keyed by its webview label: the session, the WHEP resource and where
-//! the window's process-contract events (`ready`, `streaming`, `error`) go.
+//! Every open device window, keyed by its webview label: the session and where the window's
+//! process-contract events (`ready`, `streaming`, `error`) go.
 //!
 //! One host process holds many of these. Nothing here is global per process any more: commands
-//! resolve their `Viewer` by the calling window's label.
+//! resolve their `Viewer` by the calling window's label. What a session kind keeps per window (a
+//! stream resource, say) lives in its own `Session` type, not here.
 
-use crate::session::{Credentials, Event, Session, SessionState};
+use crate::session::{Event, Session};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 
 /// Where one window's contract events go: the relay that opened it.
 pub trait EventSink: Send + Sync {
@@ -36,16 +37,13 @@ pub fn label_for(device_id: &str) -> String {
 pub struct Takeover {
     /// The sink of the session that was replaced (its relay is told `closed: superseded`).
     pub old_sink: Arc<dyn EventSink>,
-    /// The replaced session's credentials, to DELETE `old_resource` with.
-    pub old_credentials: Credentials,
-    /// The WHEP resource the window was playing, if any.
-    pub old_resource: Option<String>,
+    /// The replaced session; the caller calls its `superseded` to release what it held.
+    pub old_session: Arc<dyn Session>,
 }
 
 pub struct Viewer {
     label: String,
-    pub session: SessionState,
-    resource: Mutex<Option<String>>,
+    session: RwLock<Arc<dyn Session>>,
     streaming_announced: AtomicBool,
     sink: RwLock<Arc<dyn EventSink>>,
     /// Bumped on takeover and close. A watcher thread holds the generation it started under and
@@ -55,11 +53,14 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    pub fn new(label: impl Into<String>, session: Session, sink: Arc<dyn EventSink>) -> Self {
+    pub fn new(
+        label: impl Into<String>,
+        session: Arc<dyn Session>,
+        sink: Arc<dyn EventSink>,
+    ) -> Self {
         Self {
             label: label.into(),
-            session: SessionState::new(session),
-            resource: Mutex::new(None),
+            session: RwLock::new(session),
             streaming_announced: AtomicBool::new(false),
             sink: RwLock::new(sink),
             generation: AtomicU64::new(0),
@@ -71,23 +72,13 @@ impl Viewer {
         &self.label
     }
 
-    pub fn set_resource(&self, resource: Option<String>) {
-        *self.resource.lock().unwrap_or_else(|e| e.into_inner()) = resource;
-    }
-
-    #[cfg(test)]
-    pub fn resource(&self) -> Option<String> {
-        self.resource
-            .lock()
+    /// The window's current session. A takeover swaps it, so hold the clone only as long as one
+    /// request needs it.
+    pub fn session(&self) -> Arc<dyn Session> {
+        self.session
+            .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
-    }
-
-    pub fn take_resource(&self) -> Option<String> {
-        self.resource
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
     }
 
     pub fn sink(&self) -> Arc<dyn EventSink> {
@@ -121,11 +112,13 @@ impl Viewer {
         self.closed.load(Ordering::SeqCst)
     }
 
-    /// The same device was opened again: swap in the new session and sink, drop the stream
-    /// resource and the `streaming` latch, and stale every watcher.
-    pub fn take_over(&self, session: Session, sink: Arc<dyn EventSink>) -> Takeover {
-        let old_credentials = self.session.credentials();
-        self.session.replace(session);
+    /// The same device was opened again: swap in the new session and sink, drop the `streaming`
+    /// latch, and stale every watcher.
+    pub fn take_over(&self, session: Arc<dyn Session>, sink: Arc<dyn EventSink>) -> Takeover {
+        let old_session = std::mem::replace(
+            &mut *self.session.write().unwrap_or_else(|e| e.into_inner()),
+            session,
+        );
         let old_sink = std::mem::replace(
             &mut *self.sink.write().unwrap_or_else(|e| e.into_inner()),
             sink,
@@ -134,8 +127,7 @@ impl Viewer {
         self.generation.fetch_add(1, Ordering::SeqCst);
         Takeover {
             old_sink,
-            old_credentials,
-            old_resource: self.take_resource(),
+            old_session,
         }
     }
 
@@ -146,25 +138,16 @@ impl Viewer {
     }
 }
 
-/// Every open window plus the one HTTP client they share.
+/// Every open window.
 pub struct Registry {
-    client: reqwest::Client,
     viewers: RwLock<HashMap<String, Arc<Viewer>>>,
 }
 
 impl Registry {
     pub fn new() -> Self {
         Self {
-            client: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(30))
-                .build()
-                .expect("http client"),
             viewers: RwLock::new(HashMap::new()),
         }
-    }
-
-    pub fn client(&self) -> &reqwest::Client {
-        &self.client
     }
 
     pub fn get(&self, label: &str) -> Option<Arc<Viewer>> {
@@ -223,6 +206,7 @@ impl Default for Registry {
 #[cfg(test)]
 pub mod testing {
     use super::*;
+    use std::sync::Mutex;
 
     /// Records every event sent to it.
     #[derive(Default)]
@@ -242,26 +226,19 @@ pub mod testing {
             self.0.lock().unwrap().clone()
         }
     }
-
-    pub fn session(device_id: &str, token: &str) -> Session {
-        crate::session::parse_session(&format!(
-            r#"{{"apiUrl":"https://api.warden.co.nz","deviceId":"{device_id}","token":"{token}","expiresAt":"2030-01-01T00:00:00Z","scope":"drive","title":"{device_id} · warden","platform":"ios"}}"#
-        ))
-        .unwrap()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::testing::*;
     use super::*;
-    use crate::session::parse_refresh;
+    use crate::session::testing::{fake, session};
 
-    fn viewer(device_id: &str, token: &str) -> (Arc<Viewer>, Arc<RecordingSink>) {
+    fn viewer(device_id: &str, tag: &str) -> (Arc<Viewer>, Arc<RecordingSink>) {
         let sink = Arc::new(RecordingSink::default());
         let v = Arc::new(Viewer::new(
             label_for(device_id),
-            session(device_id, token),
+            session(device_id, tag),
             sink.clone(),
         ));
         (v, sink)
@@ -279,54 +256,36 @@ mod tests {
     #[test]
     fn two_sessions_are_isolated() {
         let reg = Registry::new();
-        let (a, _) = viewer("d1", "wvt_a");
-        let (b, _) = viewer("d2", "wvt_b");
+        let (a, _) = viewer("d1", "a");
+        let (b, _) = viewer("d2", "b");
         reg.insert(a);
         reg.insert(b);
         assert_eq!(reg.len(), 2);
-        assert_eq!(
-            reg.get("dev-d1").unwrap().session.credentials().token,
-            "wvt_a"
-        );
-        assert_eq!(
-            reg.get("dev-d2").unwrap().session.credentials().token,
-            "wvt_b"
-        );
-        reg.get("dev-d1")
-            .unwrap()
-            .set_resource(Some("https://api/r/1".into()));
-        assert_eq!(reg.get("dev-d2").unwrap().resource(), None);
+        assert_eq!(fake(reg.get("dev-d1").unwrap().session()).tag(), "a");
+        assert_eq!(fake(reg.get("dev-d2").unwrap().session()).tag(), "b");
         assert!(reg.get("dev-nope").is_none());
     }
 
     #[test]
-    fn a_refresh_hits_only_its_own_label() {
+    fn a_later_line_hits_only_its_own_label() {
         let reg = Registry::new();
-        let (a, _) = viewer("d1", "wvt_a");
-        let (b, _) = viewer("d2", "wvt_b");
+        let (a, _) = viewer("d1", "a");
+        let (b, _) = viewer("d2", "b");
         reg.insert(a);
         reg.insert(b);
-        reg.get("dev-d1").unwrap().session.apply_refresh(
-            parse_refresh(r#"{"token":"wvt_a2","expiresAt":"2031-01-01T00:00:00Z"}"#).unwrap(),
-        );
-        assert_eq!(
-            reg.get("dev-d1").unwrap().session.credentials().token,
-            "wvt_a2"
-        );
-        assert_eq!(
-            reg.get("dev-d2").unwrap().session.credentials().token,
-            "wvt_b"
-        );
-        assert_eq!(
-            reg.get("dev-d2").unwrap().session.expires_at(),
-            "2030-01-01T00:00:00Z"
-        );
+        reg.get("dev-d1")
+            .unwrap()
+            .session()
+            .apply_line(r#"{"tag":"a2"}"#)
+            .unwrap();
+        assert_eq!(fake(reg.get("dev-d1").unwrap().session()).tag(), "a2");
+        assert_eq!(fake(reg.get("dev-d2").unwrap().session()).tag(), "b");
     }
 
     #[test]
     fn events_reach_only_their_own_sink_and_streaming_goes_once() {
-        let (a, sink_a) = viewer("d1", "wvt_a");
-        let (b, sink_b) = viewer("d2", "wvt_b");
+        let (a, sink_a) = viewer("d1", "a");
+        let (b, sink_b) = viewer("d2", "b");
         a.send(&Event::Ready);
         assert!(a.announce_streaming());
         assert!(!a.announce_streaming());
@@ -340,16 +299,13 @@ mod tests {
 
     #[test]
     fn takeover_swaps_session_and_sink_and_stales_watchers() {
-        let (a, old_sink) = viewer("d1", "wvt_a");
-        a.set_resource(Some("https://api/r/1".into()));
+        let (a, old_sink) = viewer("d1", "old");
         a.announce_streaming();
         let gen = a.generation();
         let new_sink = Arc::new(RecordingSink::default());
-        let t = a.take_over(session("d1", "wvt_new"), new_sink.clone());
-        assert_eq!(t.old_credentials.token, "wvt_a");
-        assert_eq!(t.old_resource.as_deref(), Some("https://api/r/1"));
-        assert_eq!(a.resource(), None);
-        assert_eq!(a.session.credentials().token, "wvt_new");
+        let t = a.take_over(session("d1", "new"), new_sink.clone());
+        assert_eq!(fake(t.old_session).tag(), "old");
+        assert_eq!(fake(a.session()).tag(), "new");
         assert!(!a.is_current(gen));
         assert!(a.is_current(a.generation()));
         assert!(a.announce_streaming());
@@ -362,7 +318,7 @@ mod tests {
     #[test]
     fn remove_closes_and_stops_watchers() {
         let reg = Registry::new();
-        let (a, _) = viewer("d1", "wvt_a");
+        let (a, _) = viewer("d1", "a");
         let gen = a.generation();
         reg.insert(a.clone());
         assert!(a.is_current(gen));

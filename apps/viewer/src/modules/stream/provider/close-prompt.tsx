@@ -1,7 +1,7 @@
 import { Button } from "@delacournz/apogee/button";
 import { Power } from "@phosphor-icons/react";
 import { useEffect, useRef } from "react";
-import { ShuttingDown } from "./stream-state.tsx";
+import { ShuttingDown } from "../stream-state.tsx";
 
 /** Where closing is: the prompt is up, Keep running is closing the window, or Shut down is stopping the device. */
 export type Closing = "asking" | "keeping" | "shutting-down";

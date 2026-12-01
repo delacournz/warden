@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import * as device from "../../core/api/device.api.ts";
-import type { LiveInput } from "../interaction/device-actions.ts";
+import type { LiveInput } from "../../interaction/device-actions.ts";
 import { createInputConnection } from "./input-connection.ts";
+import * as device from "./provider.api.ts";
 
 /**
  * Holds the live input socket while `enabled` (drive scope and streaming): connects on enable,

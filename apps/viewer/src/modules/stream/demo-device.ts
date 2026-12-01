@@ -1,4 +1,4 @@
-import type { VideoSize } from "./use-whep.ts";
+import type { VideoSize } from "./stream-session.ts";
 
 /** Screen sizes in device pixels, portrait. */
 const PRESETS: Record<string, VideoSize> = {

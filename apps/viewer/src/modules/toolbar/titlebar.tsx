@@ -1,7 +1,7 @@
 import { Camera, Coins, Eye, HandPointing, Minus, PushPin, X } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import type { Scope } from "../../core/api/device.api.ts";
-import type { StreamStatus } from "../stream/whep-session.ts";
+import type { StreamStatus } from "../stream/stream-session.ts";
 import type { Availability } from "./availability.ts";
 import { IconButton, IconToggle } from "./icon-button.tsx";
 import { TITLEBAR_HEIGHT } from "./layout.ts";

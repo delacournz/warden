@@ -1,6 +1,6 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@delacournz/apogee/tooltip";
 import { orbCentre } from "./demo-device.ts";
-import type { VideoSize } from "./use-whep.ts";
+import type { VideoSize } from "./stream-session.ts";
 
 /**
  * Demo mode only: a hover target over the painted heartbeat orb (the canvas has no

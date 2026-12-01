@@ -1,12 +1,16 @@
 //! The session a CLI hands over on stdin (relayed to the host), and the stdout events going back.
 //!
-//! The first stdin line is the whole session; every later line is a token refresh. The token lives
-//! in `SessionState` and is never serialised towards the webview.
+//! The first stdin line names its `kind` (missing means `provider`) and `parse_start` hands the
+//! line to that kind's parser. Everything else in the core (registry, host, relay, window) sees
+//! a session only through the `Session` trait, so a kind's module can be removed without touching
+//! them. A kind keeps its secrets (a token, say) inside its own type and never serialises them
+//! towards the webview.
 
+use crate::registry::Viewer;
 use serde::{Deserialize, Serialize};
+use std::any::Any;
 use std::io::Write;
-use std::sync::RwLock;
-use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -22,52 +26,77 @@ pub enum Platform {
     Android,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Session {
-    pub api_url: String,
-    pub device_id: String,
-    pub token: String,
-    pub expires_at: String,
-    pub scope: Scope,
-    pub title: String,
-    pub platform: Platform,
-    /// The parent will not keep stdin open: EOF no longer ends the session, expiry does.
-    #[serde(default)]
-    pub detached: bool,
-    /// Where `open_billing` sends the user. https only; anything else is dropped at parse time.
-    #[serde(default)]
-    pub billing_url: Option<String>,
+/// Who serves the device: `provider` (a hosted cloud device; the default when the first line has
+/// no `kind`) or `warden` (a self-hosted device streamed by warden itself).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Provider,
+    Warden,
+    /// A fake kind for the core's own tests (`testing::FakeSession`).
+    #[cfg(test)]
+    Test,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Refresh {
-    pub token: String,
-    pub expires_at: String,
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Kind::Provider => "provider",
+            Kind::Warden => "warden",
+            #[cfg(test)]
+            Kind::Test => "test",
+        };
+        f.write_str(name)
+    }
 }
 
-/// What the webview may know: everything except the token.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+/// One device window's session, whatever its kind. Core code only ever holds this trait object.
+pub trait Session: Send + Sync + 'static {
+    fn kind(&self) -> Kind;
+    fn device_id(&self) -> String;
+    fn title(&self) -> String;
+    fn scope(&self) -> Scope;
+    fn platform(&self) -> Platform;
+    /// The parent will not keep stdin open: EOF no longer ends the session.
+    fn detached(&self) -> bool;
+    /// Kind-specific `viewer_info` fields, flattened next to the core ones. Never a secret.
+    fn info_extra(&self) -> serde_json::Map<String, serde_json::Value> {
+        serde_json::Map::new()
+    }
+    /// A later stdin line (the relay's `refresh` frame). An error is logged and the line dropped.
+    fn apply_line(&self, line: &str) -> Result<(), String>;
+    /// A takeover replaced this session: release what it held. Runs on the host's tokio runtime.
+    fn superseded(&self) {}
+    /// The session's window was created or taken over: start this generation's watchers.
+    fn started(&self, _handle: &tauri::AppHandle, _viewer: &Arc<Viewer>) {}
+    /// For a kind's own commands, to get their concrete type back (`Arc::downcast`).
+    fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
+}
+
+/// What the webview may know: the core fields plus the kind's `info_extra`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewerInfo {
+    pub kind: Kind,
     pub device_id: String,
     pub scope: Scope,
     pub title: String,
     pub platform: Platform,
-    pub expires_at: String,
     pub detached: bool,
-    pub expired: bool,
-    pub has_billing_url: bool,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
-/// Credentials for one outgoing request.
-#[derive(Debug, Clone)]
-pub struct Credentials {
-    pub api_url: String,
-    pub device_id: String,
-    pub token: String,
-    pub scope: Scope,
+pub fn info(session: &dyn Session) -> ViewerInfo {
+    ViewerInfo {
+        kind: session.kind(),
+        device_id: session.device_id(),
+        scope: session.scope(),
+        title: session.title(),
+        platform: session.platform(),
+        detached: session.detached(),
+        extra: session.info_extra(),
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -75,6 +104,8 @@ pub enum StartError {
     Eof,
     Read(String),
     Invalid(String),
+    /// A kind this build does not carry.
+    Unsupported(Kind),
 }
 
 impl std::fmt::Display for StartError {
@@ -83,130 +114,29 @@ impl std::fmt::Display for StartError {
             StartError::Eof => write!(f, "stdin closed before the session line"),
             StartError::Read(e) => write!(f, "could not read stdin: {e}"),
             StartError::Invalid(e) => write!(f, "invalid session JSON: {e}"),
+            StartError::Unsupported(kind) => {
+                write!(f, "{kind} sessions are not supported in this build")
+            }
         }
     }
 }
 
-/// Keep a billing URL only when it is an absolute `https://` URL with a host, or plain `http://` on a
-/// loopback host (`localhost`, `127.0.0.1`, `::1`) so a local dev web app works.
-pub fn sanitize_billing_url(raw: &str) -> Option<String> {
-    let url = reqwest::Url::parse(raw.trim()).ok()?;
-    let host = url.host_str()?;
-    let loopback = host.eq_ignore_ascii_case("localhost")
-        || host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback());
-    match url.scheme() {
-        "https" => Some(url.to_string()),
-        "http" if loopback => Some(url.to_string()),
-        _ => None,
-    }
+/// Just the `kind` of a first line; the kind's own parser reads the rest.
+#[derive(Deserialize)]
+struct Head {
+    #[serde(default)]
+    kind: Option<Kind>,
 }
 
-pub fn parse_session(line: &str) -> Result<Session, StartError> {
-    let mut session: Session =
+/// Parse a first stdin line into its kind's session.
+pub fn parse_start(line: &str) -> Result<Arc<dyn Session>, StartError> {
+    let head: Head =
         serde_json::from_str(line.trim()).map_err(|e| StartError::Invalid(e.to_string()))?;
-    if session.api_url.is_empty() || session.device_id.is_empty() || session.token.is_empty() {
-        return Err(StartError::Invalid(
-            "apiUrl, deviceId and token must be non-empty".into(),
-        ));
-    }
-    if let Some(raw) = session.billing_url.take() {
-        session.billing_url = sanitize_billing_url(&raw);
-        if session.billing_url.is_none() {
-            log::warn!("ignoring billingUrl: not an https:// (or loopback http://) URL");
-        }
-    }
-    Ok(session)
-}
-
-pub fn parse_refresh(line: &str) -> Result<Refresh, String> {
-    let refresh: Refresh = serde_json::from_str(line.trim()).map_err(|e| e.to_string())?;
-    if refresh.token.is_empty() {
-        return Err("refresh token is empty".into());
-    }
-    Ok(refresh)
-}
-
-pub struct SessionState(RwLock<Session>);
-
-impl SessionState {
-    pub fn new(session: Session) -> Self {
-        Self(RwLock::new(session))
-    }
-
-    /// Swap the whole session (the same device was opened again by another `warden view`).
-    pub fn replace(&self, session: Session) {
-        *self.0.write().unwrap_or_else(|e| e.into_inner()) = session;
-    }
-
-    pub fn title(&self) -> String {
-        self.0
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .title
-            .clone()
-    }
-
-    pub fn apply_refresh(&self, refresh: Refresh) {
-        let mut session = self.0.write().unwrap_or_else(|e| e.into_inner());
-        session.token = refresh.token;
-        session.expires_at = refresh.expires_at;
-    }
-
-    pub fn info(&self) -> ViewerInfo {
-        let s = self.0.read().unwrap_or_else(|e| e.into_inner());
-        ViewerInfo {
-            device_id: s.device_id.clone(),
-            scope: s.scope,
-            title: s.title.clone(),
-            platform: s.platform,
-            expires_at: s.expires_at.clone(),
-            detached: s.detached,
-            expired: is_expired(&s.expires_at, OffsetDateTime::now_utc()),
-            has_billing_url: s.billing_url.is_some(),
-        }
-    }
-
-    pub fn billing_url(&self) -> Option<String> {
-        self.0
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .billing_url
-            .clone()
-    }
-
-    pub fn detached(&self) -> bool {
-        self.0.read().unwrap_or_else(|e| e.into_inner()).detached
-    }
-
-    pub fn expires_at(&self) -> String {
-        self.0
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .expires_at
-            .clone()
-    }
-
-    pub fn credentials(&self) -> Credentials {
-        let s = self.0.read().unwrap_or_else(|e| e.into_inner());
-        Credentials {
-            api_url: s.api_url.clone(),
-            device_id: s.device_id.clone(),
-            token: s.token.clone(),
-            scope: s.scope,
-        }
-    }
-}
-
-/// True once `expires_at` (RFC 3339) is not after `now`. An unparseable value counts as expired, so
-/// a malformed token never keeps a detached window live.
-pub fn is_expired(expires_at: &str, now: OffsetDateTime) -> bool {
-    match OffsetDateTime::parse(expires_at, &Rfc3339) {
-        Ok(at) => at <= now,
-        Err(_) => true,
+    match head.kind.unwrap_or(Kind::Provider) {
+        Kind::Provider => crate::provider::session::parse(line),
+        #[cfg(test)]
+        Kind::Test => testing::parse(line),
+        other => Err(StartError::Unsupported(other)),
     }
 }
 
@@ -214,7 +144,7 @@ pub fn is_expired(expires_at: &str, now: OffsetDateTime) -> bool {
 pub enum EofAction {
     /// The parent died: close the window and exit 0.
     Exit,
-    /// Detached: keep the token we hold until it expires.
+    /// Detached: the window stays until the session ends some other way.
     HoldUntilExpiry,
 }
 
@@ -251,167 +181,166 @@ pub fn emit(event: &Event) {
     let _ = out.flush();
 }
 
+/// A fake session kind (`"kind":"test"`) so the core's tests never depend on a real kind.
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Line {
+        device_id: String,
+        tag: String,
+        #[serde(default)]
+        detached: bool,
+    }
+
+    #[derive(Deserialize)]
+    struct Retag {
+        tag: String,
+    }
+
+    /// `{"kind":"test","deviceId","tag","detached"?}`; later lines `{"tag"}` retag it.
+    pub struct FakeSession {
+        device_id: String,
+        detached: bool,
+        tag: Mutex<String>,
+        superseded: AtomicBool,
+    }
+
+    impl FakeSession {
+        pub fn tag(&self) -> String {
+            self.tag.lock().unwrap().clone()
+        }
+
+        pub fn was_superseded(&self) -> bool {
+            self.superseded.load(Ordering::SeqCst)
+        }
+    }
+
+    pub fn parse(line: &str) -> Result<Arc<dyn Session>, StartError> {
+        let l: Line =
+            serde_json::from_str(line.trim()).map_err(|e| StartError::Invalid(e.to_string()))?;
+        if l.device_id.is_empty() || l.tag.is_empty() {
+            return Err(StartError::Invalid("deviceId and tag must be non-empty".into()));
+        }
+        Ok(Arc::new(FakeSession {
+            device_id: l.device_id,
+            detached: l.detached,
+            tag: Mutex::new(l.tag),
+            superseded: AtomicBool::new(false),
+        }))
+    }
+
+    pub fn line(device_id: &str, tag: &str, detached: bool) -> String {
+        format!(
+            r#"{{"kind":"test","deviceId":"{device_id}","tag":"{tag}","detached":{detached}}}"#
+        )
+    }
+
+    pub fn session(device_id: &str, tag: &str) -> Arc<dyn Session> {
+        parse(&line(device_id, tag, false)).unwrap()
+    }
+
+    /// The fake behind a viewer's current session.
+    pub fn fake(session: Arc<dyn Session>) -> Arc<FakeSession> {
+        session.into_any().downcast::<FakeSession>().unwrap()
+    }
+
+    impl Session for FakeSession {
+        fn kind(&self) -> Kind {
+            Kind::Test
+        }
+        fn device_id(&self) -> String {
+            self.device_id.clone()
+        }
+        fn title(&self) -> String {
+            format!("{} · test", self.device_id)
+        }
+        fn scope(&self) -> Scope {
+            Scope::Drive
+        }
+        fn platform(&self) -> Platform {
+            Platform::Ios
+        }
+        fn detached(&self) -> bool {
+            self.detached
+        }
+        fn apply_line(&self, line: &str) -> Result<(), String> {
+            let r: Retag = serde_json::from_str(line.trim()).map_err(|e| e.to_string())?;
+            *self.tag.lock().unwrap() = r.tag;
+            Ok(())
+        }
+        fn superseded(&self) {
+            self.superseded.store(true, Ordering::SeqCst);
+        }
+        fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
+            self
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const START: &str = r#"{"apiUrl":"https://api.warden.co.nz","deviceId":"d1","token":"wvt_a","expiresAt":"2030-01-01T00:00:00Z","scope":"drive","title":"iphone-17 · warden","platform":"ios","detached":false}"#;
-
     #[test]
-    fn parses_the_start_line() {
-        let s = parse_session(START).unwrap();
-        assert_eq!(s.device_id, "d1");
-        assert_eq!(s.scope, Scope::Drive);
-        assert_eq!(s.platform, Platform::Ios);
-        assert_eq!(s.title, "iphone-17 · warden");
+    fn a_missing_kind_means_provider() {
+        let head: Head = serde_json::from_str(r#"{"deviceId":"d1"}"#).unwrap();
+        assert_eq!(head.kind, None);
+        let head: Head = serde_json::from_str(r#"{"kind":"provider"}"#).unwrap();
+        assert_eq!(head.kind, Some(Kind::Provider));
     }
 
     #[test]
-    fn rejects_bad_json_and_empty_fields() {
-        assert!(matches!(parse_session("nope"), Err(StartError::Invalid(_))));
-        let empty = START.replace("wvt_a", "");
-        assert!(matches!(parse_session(&empty), Err(StartError::Invalid(_))));
-        let bad_scope = START.replace("drive", "admin");
+    fn a_warden_line_is_parsed_and_refused() {
+        let line = r#"{"kind":"warden","deviceId":"d1","title":"t","platform":"ios","scope":"view","detached":false}"#;
+        let err = parse_start(line).err().unwrap();
+        assert_eq!(err, StartError::Unsupported(Kind::Warden));
+        assert_eq!(
+            err.to_string(),
+            "warden sessions are not supported in this build"
+        );
+        assert_eq!(
+            event_line(&Event::Error {
+                message: &err.to_string()
+            }),
+            r#"{"event":"error","message":"warden sessions are not supported in this build"}"#
+        );
+    }
+
+    #[test]
+    fn an_unknown_kind_or_bad_json_is_invalid() {
+        assert!(matches!(parse_start("nope"), Err(StartError::Invalid(_))));
         assert!(matches!(
-            parse_session(&bad_scope),
+            parse_start(r#"{"kind":"other","deviceId":"d1"}"#),
             Err(StartError::Invalid(_))
         ));
     }
 
     #[test]
-    fn refresh_replaces_the_token_in_memory() {
-        let state = SessionState::new(parse_session(START).unwrap());
-        state.apply_refresh(
-            parse_refresh(r#"{"token":"wvt_b","expiresAt":"2031-01-01T00:00:00Z"}"#).unwrap(),
+    fn info_flattens_the_kind_extras_next_to_the_core_fields() {
+        let s = testing::session("d1", "a");
+        let json = serde_json::to_value(info(s.as_ref())).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "kind": "test",
+                "deviceId": "d1",
+                "scope": "drive",
+                "title": "d1 · test",
+                "platform": "ios",
+                "detached": false
+            })
         );
-        assert_eq!(state.credentials().token, "wvt_b");
-        assert_eq!(state.info().expires_at, "2031-01-01T00:00:00Z");
-    }
-
-    #[test]
-    fn replace_swaps_the_whole_session() {
-        let state = SessionState::new(parse_session(START).unwrap());
-        let next = START
-            .replace("wvt_a", "wvt_z")
-            .replace("\"drive\"", "\"view\"")
-            .replace("\"detached\":false", "\"detached\":true");
-        state.replace(parse_session(&next).unwrap());
-        assert_eq!(state.credentials().token, "wvt_z");
-        assert_eq!(state.credentials().scope, Scope::View);
-        assert!(state.detached());
-        assert_eq!(state.title(), "iphone-17 · warden");
-    }
-
-    #[test]
-    fn info_never_serialises_the_token() {
-        let state = SessionState::new(parse_session(START).unwrap());
-        let json = serde_json::to_string(&state.info()).unwrap();
-        assert!(!json.contains("wvt_a"));
-        assert!(!json.contains("token"));
-        assert!(json.contains("\"deviceId\":\"d1\""));
-        assert!(json.contains("\"scope\":\"drive\""));
-    }
-
-    #[test]
-    fn detached_defaults_to_false_and_parses_true() {
-        assert!(!parse_session(START).unwrap().detached);
-        let detached = START.replace("\"detached\":false", "\"detached\":true");
-        assert!(parse_session(&detached).unwrap().detached);
-        assert!(SessionState::new(parse_session(&detached).unwrap()).detached());
     }
 
     #[test]
     fn eof_closes_when_attached_and_holds_when_detached() {
         assert_eq!(eof_action(false), EofAction::Exit);
         assert_eq!(eof_action(true), EofAction::HoldUntilExpiry);
-    }
-
-    #[test]
-    fn expiry_is_judged_against_the_clock() {
-        let now = OffsetDateTime::parse("2030-01-01T00:00:00Z", &Rfc3339).unwrap();
-        assert!(!is_expired("2030-01-01T00:00:01Z", now));
-        assert!(is_expired("2030-01-01T00:00:00Z", now));
-        assert!(is_expired("2029-12-31T23:59:59Z", now));
-        assert!(is_expired("not a date", now));
-    }
-
-    #[test]
-    fn info_reports_expired_and_detached() {
-        let past = START.replace("2030-01-01T00:00:00Z", "2001-01-01T00:00:00Z");
-        let info = SessionState::new(parse_session(&past).unwrap()).info();
-        assert!(info.expired);
-        assert!(!info.detached);
-        assert!(
-            !SessionState::new(parse_session(START).unwrap())
-                .info()
-                .expired
-        );
-    }
-
-    #[test]
-    fn billing_url_is_optional_and_https_only() {
-        assert_eq!(parse_session(START).unwrap().billing_url, None);
-        let ok = START.replace(
-            "\"detached\":false",
-            "\"detached\":false,\"billingUrl\":\"https://app.warden.co.nz/billing\"",
-        );
-        let s = parse_session(&ok).unwrap();
-        assert_eq!(
-            s.billing_url.as_deref(),
-            Some("https://app.warden.co.nz/billing")
-        );
-        assert!(SessionState::new(s).info().has_billing_url);
-        for bad in [
-            "http://app.warden.co.nz/billing",
-            "file:///etc/passwd",
-            "javascript:alert(1)",
-            "not a url",
-            "https://",
-            "",
-        ] {
-            let line = START.replace(
-                "\"detached\":false",
-                &format!("\"detached\":false,\"billingUrl\":\"{bad}\""),
-            );
-            let s = parse_session(&line).unwrap();
-            assert_eq!(s.billing_url, None, "{bad}");
-            assert!(!SessionState::new(s).info().has_billing_url);
-        }
-    }
-
-    #[test]
-    fn billing_url_allows_plain_http_only_on_loopback() {
-        for local in [
-            "http://localhost:3012/billing",
-            "http://127.0.0.1:3012/billing",
-            "http://[::1]:3012/billing",
-        ] {
-            assert_eq!(
-                sanitize_billing_url(local).as_deref(),
-                Some(local),
-                "{local}"
-            );
-        }
-        for remote in [
-            "http://localhost.evil.example/billing",
-            "http://10.0.0.1/billing",
-            "http://0.0.0.0:3012/billing",
-            "ftp://localhost/billing",
-        ] {
-            assert_eq!(sanitize_billing_url(remote), None, "{remote}");
-        }
-    }
-
-    #[test]
-    fn info_exposes_only_whether_a_billing_url_exists() {
-        let line = START.replace(
-            "\"detached\":false",
-            "\"detached\":false,\"billingUrl\":\"https://app.warden.co.nz/billing\"",
-        );
-        let json = serde_json::to_string(&SessionState::new(parse_session(&line).unwrap()).info())
-            .unwrap();
-        assert!(json.contains("\"hasBillingUrl\":true"));
-        assert!(!json.contains("app.warden.co.nz"));
     }
 
     #[test]

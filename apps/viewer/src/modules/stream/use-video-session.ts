@@ -1,19 +1,14 @@
 import { type RefObject, useEffect, useState } from "react";
-import { type SessionHooks, type StreamError, type StreamStatus, startWhepSession } from "./whep-session.ts";
-
-/** Starts a stream into a `<video>`; returns `stop`. */
-export type StartSession = (video: HTMLVideoElement, hooks: SessionHooks) => () => void;
-
-export type VideoSize = { width: number; height: number };
+import type { StartSession, StreamError, StreamStatus, VideoSize } from "./stream-session.ts";
 
 /**
- * Run a stream session (WHEP by default) into `videoRef` while `enabled`, and report status,
+ * Run a stream session (the kind's `start`) into `videoRef` while `enabled`, and report status,
  * picture size and the last error. Turning `enabled` off closes the stream.
  */
-export function useWhep(
+export function useVideoSession(
 	videoRef: RefObject<HTMLVideoElement | null>,
 	enabled: boolean,
-	start: StartSession = startWhepSession
+	start: StartSession
 ): {
 	status: StreamStatus;
 	size: VideoSize | null;

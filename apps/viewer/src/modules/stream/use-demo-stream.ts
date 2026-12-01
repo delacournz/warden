@@ -1,7 +1,6 @@
 import { type RefObject, useEffect, useState } from "react";
 import { demoUnit, orbCentre, rotated } from "./demo-device.ts";
-import type { VideoSize } from "./use-whep.ts";
-import type { StreamError, StreamStatus } from "./whep-session.ts";
+import type { StreamError, StreamStatus, VideoSize } from "./stream-session.ts";
 
 const TILE_COLOURS = ["#ef7470", "#f8d85b", "#84ca7f", "#5b93f8", "#b97ef8", "#f0a240"];
 

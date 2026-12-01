@@ -146,22 +146,16 @@ impl<W: WindowOps> Host<W> {
             });
             return None;
         }
-        let session = match session::parse_session(&line) {
+        let session = match session::parse_start(&line) {
             Ok(s) => s,
             Err(e) => return refuse(e.to_string()),
         };
-        let label = label_for(&session.device_id);
+        let label = label_for(&session.device_id());
 
         if let Some(viewer) = self.registry.get(&label) {
             let takeover = viewer.take_over(session, sink.clone());
             takeover.old_sink.closed(CloseReason::Superseded);
-            if let Some(resource) = takeover.old_resource {
-                let client = self.registry.client().clone();
-                let creds = takeover.old_credentials;
-                tokio::spawn(async move {
-                    crate::device::delete_resource(&client, &creds, resource).await
-                });
-            }
+            takeover.old_session.superseded();
             self.windows.take_over(&viewer);
             viewer.send(&Event::Ready);
             return Some(viewer);
@@ -194,9 +188,8 @@ impl<W: WindowOps> Host<W> {
                     if !owns(viewer, sink) {
                         continue;
                     }
-                    match session::parse_refresh(&line) {
-                        Ok(refresh) => viewer.session.apply_refresh(refresh),
-                        Err(e) => log::warn!("ignoring refresh for {}: {e}", viewer.label()),
+                    if let Err(e) = viewer.session().apply_line(&line) {
+                        log::warn!("ignoring refresh for {}: {e}", viewer.label());
                     }
                 }
                 Ok(Some(ToHost::Eof)) => break true,
@@ -213,7 +206,7 @@ impl<W: WindowOps> Host<W> {
         if !owns(viewer, sink) || viewer.is_closed() {
             return;
         }
-        match session::eof_action(viewer.session.detached()) {
+        match session::eof_action(viewer.session().detached()) {
             session::EofAction::HoldUntilExpiry => sink.closed(CloseReason::Detached),
             session::EofAction::Exit => {
                 self.registry.remove(viewer.label());
@@ -240,22 +233,24 @@ async fn write_frames(
     let _ = tokio::io::AsyncWriteExt::shutdown(&mut writer).await;
 }
 
+/// The host wired to in-memory relays and a recording window layer, for the core's tests and for a
+/// session kind's own host-level tests.
 #[cfg(test)]
-mod tests {
+pub mod testing {
     use super::*;
     use crate::relay::{relay, StdinMsg};
     use std::sync::Mutex;
 
     #[derive(Default)]
-    struct Recorder {
-        created: Mutex<Vec<String>>,
-        taken_over: Mutex<Vec<String>>,
-        closed: Mutex<Vec<String>>,
-        exited: AtomicBool,
+    pub struct Recorder {
+        pub created: Mutex<Vec<String>>,
+        pub taken_over: Mutex<Vec<String>>,
+        pub closed: Mutex<Vec<String>>,
+        pub exited: AtomicBool,
     }
 
     #[derive(Clone, Default)]
-    struct FakeWindows(Arc<Recorder>);
+    pub struct FakeWindows(pub Arc<Recorder>);
 
     impl WindowOps for FakeWindows {
         fn create(&self, viewer: &Arc<Viewer>) -> Result<(), String> {
@@ -281,20 +276,18 @@ mod tests {
         }
     }
 
-    fn start_line(device_id: &str, token: &str, detached: bool) -> String {
-        format!(
-            r#"{{"apiUrl":"http://127.0.0.1:9","deviceId":"{device_id}","token":"{token}","expiresAt":"2030-01-01T00:00:00Z","scope":"drive","title":"{device_id} · warden","platform":"ios","detached":{detached}}}"#
-        )
+    pub fn start_line(device_id: &str, tag: &str, detached: bool) -> String {
+        crate::session::testing::line(device_id, tag, detached)
     }
 
     /// A relay wired to the host through an in-memory pipe. Returns its stdin, its exit code and
     /// its stdout lines once it ends.
-    struct TestRelay {
-        stdin: mpsc::UnboundedSender<StdinMsg>,
-        done: tokio::task::JoinHandle<(i32, Vec<String>)>,
+    pub struct TestRelay {
+        pub stdin: mpsc::UnboundedSender<StdinMsg>,
+        pub done: tokio::task::JoinHandle<(i32, Vec<String>)>,
     }
 
-    fn connect(host: &Arc<Host<FakeWindows>>, line: String) -> TestRelay {
+    pub fn connect(host: &Arc<Host<FakeWindows>>, line: String) -> TestRelay {
         let (relay_side, host_side) = tokio::io::duplex(64 * 1024);
         let (hr, hw) = tokio::io::split(host_side);
         let (rr, rw) = tokio::io::split(relay_side);
@@ -321,11 +314,11 @@ mod tests {
         TestRelay { stdin, done }
     }
 
-    async fn settle() {
+    pub async fn settle() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    fn host() -> (Arc<Host<FakeWindows>>, Arc<Recorder>) {
+    pub fn host() -> (Arc<Host<FakeWindows>>, Arc<Recorder>) {
         let windows = FakeWindows::default();
         let rec = windows.0.clone();
         let host = Arc::new(Host::new(
@@ -335,12 +328,20 @@ mod tests {
         ));
         (host, rec)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::*;
+    use super::*;
+    use crate::relay::StdinMsg;
+    use crate::session::testing::fake;
 
     #[tokio::test]
     async fn two_relays_get_two_windows_and_eof_closes_only_its_own() {
         let (host, rec) = host();
-        let d1 = connect(&host, start_line("d1", "wvt_1", false));
-        let d2 = connect(&host, start_line("d2", "wvt_2", false));
+        let d1 = connect(&host, start_line("d1", "tag_1", false));
+        let d2 = connect(&host, start_line("d2", "tag_2", false));
         settle().await;
         assert_eq!(rec.created.lock().unwrap().len(), 2);
         assert_eq!(host.registry().len(), 2);
@@ -366,8 +367,8 @@ mod tests {
     #[tokio::test]
     async fn a_dropped_relay_closes_its_attached_window() {
         let (host, rec) = host();
-        let d1 = connect(&host, start_line("d1", "wvt_1", false));
-        let d2 = connect(&host, start_line("d2", "wvt_2", false));
+        let d1 = connect(&host, start_line("d1", "tag_1", false));
+        let d2 = connect(&host, start_line("d2", "tag_2", false));
         settle().await;
         d2.done.abort();
         settle().await;
@@ -379,30 +380,24 @@ mod tests {
     #[tokio::test]
     async fn refreshes_reach_only_their_own_session() {
         let (host, _) = host();
-        let d1 = connect(&host, start_line("d1", "wvt_1", false));
-        let _d2 = connect(&host, start_line("d2", "wvt_2", false));
+        let d1 = connect(&host, start_line("d1", "tag_1", false));
+        let _d2 = connect(&host, start_line("d2", "tag_2", false));
         settle().await;
         d1.stdin
             .send(StdinMsg::Line(
-                r#"{"token":"wvt_1b","expiresAt":"2031-01-01T00:00:00Z"}"#.into(),
+                r#"{"tag":"tag_1b"}"#.into(),
             ))
             .unwrap();
         settle().await;
         let reg = host.registry();
-        assert_eq!(
-            reg.get("dev-d1").unwrap().session.credentials().token,
-            "wvt_1b"
-        );
-        assert_eq!(
-            reg.get("dev-d2").unwrap().session.credentials().token,
-            "wvt_2"
-        );
+        assert_eq!(fake(reg.get("dev-d1").unwrap().session()).tag(), "tag_1b");
+        assert_eq!(fake(reg.get("dev-d2").unwrap().session()).tag(), "tag_2");
     }
 
     #[tokio::test]
     async fn detached_eof_keeps_the_window_and_the_relay_exits() {
         let (host, rec) = host();
-        let d1 = connect(&host, start_line("d1", "wvt_1", true));
+        let d1 = connect(&host, start_line("d1", "tag_1", true));
         d1.stdin.send(StdinMsg::Eof).unwrap();
         let (code, out) = d1.done.await.unwrap();
         assert_eq!(code, 0);
@@ -421,16 +416,18 @@ mod tests {
     #[tokio::test]
     async fn the_same_device_twice_supersedes_the_first_relay() {
         let (host, rec) = host();
-        let first = connect(&host, start_line("d1", "wvt_old", false));
+        let first = connect(&host, start_line("d1", "tag_old", false));
         settle().await;
-        let second = connect(&host, start_line("d1", "wvt_new", false));
+        let old = fake(host.registry().get("dev-d1").unwrap().session());
+        let second = connect(&host, start_line("d1", "tag_new", false));
         let (code, out) = first.done.await.unwrap();
         assert_eq!(code, 0);
         assert_eq!(out, vec![r#"{"event":"ready"}"#]);
         assert_eq!(rec.created.lock().unwrap().len(), 1);
         assert_eq!(*rec.taken_over.lock().unwrap(), vec!["dev-d1"]);
         let viewer = host.registry().get("dev-d1").unwrap();
-        assert_eq!(viewer.session.credentials().token, "wvt_new");
+        assert_eq!(fake(viewer.session()).tag(), "tag_new");
+        assert!(old.was_superseded());
         assert!(rec.closed.lock().unwrap().is_empty());
 
         second.stdin.send(StdinMsg::Eof).unwrap();
@@ -443,7 +440,7 @@ mod tests {
     #[tokio::test]
     async fn the_user_closing_a_window_ends_its_relay() {
         let (host, _) = host();
-        let d1 = connect(&host, start_line("d1", "wvt_1", false));
+        let d1 = connect(&host, start_line("d1", "tag_1", false));
         settle().await;
         host.registry().get("dev-d1").unwrap().announce_streaming();
         host.on_window_closed("dev-d1");
@@ -459,8 +456,8 @@ mod tests {
     #[tokio::test]
     async fn the_close_prompt_choice_reaches_only_its_relay_before_closed() {
         let (host, _) = host();
-        let d1 = connect(&host, start_line("d1", "wvt_1", false));
-        let d2 = connect(&host, start_line("d2", "wvt_2", false));
+        let d1 = connect(&host, start_line("d1", "tag_1", false));
+        let d2 = connect(&host, start_line("d2", "tag_2", false));
         settle().await;
         host.registry()
             .get("dev-d1")
@@ -495,12 +492,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_warden_line_is_refused_until_the_kind_lands() {
+        let (host, rec) = host();
+        let line = r#"{"kind":"warden","deviceId":"d1","title":"t","platform":"ios","scope":"view","detached":false}"#;
+        let d1 = connect(&host, line.to_string());
+        let (code, out) = d1.done.await.unwrap();
+        assert_eq!(code, 1);
+        assert_eq!(
+            out,
+            vec![r#"{"event":"error","message":"warden sessions are not supported in this build"}"#]
+        );
+        assert!(rec.created.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn the_token_never_reaches_relay_stdout() {
         let (host, _) = host();
-        let d1 = connect(&host, start_line("d1", "wvt_secret", false));
+        let d1 = connect(&host, start_line("d1", "tag_secret", false));
         settle().await;
         d1.stdin.send(StdinMsg::Eof).unwrap();
         let (_, out) = d1.done.await.unwrap();
-        assert!(out.iter().all(|l| !l.contains("wvt_secret")));
+        assert!(out.iter().all(|l| !l.contains("tag_secret")));
     }
 }

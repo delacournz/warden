@@ -1,8 +1,9 @@
 import { Channel } from "@tauri-apps/api/core";
-import { DeviceError, localStreamAnswer, nativeStreamStart, nativeStreamStop } from "../../core/api/device.api.ts";
+import { DeviceError } from "../../../core/api/device.api.ts";
+import type { SessionHooks, StreamError } from "../stream-session.ts";
+import { localStreamAnswer, nativeStreamStart, nativeStreamStop } from "./provider.api.ts";
 import { backoffDelay, iceGatheringComplete } from "./whep.ts";
 import { watchDiagnostics } from "./whep-diagnostics.ts";
-import type { SessionHooks, StreamError } from "./whep-session.ts";
 
 const DISCONNECT_GRACE_MS = 2000;
 const ICE_GATHER_TIMEOUT_MS = 1000;

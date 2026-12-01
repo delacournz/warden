@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import * as device from "../../core/api/device.api.ts";
+import * as core from "../../core/api/device.api.ts";
 import { createDeviceActions, type Orientation } from "../interaction/device-actions.ts";
 import type { Size } from "../interaction/geometry.ts";
 import { InteractionLayer } from "../interaction/interaction-layer.tsx";
@@ -8,17 +8,10 @@ import { actionAvailability } from "../toolbar/availability.ts";
 import { DeviceControls } from "../toolbar/device-controls.tsx";
 import { CHROME_HEIGHT, CHROME_WIDTH, screenPadding } from "../toolbar/layout.ts";
 import { Titlebar } from "../toolbar/titlebar.tsx";
-import { overlayFor } from "./billing-state.ts";
-import { asksOnClose } from "./close-intent.ts";
-import { CloseOverlay, type Closing } from "./close-prompt.tsx";
 import { DemoOrbHint } from "./demo-orb-hint.tsx";
 import { PICTURE_CONTAINER_STYLE, pictureStyle } from "./picture-style.ts";
-import { StoppedState } from "./stopped-state.tsx";
+import type { UseSessionUi } from "./session-ui.ts";
 import { StreamState } from "./stream-state.tsx";
-import { useBilling } from "./use-billing.ts";
-import { useDeviceStream } from "./use-device-stream.ts";
-import { useInputSocket } from "./use-input-socket.ts";
-import type { StreamStatus } from "./whep-session.ts";
 import { effectiveAspect, needsRefit } from "./window-fit.ts";
 
 const NOTICE_VISIBLE_MS = 4000;
@@ -51,39 +44,37 @@ function message(e: unknown): string {
  * resizes the window to the device aspect (again on rotation; Rust then holds that ratio through
  * user resizes) and tells the CLI the stream is up. With a view-scope
  * session, or the toggle on watch, the screen is inert; in drive mode it gets a ring, a pointer
- * cursor and the interaction layer, whose device actions call the device API. Non-streaming states are a calm overlay on the screen, and
- * Cmd/Ctrl+W closes while Cmd/Ctrl+M minimizes, since there is no native menu. Closing an attached
- * viewer on a live device asks first: keep the device running, or shut it down and release the lease.
+ * cursor and the interaction layer, whose device actions go through the session's transports.
+ * Non-streaming states are a calm overlay on the screen, and Cmd/Ctrl+W closes while Cmd/Ctrl+M
+ * minimizes, since there is no native menu. Everything kind-specific (the stream receiver, the
+ * transports, extra overlays, what closing asks) comes from `useSession`, the kind's hook.
  */
-export function Viewer({ info, expired }: { info: device.ViewerInfo; expired: boolean }) {
-	const billing = useBilling();
-	const overlay = overlayFor(expired, billing);
-	const { demo, videoRef, canvasRef, status: streamStatus, size, error } = useDeviceStream(overlay === null);
-	const status: StreamStatus = overlay === "expired" ? "expired" : overlay ? "stopped" : streamStatus;
+export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: I; useSession: UseSessionUi<I> }) {
+	const [notice, setNotice] = useState<string | null>(null);
+	const showNotice = useCallback((text: string) => setNotice(text), []);
+	const session = useSession({ info, showNotice });
+	const { demo, videoRef, canvasRef, status, size, error } = session.stream;
+	const { device, live, deviceScreen } = session;
 	const [driving, setDriving] = useState(info.scope === "drive");
 	const [pinned, setPinned] = useState(false);
-	const [notice, setNotice] = useState<string | null>(null);
 	const announced = useRef(false);
 	const fitted = useRef<number | null>(null);
 	const [orientation, setOrientation] = useState<Orientation>("portrait");
 	const [deviceSize, setDeviceSize] = useState<Size | undefined>(undefined);
 	const canDrive = info.scope === "drive" && driving && status === "streaming";
 
-	const showNotice = useCallback((text: string) => setNotice(text), []);
-	const { live, ready: liveReady } = useInputSocket(info.scope === "drive" && status === "streaming", showNotice);
-	const actions = useMemo(() => createDeviceActions({ device, onError: showNotice, live }), [showNotice, live]);
+	const actions = useMemo(() => createDeviceActions({ device, onError: showNotice, live }), [device, showNotice, live]);
 
 	useEffect(() => {
 		if (status !== "streaming") return;
 		let cancelled = false;
-		device
-			.deviceScreen()
+		deviceScreen()
 			.then((screen) => !cancelled && setDeviceSize({ width: screen.width, height: screen.height }))
 			.catch(() => undefined);
 		return () => {
 			cancelled = true;
 		};
-	}, [status]);
+	}, [status, deviceScreen]);
 
 	useEffect(() => {
 		if (!notice) return;
@@ -96,27 +87,14 @@ export function Viewer({ info, expired }: { info: device.ViewerInfo; expired: bo
 		const aspect = effectiveAspect(size, orientation);
 		if (needsRefit(fitted.current, aspect)) {
 			fitted.current = aspect;
-			device.fitWindow(aspect, CHROME_HEIGHT, CHROME_WIDTH).catch(() => undefined);
+			core.fitWindow(aspect, CHROME_HEIGHT, CHROME_WIDTH).catch(() => undefined);
 		}
 		if (announced.current) return;
 		announced.current = true;
-		device.viewerStreaming().catch(() => undefined);
+		core.viewerStreaming().catch(() => undefined);
 	}, [size, orientation]);
 
-	const [closing, setClosing] = useState<Closing | null>(null);
-	const asks = asksOnClose({ detached: info.detached, scope: info.scope, overlay });
-	const close = useCallback(() => {
-		if (asks) setClosing((current) => current ?? "asking");
-		else void getCurrentWindow().close();
-	}, [asks]);
-	const finishClose = (release: boolean) => {
-		setClosing(release ? "shutting-down" : "keeping");
-		device.closeViewer(release).catch((e: unknown) => {
-			setClosing(null);
-			showNotice(message(e));
-		});
-	};
-	const cancelClose = useCallback(() => setClosing(null), []);
+	const close = session.requestClose;
 	const minimize = useCallback(() => void getCurrentWindow().minimize(), []);
 
 	useWindowShortcuts(close, minimize);
@@ -127,8 +105,6 @@ export function Viewer({ info, expired }: { info: device.ViewerInfo; expired: bo
 		setPinned(next);
 		void run(getCurrentWindow().setAlwaysOnTop(next));
 	};
-
-	const topUp = () => void run(device.openBilling());
 
 	const unreachable = error?.code === "UNREACHABLE";
 	const availability = actionAvailability(status, unreachable);
@@ -145,8 +121,8 @@ export function Viewer({ info, expired }: { info: device.ViewerInfo; expired: bo
 				availability={availability}
 				pinned={pinned}
 				onPinnedChange={onPinnedChange}
-				lowBalance={billing.lowBalance && info.hasBillingUrl}
-				onTopUp={topUp}
+				lowBalance={session.lowBalance}
+				onTopUp={session.onTopUp}
 				onOpenUrl={(url) => void run(device.openUrl(url))}
 				onScreenshot={() => void run(device.screenshot())}
 				onMinimize={minimize}
@@ -155,7 +131,7 @@ export function Viewer({ info, expired }: { info: device.ViewerInfo; expired: bo
 					<DeviceControls
 						actions={actions}
 						disabledReason={availability.reason}
-						canRotate={liveReady}
+						canRotate={session.liveReady}
 						orientation={orientation}
 						onOrientationChange={setOrientation}
 					/>
@@ -188,15 +164,7 @@ export function Viewer({ info, expired }: { info: device.ViewerInfo; expired: bo
 					)}
 					{demo && size && <DemoOrbHint size={size} />}
 					<StreamState status={status} unreachable={unreachable} />
-					{(overlay === "out-of-credits" || overlay === "stopped") && (
-						<StoppedState overlay={overlay} hasBillingUrl={info.hasBillingUrl} onTopUp={topUp} />
-					)}
-					<CloseOverlay
-						closing={closing}
-						onKeep={() => finishClose(false)}
-						onShutDown={() => finishClose(true)}
-						onCancel={cancelClose}
-					/>
+					{session.overlays}
 					{notice && (
 						<p
 							role="alert"

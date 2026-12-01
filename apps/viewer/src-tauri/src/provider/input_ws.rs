@@ -2,7 +2,8 @@
 //! and key frames to the device and acks back. The URL is built from the session's own API origin
 //! and the bearer goes in the upgrade request header only, so it never leaves that origin.
 
-use crate::device::{device_url, require_drive, viewer_for, ApiError, DeviceKey};
+use super::device::{device_url, require_drive, DeviceKey};
+use crate::commands::{viewer_for, ApiError};
 use crate::registry::Registry;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -258,7 +259,7 @@ pub async fn input_connect(
 ) -> CmdResult<()> {
     let label = window.label().to_owned();
     let viewer = viewer_for(&registry, &label)?;
-    let c = viewer.session.credentials();
+    let c = super::session::of(&viewer)?.credentials();
     require_drive(&c)?;
     let url = ws_url(&device_url(&c, "/input"))
         .ok_or_else(|| ApiError::new("BAD_URL", "api url is not http(s)"))?;
@@ -299,7 +300,7 @@ pub fn input_send(
     sockets: State<'_, Arc<InputSockets>>,
 ) -> CmdResult<()> {
     let viewer = viewer_for(&registry, window.label())?;
-    require_drive(&viewer.session.credentials())?;
+    require_drive(&super::session::of(&viewer)?.credentials())?;
     let text =
         serde_json::to_string(&frame).map_err(|e| ApiError::new("BAD_FRAME", e.to_string()))?;
     let conns = sockets.lock();

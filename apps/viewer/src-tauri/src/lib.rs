@@ -3,13 +3,10 @@ mod aspect;
 mod aspect_macos;
 #[cfg(windows)]
 mod aspect_windows;
-mod billing;
-mod device;
+mod commands;
 mod host;
-mod input_ws;
 mod ipc;
-mod local_publish;
-mod native_stream;
+mod provider;
 mod registry;
 mod relay;
 mod session;
@@ -20,11 +17,8 @@ use session::{emit, Event};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{
-    Emitter, EventTarget, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
-};
+use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_log::{Target, TargetKind};
-use time::OffsetDateTime;
 
 /// How long the host lingers with no window and no relay, so a racing `open` doesn't land on a
 /// dying host.
@@ -38,111 +32,16 @@ fn fail(message: &str) -> ! {
     std::process::exit(1)
 }
 
-/// Emit a webview event to one device window only, never a broadcast.
-fn emit_to_window<S: serde::Serialize + Clone>(
-    handle: &tauri::AppHandle,
-    label: &str,
-    event: &str,
-    payload: S,
-) {
-    let _ = handle.emit_to(EventTarget::webview_window(label), event, payload);
-}
-
-/// Start the per-window watchers for the viewer's current generation. A takeover or a closed
-/// window stales the generation and the threads end on their next tick.
-fn start_watchers(handle: &tauri::AppHandle, client: &reqwest::Client, viewer: &Arc<Viewer>) {
-    let generation = viewer.generation();
-    if viewer.session.detached() {
-        watch_expiry(handle.clone(), viewer.clone(), generation);
-    }
-    watch_billing(handle.clone(), client.clone(), viewer.clone(), generation);
-}
-
-/// A detached session ends by expiry, not by stdin. Poll the held token (a refresh may extend it)
-/// and tell the window to drop the stream once it expires; the window stays until the user
-/// closes it.
-fn watch_expiry(handle: tauri::AppHandle, viewer: Arc<Viewer>, generation: u64) {
-    std::thread::spawn(move || {
-        while !session::is_expired(&viewer.session.expires_at(), OffsetDateTime::now_utc()) {
-            if !viewer.is_current(generation) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-        }
-        if viewer.is_current(generation) {
-            emit_to_window(&handle, viewer.label(), "viewer-expired", ());
-        }
-    });
-}
-
-/// Poll the device every 15 s for `stopReason` and `billing.lowBalance`, and tell its window when
-/// either changes. The token stays in Rust. 401 and 404 end polling quietly, other failures are
-/// logged and retried, and a stopped device ends it after one `viewer-stopped`.
-fn watch_billing(
-    handle: tauri::AppHandle,
-    client: reqwest::Client,
-    viewer: Arc<Viewer>,
-    generation: u64,
-) {
-    std::thread::spawn(move || {
-        let mut last_low = false;
-        while viewer.is_current(generation) {
-            let creds = viewer.session.credentials();
-            let result = tauri::async_runtime::block_on(device::fetch_device(&client, &creds));
-            if !viewer.is_current(generation) {
-                return;
-            }
-            match result {
-                Err(e) => log::warn!("billing poll failed: {}", e.without_url()),
-                Ok((status, body)) => match billing::classify_status(status) {
-                    billing::HttpAction::StopQuietly => return,
-                    billing::HttpAction::Retry => log::warn!("billing poll got HTTP {status}"),
-                    billing::HttpAction::Parse => match billing::parse_device(&body) {
-                        Err(e) => log::warn!("billing poll: bad body: {e}"),
-                        Ok(snap) => {
-                            let decision = billing::decide(last_low, &snap);
-                            for emission in decision.emit {
-                                match emission {
-                                    billing::Emission::Billing(p) => {
-                                        last_low = p.low_balance;
-                                        emit_to_window(
-                                            &handle,
-                                            viewer.label(),
-                                            "viewer-billing",
-                                            p,
-                                        );
-                                    }
-                                    billing::Emission::Stopped(p) => {
-                                        emit_to_window(
-                                            &handle,
-                                            viewer.label(),
-                                            "viewer-stopped",
-                                            p,
-                                        );
-                                    }
-                                }
-                            }
-                            if decision.done {
-                                return;
-                            }
-                        }
-                    },
-                },
-            }
-            for _ in 0..billing::POLL_INTERVAL_SECS {
-                if !viewer.is_current(generation) {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_secs(1));
-            }
-        }
-    });
-}
+commands::command_set!(
+    CORE_COMMANDS, core_handler;
+    commands::viewer_info,
+    commands::viewer_streaming,
+    commands::fit_window,
+);
 
 /// The windowing side of the host: one undecorated window per device, built at runtime.
 struct TauriWindows {
     handle: tauri::AppHandle,
-    client: reqwest::Client,
     endpoint: ipc::Endpoint,
 }
 
@@ -153,7 +52,7 @@ impl WindowOps for TauriWindows {
             viewer.label(),
             WebviewUrl::App("index.html".into()),
         )
-        .title(viewer.session.title())
+        .title(viewer.session().title())
         .inner_size(420.0, 900.0)
         .min_inner_size(260.0, 420.0)
         .decorations(false)
@@ -162,19 +61,19 @@ impl WindowOps for TauriWindows {
         .maximizable(false)
         .build()
         .map_err(|e| e.to_string())?;
-        start_watchers(&self.handle, &self.client, viewer);
+        viewer.session().started(&self.handle, viewer);
         Ok(())
     }
 
     fn take_over(&self, viewer: &Arc<Viewer>) {
         if let Some(window) = self.handle.get_webview_window(viewer.label()) {
-            let _ = window.set_title(&viewer.session.title());
+            let _ = window.set_title(&viewer.session().title());
             let _ = window.reload();
             let _ = window.unminimize();
             let _ = window.show();
             let _ = window.set_focus();
         }
-        start_watchers(&self.handle, &self.client, viewer);
+        viewer.session().started(&self.handle, viewer);
     }
 
     fn close(&self, label: &str) {
@@ -228,7 +127,8 @@ fn run_host() {
     };
     let registry = Arc::new(Registry::new());
 
-    let app = tauri::Builder::default()
+    let core = core_handler();
+    let builder = tauri::Builder::default()
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -239,14 +139,13 @@ fn run_host() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
-        .manage(registry.clone())
-        .manage(std::sync::Arc::new(native_stream::NativeStreams::default()))
-        .manage(std::sync::Arc::new(input_ws::InputSockets::default()))
+        .manage(registry.clone());
+    let builder = provider::install(builder);
+
+    let app = builder
         .setup(move |app| {
             let windows = TauriWindows {
                 handle: app.handle().clone(),
-                client: registry.client().clone(),
                 endpoint,
             };
             let host: TauriHost = Arc::new(Host::new(windows, registry, IDLE_GRACE));
@@ -275,36 +174,7 @@ fn run_host() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
-            device::viewer_info,
-            device::viewer_streaming,
-            device::fit_window,
-            device::whep_offer,
-            device::whep_close,
-            device::tap,
-            device::double_tap,
-            device::long_press,
-            device::swipe,
-            device::drag,
-            device::pinch,
-            device::key,
-            device::go_home,
-            device::shake,
-            device::set_location,
-            device::device_screen,
-            device::input,
-            device::open_url,
-            device::open_billing,
-            device::close_viewer,
-            device::screenshot,
-            native_stream::native_stream_start,
-            native_stream::native_stream_stop,
-            native_stream::local_stream_answer,
-            device::stream_ice_servers,
-            input_ws::input_connect,
-            input_ws::input_send,
-            input_ws::input_close,
-        ])
+        .invoke_handler(move |invoke| provider::route(invoke, &core))
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {
             eprintln!("warden viewer host: could not start: {e}");
@@ -337,5 +207,16 @@ pub fn run() {
         run_host();
     } else {
         relay::run_relay();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_core_registers_its_own_commands() {
+        assert_eq!(
+            super::CORE_COMMANDS,
+            ["viewer_info", "viewer_streaming", "fit_window"]
+        );
     }
 }

@@ -1,7 +1,7 @@
 import { Spinner } from "@delacournz/apogee/spinner";
 import { ClockCountdown, WifiSlash } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
-import type { StreamStatus } from "./whep-session.ts";
+import type { StreamStatus } from "./stream-session.ts";
 
 type Copy = { icon: ReactNode; title: string; hint: string };
 

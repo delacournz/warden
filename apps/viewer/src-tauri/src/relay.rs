@@ -162,7 +162,7 @@ pub fn run_relay() -> ! {
         Ok(_) => {}
         Err(e) => fail(&session::StartError::Read(e.to_string()).to_string()),
     }
-    if let Err(e) = session::parse_session(&line) {
+    if let Err(e) = session::parse_start(&line) {
         fail(&e.to_string());
     }
     let exe = std::env::current_exe()

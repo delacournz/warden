@@ -1,4 +1,4 @@
-import type { StreamStatus } from "../stream/whep-session.ts";
+import type { StreamStatus } from "../stream/stream-session.ts";
 
 export type Availability = { enabled: true; reason: null } | { enabled: false; reason: string };
 

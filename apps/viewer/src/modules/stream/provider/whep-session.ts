@@ -1,9 +1,8 @@
-import { DeviceError, streamIceServers, whepClose, whepOffer } from "../../core/api/device.api.ts";
+import { DeviceError } from "../../../core/api/device.api.ts";
+import type { SessionHooks, StreamError } from "../stream-session.ts";
+import { streamIceServers, whepClose, whepOffer } from "./provider.api.ts";
 import { backoffDelay, iceGatheringComplete } from "./whep.ts";
 import { offerCandidateCount, watchDiagnostics } from "./whep-diagnostics.ts";
-
-export type StreamStatus = "connecting" | "streaming" | "reconnecting" | "expired" | "stopped";
-export type StreamError = { code: string; message: string };
 
 const DISCONNECT_GRACE_MS = 2000;
 const ICE_GATHER_TIMEOUT_MS = 2000;
@@ -28,11 +27,6 @@ async function negotiate(conn: RTCPeerConnection, stale: () => boolean): Promise
 	if (stale()) return;
 	await conn.setRemoteDescription({ type: "answer", sdp: answer.sdp });
 }
-
-export type SessionHooks = {
-	onStatus: (status: StreamStatus) => void;
-	onError: (error: StreamError | null) => void;
-};
 
 /**
  * One WHEP receive session into `video`. Signalling goes through the Rust commands; the peer

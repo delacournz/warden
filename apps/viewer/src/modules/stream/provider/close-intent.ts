@@ -1,4 +1,4 @@
-import type { Scope } from "../../core/api/device.api.ts";
+import type { Scope } from "../../../core/api/device.api.ts";
 import type { Overlay } from "./billing-state.ts";
 
 type CloseContext = { detached: boolean; scope: Scope; overlay: Overlay | null };

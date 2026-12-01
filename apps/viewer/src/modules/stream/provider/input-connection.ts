@@ -1,4 +1,5 @@
-import type { InputEvent, InputFrame } from "../../core/api/device.api.ts";
+import type { InputFrame } from "../../../core/api/device.api.ts";
+import type { InputEvent } from "./provider.api.ts";
 import { backoffDelay } from "./whep.ts";
 
 type InputApi = {

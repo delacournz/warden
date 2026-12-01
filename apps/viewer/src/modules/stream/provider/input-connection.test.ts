@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { InputEvent, InputFrame } from "../../core/api/device.api.ts";
+import type { InputFrame } from "../../../core/api/device.api.ts";
 import { createInputConnection } from "./input-connection.ts";
+import type { InputEvent } from "./provider.api.ts";
 
 function harness(connectFails = false) {
 	const log = { connects: 0, closes: 0, sent: [] as InputFrame[], ready: [] as boolean[], errors: [] as string[] };

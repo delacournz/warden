@@ -9,7 +9,7 @@
 //! Signalling is in-process and non-trickle: the webview's recvonly offer goes to
 //! `local_stream_answer`, which returns the answer with every candidate.
 
-use crate::device::ApiError;
+use crate::commands::ApiError;
 use rtc::interceptor::Registry as InterceptorRegistry;
 use rtc::media_stream::MediaStreamTrack;
 use rtc::peer_connection::configuration::interceptor_registry::register_default_interceptors;
