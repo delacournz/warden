@@ -133,6 +133,7 @@ pub fn parse_start(line: &str) -> Result<Arc<dyn Session>, StartError> {
     let head: Head =
         serde_json::from_str(line.trim()).map_err(|e| StartError::Invalid(e.to_string()))?;
     match head.kind.unwrap_or(Kind::Provider) {
+        Kind::Warden => crate::warden::parse(line),
         #[cfg(test)]
         Kind::Test => testing::parse(line),
         other => Err(StartError::Unsupported(other)),
@@ -166,6 +167,11 @@ pub enum Event<'a> {
     /// The user closed the window from its prompt; `release` = Shut down. Attached only.
     Close {
         release: bool,
+    },
+    /// A line for the CLI to pass to the device's stream publisher (a kind with its own signalling:
+    /// `warden`'s answer, candidates and close). `data` is one JSON object with a string `t`.
+    Signal {
+        data: &'a serde_json::Value,
     },
 }
 
@@ -294,19 +300,16 @@ mod tests {
     }
 
     #[test]
-    fn a_warden_line_is_parsed_and_refused() {
+    fn a_warden_line_is_a_warden_session_and_provider_is_refused() {
         let line = r#"{"kind":"warden","deviceId":"d1","title":"t","platform":"ios","scope":"view","detached":false}"#;
-        let err = parse_start(line).err().unwrap();
-        assert_eq!(err, StartError::Unsupported(Kind::Warden));
-        assert_eq!(
-            err.to_string(),
-            "warden sessions are not supported in this build"
-        );
+        assert_eq!(parse_start(line).ok().unwrap().kind(), Kind::Warden);
+        let err = parse_start(r#"{"deviceId":"d1"}"#).err().unwrap();
+        assert_eq!(err, StartError::Unsupported(Kind::Provider));
         assert_eq!(
             event_line(&Event::Error {
                 message: &err.to_string()
             }),
-            r#"{"event":"error","message":"warden sessions are not supported in this build"}"#
+            r#"{"event":"error","message":"provider sessions are not supported in this build"}"#
         );
     }
 
@@ -357,6 +360,11 @@ mod tests {
         assert_eq!(
             event_line(&Event::Close { release: false }),
             r#"{"event":"close","release":false}"#
+        );
+        let data = serde_json::json!({"t": "answer", "sdp": "v=0"});
+        assert_eq!(
+            event_line(&Event::Signal { data: &data }),
+            r#"{"event":"signal","data":{"sdp":"v=0","t":"answer"}}"#
         );
     }
 }

@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { type ViewerInfo, viewerInfo } from "../core/api/device.api.ts";
+import { WardenWindow } from "../modules/stream/warden/warden-window.tsx";
 
 /** The window for the session's kind. Rust refuses kinds this build does not carry. */
 function windowFor(info: ViewerInfo): ReactNode {
+	if (info.kind === "warden") return <WardenWindow info={info} />;
 	console.warn("[viewer] no window for session kind", info.kind);
 	return null;
 }

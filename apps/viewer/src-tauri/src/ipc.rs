@@ -61,6 +61,12 @@ pub enum ToRelay {
     Error {
         message: String,
     },
+    /// A kind's signalling line for the CLI (`Event::Signal`). Same `proto`: only a host of this
+    /// build sends it, and relay and host are always one build (the endpoint key holds the version
+    /// and the executable path).
+    Signal {
+        data: serde_json::Value,
+    },
 }
 
 /// One frame as a JSON line including the trailing `\n`.
