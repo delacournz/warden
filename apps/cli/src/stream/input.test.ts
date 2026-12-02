@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DriverResult, Point } from "@delacour/warden-e2e/driver/driver.types";
+import { driverError } from "@delacour/warden-e2e/driver/errors";
 import type { LiveTouch, TouchPointer } from "@delacour/warden-e2e/driver/live-touch";
 import { liveInput, touchScreenOf } from "./input";
 
@@ -116,7 +117,7 @@ describe("liveInput", () => {
 			driver: {
 				...t.driver,
 				pressButton: () =>
-					Promise.resolve({ success: false, error: { code: "E_UNSUPPORTED", message: "no shake here" } }),
+					Promise.resolve({ success: false as const, error: driverError("E_UNSUPPORTED", "no shake here") }),
 			},
 			live: t.live,
 			screen: portrait,

@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { type TestContext, testContext } from "../testing";
+import { fakeViewer } from "./launch.testing";
+import { runWardenSession, type SpawnStream, type WardenSessionInput } from "./warden-session";
+
+let ctx: TestContext | undefined;
+afterEach(() => {
+	ctx?.cleanup();
+	ctx = undefined;
+});
+
+function fakeStream() {
+	const listeners: Array<(line: string) => void> = [];
+	const stdin: string[] = [];
+	let resolveExit: (code: number) => void = () => undefined;
+	const exited = new Promise<number>((r) => {
+		resolveExit = r;
+	});
+	const state = { closed: false, killed: false, argv: [] as string[] };
+	const spawn: SpawnStream = (argv) => {
+		state.argv = argv;
+		return {
+			writeLine: (line) => void stdin.push(line),
+			closeStdin: () => {
+				state.closed = true;
+				resolveExit(0);
+			},
+			onLine: (l) => void listeners.push(l),
+			stderrTail: () => "warden: unknown command __device-stream",
+			exited,
+			kill: () => {
+				state.killed = true;
+				resolveExit(143);
+			},
+		};
+	};
+	return {
+		spawn,
+		stdin,
+		state,
+		say: (o: object) => {
+			for (const l of listeners) l(JSON.stringify(o));
+		},
+		exit: resolveExit,
+	};
+}
+
+function setup(over: Partial<WardenSessionInput> = {}) {
+	const viewer = fakeViewer();
+	ctx = testContext([], { spawn: viewer.spawn, sleep: () => Promise.resolve() });
+	const stream = fakeStream();
+	let alive = true;
+	const input: WardenSessionInput = {
+		binary: "/viewer",
+		firstLine: { kind: "warden", deviceId: "d1", title: "t", platform: "ios", scope: "drive", iceServers: [] },
+		streamArgv: ["warden", "__device-stream", "--lease", "L1"],
+		where: "this Mac",
+		connectTimeoutMs: 40,
+		startTimeoutMs: 400,
+		leaseAlive: () => alive,
+		tickMs: 5,
+		spawnStream: stream.spawn,
+		...over,
+	};
+	return { ctx, viewer, stream, input, endLease: () => (alive = false) };
+}
+
+const tick = (ms = 10) => Bun.sleep(ms);
+
+describe("runWardenSession", () => {
+	test("pipes the publisher to the viewer and the viewer's signals to the stream; window close ends it", async () => {
+		const t = setup({ configLine: '{"t":"config","iceServers":[]}' });
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		expect(t.viewer.stdin[0]).toMatchObject({ kind: "warden", deviceId: "d1" });
+		t.stream.say({ t: "offer", sdp: "v=0" });
+		t.viewer.say({ event: "ready" });
+		t.viewer.say({ event: "signal", data: { t: "answer", sdp: "a" } });
+		t.stream.say({ t: "state", state: "connected" });
+		await tick(60);
+		t.viewer.exit(0);
+		const result = await run;
+		expect(result.kind).toBe("closed");
+		expect(result.phases.connected).toBeGreaterThanOrEqual(0);
+		expect(t.viewer.stdin.slice(1).map((l) => l.t)).toEqual(["offer", "state"]);
+		expect(t.stream.stdin).toEqual(['{"t":"config","iceServers":[]}', '{"t":"answer","sdp":"a"}', '{"t":"close"}']);
+		expect(t.stream.state.closed).toBe(true);
+	});
+
+	test("no connected within the connect timeout after the answer → fallback naming where", async () => {
+		const t = setup();
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		t.stream.say({ t: "offer", sdp: "v=0" });
+		t.viewer.say({ event: "signal", data: { t: "answer", sdp: "a" } });
+		const result = await run;
+		expect(result).toMatchObject({ kind: "fallback", reason: "no direct path to this Mac in 0.04 s" });
+		expect(t.viewer.stdinClosed()).toBe(true);
+	});
+
+	test("no answer before the start timeout → fallback", async () => {
+		const t = setup({ startTimeoutMs: 30 });
+		const result = await runWardenSession(t.ctx, t.input);
+		expect(result).toMatchObject({ kind: "fallback", reason: "the stream on this Mac did not start in 0.03 s" });
+	});
+
+	test("an error line before connecting (UNSUPPORTED) → fallback with its message", async () => {
+		const t = setup();
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		t.stream.say({ t: "error", code: "UNSUPPORTED", message: "physical iPhone" });
+		expect(await run).toMatchObject({ kind: "fallback", reason: "physical iPhone" });
+	});
+
+	test("a stream that exits before connecting (old host warden) → fallback with its stderr", async () => {
+		const t = setup({ where: "mini" });
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		t.stream.exit(1);
+		const result = await run;
+		expect(result.kind).toBe("fallback");
+		expect(result.kind === "fallback" && result.reason).toContain("unknown command __device-stream");
+	});
+
+	test("the viewer refusing to open → fallback", async () => {
+		const t = setup();
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		t.viewer.say({ event: "error", message: "the warden viewer does not support Linux yet" });
+		t.viewer.exit(1);
+		expect(await run).toMatchObject({ kind: "fallback", reason: expect.stringContaining("does not support Linux") });
+	});
+
+	test("Ctrl-C stops it; a lease that ends is lease_gone", async () => {
+		const stop = new AbortController();
+		const a = setup({ signal: stop.signal });
+		const run = runWardenSession(a.ctx, a.input);
+		await tick();
+		stop.abort();
+		expect((await run).kind).toBe("stopped");
+		ctx?.cleanup();
+
+		const b = setup();
+		const run2 = runWardenSession(b.ctx, b.input);
+		b.stream.say({ t: "state", state: "connected" });
+		b.endLease();
+		expect((await run2).kind).toBe("lease_gone");
+	});
+});

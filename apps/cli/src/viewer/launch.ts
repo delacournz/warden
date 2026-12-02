@@ -66,6 +66,20 @@ export const bunSpawnViewer: SpawnViewer = (cmd, env, { detached }) => {
 	};
 };
 
+/** A `{"event":"signal","data":{…}}` line's data (a `warden` session's line for its publisher), else undefined. */
+export function parseViewerSignal(line: string): Record<string, unknown> | undefined {
+	try {
+		const parsed: unknown = JSON.parse(line);
+		if (typeof parsed !== "object" || parsed === null || Reflect.get(parsed, "event") !== "signal") return undefined;
+		const data: unknown = Reflect.get(parsed, "data");
+		return typeof data === "object" && data !== null && !Array.isArray(data)
+			? (data as Record<string, unknown>)
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** One stdout line as a contract event; `undefined` for anything else. */
 export function parseViewerEvent(line: string): ViewerEvent | undefined {
 	try {
@@ -96,6 +110,8 @@ export type LaunchViewerInput = {
 	signal?: AbortSignal;
 	/** the viewer's environment; unset = `ctx.env` */
 	env?: Record<string, string | undefined>;
+	/** each `signal` line's data (a `warden` session), in order; never kept in `events` */
+	onSignal?: (data: Record<string, unknown>) => void;
 };
 
 export type LaunchedViewer =
@@ -120,6 +136,8 @@ export function launchViewer(ctx: CommandContext, input: LaunchViewerInput): Lau
 	proc.onLine((line) => {
 		const event = parseViewerEvent(line);
 		if (event) events.push(event);
+		const data = input.onSignal ? parseViewerSignal(line) : undefined;
+		if (data) input.onSignal?.(data);
 	});
 	proc.writeLine(input.firstLine);
 

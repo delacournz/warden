@@ -357,7 +357,7 @@ export const COMMANDS: readonly CommandEntry[] = [
 	{
 		name: "view",
 		group: "Devices",
-		summary: "watch and drive a warden host's device in a browser tab",
+		summary: "watch and drive a leased device live in the desktop viewer",
 		load: async () => (await import("./view")).viewCommand,
 	},
 ];

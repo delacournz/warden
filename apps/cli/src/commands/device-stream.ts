@@ -216,6 +216,17 @@ async function parseArgs(
 	return ok({ ice: ice.data, lease: opts.lease, fps });
 }
 
+/** The caller's signalling, past the `--ice-servers-stdin` config line when there is one (its servers as JSON). */
+async function readSignalling(
+	input: ReadableStream<Uint8Array>,
+	configFirst: boolean
+): Promise<Result<{ input: ReadableStream<Uint8Array>; stdinServers?: string }, string>> {
+	if (!configFirst) return ok({ input });
+	const split = await splitFirstLine(input);
+	const servers = configServers(split.first);
+	return servers.success ? ok({ input: split.rest, stdinServers: servers.data }) : servers;
+}
+
 async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: Opts): Promise<number> {
 	const write = deps.write ?? stdoutWrite();
 	const fail = (code: ErrorCode, message: string, exit: number): number => {
@@ -230,15 +241,9 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 		return located.success ? checkLine(write, located.data) : fail("UNSUPPORTED", located.error.message, EXIT_REFUSED);
 	}
 
-	let input = deps.input?.() ?? Bun.stdin.stream();
-	let stdinServers: string | undefined;
-	if (opts.iceServersStdin) {
-		const split = await splitFirstLine(input);
-		const servers = configServers(split.first);
-		if (!servers.success) return fail("USAGE", servers.error, EXIT_REFUSED);
-		stdinServers = servers.data;
-		input = split.rest;
-	}
+	const signalling = await readSignalling(deps.input?.() ?? Bun.stdin.stream(), opts.iceServersStdin === true);
+	if (!signalling.success) return fail("USAGE", signalling.error, EXIT_REFUSED);
+	const { input, stdinServers } = signalling.data;
 	const args = await parseArgs(ctx, deps, opts, stdinServers);
 	if (!args.success) return fail("USAGE", args.error, EXIT_REFUSED);
 	const { ice, lease, fps } = args.data;
@@ -360,11 +365,15 @@ async function relay(
 }
 
 /**
- * `warden __device-stream --lease <id> [--ice auto|lan] [--ice-servers <json>] [--fps 60]`: live video of the
- * caller's leased device over WebRTC. Starts the device's `stream.*`, runs `warden-stream` on its socket and relays
- * the publisher's NDJSON signalling on stdin / stdout (`crates/warden-stream/AGENTS.md`), except data channel `input`
- * (applied as live touch on the device) and `keyframe-request` (also sent to the encoder). Run on a host over `ssh`
- * by a laptop's `warden view`, or in-process for a local lease. A refusal is one `{"t":"error","code"}` line.
+ * `warden __device-stream --lease <id> [--ice auto|lan] [--ice-servers <json> | --ice-servers-stdin] [--watch]
+ * [--fps 60]`: live video of the caller's leased device over WebRTC. Starts the device's `stream.*`, runs
+ * `warden-stream` on its socket and relays the publisher's NDJSON signalling on stdin / stdout
+ * (`crates/warden-stream/AGENTS.md`), except data channel `input` (touch as live touch, the other viewer frames as
+ * driver calls, anything else refused as an `{"t":"input-error","type","message"}` line; `--watch` refuses all) and
+ * `keyframe-request` (also sent to the encoder). It adds one `{"t":"screen","platform","width","height"}` line (device
+ * points) once the device answers. `--ice-servers-stdin`: the first stdin line is `{"t":"config","iceServers":[…]}`,
+ * so BYO TURN credentials never reach argv. Run by `warden view` (`viewer/view-live.ts`): here for a local lease, on
+ * the host over `ssh` for a host lease. A refusal is one `{"t":"error","code"}` line.
  * `--check` prints `{"t":"check","publisher","source"}` (what `warden host doctor` asks). Exit 0 ended · 1 the stream
  * or the publisher failed · 2 usage (`--ice turn` needs warden cloud), unsupported, or the lease · 3 no driver.
  */

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { CommandContext } from "../context";
 import { type TestContext, testContext } from "../testing";
-import { CLOSE_GRACE_MS, launchViewer, parseViewerEvent, releaseRequested } from "./launch";
+import { CLOSE_GRACE_MS, launchViewer, parseViewerEvent, parseViewerSignal, releaseRequested } from "./launch";
 import { fakeViewer } from "./launch.testing";
 
 let ctx: TestContext | undefined;
@@ -17,6 +17,25 @@ function setup(sleep: CommandContext["sleep"] = () => new Promise(() => undefine
 	ctx = testContext([], { spawn: viewer.spawn, sleep });
 	return { ctx, viewer };
 }
+
+describe("parseViewerSignal", () => {
+	test("a signal line's data object; anything else is undefined", () => {
+		expect(parseViewerSignal('{"event":"signal","data":{"t":"answer","sdp":"x"}}')).toEqual({ t: "answer", sdp: "x" });
+		for (const line of ['{"event":"signal","data":"x"}', '{"event":"ready"}', "nope", '{"event":"signal"}']) {
+			expect(parseViewerSignal(line)).toBeUndefined();
+		}
+	});
+
+	test("launchViewer hands signals to onSignal and keeps them out of events", () => {
+		const { ctx, viewer } = setup();
+		const got: unknown[] = [];
+		const launched = launchViewer(ctx, { binary: "/v", firstLine: FIRST, detach: false, onSignal: (d) => got.push(d) });
+		viewer.say({ event: "ready" });
+		viewer.say({ event: "signal", data: { t: "answer", sdp: "x" } });
+		expect(got).toEqual([{ t: "answer", sdp: "x" }]);
+		expect(launched.events).toEqual([{ event: "ready" }]);
+	});
+});
 
 describe("parseViewerEvent", () => {
 	test("reads the four contract events", () => {
