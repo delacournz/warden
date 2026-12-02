@@ -252,9 +252,15 @@ stage "Install + link this checkout's warden"
 say "Branch: $(git branch --show-current) @ $(git rev-parse --short HEAD)"
 [[ -n "$(git status --porcelain)" ]] && warn "worktree has local changes"
 run "bun install" bun install
-run "link warden (~/.local/bin/warden → this checkout)" bun run cli:link
+run "link warden + build the desktop viewer (~/.local/bin/warden → this checkout)" bun run cli:link:viewer
 note "warden now → $(command -v warden || echo 'not on PATH: add ~/.local/bin')"
 note "Both sides run this same warden, so versions always match."
+if [[ -x packages/e2e/native/dist/warden-stream ]]; then
+  note "stream publisher: packages/e2e/native/dist/warden-stream"
+else
+  run "build the iOS helper (native/dist)" bun run --cwd packages/e2e native:build
+  run "build the stream publisher beside it" bun run --cwd packages/e2e native:stream
+fi
 pause
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
@@ -313,8 +319,9 @@ step "Try: WARDEN_HOME=$LAPTOP_HOME warden ui press <ref> from that snapshot."
 pause
 
 # ── 7 ─────────────────────────────────────────────────────────────────────
-stage "Laptop: view it (THIRD terminal)"
-say "For a host device, warden view is a browser tab on 127.0.0.1."
+stage "Laptop: view it live (THIRD terminal)"
+say "warden view opens the desktop viewer: the host's warden streams the sim over WebRTC"
+say "(signalling over ssh), the window answers it. No direct path in 5 s = the screenshot page."
 LEASE_ID=$(host_lease_id)
 if [[ -z "$LEASE_ID" ]]; then
   warn "no '$LABEL' host lease on the laptop side (did stage 5's claim run?)"
@@ -323,7 +330,9 @@ fi
 say "That terminal is another owner, so the lease ($LEASE_ID) is passed by id."
 step "Open a THIRD terminal and run:"
 other_terminal "WARDEN_HOME=$LAPTOP_HOME warden view $LEASE_ID"
-step "Click = tap, drag = swipe, typing types, Esc = home. Portrait only."
+step "Expect 'live (connected in ~1 s)' and a window whose HUD reads '… fps · … ms · … Mb/s · P2P lan'."
+step "Click = tap, drag = swipe, typing types. Open Safari on the sim: the fps climbs to ~58."
+step "Ctrl-C there, then try the fallback page: add --browser (or --ice lan to skip STUN)."
 step "Ctrl-C there when done (the lease stays yours)."
 pause "Done with the view? Press Enter"
 
