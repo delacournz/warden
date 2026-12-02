@@ -4,7 +4,7 @@ import { reportError, warn } from "../output";
 import type { IceMode } from "../stream/ice";
 import type { ViewLiveDeps } from "../viewer/view-live";
 
-type ViewOpts = { watch?: true; json?: true; browser?: true; ice?: string };
+type ViewOpts = { watch?: true; json?: true; browser?: true; ice?: string; iceServers?: string };
 
 export type ViewDeps = {
 	live?: ViewLiveDeps;
@@ -43,6 +43,7 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 	const config = await (deps.config ?? defaultConfig)(ctx).catch(() => undefined);
 	const ice = resolveIce({
 		...(opts.ice !== undefined ? { flag: opts.ice } : {}),
+		...(opts.iceServers !== undefined ? { servers: opts.iceServers } : {}),
 		env: ctx.env,
 		...(config !== undefined ? { config } : {}),
 	});
@@ -82,6 +83,7 @@ export function createViewCommand(deps: ViewDeps = {}) {
 				.option("--watch", "read-only: no taps, swipes or typing")
 				.option("--browser", "the screenshot page in a browser tab instead of the live viewer")
 				.option("--ice <mode>", "auto (LAN, tailnet + Cloudflare STUN) | lan (no external call)")
+				.option("--ice-servers <json>", "BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS")
 				.option("--json", "machine-readable output")
 				.action(async (arg, opts) => done(await view(ctx, deps, arg, opts)));
 		},

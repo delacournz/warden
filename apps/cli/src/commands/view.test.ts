@@ -116,6 +116,20 @@ describe("warden view: live", () => {
 		expect(run?.configLine).toContain("hunter2");
 	});
 
+	test("--ice-servers is the BYO TURN flag: it wins over the env, and a bad value names the flag, not the value", async () => {
+		const h = harness(["--ice-servers", '[{"urls":"turn:flag:3478","username":"u","credential":"s3cret"}]'], "connect");
+		h.ctx.env.WARDEN_STREAM_ICE_SERVERS = '[{"urls":"turn:env:3478"}]';
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.runs[0]?.configLine).toContain("turn:flag:3478");
+		expect(h.runs[0]?.streamArgv.join(" ")).not.toContain("s3cret");
+
+		const bad = harness(["--ice-servers", "{not json s3cret"], "connect");
+		expect(await bad.cmd.run(bad.ctx)).toBe(1);
+		expect(bad.ctx.stderr.join("")).toContain("--ice-servers");
+		expect(bad.ctx.stderr.join("")).not.toContain("s3cret");
+		expect(bad.runs).toEqual([]);
+	});
+
 	test("no connection: says why and what it tried, then the screenshot page with the reason", async () => {
 		const h = harness([], "fallback");
 		expect(await h.cmd.run(h.ctx)).toBe(0);
