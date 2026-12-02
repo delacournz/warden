@@ -76,6 +76,8 @@ export function parseIceServers(json: string, from: string): Result<IceServer[],
 export function resolveIce(input: {
 	flag?: string;
 	servers?: string;
+	/** where `servers` came from, for error messages (default `--ice-servers`) */
+	serversFrom?: string;
 	env: Readonly<Record<string, string | undefined>>;
 	config?: IceMode;
 }): Result<ResolvedIce, IceError> {
@@ -90,7 +92,7 @@ export function resolveIce(input: {
 	const envServers = input.env[ICE_SERVERS_ENV] || undefined;
 	const servers =
 		input.servers !== undefined
-			? parseIceServers(input.servers, "--ice-servers")
+			? parseIceServers(input.servers, input.serversFrom ?? "--ice-servers")
 			: envServers !== undefined
 				? parseIceServers(envServers, ICE_SERVERS_ENV)
 				: ok([]);

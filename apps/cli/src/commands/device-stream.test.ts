@@ -248,7 +248,8 @@ describe("warden __device-stream: the relay", () => {
 		w.stdin.end();
 		expect(await run).toBe(0);
 
-		expect(lines(w.stdout).map((l) => l.t)).toEqual(["offer", "keyframe-request", "stats"]);
+		expect(lines(w.stdout).map((l) => l.t)).toEqual(["screen", "offer", "keyframe-request", "stats"]);
+		expect(lines(w.stdout)[0]).toMatchObject({ t: "screen", platform: "ios" });
 		expect(w.ops).toEqual(['start {"fps":30}', "keyframe", "stop", "close-client"]);
 		expect(w.touches).toEqual(["down 10,20", "up 10,20"]);
 		const [spawned] = w.spawned;
@@ -279,5 +280,65 @@ describe("warden __device-stream: the relay", () => {
 		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(2);
 		expect(lines(w.stdout)[0]?.code).toBe("USAGE");
 		expect([...w.stdout, ...ctx.stderr].join("\n")).not.toContain("hunter2");
+	});
+
+	test("--ice-servers-stdin reads the servers from a first config line, never forwards or echoes it", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id, "--ice-servers-stdin"];
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		w.stdin.push(`${JSON.stringify({ t: "config", iceServers: JSON.parse(SECRET) })}\n`);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		w.stdin.push('{"t":"answer","sdp":"x"}\n');
+		await Bun.sleep(20);
+		w.stdin.end();
+		expect(await run).toBe(0);
+		const [spawned] = w.spawned;
+		expect(JSON.parse(spawned?.env.WARDEN_STREAM_ICE_SERVERS ?? "[]")[0].credential).toBe("hunter2");
+		expect(spawned?.stdin).toEqual(['{"t":"answer","sdp":"x"}\n']);
+		expect([...w.stdout, ...ctx.stderr, ...(spawned?.argv ?? [])].join("\n")).not.toContain("hunter2");
+	});
+
+	test("--ice-servers-stdin without a good config line is USAGE, never echoed, nothing started", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id, "--ice-servers-stdin"];
+		const w = wire();
+		w.stdin.push('{"t":"config","iceServers":"hunter2"}\n');
+		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(2);
+		expect(lines(w.stdout)[0]?.code).toBe("USAGE");
+		expect(w.spawned).toEqual([]);
+		expect([...w.stdout, ...ctx.stderr].join("\n")).not.toContain("hunter2");
+	});
+
+	test("a frame the device can't take comes back as an input-error line without its text", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const frame = (data: object) => JSON.stringify({ t: "input", channel: "input", data: JSON.stringify(data) });
+		const w = wire([frame({ type: "input", text: "secret-text", clearFirst: true }), frame({ type: "teleport" })]);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		await Bun.sleep(20);
+		w.stdin.end();
+		expect(await run).toBe(0);
+		const errors = lines(w.stdout).filter((l) => l.t === "input-error");
+		expect(errors.map((l) => l.type)).toEqual(["input", "teleport"]);
+		expect(w.stdout.join("")).not.toContain("secret-text");
+	});
+
+	test("--watch applies no input: touches come back refused", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id, "--watch"];
+		const touch = JSON.stringify({
+			t: "input",
+			channel: "input",
+			data: JSON.stringify({ type: "touch", phase: "down", x: 1, y: 1 }),
+		});
+		const w = wire([touch]);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		await Bun.sleep(20);
+		w.stdin.end();
+		expect(await run).toBe(0);
+		expect(w.touches).toEqual([]);
+		expect(lines(w.stdout).filter((l) => l.t === "input-error")).toEqual([
+			{ t: "input-error", type: "touch", message: "watch only (warden view --watch)" },
+		]);
 	});
 });

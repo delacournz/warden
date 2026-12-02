@@ -28,7 +28,7 @@ export type RelayDeps = {
 const NEWLINE = 0x0a;
 
 /** Each line of `stream`, newline included, as the bytes that came (a last line without one too). */
-async function* lines(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+export async function* lines(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
 	let pending = new Uint8Array(0);
 	for await (const chunk of stream) {
 		const joined = new Uint8Array(pending.length + chunk.length);

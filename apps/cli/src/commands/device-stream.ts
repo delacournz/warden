@@ -40,7 +40,49 @@ export type DeviceStreamDeps = {
 	config?: (ctx: CommandContext) => Promise<IceMode | undefined>;
 };
 
-type Opts = { lease?: string; ice?: string; iceServers?: string; fps?: string; check?: true };
+type Opts = {
+	lease?: string;
+	ice?: string;
+	iceServers?: string;
+	iceServersStdin?: true;
+	fps?: string;
+	check?: true;
+	watch?: true;
+};
+
+/** The `--ice-servers-stdin` config line's servers, as JSON, or why the line is not one (never quoting it). */
+function configServers(line: Uint8Array | undefined): Result<string, string> {
+	const refused = { success: false as const, error: 'the first stdin line must be {"t":"config","iceServers":[…]}' };
+	if (line === undefined) return refused;
+	try {
+		const parsed: unknown = JSON.parse(new TextDecoder().decode(line));
+		if (typeof parsed !== "object" || parsed === null || Reflect.get(parsed, "t") !== "config") return refused;
+		const servers: unknown = Reflect.get(parsed, "iceServers");
+		return Array.isArray(servers) ? ok(JSON.stringify(servers)) : refused;
+	} catch {
+		return refused;
+	}
+}
+
+/** The stream after its first line, and that line (`--ice-servers-stdin`). */
+async function splitFirstLine(
+	input: ReadableStream<Uint8Array>
+): Promise<{ first: Uint8Array | undefined; rest: ReadableStream<Uint8Array> }> {
+	const { lines } = await import("../stream/relay");
+	const it = lines(input)[Symbol.asyncIterator]();
+	const head = await it.next();
+	const rest = new ReadableStream<Uint8Array>({
+		pull: async (controller) => {
+			const next = await it.next();
+			if (next.done) controller.close();
+			else controller.enqueue(next.value);
+		},
+		cancel: async () => {
+			await it.return?.(undefined);
+		},
+	});
+	return { first: head.done ? undefined : head.value, rest };
+}
 
 type ErrorCode = "USAGE" | "LEASE" | "UNSUPPORTED" | "SOURCE";
 
@@ -153,12 +195,17 @@ function checkLine(write: (bytes: Uint8Array) => void, located: PublisherLocatio
 async function parseArgs(
 	ctx: CommandContext,
 	deps: DeviceStreamDeps,
-	opts: Opts
+	opts: Opts,
+	stdinServers: string | undefined
 ): Promise<Result<{ ice: ResolvedIce; lease: string; fps: number }, string>> {
 	const config = await (deps.config ?? defaultConfig)(ctx).catch(() => undefined);
 	const ice = resolveIce({
 		...(opts.ice !== undefined ? { flag: opts.ice } : {}),
-		...(opts.iceServers !== undefined ? { servers: opts.iceServers } : {}),
+		...(stdinServers !== undefined
+			? { servers: stdinServers, serversFrom: "the stdin config line" }
+			: opts.iceServers !== undefined
+				? { servers: opts.iceServers }
+				: {}),
 		env: ctx.env,
 		...(config !== undefined ? { config } : {}),
 	});
@@ -183,7 +230,16 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 		return located.success ? checkLine(write, located.data) : fail("UNSUPPORTED", located.error.message, EXIT_REFUSED);
 	}
 
-	const args = await parseArgs(ctx, deps, opts);
+	let input = deps.input?.() ?? Bun.stdin.stream();
+	let stdinServers: string | undefined;
+	if (opts.iceServersStdin) {
+		const split = await splitFirstLine(input);
+		const servers = configServers(split.first);
+		if (!servers.success) return fail("USAGE", servers.error, EXIT_REFUSED);
+		stdinServers = servers.data;
+		input = split.rest;
+	}
+	const args = await parseArgs(ctx, deps, opts, stdinServers);
 	if (!args.success) return fail("USAGE", args.error, EXIT_REFUSED);
 	const { ice, lease, fps } = args.data;
 
@@ -211,6 +267,8 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 			fps,
 			write,
 			fail,
+			input,
+			watch: opts.watch === true,
 		});
 	} finally {
 		await driver.data.close().catch(() => undefined);
@@ -230,8 +288,11 @@ async function relay(
 		fps: number;
 		write: (bytes: Uint8Array) => void;
 		fail: (code: ErrorCode, message: string, exit: number) => number;
+		input: ReadableStream<Uint8Array>;
+		watch: boolean;
 	}
 ): Promise<number> {
+	const line = (message: object) => run.write(new TextEncoder().encode(`${JSON.stringify(message)}\n`));
 	const log = (line: string) => ctx.err(`warden ${SCOPE}: ${line}`);
 	const { openDeviceStream } = await import("@delacour/warden-e2e/driver/device-stream");
 	const stream = await openDeviceStream(run.device.platform, run.service, { fps: run.fps });
@@ -247,15 +308,22 @@ async function relay(
 	const screen = health.success
 		? touchScreenOf(run.device.platform, health.data.screen)
 		: touchScreenOf(run.device.platform, { width: 1, height: 1, scale: 1 });
-	if (!health.success) log(`cannot read the screen size (${health.error.message}); input is off`);
+	if (health.success) line({ t: "screen", platform: run.device.platform, width: screen.width, height: screen.height });
+	else log(`cannot read the screen size (${health.error.message}); input is off`);
 	const input = liveInput({
 		driver: {
 			pressButton: (button) => run.driver.pressButton(button),
 			openUrl: (url) => run.driver.app.openUrl(url),
+			typeText: (text) => run.driver.typeText(text),
+			key: (key) => run.driver.key(key),
+			location: (op) => run.driver.location(op),
+			orientation: (set) => run.driver.orientation(set),
 		},
 		live: health.success && canLiveTouch(run.driver) ? run.driver : undefined,
 		screen,
 		log,
+		refuse: (type, message) => line({ t: "input-error", type, message }),
+		watch: run.watch,
 	});
 	const spawn = deps.spawnPublisher ?? defaultSpawnPublisher;
 	const argv = publisherArgv(run.publisher, stream.data.auSocket, run.mode);
@@ -276,7 +344,7 @@ async function relay(
 	process.once("SIGHUP", stop);
 	try {
 		return await relayStream({
-			input: deps.input?.() ?? Bun.stdin.stream(),
+			input: run.input,
 			write: run.write,
 			publisher,
 			stream: stream.data,
@@ -310,6 +378,8 @@ export function createDeviceStreamCommand(deps: DeviceStreamDeps = {}) {
 				.option("--lease <id>")
 				.option("--ice <mode>", "auto | lan")
 				.option("--ice-servers <json>", "BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS")
+				.option("--ice-servers-stdin", 'read iceServers from a first stdin line {"t":"config","iceServers":[…]}')
+				.option("--watch", "apply no input: every frame comes back as input-error")
 				.option("--fps <n>", "frame rate cap, 1-60 (default 60)")
 				.option("--check", "print the publisher this host would run, then exit")
 				.action(async (opts) => done(await deviceStream(ctx, deps, opts)));

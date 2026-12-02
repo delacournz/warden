@@ -37,6 +37,10 @@ describe("checkHostCommand", () => {
 			data: { name: "__device-stream", argv: ["__device-stream", "--lease", "L1", "--ice", "lan", "--fps", "60"] },
 		});
 		expect(ok("warden __device-stream --check")).toMatchObject({ success: true });
+		expect(ok("warden __device-stream --lease L1 --ice auto --ice-servers-stdin --watch")).toMatchObject({
+			success: true,
+			data: { argv: ["__device-stream", "--lease", "L1", "--ice", "auto", "--ice-servers-stdin", "--watch"] },
+		});
 		const servers = `'[{"urls":"turn:t.example:3478","username":"u","credential":"c"}]'`;
 		const byo = ok(`warden __device-stream --lease L1 --ice-servers ${servers}`);
 		expect(byo.success && byo.data.argv.at(-1)).toBe(
