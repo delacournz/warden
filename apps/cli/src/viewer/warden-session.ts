@@ -28,7 +28,7 @@ export type WardenSessionResult =
 	| { kind: "closed"; phases: Phases }
 	| { kind: "stopped"; phases: Phases }
 	| { kind: "lease_gone"; phases: Phases }
-	/** the stream never connected: show the screenshot page instead, saying `reason` */
+	/** the stream never connected, or died: show the screenshot page instead, saying `reason` */
 	| { kind: "fallback"; reason: string; phases: Phases };
 
 export type WardenSessionInput = {
@@ -147,6 +147,10 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 		firstLine: JSON.stringify(input.firstLine),
 		detach: false,
 		signal: closeViewer.signal,
+		onEvent: (event) => {
+			if (event.event === "ready") mark("ready");
+			if (event.event === "streaming") mark("firstFrame");
+		},
 		onSignal: (data) => {
 			if (data.t === "answer" && phases.answer === undefined) {
 				mark("answer");
@@ -176,10 +180,6 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 		if (viewer.isOpen()) viewer.writeLine(line);
 	});
 	const poll = setInterval(() => {
-		for (const event of viewer.events) {
-			if (event.event === "ready") mark("ready");
-			if (event.event === "streaming") mark("firstFrame");
-		}
 		if (!input.leaseAlive()) settle({ kind: "lease_gone", phases });
 	}, input.tickMs ?? 250);
 
@@ -188,10 +188,15 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 		if (error?.event === "error" && !connected) fallback(`the viewer could not open: ${error.message}`);
 		settle({ kind: "closed", phases });
 	});
+	// Whatever ends first wins: a window close or Ctrl-C settles before the stream we then close exits.
 	void stream.exited.then((code) => {
 		const why = stream.stderrTail();
-		fallback(`the stream on ${input.where} ended before it connected (exit ${code}${why ? `: ${why}` : ""})`);
-		settle({ kind: "closed", phases });
+		const when = connected ? "ended" : "ended before it connected";
+		settle({
+			kind: "fallback",
+			reason: `the stream on ${input.where} ${when} (exit ${code}${why ? `: ${why}` : ""})`,
+			phases,
+		});
 	});
 	if (input.signal?.aborted) settle({ kind: "stopped", phases });
 	input.signal?.addEventListener("abort", () => settle({ kind: "stopped", phases }), { once: true });

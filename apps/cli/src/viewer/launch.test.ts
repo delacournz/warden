@@ -26,6 +26,16 @@ describe("parseViewerSignal", () => {
 		}
 	});
 
+	test("launchViewer hands each contract event to onEvent as it arrives", () => {
+		const { ctx, viewer } = setup();
+		const got: unknown[] = [];
+		launchViewer(ctx, { binary: "/v", firstLine: FIRST, detach: false, onEvent: (e) => got.push(e) });
+		viewer.say({ event: "ready" });
+		viewer.say({ event: "signal", data: { t: "answer", sdp: "x" } });
+		viewer.say({ event: "streaming" });
+		expect(got).toEqual([{ event: "ready" }, { event: "streaming" }]);
+	});
+
 	test("launchViewer hands signals to onSignal and keeps them out of events", () => {
 		const { ctx, viewer } = setup();
 		const got: unknown[] = [];

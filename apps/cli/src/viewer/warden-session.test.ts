@@ -68,6 +68,37 @@ function setup(over: Partial<WardenSessionInput> = {}) {
 const tick = (ms = 10) => Bun.sleep(ms);
 
 describe("runWardenSession", () => {
+	test("a stream that dies after connecting falls back with its reason instead of ending quietly", async () => {
+		const t = setup();
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		t.stream.say({ t: "offer", sdp: "v=0" });
+		t.viewer.say({ event: "signal", data: { t: "answer", sdp: "a" } });
+		t.stream.say({ t: "state", state: "connected" });
+		await tick();
+		t.stream.exit(1);
+		const result = await run;
+		expect(result).toMatchObject({ kind: "fallback" });
+		if (result.kind === "fallback") expect(result.reason).toContain("the stream on this Mac ended (exit 1");
+	});
+
+	test("marks ready and the first frame when the viewer says so, not on the next tick", async () => {
+		const t = setup({ tickMs: 60_000 });
+		let atConnect: Record<string, number | undefined> = {};
+		const run = runWardenSession(t.ctx, { ...t.input, onConnected: (p) => (atConnect = p) });
+		await tick();
+		t.viewer.say({ event: "ready" });
+		t.stream.say({ t: "offer", sdp: "v=0" });
+		t.viewer.say({ event: "signal", data: { t: "answer", sdp: "a" } });
+		t.stream.say({ t: "state", state: "connected" });
+		t.viewer.say({ event: "streaming" });
+		await tick();
+		t.viewer.exit(0);
+		const result = await run;
+		expect(atConnect.ready).toBeNumber();
+		expect(result.phases.firstFrame).toBeNumber();
+	});
+
 	test("pipes the publisher to the viewer and the viewer's signals to the stream; window close ends it", async () => {
 		const t = setup({ configLine: '{"t":"config","iceServers":[]}' });
 		const run = runWardenSession(t.ctx, t.input);

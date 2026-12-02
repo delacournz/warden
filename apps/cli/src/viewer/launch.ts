@@ -112,6 +112,8 @@ export type LaunchViewerInput = {
 	env?: Record<string, string | undefined>;
 	/** each `signal` line's data (a `warden` session), in order; never kept in `events` */
 	onSignal?: (data: Record<string, unknown>) => void;
+	/** each contract event as it arrives (also kept in `events`) */
+	onEvent?: (event: ViewerEvent) => void;
 };
 
 export type LaunchedViewer =
@@ -135,7 +137,10 @@ export function launchViewer(ctx: CommandContext, input: LaunchViewerInput): Lau
 	const events: ViewerEvent[] = [];
 	proc.onLine((line) => {
 		const event = parseViewerEvent(line);
-		if (event) events.push(event);
+		if (event) {
+			events.push(event);
+			input.onEvent?.(event);
+		}
 		const data = input.onSignal ? parseViewerSignal(line) : undefined;
 		if (data) input.onSignal?.(data);
 	});
