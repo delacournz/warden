@@ -178,15 +178,24 @@ pub fn read_entries(entries: &[Value]) -> Report {
             .find(|c| typ(c) == kind && (id_of(c) == wanted || id_of(c).ends_with(&suffix)))
             .copied()
     };
-    out.path = candidate("local-candidate", "localCandidateId")
+    let local = candidate("local-candidate", "localCandidateId");
+    out.path = local
         .and_then(|c| c.get("candidateType"))
         .and_then(Value::as_str)
         .and_then(path_kind);
-    out.network = candidate("remote-candidate", "remoteCandidateId")
-        .and_then(|c| c.get("address"))
-        .and_then(Value::as_str)
-        .and_then(|a| a.parse().ok())
-        .map(classify);
+    let network = |c: Option<&Value>| {
+        c.and_then(|c| c.get("address"))
+            .and_then(Value::as_str)
+            .and_then(|a| a.parse().ok())
+            .map(classify)
+    };
+    // A peer whose host candidates are mDNS (WebKit) is learned peer-reflexive, and webrtc-rs leaves
+    // such a remote out of the report: a host pair is on the same network as its local end.
+    out.network = network(candidate("remote-candidate", "remoteCandidateId")).or_else(|| {
+        (out.path == Some(PathKind::Host))
+            .then(|| network(local))
+            .flatten()
+    });
     out
 }
 
@@ -285,6 +294,26 @@ mod tests {
         assert_eq!(r.network, Some(Network::Tailnet));
         assert_eq!((r.packets_sent, r.nacks, r.packets_lost), (121, 3, 2));
         assert_eq!(read_entries(&[]), Report::default());
+    }
+
+    /// Captured against the viewer's WebKit peer: its host candidates are mDNS (`.local`, never
+    /// forwarded), so the selected pair's remote is peer-reflexive and absent from the report.
+    #[test]
+    fn a_remote_missing_from_the_report_takes_the_network_from_the_local_candidate() {
+        let entries: Vec<Value> = [
+            r#"{"type":"transport","id":"RTCTransport","iceState":"connected","selectedCandidatePairId":"RTCIceCandidatePair_candidate:Az1Ay+LyDj7fG2YJIVVs2j/+ZbJvc6FL_candidate:MnDNhEVyA7bjgTFwlOLK1JM5V+LNTkt7"}"#,
+            r#"{"type":"candidate-pair","id":"RTCIceCandidatePair_candidate:Az1Ay+LyDj7fG2YJIVVs2j/+ZbJvc6FL_candidate:MnDNhEVyA7bjgTFwlOLK1JM5V+LNTkt7","localCandidateId":"candidate:Az1Ay+LyDj7fG2YJIVVs2j/+ZbJvc6FL","remoteCandidateId":"candidate:MnDNhEVyA7bjgTFwlOLK1JM5V+LNTkt7","currentRoundTripTime":0.000448125,"bytesSent":0,"nominated":true,"state":"succeeded"}"#,
+            r#"{"type":"local-candidate","id":"RTCLocalIceCandidate_candidate:Az1Ay+LyDj7fG2YJIVVs2j/+ZbJvc6FL","candidateType":"host","address":"fd07:b51a:cc66:0:a617:db5e:ab7:e9f1","relatedAddress":""}"#,
+            r#"{"type":"local-candidate","id":"RTCLocalIceCandidate_candidate:SJxnXGmZF/fPHuskvfhQYdnIdNwLt2Vb","candidateType":"srflx","address":"86.136.161.137","relatedAddress":"192.168.1.109"}"#,
+            r#"{"type":"remote-candidate","id":"RTCRemoteIceCandidate_candidate:hFO+ehmnR9l8QymXA3ytAY0YeoffSrjh","candidateType":"srflx","address":"86.136.161.137","relatedAddress":"0.0.0.0"}"#,
+        ]
+        .iter()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+        let r = read_entries(&entries);
+        assert_eq!(r.path, Some(PathKind::Host));
+        assert_eq!(r.network, Some(Network::Lan));
+        assert_eq!(r.rtt_ms, Some(0.45));
     }
 
     #[test]
