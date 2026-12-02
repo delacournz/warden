@@ -1,0 +1,283 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { el, fakeDriver, snapshotOf } from "@delacour/warden-e2e/driver/driver.testing";
+import type { Driver, DriverResult } from "@delacour/warden-e2e/driver/driver.types";
+import { driverError } from "@delacour/warden-e2e/driver/errors";
+import type { LiveTouch } from "@delacour/warden-e2e/driver/live-touch";
+import type { StreamService } from "@delacour/warden-e2e/driver/remote/remote-server";
+import { ok } from "@delacour/warden-types/result";
+import type { PublisherProcess } from "../stream/relay";
+import { type TestContext, testContext } from "../testing";
+import { createDeviceStreamCommand, type DeviceStreamDeps } from "./device-stream";
+
+const ctxs: TestContext[] = [];
+afterEach(() => {
+	for (const ctx of ctxs.splice(0)) ctx.cleanup();
+});
+
+const ME = { kind: "agent", sessionId: "me", cwd: "/" } as const;
+const OTHER = { kind: "agent", sessionId: "other", cwd: "/" } as const;
+const SECRET = '[{"urls":"turn:t.example:3478","username":"u","credential":"hunter2"}]';
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+function context(argv: string[] = []): TestContext {
+	const ctx = testContext(argv);
+	ctx.env.WARDEN_SESSION_ID = "me";
+	ctxs.push(ctx);
+	return ctx;
+}
+
+function leaseFor(
+	ctx: TestContext,
+	opts: { platform?: "ios" | "android"; id?: string; owner?: typeof ME | typeof OTHER } = {}
+) {
+	return ctx.db.insertLease(
+		{
+			resource: { kind: "device", platform: opts.platform ?? "ios", id: opts.id ?? "SIM-1", name: "warden-iphone-1" },
+			owner: opts.owner ?? ME,
+			ttlMs: 60_000,
+		},
+		ctx.now()
+	);
+}
+
+function pipe() {
+	let controller!: ReadableStreamDefaultController<Uint8Array>;
+	const stream = new ReadableStream<Uint8Array>({
+		start: (c) => {
+			controller = c;
+		},
+	});
+	return { stream, push: (t: string) => controller.enqueue(enc.encode(t)), end: () => controller.close() };
+}
+
+type Spawned = { argv: readonly string[]; env: Record<string, string>; stdin: string[] };
+
+/** Everything the command reaches, faked; the publisher prints `script` and exits 0 when its stdin ends. */
+function wire(script: string[] = []) {
+	const stdin = pipe();
+	const stdout: string[] = [];
+	const ops: string[] = [];
+	const spawned: Spawned[] = [];
+	const touches: string[] = [];
+	const driver: Driver & LiveTouch = Object.assign(
+		fakeDriver({
+			screens: [snapshotOf([el("button", { id: "go" })], { platform: "ios" })],
+			platform: "ios",
+			id: "SIM-1",
+		}),
+		{
+			touchDown: (p: { x: number; y: number }): DriverResult<void> => {
+				touches.push(`down ${p.x},${p.y}`);
+				return Promise.resolve(ok(undefined));
+			},
+			touchMove: (): DriverResult<void> => Promise.resolve(ok(undefined)),
+			touchUp: (p?: { x: number; y: number }): DriverResult<void> => {
+				touches.push(`up ${p?.x},${p?.y}`);
+				return Promise.resolve(ok(undefined));
+			},
+			touchCancel: (): DriverResult<void> => Promise.resolve(ok(undefined)),
+		}
+	);
+	const service: StreamService = {
+		start: (params) => {
+			ops.push(`start ${JSON.stringify(params)}`);
+			return Promise.resolve(ok({ path: "/tmp/au.sock", width: 390, height: 844 }));
+		},
+		keyframe: () => {
+			ops.push("keyframe");
+			return Promise.resolve(ok({}));
+		},
+		stats: () => Promise.resolve(ok({})),
+		stop: () => {
+			ops.push("stop");
+			return Promise.resolve(ok({ stopped: true }));
+		},
+	};
+	const deps: DeviceStreamDeps = {
+		openDriver: async () => ok(driver),
+		openStream: async () => ok({ service, close: async () => void ops.push("close-client") }),
+		locatePublisher: () => ok({ path: "/bin/warden-stream", source: "helper" }),
+		spawnPublisher: (argv, env) => {
+			const out = pipe();
+			const record: Spawned = { argv, env, stdin: [] };
+			spawned.push(record);
+			let resolve!: (code: number) => void;
+			const exited = new Promise<number>((r) => {
+				resolve = r;
+			});
+			for (const line of script) out.push(`${line}\n`);
+			const proc: PublisherProcess = {
+				stdin: {
+					write: (chunk) => void record.stdin.push(typeof chunk === "string" ? chunk : dec.decode(chunk)),
+					end: () => {
+						out.end();
+						resolve(0);
+					},
+				},
+				stdout: out.stream,
+				exited,
+				kill: () => resolve(143),
+			};
+			return proc;
+		},
+		input: () => stdin.stream,
+		write: (bytes) => stdout.push(dec.decode(bytes)),
+		config: async () => undefined,
+	};
+	return { deps, stdin, stdout, ops, spawned, touches, driver };
+}
+
+const lines = (out: string[]) =>
+	out
+		.join("")
+		.split("\n")
+		.filter((l) => l.length > 0)
+		.map((l) => JSON.parse(l) as Record<string, unknown>);
+
+describe("warden __device-stream: refusals (one error line on stdout)", () => {
+	test("--ice turn needs warden cloud: USAGE, exit 2, nothing started", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id, "--ice", "turn"];
+		const w = wire();
+		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(2);
+		expect(lines(w.stdout)).toEqual([
+			{ t: "error", code: "USAGE", message: expect.stringContaining("needs warden login (warden cloud)") },
+		]);
+		expect(w.spawned).toEqual([]);
+		expect(w.ops).toEqual([]);
+	});
+
+	test("no --lease, or a bad --fps, is USAGE", async () => {
+		for (const argv of [[], ["--lease", "x", "--fps", "0"], ["--lease", "x", "--fps", "61"]]) {
+			const ctx = context(argv);
+			const w = wire();
+			expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(2);
+			expect(lines(w.stdout)[0]?.code).toBe("USAGE");
+		}
+	});
+
+	test("an unknown lease or another owner's is LEASE, exit 2", async () => {
+		const ctx = context(["--lease", "nope"]);
+		const w = wire();
+		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(2);
+		expect(lines(w.stdout)).toEqual([{ t: "error", code: "LEASE", message: "no lease nope" }]);
+
+		const other = context();
+		other.argv = ["--lease", leaseFor(other, { owner: OTHER }).id];
+		const w2 = wire();
+		expect(await createDeviceStreamCommand(w2.deps).run(other)).toBe(2);
+		expect(String(lines(w2.stdout)[0]?.message)).toContain("not yours");
+	});
+
+	test("a device that cannot stream is UNSUPPORTED, exit 2", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire();
+		w.deps.openStream = async () => ({ success: false, error: driverError("E_UNSUPPORTED", "no display source") });
+		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(2);
+		expect(lines(w.stdout)).toEqual([{ t: "error", code: "UNSUPPORTED", message: "no display source" }]);
+		expect(w.spawned).toEqual([]);
+
+		const phone = context();
+		phone.argv = ["--lease", leaseFor(phone, { id: "00008140-001A2B3C4D5E6F70" }).id];
+		const w2 = wire();
+		expect(await createDeviceStreamCommand(w2.deps).run(phone)).toBe(2);
+		expect(lines(w2.stdout)[0]?.code).toBe("UNSUPPORTED");
+	});
+
+	test("a stream.start the helper predates is UNSUPPORTED; other start failures are SOURCE exit 1, client closed", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire();
+		w.deps.openStream = async () =>
+			ok({
+				service: {
+					start: () => Promise.resolve({ success: false, error: driverError("E_IO", "display gone") }),
+					keyframe: () => Promise.resolve(ok({})),
+					stats: () => Promise.resolve(ok({})),
+					stop: () => Promise.resolve(ok({})),
+				},
+				close: async () => void w.ops.push("close-client"),
+			});
+		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(1);
+		expect(lines(w.stdout)).toEqual([{ t: "error", code: "SOURCE", message: "display gone" }]);
+		expect(w.ops).toEqual(["close-client"]);
+	});
+
+	test("no warden-stream to run is UNSUPPORTED before anything starts", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire();
+		w.deps.locatePublisher = () => ({
+			success: false,
+			error: { code: "UNSUPPORTED", message: "no warden-stream; warden doctor --fetch-helper" },
+		});
+		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(2);
+		expect(lines(w.stdout)[0]?.code).toBe("UNSUPPORTED");
+		expect(w.ops).toEqual([]);
+	});
+});
+
+describe("warden __device-stream --check", () => {
+	test("names the publisher it would run, no lease needed", async () => {
+		const w = wire();
+		const ctx = context(["--check"]);
+		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(0);
+		expect(lines(w.stdout)).toEqual([{ t: "check", publisher: "/bin/warden-stream", source: "helper" }]);
+	});
+});
+
+describe("warden __device-stream: the relay", () => {
+	test("starts the stream, relays the publisher, takes input and keyframes, stops on stdin EOF", async () => {
+		const ctx = context();
+		ctx.env.WARDEN_STREAM_ICE_SERVERS = SECRET;
+		ctx.argv = ["--lease", leaseFor(ctx).id, "--fps", "30"];
+		const touch = (phase: string, x: number, y: number) =>
+			JSON.stringify({ t: "input", channel: "input", data: JSON.stringify({ type: "touch", phase, x, y }) });
+		const w = wire([
+			'{"t":"offer","sdp":"v=0"}',
+			'{"t":"keyframe-request","reason":"connected"}',
+			touch("down", 10, 20),
+			touch("up", 10, 20),
+			'{"t":"stats","fps":59.9}',
+		]);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		w.stdin.push('{"t":"answer","sdp":"x"}\n');
+		await Bun.sleep(20);
+		w.stdin.end();
+		expect(await run).toBe(0);
+
+		expect(lines(w.stdout).map((l) => l.t)).toEqual(["offer", "keyframe-request", "stats"]);
+		expect(w.ops).toEqual(['start {"fps":30}', "keyframe", "stop", "close-client"]);
+		expect(w.touches).toEqual(["down 10,20", "up 10,20"]);
+		const [spawned] = w.spawned;
+		expect(spawned?.argv).toEqual(["/bin/warden-stream", "--au-socket", "/tmp/au.sock", "--ice", "auto"]);
+		expect(spawned?.stdin).toEqual(['{"t":"answer","sdp":"x"}\n']);
+		expect(JSON.parse(spawned?.env.WARDEN_STREAM_ICE_SERVERS ?? "[]")[0].credential).toBe("hunter2");
+		expect([...w.stdout, ...ctx.stderr, ...(spawned?.argv ?? [])].join("\n")).not.toContain("hunter2");
+	});
+
+	test("--ice lan reaches the publisher; WARDEN_STREAM_ICE and the config are read in order", async () => {
+		const ctx = context();
+		ctx.env.WARDEN_STREAM_ICE = "lan";
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire();
+		w.deps.config = async () => "auto";
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		await Bun.sleep(5);
+		w.stdin.end();
+		expect(await run).toBe(0);
+		expect(w.spawned[0]?.argv.slice(-2)).toEqual(["--ice", "lan"]);
+	});
+
+	test("a bad WARDEN_STREAM_ICE_SERVERS is USAGE and never echoed", async () => {
+		const ctx = context();
+		ctx.env.WARDEN_STREAM_ICE_SERVERS = '{"credential":"hunter2"';
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire();
+		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(2);
+		expect(lines(w.stdout)[0]?.code).toBe("USAGE");
+		expect([...w.stdout, ...ctx.stderr].join("\n")).not.toContain("hunter2");
+	});
+});

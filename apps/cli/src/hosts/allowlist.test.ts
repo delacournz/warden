@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkHostCommand } from "./allowlist";
+import { checkHostCommand, REDACTED, redactArgv } from "./allowlist";
 
 const ok = (line: string) => checkHostCommand(line);
 
@@ -29,6 +29,27 @@ describe("checkHostCommand", () => {
 
 	test("__driver-serve needs no --json (stdout is the protocol)", () => {
 		expect(ok("warden __driver-serve --lease L1")).toMatchObject({ success: true, data: { name: "__driver-serve" } });
+	});
+
+	test("__device-stream needs no --json (stdout is the stream's signalling) and takes its ICE flags", () => {
+		expect(ok("warden __device-stream --lease L1 --ice lan --fps 60")).toMatchObject({
+			success: true,
+			data: { name: "__device-stream", argv: ["__device-stream", "--lease", "L1", "--ice", "lan", "--fps", "60"] },
+		});
+		expect(ok("warden __device-stream --check")).toMatchObject({ success: true });
+		const servers = `'[{"urls":"turn:t.example:3478","username":"u","credential":"c"}]'`;
+		const byo = ok(`warden __device-stream --lease L1 --ice-servers ${servers}`);
+		expect(byo.success && byo.data.argv.at(-1)).toBe(
+			'[{"urls":"turn:t.example:3478","username":"u","credential":"c"}]'
+		);
+		expect(ok("warden __device-stream --lease L1 --ice-servers $(cat creds)").success).toBe(false);
+	});
+
+	test("a refused --ice-servers value is never echoed (it holds TURN credentials)", () => {
+		const r = ok(`warden __device-stream --lease L1 --ice-servers '[{"urls":"turn:t:3478","credential":"s3cr$t"}]'`);
+		expect(r.success).toBe(false);
+		expect(!r.success && r.error).toContain("--ice-servers");
+		expect(!r.success && r.error).not.toContain("s3cr");
 	});
 
 	test("anything else is refused", () => {
@@ -89,5 +110,27 @@ describe("checkHostCommand", () => {
 		expect(ok("warden golden prune").success === false && ok("warden golden prune")).toMatchObject({
 			error: expect.stringContaining("golden prune"),
 		});
+	});
+});
+
+describe("redactArgv", () => {
+	test("hides the value of --ice-servers, as its own word or after =", () => {
+		expect(
+			redactArgv(["__device-stream", "--lease", "L1", "--ice-servers", '[{"credential":"c"}]', "--fps", "60"])
+		).toEqual(["__device-stream", "--lease", "L1", "--ice-servers", REDACTED, "--fps", "60"]);
+		expect(redactArgv(["__device-stream", '--ice-servers=[{"credential":"c"}]'])).toEqual([
+			"__device-stream",
+			`--ice-servers=${REDACTED}`,
+		]);
+	});
+
+	test("a value split on whitespace (the raw ssh line) is hidden up to the next flag", () => {
+		expect(
+			redactArgv(["__device-stream", "--ice-servers", '[{"urls":', '"turn:t",', '"credential":"c"}]', "--fps", "60"])
+		).toEqual(["__device-stream", "--ice-servers", REDACTED, "--fps", "60"]);
+	});
+
+	test("anything else is left alone", () => {
+		expect(redactArgv(["claim", "ios", "--json"])).toEqual(["claim", "ios", "--json"]);
 	});
 });
