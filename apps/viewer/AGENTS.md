@@ -1,6 +1,6 @@
 # Warden viewer
 
-> `@delacour/warden-viewer`: Tauri v2 desktop app that shows and drives iOS/Android devices, one window per device in one app (one dock icon). `warden view` (apps/cli) will spawn it (today it still opens the browser page). Private and non-shipping from npm; the CLI downloads the built binary (`apps/cli/src/viewer/`). Targets: macOS (arm64, x64) and Windows. Linux is not supported (WebKitGTK WebRTC is off): the app prints an error event and exits 1.
+> `@delacour/warden-viewer`: Tauri v2 desktop app that shows and drives iOS/Android devices, one window per device in one app (one dock icon). `warden view` (apps/cli `src/viewer/view-live.ts`) spawns it for a `warden` session. Private and non-shipping from npm; the CLI downloads the built binary (`apps/cli/src/viewer/`). Targets: macOS (arm64, x64) and Windows. Linux is not supported (WebKitGTK WebRTC is off): the app prints an error event and exits 1.
 
 ## Stack
 
@@ -12,11 +12,11 @@ Each CLI spawn is one device's session. The spawned process is a headless **rela
 
 - Launch: the binary with no args. Nothing secret on argv or env.
 - stdin, JSON lines:
-  - First line names its session `kind`: `"warden"` (a self-hosted device streamed by warden) or `"provider"` (the default when `kind` is missing). This build carries neither kind yet: both are parsed and refused (`{"event":"error","message":"warden sessions are not supported in this build"}`, `provider` likewise), exit 1. Any other value, or a line that is not a JSON object, is a bad first line (`invalid session JSON: …`, exit 1).
+  - First line names its session `kind`: `"warden"` (a self-hosted device streamed by warden, below) or `"provider"` (the default when `kind` is missing). This build carries `warden`; `provider` is parsed and refused (`{"event":"error","message":"provider sessions are not supported in this build"}`, exit 1). Any other value, or a line that is not a JSON object, is a bad first line (`invalid session JSON: …`, exit 1).
   - Later lines go to the session's kind (`Session::apply_line`).
   - EOF with `detached:false`: the parent died; close the window, exit 0.
   - EOF with `detached:true`: keep the window; the kind decides when the session ends.
-- stdout, JSON lines only: `{"event":"ready"}` (window up), `{"event":"streaming"}` (first frame, once), `{"event":"close","release":boolean}` (attached only, the user's close choice just before exit 0), `{"event":"error","message"}` (fatal). Logs go to stderr.
+- stdout, JSON lines only: `{"event":"ready"}` (window up), `{"event":"streaming"}` (first frame, once), `{"event":"close","release":boolean}` (attached only, the user's close choice just before exit 0), `{"event":"error","message"}` (fatal), `{"event":"signal","data":{…}}` (a kind's line for the CLI to pass on; `warden`: the webview's `answer` / `candidate` / `end-of-candidates` for `warden-stream`). Logs go to stderr.
 - Exit: 0 on window close or stdin EOF, 1 on a fatal startup error (bad first line, refused kind, unsupported OS, no host reachable within 5 s).
 - Same device opened again while its window is up: the window is reused (retitled, reloaded, focused) with the new session; the previous relay exits 0.
 
@@ -34,14 +34,14 @@ CLI ──spawn──▶ warden-viewer (relay: no args, no Tauri, no dock icon)
 - `--host` is internal: only a relay passes it. Never document it for users or call it from the CLI.
 - Relay (`src-tauri/src/relay.rs`): validates the first line (`session::parse_start`), connects to the host or starts it (`setsid` on macOS; `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` on Windows; stdin/stdout null, stderr appended to the endpoint's `.log`), sends `open` / `refresh` / `eof`, prints the host's `ready` / `streaming` / `close` / `error`. Exits 0 on `closed` or a dropped socket after `ready`, 1 on `error` or a drop before `ready`; `closed: shutdown` before `ready` (host exiting) reconnects, up to 3 times.
 - Host (`src-tauri/src/host.rs` logic, `lib.rs` Tauri side): no initial window (`tauri.conf.json` `windows: []`); one `dev-<deviceId>` window per `open` (420×900, same chrome). EOF from an attached relay or the relay dropping closes that window only; EOF from a detached one answers `closed: detached` and keeps the window. Closing a window sends its relay `closed: window`. The host exits 2 s after the last window and relay are gone (10 s after start with no relay); `ExitRequested` without a code is prevented so closing the last window doesn't end it early.
-- Frames (`src-tauri/src/ipc.rs`, `proto: 1`): relay→host `{"t":"open","proto":1,"line":"<first stdin line>"}`, `{"t":"refresh","line":"…"}`, `{"t":"eof"}`; host→relay `{"t":"ready"}`, `{"t":"streaming"}`, `{"t":"close","release":boolean}`, `{"t":"closed","reason":"window"|"eof"|"detached"|"superseded"|"shutdown"}`, `{"t":"error","message"}`. 64 KiB max per line; decode errors never quote the line (it may hold a secret).
+- Frames (`src-tauri/src/ipc.rs`, `proto: 1`): relay→host `{"t":"open","proto":1,"line":"<first stdin line>"}`, `{"t":"refresh","line":"…"}`, `{"t":"eof"}`; host→relay `{"t":"ready"}`, `{"t":"streaming"}`, `{"t":"close","release":boolean}`, `{"t":"closed","reason":"window"|"eof"|"detached"|"superseded"|"shutdown"}`, `{"t":"error","message"}`, `{"t":"signal","data":{…}}` (the `signal` event; `proto` stays 1, relay and host are always the same build). 64 KiB max per line; decode errors never quote the line (it may hold a secret).
 - Endpoint: key `<CARGO_PKG_VERSION>-<fnv1a(exe path) 8 hex>`, so each install and each dev build gets its own host. macOS: `$TMPDIR/warden-viewer/<key>.sock` (dir 0700 and owned by us, or refused; socket 0600; `/tmp/warden-viewer-<uid>/` when the path would pass 100 bytes), peers with another uid are dropped. Windows: `\\.\pipe\warden-viewer-<key>-<user>` with `first_pipe_instance` and `reject_remote_clients`, default pipe ACL.
 - Election: a relay that can't connect takes `flock` on `<key>.lock`, re-probes, unlinks a stale socket, spawns the host, then retries the connect with backoff. The host binds under the same lock and exits 0 when another host already answers.
 - Session lines travel only inside `open.line` / `refresh.line` over the owner-only socket: never argv, env or logs.
 
 ## Architecture
 
-Rust owns the session. The webview makes no network requests of its own to a server (CSP has no remote `connect-src`) and never sees a session's secrets.
+Rust owns the session. The webview makes no network requests of its own to a server (CSP has no remote `connect-src`; a `warden` session's WebRTC peer reaches only the ICE servers and the device's publisher) and never sees a session's secrets, bar the `warden` kind's `iceServers`.
 
 ### Core vs session kinds
 
@@ -52,7 +52,7 @@ The core (window registry, relay/host IPC, aspect lock, `viewer_info` / `viewer_
 | core | `lib.rs`, `session.rs`, `registry.rs`, `host.rs`, `relay.rs`, `ipc.rs`, `commands.rs`, `aspect*.rs` | `_routes/`, `core/api/device.api.ts`, `modules/interaction/`, `modules/toolbar/`, `modules/stream/*` |
 | wiring | `lib.rs`: the kind's `mod`, its `install(builder)` and its `route(invoke, &core)` (core alone: `.invoke_handler(core)`); `session.rs`: the kind's arm in `parse_start` | `_routes/index.tsx`: the kind's line in `windowFor` |
 
-This build wires no kind (`warden` lands with the self-hosted stream). A kind's section below says what it adds.
+This build wires the `warden` kind. A kind's section below says what it adds.
 
 - `src-tauri/src/session.rs`: `Kind`, `parse_start` (reads `kind`, hands the line to that kind's parser, refuses a kind this build does not carry with `StartError::Unsupported`), the `Session` trait every kind implements (device id, title, scope, platform, detached, `info_extra`, `apply_line` for later stdin lines, `superseded` after a takeover, `started` when its window is up, `into_any` for the kind's own commands), `ViewerInfo` (core fields + `kind`, the kind's extras flattened), contract events. `testing::FakeSession` (`"kind":"test"`, tests only) keeps the core's tests kind-free.
 - `src-tauri/src/registry.rs`: `Registry` of `Viewer`s keyed by window label (`dev-<deviceId>`): the current `Arc<dyn Session>` (a takeover swaps it), `streaming` latch, `EventSink` (the relay), and a generation that takeover and close bump so stale watchers stop.
@@ -65,7 +65,13 @@ This build wires no kind (`warden` lands with the self-hosted stream). A kind's 
 
 ### `warden` kind
 
-Parsed and refused in this build (contract above); it lands with the self-hosted stream (`warden-stream`).
+A self-hosted device streamed by `warden-stream` (`warden __device-stream`, run by `warden view` here or on a host over ssh). The webview is the WebRTC peer; Rust only relays signalling.
+
+- First line: `{"kind":"warden","deviceId","title","platform":"ios"|"android","scope":"drive"|"view","detached":false,"iceServers":[RTCIceServer…]}` (`deny_unknown_fields`; `detached:true` refused: the CLI owns the stream; `iceServers` an array of objects, default `[]`).
+- Later stdin lines: the publisher's NDJSON (`offer`, `candidate`, `end-of-candidates`, `state`, `stats`, `keyframe-request`, `error`) plus `__device-stream`'s own `screen` (`{platform,width,height}`, device points) and `input-error` (`{type,message}`). `src-tauri/src/warden/mod.rs` keeps every non-`stats` line (≤512) and replays it to a new subscriber, so a reload re-answers the same offer.
+- Commands (`warden/commands.rs`, `WARDEN_COMMANDS`): `warden_subscribe(on_signal: Channel)` → `{iceServers}` (log replay, then live), `warden_signal(data)` (only `answer` / `candidate` / `end-of-candidates` / `close`; out as the `signal` event), `warden_save_screenshot` (raw PNG body + `x-name` header → `save_png`).
+- TS (`src/modules/stream/warden/`): `signal.ts` (`Inbound` / `Outbound` unions, `parseInbound`), `peer.ts` (answers the offer, queues candidates until the remote description, drops `.local` candidates, moves on `input-moves`, the rest on `input`), `device.ts` (`DeviceApi` from frames only; pinch refused), `hud.ts` (`<fps> · <rtt> · <Mb/s> · P2P lan|tailnet|srflx|TURN`, the window's decoded fps when known), `use-warden-session.tsx` (subscribes a tick after mount, so StrictMode's double mount answers once; `state` lines → status; `screen` → `deviceScreen`; `input-error` → the notice; screenshot = the `<video>` frame).
+- `iceServers` is the one secret that reaches JS: the webview is the peer and needs BYO TURN credentials to use them. They come only from the first line, never go to argv, env, logs or the DOM, and the CLI hands them to `__device-stream` on its stdin.
 
 ## Window chrome
 
@@ -87,7 +93,7 @@ bun run test:rust      # cargo test (the viewer, then crates/warden-rtc)
 bun run typecheck && bun run check
 ```
 
-Smoke: `echo '{"kind":"warden","deviceId":"d1","title":"t","platform":"ios","scope":"drive","detached":false}' | "<bundle>/Contents/MacOS/warden-viewer"` prints `{"event":"error","message":"warden sessions are not supported in this build"}` and exits 1. Host logs: `$TMPDIR/warden-viewer/<key>.log`. `bun run cli:link:viewer` (repo root) builds the debug bundle and points the linked `warden` at it (`WARDEN_VIEWER_PATH`).
+Smoke: `echo '{"kind":"provider","deviceId":"d1","title":"t","platform":"ios","scope":"drive","detached":false}' | "<bundle>/Contents/MacOS/warden-viewer"` prints `{"event":"error","message":"provider sessions are not supported in this build"}` and exits 1; a live `warden` session is `WARDEN_VIEWER_PATH=<bundle>/Contents/MacOS/warden-viewer warden view <leaseId>`. Host logs: `$TMPDIR/warden-viewer/<key>.log`. `bun run cli:link:viewer` (repo root) builds the debug bundle and points the linked `warden` at it (`WARDEN_VIEWER_PATH`).
 
 ## Release
 
@@ -114,6 +120,6 @@ Local pack: `bun run tauri:build -- --bundles app && bun run pack:asset darwin-a
 ## Rules
 
 - TDD: pure logic gets a failing `*.test.ts` first; Rust pure bits get `#[cfg(test)]` tests.
-- A session's secrets never cross `invoke` toward JS, and never go to argv, env, logs or the DOM.
+- A session's secrets never cross `invoke` toward JS (one exception: the `warden` kind's `iceServers`, above), and never go to argv, env, logs or the DOM.
 - No `any`, no barrel exports, no comments inside JSX, no new plugins or capabilities without a reason.
 - `routeTree.gen.ts` is generated by the Vite plugin and committed.

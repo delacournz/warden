@@ -138,6 +138,15 @@ describe("the privacy policy's claims", () => {
 		expect(EVERYTHING).toContain("github.com/delacournz/warden/releases");
 	});
 
+	test("names the public STUN server a live view asks for its address", () => {
+		const ice = readFileSync(join(REPO, "apps", "cli", "src", "stream", "ice.ts"), "utf-8");
+		const stun = /stun:([a-z0-9.-]+):\d+/.exec(ice)?.[1];
+
+		expect(stun).toBe("stun.cloudflare.com");
+		expect(EVERYTHING).toContain(`Cloudflare's public STUN server, ${stun}`);
+		expect(EVERYTHING).toContain("--ice lan");
+	});
+
 	test("names the desktop viewer download, fetched from the same releases", () => {
 		const viewer = readFileSync(join(REPO, "apps", "cli", "src", "viewer", "locate.ts"), "utf-8");
 
