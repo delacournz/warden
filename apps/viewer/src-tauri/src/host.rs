@@ -387,9 +387,7 @@ mod tests {
         let _d2 = connect(&host, start_line("d2", "tag_2", false));
         settle().await;
         d1.stdin
-            .send(StdinMsg::Line(
-                r#"{"tag":"tag_1b"}"#.into(),
-            ))
+            .send(StdinMsg::Line(r#"{"tag":"tag_1b"}"#.into()))
             .unwrap();
         settle().await;
         let reg = host.registry();

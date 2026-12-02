@@ -145,9 +145,8 @@ impl Session for WardenSession {
     /// A publisher line from the CLI: to the window now, and kept for a later subscriber unless it
     /// is `stats` (only the latest matters, and it comes every second).
     fn apply_line(&self, line: &str) -> Result<(), String> {
-        let value: Value = serde_json::from_str(line.trim()).map_err(|e| {
-            format!("not a JSON line ({})", e.classify() as u8)
-        })?;
+        let value: Value = serde_json::from_str(line.trim())
+            .map_err(|e| format!("not a JSON line ({})", e.classify() as u8))?;
         let t = tag(&value).ok_or("a signalling line is an object with a string t")?;
         let mut signals = self.signals.lock().unwrap_or_else(|e| e.into_inner());
         if t != "stats" {
@@ -222,7 +221,9 @@ mod tests {
 
     #[test]
     fn missing_ice_servers_mean_none() {
-        let s = session(r#"{"kind":"warden","deviceId":"d1","title":"t","platform":"android","scope":"view"}"#);
+        let s = session(
+            r#"{"kind":"warden","deviceId":"d1","title":"t","platform":"android","scope":"view"}"#,
+        );
         assert_eq!(s.ice_servers(), serde_json::json!([]));
         assert_eq!(s.scope(), Scope::View);
     }
@@ -237,10 +238,7 @@ mod tests {
             r#"{"kind":"warden","deviceId":"d1","title":"t","platform":"ios","scope":"view","token":"x"}"#,
         ];
         for line in bad {
-            assert!(
-                matches!(parse(line), Err(StartError::Invalid(_))),
-                "{line}"
-            );
+            assert!(matches!(parse(line), Err(StartError::Invalid(_))), "{line}");
         }
     }
 
@@ -249,7 +247,8 @@ mod tests {
         let s = session(LINE);
         s.apply_line(r#"{"t":"offer","sdp":"v=0"}"#).unwrap();
         s.apply_line(r#"{"t":"stats","fps":60}"#).unwrap();
-        s.apply_line(r#"{"t":"candidate","candidate":"c1"}"#).unwrap();
+        s.apply_line(r#"{"t":"candidate","candidate":"c1"}"#)
+            .unwrap();
         let (sub, seen) = recorder();
         s.subscribe(sub);
         s.apply_line(r#"{"t":"stats","fps":59}"#).unwrap();
@@ -275,7 +274,8 @@ mod tests {
             *counter.lock().unwrap() += 1;
             false
         }));
-        s.apply_line(r#"{"t":"state","state":"connected"}"#).unwrap();
+        s.apply_line(r#"{"t":"state","state":"connected"}"#)
+            .unwrap();
         s.apply_line(r#"{"t":"state","state":"closed"}"#).unwrap();
         assert_eq!(*calls.lock().unwrap(), 1);
     }

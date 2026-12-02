@@ -229,7 +229,9 @@ pub mod testing {
         let l: Line =
             serde_json::from_str(line.trim()).map_err(|e| StartError::Invalid(e.to_string()))?;
         if l.device_id.is_empty() || l.tag.is_empty() {
-            return Err(StartError::Invalid("deviceId and tag must be non-empty".into()));
+            return Err(StartError::Invalid(
+                "deviceId and tag must be non-empty".into(),
+            ));
         }
         Ok(Arc::new(FakeSession {
             device_id: l.device_id,
@@ -240,9 +242,7 @@ pub mod testing {
     }
 
     pub fn line(device_id: &str, tag: &str, detached: bool) -> String {
-        format!(
-            r#"{{"kind":"test","deviceId":"{device_id}","tag":"{tag}","detached":{detached}}}"#
-        )
+        format!(r#"{{"kind":"test","deviceId":"{device_id}","tag":"{tag}","detached":{detached}}}"#)
     }
 
     pub fn session(device_id: &str, tag: &str) -> Arc<dyn Session> {

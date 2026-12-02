@@ -237,7 +237,11 @@ mod tests {
     fn the_warden_kind_routes_its_own_commands() {
         assert_eq!(
             super::WARDEN_COMMANDS,
-            ["warden_subscribe", "warden_signal", "warden_save_screenshot"]
+            [
+                "warden_subscribe",
+                "warden_signal",
+                "warden_save_screenshot"
+            ]
         );
     }
 }

@@ -63,7 +63,10 @@ pub async fn warden_save_screenshot(
     request: Request<'_>,
 ) -> CmdResult<Option<String>> {
     let InvokeBody::Raw(bytes) = request.body() else {
-        return Err(ApiError::new("BAD_BODY", "expected the PNG bytes as the body"));
+        return Err(ApiError::new(
+            "BAD_BODY",
+            "expected the PNG bytes as the body",
+        ));
     };
     let name = request
         .headers()
