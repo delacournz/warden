@@ -37,6 +37,8 @@ export type FakeServer = {
 	machines: string[];
 	/** answer the next `POST /v1/devices` with this error instead of a device (402 / 403 cases) */
 	createError?: { status: number; body: Record<string, unknown> };
+	/** `POST /v1/rtc/ice`'s answer: status + body (default 200 with a STUN entry and a TURN entry with credentials) */
+	rtcIce: { status: number; body: unknown };
 	/** answer `POST /v1/billing/topups` with this error (403 `BILLING_ROLE`) */
 	topupError?: { status: number; body: Record<string, unknown> };
 };
@@ -100,6 +102,7 @@ const AUTHED: Record<string, Handler> = {
 		return json({ ...org, createdAt: "2026-11-01T00:00:00.000Z", members: [] });
 	},
 	"GET /v1/devices": (server) => json([...server.devices.values()]),
+	"POST /v1/rtc/ice": (server) => json(server.rtcIce.body, server.rtcIce.status),
 	"POST /v1/machines": (server, { body }) => {
 		if (typeof body.hash !== "string" || !/^[0-9a-f]{64}$/.test(body.hash)) {
 			return json({ success: false, error: "bad hash", code: "VALIDATION" }, 400);
@@ -183,6 +186,20 @@ function recordCall(
 	return { ...(auth ? { auth } : {}), body };
 }
 
+/** The fake `POST /v1/rtc/ice` answer; `FAKE_TURN_CREDENTIAL` must never show up in argv, logs or output. */
+export const FAKE_TURN_CREDENTIAL = "cf-turn-credential-s3cret";
+export const FAKE_RTC_ICE = {
+	iceServers: [
+		{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:443"] },
+		{
+			urls: ["turn:turn.cloudflare.com:3478?transport=udp", "turns:turn.cloudflare.com:5349?transport=tcp"],
+			username: "cf-turn-user",
+			credential: FAKE_TURN_CREDENTIAL,
+		},
+	],
+	expiresAt: "2030-01-01T00:10:00.000Z",
+};
+
 /** An in-memory warden-api: device-flow login, `/v1/me`, organizations and `/v1/devices`. */
 export function fakeServer(
 	overrides: Partial<
@@ -220,6 +237,7 @@ export function fakeServer(
 			{ id: "l1", kind: "grant", amountUsd: 2, createdAt: "2026-10-30T00:00:00.000Z" },
 		],
 		machines: [],
+		rtcIce: { status: 200, body: FAKE_RTC_ICE },
 		fetch: async (input, init) => {
 			const url = new URL(input);
 			const path = url.pathname;

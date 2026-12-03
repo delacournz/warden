@@ -27,6 +27,17 @@ describe("resolveIce mode", () => {
 		}
 	});
 
+	test("a caller that can fetch warden cloud TURN (warden view) takes turn: the stream runs auto, turn is flagged", () => {
+		for (const input of [{ flag: "turn", env: {} }, { env: { WARDEN_STREAM_ICE: "turn" } }]) {
+			const r = resolveIce({ ...input, cloud: true });
+			expect(r.success && r.data).toEqual({ mode: "auto", servers: [], turn: true });
+		}
+		expect(resolveIce({ flag: "auto", env: {}, cloud: true })).toEqual({
+			success: true,
+			data: { mode: "auto", servers: [] },
+		});
+	});
+
 	test("anything else is USAGE naming where it came from", () => {
 		const r = resolveIce({ env: { WARDEN_STREAM_ICE: "relay" } });
 		expect(r.success).toBe(false);

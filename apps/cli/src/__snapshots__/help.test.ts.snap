@@ -5447,8 +5447,9 @@ Options:
   --watch               read-only: no taps, swipes or typing
   --browser             the screenshot page in a browser tab instead of the live
                         viewer
-  --ice <mode>          auto (LAN, tailnet + Cloudflare STUN) | lan (no external
-                        call)
+  --ice <mode>          auto (LAN, tailnet + Cloudflare STUN, + warden cloud
+                        TURN when logged in) | lan (no external call) | turn
+                        (warden cloud TURN; needs warden login)
   --ice-servers <json>  BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS
   --detach              hosted device: leave the window open and return (one 30
                         min token; the lease TTL applies)

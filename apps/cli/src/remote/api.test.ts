@@ -408,3 +408,36 @@ describe("warden cloud billing", () => {
 		expect(r.success && r.data.remote).toEqual({ state: "connected", active: 0, balanceUsd: 3.25 });
 	});
 });
+
+describe("warden cloud rtc", () => {
+	const authed = (routes: Record<string, () => Response>, calls: Call[] = []) =>
+		createWardenApi({ baseUrl: "https://api.test", token: "tok", fetch: fakeFetch(routes, calls) });
+	const answer = {
+		iceServers: [
+			{ urls: ["stun:stun.cloudflare.com:3478"] },
+			{ urls: ["turn:turn.cloudflare.com:3478?transport=udp"], username: "u64", credential: "c64" },
+		],
+		expiresAt: "2026-12-03T00:10:00.000Z",
+	};
+
+	test("iceServers posts /v1/rtc/ice with the ttl and returns the servers and their expiry", async () => {
+		const calls: Call[] = [];
+		const api = authed({ "POST /v1/rtc/ice": () => Response.json(answer) }, calls);
+		expect(await api.iceServers(600)).toEqual({ success: true, data: answer });
+		expect(calls[0]?.body).toEqual({ ttlS: 600 });
+		expect(calls[0]?.headers.authorization).toBe("Bearer tok");
+	});
+
+	test("a 503 is an error with its code; a malformed answer is invalid_response", async () => {
+		const down = authed({
+			"POST /v1/rtc/ice": () =>
+				Response.json({ success: false, error: "no TURN key", code: "RTC_UNAVAILABLE" }, { status: 503 }),
+		});
+		const r = await down.iceServers();
+		expect(r.success).toBe(false);
+		expect(!r.success && r.error.message).toContain("no TURN key");
+		const odd = authed({ "POST /v1/rtc/ice": () => Response.json({ iceServers: [{ urls: 3 }], expiresAt: "x" }) });
+		const bad = await odd.iceServers();
+		expect(!bad.success && bad.error.kind).toBe("invalid_response");
+	});
+});

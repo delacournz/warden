@@ -64,6 +64,12 @@ export type ViewerScope = "view" | "drive";
 /** `POST /v1/devices/:id/viewer-token`: a short-lived bearer valid only for that device's stream (and input, when `drive`). */
 export type ViewerToken = { token: string; expiresAt: string };
 
+/** One RTCIceServer as `POST /v1/rtc/ice` answers it (Cloudflare TURN: a STUN entry, then TURN with credentials). */
+export type RtcIceServer = { urls: string[]; username?: string; credential?: string };
+
+/** `POST /v1/rtc/ice`: short-lived ICE servers for a live stream; refresh before `expiresAt`. */
+export type RtcIce = { iceServers: RtcIceServer[]; expiresAt: string };
+
 export type RemoteConnectionState = "pending" | "connected" | "awaiting_approval" | "failed" | "disconnected";
 
 /** `GET /v1/me`. */

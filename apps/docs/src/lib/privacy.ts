@@ -145,7 +145,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 			{
 				what: "During a live `warden view`: a request for your public IP address and port, and nothing about the device or what it shows",
 				to: "Cloudflare's public STUN server, `stun.cloudflare.com`",
-				why: 'So the desktop viewer can reach a device on another network. The picture and your input go directly between your machines, never through Cloudflare. `warden view --ice lan` (or `stream: { ice: "lan" }` in `warden.config.ts`) makes no such request.',
+				why: 'So the desktop viewer can reach a device on another network. The picture and your input go directly between your machines, never through Cloudflare, unless you are logged in to warden cloud and no direct path works (see warden cloud, below). `warden view --ice lan` (or `stream: { ice: "lan" }` in `warden.config.ts`) makes no such request.',
 			},
 			{
 				what: "Simulator, emulator and app traffic",
@@ -205,6 +205,11 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "To run the device and stream its screen to you. Each device stops when its lease ends or it sits idle. Revyl keeps session data for the period its own policy sets.",
 			},
 			{
+				what: "During a live `warden view` while logged in: a request for short-lived TURN credentials and, only when your machines find no direct path, the stream's encrypted packets (the device's picture and your input)",
+				to: "Our own server, which asks Cloudflare (`rtc.live.cloudflare.com`) for the credentials, and Cloudflare's TURN relay, `turn.cloudflare.com`",
+				why: "So a live view works across strict NAT and firewalls. WebRTC encrypts the stream end to end, so the relay passes it on without being able to read it. `warden view --ice lan` makes no such request, and logged out `warden view` never asks for TURN.",
+			},
+			{
 				what: "Your organization's name and identifier, and the email address of each person who opens Revyl's dashboard: the organization's creator when the organization is set up, and any other member the first time they open it",
 				to: "Revyl, which creates a Revyl account and workspace for your organization",
 				why: "So you can sign in to Revyl's dashboard and see your organization's devices there. Revyl emails these addresses for its own account messages, such as invitations and sign-in links. If you already have a Revyl account, you approve the connection in Revyl first. Leaving a warden organization does not remove you from its Revyl workspace: ask us and we will have Revyl remove you.",
@@ -216,7 +221,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 		title: "Who else handles it",
 		body: [
 			"The companies above process this information for us under their own terms. They are based in the United States, so it is processed there:",
-			"[Railway](https://railway.com/legal/privacy) for hosting the website, the telemetry server and warden cloud's server, [PostHog](https://posthog.com/privacy) for the website's visit counts and recordings and the CLI's usage data, [npm](https://docs.npmjs.com/policies/privacy) for the CLI's updates, [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) for the helper and viewer downloads and warden cloud sign-in, [Cloudflare](https://www.cloudflare.com/privacypolicy/) for the live view's STUN request, and, for warden cloud only, [Revyl](https://revyl.ai/privacy) for the hosted devices, [Resend](https://resend.com/legal/privacy-policy) for sign-in and billing emails and [Stripe](https://stripe.com/privacy) for payments.",
+			"[Railway](https://railway.com/legal/privacy) for hosting the website, the telemetry server and warden cloud's server, [PostHog](https://posthog.com/privacy) for the website's visit counts and recordings and the CLI's usage data, [npm](https://docs.npmjs.com/policies/privacy) for the CLI's updates, [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) for the helper and viewer downloads and warden cloud sign-in, [Cloudflare](https://www.cloudflare.com/privacypolicy/) for the live view's STUN request and, with warden cloud, its TURN relay, and, for warden cloud only, [Revyl](https://revyl.ai/privacy) for the hosted devices, [Resend](https://resend.com/legal/privacy-policy) for sign-in and billing emails and [Stripe](https://stripe.com/privacy) for payments.",
 			"We do not sell or rent anything to anyone, and we do not share it with anyone else unless the law requires us to.",
 		],
 	},

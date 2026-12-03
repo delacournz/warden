@@ -15,6 +15,8 @@ import type {
 	RemoteConnectionState,
 	RemoteDevice,
 	RevylApproval,
+	RtcIce,
+	RtcIceServer,
 	SlugAvailability,
 	StopReason,
 	Topup,
@@ -51,6 +53,8 @@ export type WardenApi = {
 	heartbeatDevice: (id: string) => AsyncResult<RemoteDevice, ApiError>;
 	/** mint a viewer token for one device; `ttlS` is clamped server-side to 60..1800 (default 600) */
 	viewerToken: (id: string, scope: ViewerScope, ttlS?: number) => AsyncResult<ViewerToken, ApiError>;
+	/** short-lived TURN (+ STUN) servers for a live stream, `ttlS` 60..600 (server default 600) */
+	iceServers: (ttlS?: number) => AsyncResult<RtcIce, ApiError>;
 	/** record this machine's hashed id against the user (after `warden login`) */
 	registerMachine: (hash: string) => AsyncResult<void, ApiError>;
 	getBilling: () => AsyncResult<Billing, ApiError>;
@@ -205,6 +209,29 @@ function parseOrganization(value: unknown): Organization | undefined {
 	const name = str(value.name);
 	const slug = str(value.slug);
 	return id && name && slug ? { id, name, slug } : undefined;
+}
+
+function parseIceServer(value: unknown): RtcIceServer | undefined {
+	if (!isRecord(value)) return undefined;
+	const urls = typeof value.urls === "string" ? [value.urls] : value.urls;
+	if (!Array.isArray(urls) || urls.length === 0 || !urls.every((u) => typeof u === "string" && u.length > 0)) {
+		return undefined;
+	}
+	if (value.username !== undefined && typeof value.username !== "string") return undefined;
+	if (value.credential !== undefined && typeof value.credential !== "string") return undefined;
+	return {
+		urls,
+		...(typeof value.username === "string" ? { username: value.username } : {}),
+		...(typeof value.credential === "string" ? { credential: value.credential } : {}),
+	};
+}
+
+function parseRtcIce(value: unknown): RtcIce | undefined {
+	if (!isRecord(value) || !Array.isArray(value.iceServers)) return undefined;
+	const expiresAt = str(value.expiresAt);
+	const iceServers = value.iceServers.map(parseIceServer);
+	if (!expiresAt || !iceServers.every((s) => s !== undefined)) return undefined;
+	return { iceServers: iceServers.filter((s) => s !== undefined), expiresAt };
 }
 
 function parseViewerToken(value: unknown): ViewerToken | undefined {
@@ -410,6 +437,7 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 				scope,
 				...(ttlS !== undefined ? { ttlS } : {}),
 			}),
+		iceServers: (ttlS) => call("POST", "/v1/rtc/ice", parseRtcIce, ttlS !== undefined ? { ttlS } : {}),
 		registerMachine: async (hash) => asVoid(await call("POST", "/v1/machines", done, { hash })),
 		getBilling: () => call("GET", "/v1/billing", parseBilling),
 		listLedger: (opts = {}) => {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import type { HostDeviceResource } from "@delacour/warden-core/types";
-import { fakeServer } from "../remote/api.testing";
+import { FAKE_RTC_ICE, FAKE_TURN_CREDENTIAL, fakeServer } from "../remote/api.testing";
 import { type TestContext, testContext } from "../testing";
 import { fakeViewer } from "../viewer/launch.testing";
 import type { WardenSessionInput } from "../viewer/warden-session";
@@ -151,11 +151,104 @@ describe("warden view: live", () => {
 		expect(b.pages).toEqual([{ leaseId: b.lease.id, watch: false }]);
 	});
 
-	test("--ice turn is refused: it needs warden cloud", async () => {
+	test("--ice turn is refused while logged out: it needs warden login (warden cloud)", async () => {
 		const h = harness(["--ice", "turn"], "connect");
 		expect(await h.cmd.run(h.ctx)).toBe(1);
 		expect(h.ctx.stderr.join("\n")).toContain("warden cloud");
+		expect(h.ctx.stderr.join("\n")).toContain("warden login");
 		expect(h.runs).toEqual([]);
+	});
+});
+
+describe("warden view: relayed host (host add --cloud)", () => {
+	test("__device-stream rides __relay-dial (signalling only), never ssh; the media is WebRTC", async () => {
+		const h = harness([], "connect");
+		putHost(h.ctx.db, {
+			name: "mac",
+			ssh: { hostname: "relay" },
+			relay: { apiUrl: "https://api.test", hostId: "h1", account: "work" },
+			addedAt: 1,
+		});
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		const argv = h.runs[0]?.streamArgv ?? [];
+		expect(argv).not.toContain("ssh");
+		expect(argv.slice(argv.indexOf("__relay-dial"), argv.indexOf("--") + 1)).toEqual([
+			"__relay-dial",
+			"--api",
+			"https://api.test",
+			"--host-id",
+			"h1",
+			"--account",
+			"work",
+			"--",
+		]);
+		expect(argv.slice(-5)).toEqual(["__device-stream", "--lease", "R1", "--ice", "auto"]);
+	});
+});
+
+describe("warden view: warden cloud TURN", () => {
+	function loggedIn(argv: string[], live: "connect" | "fallback" = "connect") {
+		const h = harness(argv, live);
+		const server = fakeServer();
+		h.ctx.fetch = server.fetch;
+		h.ctx.env = { ...h.ctx.env, WARDEN_API_URL: "https://api.test", WARDEN_TOKEN: server.token };
+		return { ...h, server };
+	}
+
+	test("--ice turn logged in: the cloud's servers reach the viewer and the stream on stdin, never argv or stdout", async () => {
+		const h = loggedIn(["--ice", "turn", "--json"]);
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		const [run] = h.runs;
+		expect(run?.streamArgv.slice(-6)).toEqual([
+			"__device-stream",
+			"--lease",
+			"R1",
+			"--ice",
+			"auto",
+			"--ice-servers-stdin",
+		]);
+		expect(run?.streamArgv.join(" ")).not.toContain(FAKE_TURN_CREDENTIAL);
+		expect(JSON.parse(run?.configLine ?? "{}")).toEqual({ t: "config", iceServers: FAKE_RTC_ICE.iceServers });
+		expect(run?.firstLine.iceServers).toEqual([
+			{ urls: ["stun:stun.cloudflare.com:3478"] },
+			...FAKE_RTC_ICE.iceServers,
+		]);
+		expect(h.ctx.stdout.join("") + h.ctx.stderr.join("")).not.toContain(FAKE_TURN_CREDENTIAL);
+		expect(h.server.calls.filter((c) => c.path === "/v1/rtc/ice")).toHaveLength(1);
+	});
+
+	test("WARDEN_STREAM_ICE=turn works the same; a 503 is an error that names the reason", async () => {
+		const h = loggedIn([]);
+		h.ctx.env.WARDEN_STREAM_ICE = "turn";
+		h.server.rtcIce = {
+			status: 503,
+			body: { success: false, error: "TURN is not configured", code: "RTC_UNAVAILABLE" },
+		};
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		expect(h.ctx.stderr.join("\n")).toContain("TURN is not configured");
+		expect(h.runs).toEqual([]);
+	});
+
+	test("auto logged in adds the cloud's TURN; the fallback names it", async () => {
+		const h = loggedIn([], "fallback");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.runs[0]?.configLine).toContain("turn:turn.cloudflare.com");
+		expect(h.ctx.stderr.join("\n")).toContain("tried: LAN, tailnet, STUN and warden cloud TURN");
+		expect(h.ctx.stderr.join("\n")).not.toContain(FAKE_TURN_CREDENTIAL);
+	});
+
+	test("auto logged in with an API that has no /v1/rtc/ice streams with STUN alone, silently", async () => {
+		const h = loggedIn([]);
+		h.server.rtcIce = { status: 404, body: { success: false, error: "no route", code: "NOT_FOUND" } };
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.runs[0]?.configLine).toBeUndefined();
+		expect(h.runs[0]?.firstLine.iceServers).toEqual([{ urls: ["stun:stun.cloudflare.com:3478"] }]);
+	});
+
+	test("--ice lan logged in makes no warden cloud call", async () => {
+		const h = loggedIn(["--ice", "lan"]);
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.server.calls.filter((c) => c.path === "/v1/rtc/ice")).toEqual([]);
 	});
 });
 

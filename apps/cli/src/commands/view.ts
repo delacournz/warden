@@ -1,10 +1,11 @@
 import type { Lease } from "@delacour/warden-core/types";
+import type { Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { emit, note, reportError, warn } from "../output";
 import type { ViewerScope } from "../remote/api.types";
-import type { IceMode } from "../stream/ice";
+import type { IceError, IceMode, ResolvedIce } from "../stream/ice";
 import type { ViewLiveDeps } from "../viewer/view-live";
 
 type ViewOpts = { watch?: true; detach?: true; json?: true; browser?: true; ice?: string; iceServers?: string };
@@ -162,6 +163,25 @@ async function viewRemote(ctx: CommandContext, arg: string | undefined, opts: Vi
 }
 
 /**
+ * The live stream's ICE policy: flags, env and config (`stream/ice.ts`), then warden cloud's TURN servers for `turn`
+ * or a logged-in `auto` (`remote/ice.ts`). `--browser` never streams, so it never asks warden cloud.
+ */
+async function streamIce(ctx: CommandContext, deps: ViewDeps, opts: ViewOpts): Promise<Result<ResolvedIce, IceError>> {
+	const { resolveIce } = await import("../stream/ice");
+	const config = await (deps.config ?? defaultConfig)(ctx).catch(() => undefined);
+	const resolved = resolveIce({
+		...(opts.ice !== undefined ? { flag: opts.ice } : {}),
+		...(opts.iceServers !== undefined ? { servers: opts.iceServers } : {}),
+		env: ctx.env,
+		...(config !== undefined ? { config } : {}),
+		cloud: true,
+	});
+	if (!resolved.success || opts.browser) return resolved;
+	const { withCloudIce } = await import("../remote/ice");
+	return withCloudIce(ctx, resolved.data);
+}
+
+/**
  * A leased device in the desktop viewer. Local and host leases stream live over WebRTC (`viewer/view-live.ts`); no
  * viewer for this OS, or no direct path within 5 s, falls back to the screenshot page in a browser tab
  * (`hosts/view-run.ts`), as does `--browser`. Holds until the window closes, Ctrl-C, or the lease ends (exit 11); the
@@ -180,14 +200,7 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 		reportError(ctx, "view", "--detach is for hosted devices; a local or host device is viewed while warden view runs");
 		return 1;
 	}
-	const { resolveIce } = await import("../stream/ice");
-	const config = await (deps.config ?? defaultConfig)(ctx).catch(() => undefined);
-	const ice = resolveIce({
-		...(opts.ice !== undefined ? { flag: opts.ice } : {}),
-		...(opts.iceServers !== undefined ? { servers: opts.iceServers } : {}),
-		env: ctx.env,
-		...(config !== undefined ? { config } : {}),
-	});
+	const ice = await streamIce(ctx, deps, opts);
 	if (!ice.success) {
 		reportError(ctx, "view", ice.error.message);
 		return 1;
@@ -205,7 +218,8 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 		const live = await viewLive(ctx, lease, { watch, json, ice: ice.data, signal: stop.signal }, deps.live);
 		if (live.kind === "done") return live.code;
 		if (stop.signal.aborted) return 0;
-		warn(ctx, `${live.reason} (tried: ${triedPaths(ice.data)}); showing screenshots instead`);
+		const tried = ice.data.cloudTurn ? "LAN, tailnet, STUN and warden cloud TURN" : triedPaths(ice.data);
+		warn(ctx, `${live.reason} (tried: ${tried}); showing screenshots instead`);
 		return await page(ctx, lease, { watch, json, reason: live.reason }, { signal: stop.signal });
 	} finally {
 		process.off("SIGINT", onSignal);
@@ -226,7 +240,10 @@ export function createViewCommand(deps: ViewDeps = {}) {
 				)
 				.option("--watch", "read-only: no taps, swipes or typing")
 				.option("--browser", "the screenshot page in a browser tab instead of the live viewer")
-				.option("--ice <mode>", "auto (LAN, tailnet + Cloudflare STUN) | lan (no external call)")
+				.option(
+					"--ice <mode>",
+					"auto (LAN, tailnet + Cloudflare STUN, + warden cloud TURN when logged in) | lan (no external call) | turn (warden cloud TURN; needs warden login)"
+				)
 				.option("--ice-servers <json>", "BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS")
 				.option("--detach", "hosted device: leave the window open and return (one 30 min token; the lease TTL applies)")
 				.option("--json", "machine-readable output")

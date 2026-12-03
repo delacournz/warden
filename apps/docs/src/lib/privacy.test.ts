@@ -147,6 +147,16 @@ describe("the privacy policy's claims", () => {
 		expect(EVERYTHING).toContain("--ice lan");
 	});
 
+	test("names warden cloud's TURN relay, which a logged-in live view asks for", () => {
+		const api = readFileSync(join(REPO, "apps", "cli", "src", "remote", "api.ts"), "utf-8");
+		const ice = readFileSync(join(REPO, "apps", "cli", "src", "remote", "ice.ts"), "utf-8");
+
+		expect(api).toContain('"/v1/rtc/ice"');
+		expect(ice).toContain("iceServers(");
+		expect(EVERYTHING).toContain("Cloudflare's TURN relay, turn.cloudflare.com");
+		expect(EVERYTHING).toContain("logged out warden view never asks for TURN");
+	});
+
 	test("names the desktop viewer download, fetched from the same releases", () => {
 		const viewer = readFileSync(join(REPO, "apps", "cli", "src", "viewer", "locate.ts"), "utf-8");
 
