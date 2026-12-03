@@ -38,6 +38,8 @@ export type WardenSessionInput = {
 	firstLine: Record<string, unknown>;
 	/** the `__device-stream` argv (local, or `ssh … warden __device-stream …`) */
 	streamArgv: string[];
+	/** added to the stream's env (`WARDEN_VIEW_LEASE` for a local lease) */
+	streamEnv?: Record<string, string>;
 	/** written to the stream first (`--ice-servers-stdin`), never logged */
 	configLine?: string;
 	/** where the stream runs, for messages: `this Mac` or the host's name */
@@ -123,7 +125,7 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 	const mark = (phase: keyof Phases) => {
 		phases[phase] ??= Math.round(performance.now() - started);
 	};
-	const stream = (input.spawnStream ?? bunSpawnStream)(input.streamArgv, ctx.env);
+	const stream = (input.spawnStream ?? bunSpawnStream)(input.streamArgv, { ...ctx.env, ...input.streamEnv });
 	if (input.configLine !== undefined) stream.writeLine(input.configLine);
 
 	let settle: (result: WardenSessionResult) => void = () => undefined;

@@ -1,4 +1,4 @@
-import type { DeviceResource, Lease } from "@delacour/warden-core/types";
+import { type DeviceResource, type Lease, sameOwner } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
@@ -33,6 +33,17 @@ export function pickViewLease(ctx: CommandContext, arg: string | undefined): Vie
 	const mine = viewLeases(store.listLeasesByOwner(resolveOwner(ctx)));
 	const [only] = mine;
 	return only && mine.length === 1 ? only : undefined;
+}
+
+/**
+ * False once `lease` is gone; beats it while it lives only when it is the caller's. A lease viewed by id from another
+ * terminal (any owner on this Mac may be viewed) lives on its owner's terms, never kept alive by a view.
+ */
+export function leaseAliveBeat(ctx: CommandContext, lease: ViewLease): boolean {
+	const row = ctx.store().getLease(lease.id);
+	if (row === undefined) return false;
+	if (sameOwner(row.owner, resolveOwner(ctx))) ctx.store().heartbeat([lease.id], ctx.now());
+	return true;
 }
 
 const SCOPE = "view";
@@ -94,13 +105,12 @@ async function defaultConnect(
 	return driver.success ? ok(driver.data) : err(driver.error.message);
 }
 
-/** Until `signal` aborts or the local lease is gone (released, expired, lost); beats the lease meanwhile. */
+/** Until `signal` aborts or the local lease is gone (released, expired, lost); beats the caller's lease meanwhile. */
 async function hold(ctx: CommandContext, lease: ViewLease, deps: ViewHostDeps): Promise<"stopped" | "lease_gone"> {
 	const tick = deps.tickMs ?? BEAT_MS;
 	for (;;) {
 		if (deps.signal?.aborted) return "stopped";
-		if (ctx.store().getLease(lease.id) === undefined) return "lease_gone";
-		ctx.store().heartbeat([lease.id], ctx.now());
+		if (!leaseAliveBeat(ctx, lease)) return "lease_gone";
 		await new Promise<void>((resolve) => {
 			const timer = setTimeout(resolve, tick);
 			deps.signal?.addEventListener(

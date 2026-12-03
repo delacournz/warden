@@ -19,7 +19,7 @@ import {
 import type { PublisherProcess } from "../stream/relay";
 import { currentBuild } from "../update/build-info";
 import { importDirFor } from "./doctor-helper";
-import { leasedDevice } from "./driver-serve";
+import { leasedDevice, viewPicked } from "./driver-serve";
 
 /** The device's `stream.*` and whatever must be closed after it (the iOS helper client). */
 export type OpenedStream = { service: StreamService; close(): Promise<void> };
@@ -248,7 +248,7 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 	if (!args.success) return fail("USAGE", args.error, EXIT_REFUSED);
 	const { ice, lease, fps } = args.data;
 
-	const device = leasedDevice(ctx, lease);
+	const device = leasedDevice(ctx, lease, { anyOwner: viewPicked(ctx, lease) });
 	if (!device.success) return fail("LEASE", device.error, EXIT_REFUSED);
 	if (device.data.platform === "ios" && isPhysicalIosId(device.data.udid)) {
 		return fail(

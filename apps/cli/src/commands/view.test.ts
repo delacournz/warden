@@ -149,6 +149,26 @@ describe("warden view: live", () => {
 		expect(b.pages).toEqual([{ leaseId: b.lease.id, watch: false }]);
 	});
 
+	test("a local lease: the stream is told which lease warden view picked; a host lease's is not", async () => {
+		const h = harness([], "connect");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.runs[0]?.streamEnv).toBeUndefined();
+
+		const l = harness([], "connect");
+		const local = l.ctx.db.insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "SIM-1", name: "warden-iphone-1" },
+				owner: { kind: "user", pid: process.pid, cwd: l.ctx.cwd },
+				ttlMs: 60_000,
+			},
+			l.ctx.now()
+		);
+		l.ctx.argv = [local.id];
+		expect(await l.cmd.run(l.ctx)).toBe(0);
+		expect(l.runs[0]?.streamArgv).toEqual(["warden", "__device-stream", "--lease", local.id, "--ice", "auto"]);
+		expect(l.runs[0]?.streamEnv).toEqual({ WARDEN_VIEW_LEASE: local.id });
+	});
+
 	test("--ice turn is refused: it needs warden cloud", async () => {
 		const h = harness(["--ice", "turn"], "connect");
 		expect(await h.cmd.run(h.ctx)).toBe(1);
