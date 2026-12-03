@@ -51,11 +51,23 @@ function foreignLeaseIds(
 /** `perf` subcommands that read a session, not a device: they need no lease */
 const PERF_SESSION_READS = new Set(["report", "query", "diff", "ls", "tools"]);
 
-/** Why `perf …` is refused: a device-bound subcommand must name the caller's own `--lease`. */
+/** Every value `argv` gives `--lease`, in order (`--lease <id>` and `--lease=<id>`). */
+function leaseFlags(argv: readonly string[]): (string | undefined)[] {
+	return argv.flatMap((w, i) => {
+		if (w === "--lease") return [argv[i + 1]];
+		return w.startsWith("--lease=") ? [w.slice("--lease=".length)] : [];
+	});
+}
+
+/**
+ * Why `perf …` is refused: a device-bound subcommand must name the caller's own `--lease`, once. perf keeps the last
+ * of a repeated `--lease`, so a second one would act on a device this check never saw.
+ */
 function perfRefusal(ctx: CommandContext, argv: readonly string[], owner: Parameters<typeof sameOwner>[0]) {
 	if (PERF_SESSION_READS.has(argv[1] ?? "")) return undefined;
-	const at = argv.indexOf("--lease");
-	const id = at >= 0 ? argv[at + 1] : argv.find((w) => w.startsWith("--lease="))?.slice("--lease=".length);
+	const given = leaseFlags(argv);
+	if (given.length > 1) return `refused: \`perf ${argv[1]}\` takes --lease more than once over warden host`;
+	const [id] = given;
 	if (id === undefined) return `refused: \`perf ${argv[1]}\` needs --lease <your lease id> over warden host`;
 	const lease = ctx.store().getLease(id);
 	if (lease === undefined || !sameOwner(lease.owner, owner)) return `refused: ${id} is not your lease on this host`;

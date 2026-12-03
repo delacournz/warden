@@ -125,6 +125,27 @@ describe("warden __host-serve", () => {
 		expect(await unknown.run()).toBe(2);
 		expect(await setup("warden perf report S1 --json").run()).toBe(0);
 	});
+
+	test("perf with --lease given twice (either form) is refused: the last one is the one perf uses", async () => {
+		const h = setup(undefined);
+		const device = (id: string, owner: Owner) =>
+			h.ctx.db.insertLease(
+				{ resource: { kind: "device", platform: "ios", id, name: "iPhone" }, owner, ttlMs: 90_000 },
+				0
+			);
+		const mine = device("U1", { kind: "host", machineId: "m1", user: "chris" });
+		const theirs = device("U2", { kind: "host", machineId: "m2", user: "sam" });
+		for (const line of [
+			`warden perf stop --lease ${mine.id} --lease ${theirs.id}`,
+			`warden perf stop --lease ${mine.id} --lease=${theirs.id}`,
+			`warden perf stop --lease=${mine.id} --lease ${mine.id}`,
+		]) {
+			h.ctx.env.SSH_ORIGINAL_COMMAND = line;
+			expect(await h.run()).toBe(2);
+		}
+		expect(h.spawned).toHaveLength(0);
+		expect(h.ctx.stderr.join("\n")).toContain("--lease more than once");
+	});
 });
 
 describe("warden __host-serve: host attach's live log", () => {
