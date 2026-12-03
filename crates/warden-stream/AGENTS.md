@@ -1,6 +1,6 @@
 # warden-stream
 
-The device stream publisher (plan WDN-STRM, STRM-4). Reads H.264 access units from the `warden-simd` helper's stream socket (or a file) and publishes them over WebRTC. Signalling is NDJSON on stdio, so the caller (`warden __device-stream`, STRM-5) relays it over the channel it already authenticates (ssh stdio, the relay). Not shipped yet: the binary is not staged into `@delacour/warden-darwin-*` (see Packaging).
+The device stream publisher (plan WDN-STRM, STRM-4). Reads H.264 access units from the `warden-simd` helper's stream socket (or a file) and publishes them over WebRTC. Signalling is NDJSON on stdio, so the caller (`warden __device-stream`, `apps/cli/src/commands/device-stream.ts`) relays it over the channel it already authenticates (ssh stdio, the relay). Shipped beside `warden-simd` (see Packaging).
 
 ## Layout
 
@@ -16,6 +16,7 @@ The device stream publisher (plan WDN-STRM, STRM-4). Reads H.264 access units fr
 | `src/args.rs`, `src/main.rs` | command line, stdio wiring, stderr logger |
 | `tests/loopback.rs` | publisher → test peer, fixture at 60 fps, byte-identical; data channels; PLI; close |
 | `tests/binary.rs` | the real binary over its stdin/stdout |
+| `examples/answer.rs` | the test peer answering any command that speaks this protocol (`warden-stream`, `warden __device-stream`): `cargo run --release --example answer -- [--seconds 10] [--drag 390x844] -- <cmd…>`; `--drag` keeps a damage-driven source rendering; JSON summary (units/s, publisher fps) on stdout |
 | `tests/fixtures/fixture.h264` | 120 pictures, 320×640, Constrained Baseline 3.1, one IDR (`ffmpeg -f lavfi -i testsrc=size=320x640:rate=60 -t 2 -pix_fmt yuv420p -c:v libx264 -profile:v baseline -bf 0 -g 120 -f h264`) |
 
 ## Command line
@@ -27,7 +28,7 @@ warden-stream (--au-socket <path> | --au-file <path> [--fps 60] [--loop])
 
 - `--au-socket`: connect to the helper's socket (`stream.start` → `{path}`); retried for 5 s while the helper starts.
 - `--au-file`: Annex-B (split into access units, pts at `--fps`) or the socket framing (pts kept). Replay starts on the first keyframe request, i.e. when the peer connects.
-- `--ice-servers`: the `iceServers` array, or the whole `{"iceServers": [...]}` the credentials endpoint returns; `urls` may be a string or an array.
+- `--ice-servers`: the `iceServers` array, or the whole `{"iceServers": [...]}` the credentials endpoint returns; `urls` may be a string or an array. Absent: `WARDEN_STREAM_ICE_SERVERS` (same JSON), which keeps credentials off argv (`ps`); `warden __device-stream` always passes them that way. A bad value is `USAGE` and is never echoed.
 - `--udp-addr`: bind exactly these (tests use `127.0.0.1:0`); default one ephemeral socket per host address.
 - `--whip <url>`: one `error` line `UNSUPPORTED`, exit 2.
 - Logs: stderr only, `WARDEN_STREAM_LOG=error|warn|info|debug|off` (default `warn`). Stdout carries the protocol and nothing else.
@@ -106,6 +107,6 @@ Live bench (`examples/live.rs`: publisher + test peer in one process, one clock)
 
 The assembler emits a unit when the next one starts, so the decoder sees it one frame later (+16.7 ms at 60 fps; more on an idle screen, where the helper sends 1 fps). Flush on the marker bit is a follow-up in `warden-rtc`.
 
-## Packaging (not done)
+## Packaging
 
-Stage it like `warden-simd`: build `--release` per darwin target in the release workflow, copy into the `@delacour/warden-darwin-<arch>` package next to `warden-simd` (`apps/cli/src/npm/helper-stage.ts`), add to the GitHub Release assets and `SHA256SUMS`. Release build ≈ a few MB (lto, strip).
+`bun run --cwd packages/e2e native:stream` (after `native:build`, needs cargo) release-builds it (`--locked`, lto, stripped), copies it to `packages/e2e/native/dist/warden-stream` and signs it ad hoc. From there `build:npm` stages it into `@delacour/warden-darwin-arm64/bin/` (`HELPER_STREAM`; required with `--require-helper`) and the `warden-simd-darwin-arm64.tgz` helper asset carries it, so `warden doctor --fetch-helper` / `warden host setup` install it into `$WARDEN_HOME/simd/<version>/`. `release.yml` installs the Rust toolchain and runs `native:stream` after `native:build`. `warden __device-stream` finds it by `WARDEN_STREAM_PATH`, else beside `warden-simd`; `warden doctor` row `stream-publisher`.

@@ -19,6 +19,7 @@
 		"native:deps": "bun native/scripts/deps.ts",
 		"native:build": "bun native/scripts/build.ts && bun native/scripts/inject.ts",
 		"native:inject": "bun native/scripts/inject.ts",
+		"native:stream": "bun native/scripts/stream.ts",
 		"native:smoke": "bun native/scripts/smoke.ts",
 		"native:guest-contract": "bun native/scripts/guest-contract.ts",
 		"android:build": "bun native/android/scripts/build.ts",

@@ -479,6 +479,7 @@ describe("stream check", () => {
 		expect(applicable(["crates/warden-stream/src/publisher.rs"])).toContain("stream");
 		expect(applicable(["crates/warden-rtc/src/h264.rs"])).toContain("stream");
 		expect(applicable(["crates/warden-stream/Cargo.lock"])).toContain("stream");
+		expect(applicable(["apps/viewer/src-tauri/src/lib.rs"])).not.toContain("stream");
 		expect(applicable(["crates/warden-stream/AGENTS.md"])).not.toContain("stream");
 		expect(applicable(["apps/cli/src/cli.ts"])).not.toContain("stream");
 	});

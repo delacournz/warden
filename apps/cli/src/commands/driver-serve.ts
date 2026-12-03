@@ -1,3 +1,4 @@
+import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
 import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
 import { sameOwner } from "@delacour/warden-core/types";
 import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
@@ -19,7 +20,7 @@ export type DriverServeDeps = {
 };
 
 const SCOPE = "__driver-serve";
-/** exit codes: 1 bad arguments · 2 the lease is unknown, dead, not a device or not the caller's · 3 no driver */
+/** exit codes: 1 bad arguments · 2 the lease is unknown, dead, not a device or not the caller's (nor `warden view`'s pick) · 3 no driver */
 const EXIT_LEASE = 2;
 const EXIT_ENGINE = 3;
 
@@ -37,13 +38,30 @@ function stdoutWrite(): (bytes: Uint8Array) => void {
 	};
 }
 
-/** The caller's live device lease `id`, or why it cannot be served. */
-function leasedDevice(ctx: CommandContext, id: string): Result<UiDevice, string> {
+/**
+ * `warden view` sets this on its local `__device-stream` child to the lease it picked: the child's own owner is the
+ * view process (a plain terminal's `kind: "user"` owner is its ppid), so it streams that one lease whoever owns it,
+ * as the view does. Ignored under `__host-serve` (`WARDEN_HOST_OWNER`): a laptop never borrows a host's lease.
+ */
+export const VIEW_LEASE_ENV = "WARDEN_VIEW_LEASE";
+
+/** `warden view` picked lease `id` for this process (see `VIEW_LEASE_ENV`). */
+export function viewPicked(ctx: CommandContext, id: string): boolean {
+	return ctx.env[VIEW_LEASE_ENV] === id && !ctx.env[HOST_OWNER_ENV];
+}
+
+/** The caller's live device lease `id` (any owner's with `anyOwner`), or why it cannot be served. */
+export function leasedDevice(
+	ctx: CommandContext,
+	id: string,
+	opts: { anyOwner?: boolean } = {}
+): Result<UiDevice, string> {
 	const lease = ctx.store().getLease(id);
 	if (lease === undefined) return { success: false, error: `no lease ${id}` };
 	if (!isLeaseAlive(lease, ctx.now(), processAlive)) return { success: false, error: `lease ${id} has expired` };
 	if (lease.resource.kind !== "device") return { success: false, error: `lease ${id} is not a device lease` };
-	if (!sameOwner(lease.owner, resolveOwner(ctx))) return { success: false, error: `lease ${id} is not yours` };
+	if (!opts.anyOwner && !sameOwner(lease.owner, resolveOwner(ctx)))
+		return { success: false, error: `lease ${id} is not yours` };
 	const { id: udid, platform, name } = lease.resource;
 	return ok({ udid, platform, name, lease, action: "own", source: "lease" });
 }

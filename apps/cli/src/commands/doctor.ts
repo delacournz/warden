@@ -20,7 +20,7 @@ import { type FetchedHelper, fetchHelper, tarExtractHelper } from "../update/fet
 import { type InstallOrigin, installOrigin } from "../update/install-origin";
 import type { Fetch } from "../update/npm-registry";
 import { describePackageInstall, detectPackageInstall, upgradeCommand } from "../update/package-install";
-import { type HelperDeps, helperChecks, realHelperDeps } from "./doctor-helper";
+import { type HelperDeps, helperChecks, realHelperDeps, streamPublisherChecks } from "./doctor-helper";
 import type { LeaseDoctorDeps } from "./doctor-leases";
 import { physicalChecks } from "./doctor-physical";
 import { xcodeChecks } from "./doctor-xcode";
@@ -236,6 +236,7 @@ export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHe
 		check("ccache", "optional", ccache),
 		check("ccache-project", "optional", ccacheProject(ctx.cwd)),
 		...simHelper,
+		...streamPublisherChecks(ctx, helper),
 		check("path", "optional", onPath(ctx, home)),
 		check("claude-hook", "optional", claudeHook(home)),
 		check("codex-hook", "optional", codexHook(ctx)),

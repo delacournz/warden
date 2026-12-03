@@ -1,0 +1,129 @@
+import { wardenHome } from "@delacour/warden-core/store";
+import type { AsyncResult } from "@delacour/warden-types/result";
+import { VIEW_LEASE_ENV } from "../commands/driver-serve";
+import type { CommandContext } from "../context";
+import { lookupHost, wardenArgv } from "../hosts/remote";
+import { sshArgv } from "../hosts/ssh";
+import { isHostLease, leaseAliveBeat, type ViewLease } from "../hosts/view-run";
+import { emit, note, reportError } from "../output";
+import { selfCommand } from "../self-command";
+import { type IceServer, iceServersFor, type ResolvedIce } from "../stream/ice";
+import { ensureViewer } from "./ensure";
+import { type Phases, runWardenSession, type WardenSessionInput, type WardenSessionResult } from "./warden-session";
+
+export type ViewLiveOptions = { watch: boolean; json: boolean; ice: ResolvedIce; signal?: AbortSignal };
+
+export type ViewLiveDeps = {
+	ensure?: (ctx: CommandContext) => AsyncResult<string>;
+	/** the argv prefix that runs this warden (default `selfCommand()`) */
+	self?: () => string[];
+	run?: (ctx: CommandContext, input: WardenSessionInput) => Promise<WardenSessionResult>;
+	tickMs?: number;
+	connectTimeoutMs?: number;
+};
+
+/** `done`: the view ended with `code`. `fallback`: the stream never connected; show the page and say `reason`. */
+export type LiveOutcome = { kind: "done"; code: number } | { kind: "fallback"; reason: string };
+
+/** What the ICE policy tried, for the fallback message. */
+export function triedPaths(ice: ResolvedIce): string {
+	if (ice.mode === "lan") return "LAN and tailnet only, --ice lan";
+	return ice.servers.length > 0 ? "LAN, tailnet, STUN and your TURN servers" : "LAN, tailnet and Cloudflare STUN";
+}
+
+/** `__device-stream`'s argv: in this warden for a local lease, the host's warden over ssh for a host lease. */
+function streamArgv(
+	ctx: CommandContext,
+	lease: ViewLease,
+	args: string[],
+	self: () => string[]
+): { success: true; data: string[] } | { success: false; error: string } {
+	if (!isHostLease(lease)) return { success: true, data: [...self(), "__device-stream", "--lease", lease.id, ...args] };
+	const host = lookupHost(ctx, lease.resource.host);
+	if (!host.success) return host;
+	const remote = wardenArgv(host.data, ["__device-stream", "--lease", lease.resource.remoteLeaseId, ...args]);
+	return { success: true, data: sshArgv(host.data, remote, { home: wardenHome(ctx.env), control: false }) };
+}
+
+const seconds = (ms: number | undefined) => (ms === undefined ? "?" : (ms / 1000).toFixed(1));
+
+/**
+ * The live view: the desktop viewer playing `__device-stream`'s WebRTC stream of `lease`. Holds until the window
+ * closes, Ctrl-C or the lease ends (exit 11); the lease is never released. No viewer for this OS, or no connection,
+ * is a `fallback` for the caller to turn into the screenshot page.
+ */
+export async function viewLive(
+	ctx: CommandContext,
+	lease: ViewLease,
+	opts: ViewLiveOptions,
+	deps: ViewLiveDeps = {}
+): Promise<LiveOutcome> {
+	const binary = await (deps.ensure ?? ensureViewer)(ctx);
+	if (!binary.success) return { kind: "fallback", reason: `no desktop viewer here (${binary.error})` };
+
+	const servers: IceServer[] = opts.ice.mode === "lan" ? [] : opts.ice.servers;
+	const args = [
+		"--ice",
+		opts.ice.mode,
+		...(opts.watch ? ["--watch"] : []),
+		...(servers.length > 0 ? ["--ice-servers-stdin"] : []),
+	];
+	const argv = streamArgv(ctx, lease, args, deps.self ?? (() => selfCommand()));
+	if (!argv.success) return { kind: "fallback", reason: argv.error };
+
+	const { name } = lease.resource;
+	const host = isHostLease(lease) ? lease.resource.host : undefined;
+	const where = host ?? "this Mac";
+	const onConnected = (phases: Phases) => {
+		emit(
+			ctx,
+			opts.json,
+			{ leaseId: lease.id, ...(host ? { host } : {}), mode: "stream", watch: opts.watch, phases },
+			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window or Ctrl-C to stop viewing; the lease is kept)`
+		);
+	};
+	const result = await (deps.run ?? runWardenSession)(ctx, {
+		binary: binary.data,
+		firstLine: firstLine(lease, opts, servers),
+		streamArgv: argv.data,
+		...(servers.length > 0 ? { configLine: JSON.stringify({ t: "config", iceServers: servers }) } : {}),
+		where,
+		...(isHostLease(lease) ? {} : { streamEnv: { [VIEW_LEASE_ENV]: lease.id } }),
+		leaseAlive: () => leaseAliveBeat(ctx, lease),
+		tickMs: deps.tickMs ?? 1000,
+		...(deps.connectTimeoutMs !== undefined ? { connectTimeoutMs: deps.connectTimeoutMs } : {}),
+		...(opts.signal ? { signal: opts.signal } : {}),
+		onConnected,
+	});
+	return outcome(ctx, lease, opts, result);
+}
+
+/** The viewer's first stdin line: a `warden` session for `lease`. */
+function firstLine(lease: ViewLease, opts: ViewLiveOptions, servers: IceServer[]): Record<string, unknown> {
+	const { name, platform, id } = lease.resource;
+	const host = isHostLease(lease) ? lease.resource.host : undefined;
+	return {
+		kind: "warden",
+		deviceId: id,
+		title: host ? `${name} · ${host} · warden` : `${name} · warden`,
+		platform,
+		scope: opts.watch ? "view" : "drive",
+		detached: false,
+		iceServers: iceServersFor(opts.ice.mode, servers),
+	};
+}
+
+function outcome(
+	ctx: CommandContext,
+	lease: ViewLease,
+	opts: ViewLiveOptions,
+	result: WardenSessionResult
+): LiveOutcome {
+	if (result.kind === "fallback") return { kind: "fallback", reason: result.reason };
+	if (result.kind === "lease_gone") {
+		reportError(ctx, "view", `lease ${lease.id} ended; the view closed`);
+		return { kind: "done", code: 11 };
+	}
+	if (!opts.json) note(ctx, `stopped viewing ${lease.resource.name}; lease ${lease.id} is kept`);
+	return { kind: "done", code: 0 };
+}

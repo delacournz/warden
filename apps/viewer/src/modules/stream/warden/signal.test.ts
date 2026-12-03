@@ -1,0 +1,60 @@
+import { describe, expect, test } from "bun:test";
+import { isMdnsCandidate, parseInbound } from "./signal.ts";
+
+describe("parseInbound", () => {
+	test("reads the publisher's lines and __device-stream's own", () => {
+		expect(parseInbound({ t: "offer", sdp: "v=0" })).toEqual({ t: "offer", sdp: "v=0" });
+		expect(parseInbound({ t: "candidate", candidate: "c", sdpMid: "0", sdpMLineIndex: 0 })).toEqual({
+			t: "candidate",
+			candidate: "c",
+			sdpMid: "0",
+			sdpMLineIndex: 0,
+		});
+		expect(parseInbound({ t: "end-of-candidates" })).toEqual({ t: "end-of-candidates" });
+		expect(parseInbound({ t: "state", state: "connected" })).toEqual({ t: "state", state: "connected" });
+		expect(parseInbound({ t: "screen", platform: "ios", width: 402, height: 874 })).toEqual({
+			t: "screen",
+			width: 402,
+			height: 874,
+		});
+		expect(parseInbound({ t: "input-error", type: "shake", message: "no" })).toEqual({
+			t: "input-error",
+			type: "shake",
+			message: "no",
+		});
+		expect(parseInbound({ t: "error", code: "SOURCE", message: "gone" })).toEqual({
+			t: "error",
+			code: "SOURCE",
+			message: "gone",
+		});
+	});
+
+	test("stats keep the fields the HUD shows", () => {
+		expect(
+			parseInbound({ t: "stats", fps: 59.5, bitrate: 3e6, rttMs: 0.4, path: "host", network: "lan", x: 1 })
+		).toEqual({
+			t: "stats",
+			fps: 59.5,
+			bitrate: 3e6,
+			rttMs: 0.4,
+			path: "host",
+			network: "lan",
+		});
+		expect(parseInbound({ t: "stats", fps: 1, bitrate: 2 })).toEqual({ t: "stats", fps: 1, bitrate: 2 });
+	});
+
+	test("anything else is ignored", () => {
+		expect(parseInbound({ t: "keyframe-request", reason: "pli" })).toBeUndefined();
+		expect(parseInbound({ t: "offer" })).toBeUndefined();
+		expect(parseInbound("offer")).toBeUndefined();
+		expect(parseInbound(null)).toBeUndefined();
+	});
+});
+
+describe("isMdnsCandidate", () => {
+	test("a .local host candidate is mDNS; an IP is not", () => {
+		expect(isMdnsCandidate("candidate:1 1 udp 2113937151 3f0b-uuid.local 54321 typ host generation 0")).toBe(true);
+		expect(isMdnsCandidate("candidate:1 1 udp 2113937151 192.168.1.9 54321 typ host")).toBe(false);
+		expect(isMdnsCandidate("")).toBe(false);
+	});
+});
