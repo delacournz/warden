@@ -1,0 +1,399 @@
+import { existsSync, realpathSync } from "node:fs";
+import { wardenHome } from "@delacour/warden-core/store";
+import { isPhysicalIosId } from "@delacour/warden-core/types";
+import type { Driver, DriverError } from "@delacour/warden-e2e/driver/driver.types";
+import { locateHelper } from "@delacour/warden-e2e/driver/ios/locate-helper";
+import type { StreamService } from "@delacour/warden-e2e/driver/remote/remote-server";
+import { ok, type Result } from "@delacour/warden-types/result";
+import type { UiDevice } from "../agent-ui/device";
+import { defineCommand } from "../command";
+import type { CommandContext } from "../context";
+import { type IceMode, type ResolvedIce, resolveIce } from "../stream/ice";
+import {
+	locateStreamPublisher,
+	type PublisherError,
+	type PublisherLocation,
+	publisherArgv,
+	publisherEnv,
+} from "../stream/publisher";
+import type { PublisherProcess } from "../stream/relay";
+import { currentBuild } from "../update/build-info";
+import { importDirFor } from "./doctor-helper";
+import { leasedDevice } from "./driver-serve";
+
+/** The device's `stream.*` and whatever must be closed after it (the iOS helper client). */
+export type OpenedStream = { service: StreamService; close(): Promise<void> };
+
+/** What `__device-stream` reaches the outside world through; tests inject every one. */
+export type DeviceStreamDeps = {
+	/** the leased device's driver, for live touch (default: the one `warden ui` uses, `uiDriver`) */
+	openDriver?: (ctx: CommandContext, device: UiDevice) => Promise<Result<Driver, string>>;
+	/** the device's `stream.*` (default: iOS the resident `warden-simd`; Android `warden-emud` / `screenrecord`) */
+	openStream?: (ctx: CommandContext, device: UiDevice) => Promise<Result<OpenedStream, DriverError>>;
+	locatePublisher?: (ctx: CommandContext) => Result<PublisherLocation, PublisherError>;
+	spawnPublisher?: (argv: readonly string[], env: Record<string, string>) => PublisherProcess;
+	/** the caller's signalling (default: this process's stdin) */
+	input?: () => ReadableStream<Uint8Array>;
+	/** our stdout (default: flushed per line) */
+	write?: (bytes: Uint8Array) => void;
+	/** `stream.ice` of the nearest `warden.config.ts` */
+	config?: (ctx: CommandContext) => Promise<IceMode | undefined>;
+};
+
+type Opts = {
+	lease?: string;
+	ice?: string;
+	iceServers?: string;
+	iceServersStdin?: true;
+	fps?: string;
+	check?: true;
+	watch?: true;
+};
+
+/** The `--ice-servers-stdin` config line's servers, as JSON, or why the line is not one (never quoting it). */
+function configServers(line: Uint8Array | undefined): Result<string, string> {
+	const refused = { success: false as const, error: 'the first stdin line must be {"t":"config","iceServers":[…]}' };
+	if (line === undefined) return refused;
+	try {
+		const parsed: unknown = JSON.parse(new TextDecoder().decode(line));
+		if (typeof parsed !== "object" || parsed === null || Reflect.get(parsed, "t") !== "config") return refused;
+		const servers: unknown = Reflect.get(parsed, "iceServers");
+		return Array.isArray(servers) ? ok(JSON.stringify(servers)) : refused;
+	} catch {
+		return refused;
+	}
+}
+
+/** The stream after its first line, and that line (`--ice-servers-stdin`). */
+async function splitFirstLine(
+	input: ReadableStream<Uint8Array>
+): Promise<{ first: Uint8Array | undefined; rest: ReadableStream<Uint8Array> }> {
+	const { lines } = await import("../stream/relay");
+	const it = lines(input)[Symbol.asyncIterator]();
+	const head = await it.next();
+	const rest = new ReadableStream<Uint8Array>({
+		pull: async (controller) => {
+			const next = await it.next();
+			if (next.done) controller.close();
+			else controller.enqueue(next.value);
+		},
+		cancel: async () => {
+			await it.return?.(undefined);
+		},
+	});
+	return { first: head.done ? undefined : head.value, rest };
+}
+
+type ErrorCode = "USAGE" | "LEASE" | "UNSUPPORTED" | "SOURCE";
+
+const SCOPE = "__device-stream";
+/** exit codes: 0 ended · 1 the stream or the publisher failed · 2 usage, unsupported, or the lease · 3 no driver */
+const EXIT_FAILED = 1;
+const EXIT_REFUSED = 2;
+const EXIT_ENGINE = 3;
+
+function stdoutWrite(): (bytes: Uint8Array) => void {
+	const writer = Bun.stdout.writer();
+	return (bytes) => {
+		writer.write(bytes);
+		writer.flush();
+	};
+}
+
+async function defaultOpenDriver(ctx: CommandContext, device: UiDevice): Promise<Result<Driver, string>> {
+	const { uiDriver } = await import("../agent-ui/ui-driver");
+	const opened = await uiDriver(ctx, device);
+	return opened.success ? ok(opened.data) : { success: false, error: opened.error.message };
+}
+
+/**
+ * iOS: a second client on the device's resident `warden-simd` (the driver open started it), whose `stream.*` belongs
+ * to the helper's device session. Android: the in-process stream service `__android-host` also serves.
+ */
+async function defaultOpenStream(ctx: CommandContext, device: UiDevice): Promise<Result<OpenedStream, DriverError>> {
+	if (device.platform === "android") {
+		const { defaultOpenStream: androidStream } = await import("./android-host");
+		return ok({ service: androidStream(ctx, device.udid), close: async () => undefined });
+	}
+	const { readState } = await import("../agent-ui/state");
+	const { socketPathFor } = await import("../agent-ui/helper");
+	const { connectSimd } = await import("@delacour/warden-e2e/driver/ios/simd-client");
+	const { iosStreamService } = await import("@delacour/warden-e2e/driver/ios/stream/ios-stream");
+	const socketPath = readState(ctx, device.udid).helper?.socket ?? socketPathFor(ctx, device.udid);
+	const client = await connectSimd({ socketPath });
+	if (!client.success) return client;
+	return ok({ service: iosStreamService(client.data), close: () => client.data.close() });
+}
+
+function defaultLocatePublisher(ctx: CommandContext): Result<PublisherLocation, PublisherError> {
+	return locateStreamPublisher({
+		env: ctx.env,
+		exists: existsSync,
+		helper: () => {
+			const helper = locateHelper({
+				env: ctx.env,
+				execPath: process.execPath,
+				importDir: importDirFor(currentBuild()),
+				wardenHome: wardenHome(ctx.env),
+				version: currentBuild().version,
+				exists: existsSync,
+				realpath: realpathSync,
+			});
+			return helper.success ? helper.data.path : undefined;
+		},
+	});
+}
+
+function defaultSpawnPublisher(argv: readonly string[], env: Record<string, string>): PublisherProcess {
+	const child = Bun.spawn([...argv], { stdin: "pipe", stdout: "pipe", stderr: "inherit", env });
+	return {
+		stdin: { write: (chunk) => child.stdin.write(chunk), end: () => child.stdin.end() },
+		stdout: child.stdout,
+		exited: child.exited,
+		kill: () => child.kill(),
+	};
+}
+
+async function defaultConfig(ctx: CommandContext): Promise<IceMode | undefined> {
+	const { findWardenConfig } = await import("@delacour/warden-core/builds/config");
+	const found = findWardenConfig(ctx.cwd, undefined, ctx.env);
+	return found.success ? found.data?.config.stream?.ice : undefined;
+}
+
+/** `--fps`: an integer 1-60 (default 60). */
+function parseFps(raw: string | undefined): number | undefined {
+	if (raw === undefined) return 60;
+	const fps = Number(raw);
+	return Number.isInteger(fps) && fps >= 1 && fps <= 60 ? fps : undefined;
+}
+
+type RelayRun = Omit<Parameters<typeof relay>[2], "service">;
+
+/** Open the device's stream service, relay, and close the service's client whatever happens. */
+async function withStream(ctx: CommandContext, deps: DeviceStreamDeps, run: RelayRun): Promise<number> {
+	const opened = await (deps.openStream ?? defaultOpenStream)(ctx, run.device);
+	if (!opened.success) {
+		return opened.error.code === "E_UNSUPPORTED"
+			? run.fail("UNSUPPORTED", opened.error.message, EXIT_REFUSED)
+			: run.fail("SOURCE", opened.error.message, EXIT_FAILED);
+	}
+	try {
+		return await relay(ctx, deps, { ...run, service: opened.data.service });
+	} finally {
+		await opened.data.close().catch(() => undefined);
+	}
+}
+
+/** `--check`: the publisher this host would run, as one line. */
+function checkLine(write: (bytes: Uint8Array) => void, located: PublisherLocation): number {
+	const line = JSON.stringify({ t: "check", publisher: located.path, source: located.source });
+	write(new TextEncoder().encode(`${line}\n`));
+	return 0;
+}
+
+/** The ICE policy, the lease and the frame rate, or the USAGE message. */
+async function parseArgs(
+	ctx: CommandContext,
+	deps: DeviceStreamDeps,
+	opts: Opts,
+	stdinServers: string | undefined
+): Promise<Result<{ ice: ResolvedIce; lease: string; fps: number }, string>> {
+	const config = await (deps.config ?? defaultConfig)(ctx).catch(() => undefined);
+	const ice = resolveIce({
+		...(opts.ice !== undefined ? { flag: opts.ice } : {}),
+		...(stdinServers !== undefined
+			? { servers: stdinServers, serversFrom: "the stdin config line" }
+			: opts.iceServers !== undefined
+				? { servers: opts.iceServers }
+				: {}),
+		env: ctx.env,
+		...(config !== undefined ? { config } : {}),
+	});
+	if (!ice.success) return { success: false, error: ice.error.message };
+	if (opts.lease === undefined) return { success: false, error: "--lease <id> is required" };
+	const fps = parseFps(opts.fps);
+	if (fps === undefined) return { success: false, error: `--fps must be an integer 1-60, got ${opts.fps}` };
+	return ok({ ice: ice.data, lease: opts.lease, fps });
+}
+
+/** The caller's signalling, past the `--ice-servers-stdin` config line when there is one (its servers as JSON). */
+async function readSignalling(
+	input: ReadableStream<Uint8Array>,
+	configFirst: boolean
+): Promise<Result<{ input: ReadableStream<Uint8Array>; stdinServers?: string }, string>> {
+	if (!configFirst) return ok({ input });
+	const split = await splitFirstLine(input);
+	const servers = configServers(split.first);
+	return servers.success ? ok({ input: split.rest, stdinServers: servers.data }) : servers;
+}
+
+async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: Opts): Promise<number> {
+	const write = deps.write ?? stdoutWrite();
+	const fail = (code: ErrorCode, message: string, exit: number): number => {
+		write(new TextEncoder().encode(`${JSON.stringify({ t: "error", code, message })}\n`));
+		ctx.err(`warden ${SCOPE}: ${message}`);
+		return exit;
+	};
+
+	const locate = () => (deps.locatePublisher ?? defaultLocatePublisher)(ctx);
+	if (opts.check) {
+		const located = locate();
+		return located.success ? checkLine(write, located.data) : fail("UNSUPPORTED", located.error.message, EXIT_REFUSED);
+	}
+
+	const signalling = await readSignalling(deps.input?.() ?? Bun.stdin.stream(), opts.iceServersStdin === true);
+	if (!signalling.success) return fail("USAGE", signalling.error, EXIT_REFUSED);
+	const { input, stdinServers } = signalling.data;
+	const args = await parseArgs(ctx, deps, opts, stdinServers);
+	if (!args.success) return fail("USAGE", args.error, EXIT_REFUSED);
+	const { ice, lease, fps } = args.data;
+
+	const device = leasedDevice(ctx, lease);
+	if (!device.success) return fail("LEASE", device.error, EXIT_REFUSED);
+	if (device.data.platform === "ios" && isPhysicalIosId(device.data.udid)) {
+		return fail(
+			"UNSUPPORTED",
+			`${device.data.udid} is a physical iPhone: live streaming is simulators only`,
+			EXIT_REFUSED
+		);
+	}
+	const publisher = locate();
+	if (!publisher.success) return fail("UNSUPPORTED", publisher.error.message, EXIT_REFUSED);
+
+	const driver = await (deps.openDriver ?? defaultOpenDriver)(ctx, device.data);
+	if (!driver.success) return fail("SOURCE", `cannot open ${device.data.udid}: ${driver.error}`, EXIT_ENGINE);
+	try {
+		return await withStream(ctx, deps, {
+			device: device.data,
+			driver: driver.data,
+			publisher: publisher.data.path,
+			mode: ice.mode,
+			servers: ice.servers,
+			fps,
+			write,
+			fail,
+			input,
+			watch: opts.watch === true,
+		});
+	} finally {
+		await driver.data.close().catch(() => undefined);
+	}
+}
+
+async function relay(
+	ctx: CommandContext,
+	deps: DeviceStreamDeps,
+	run: {
+		device: UiDevice;
+		driver: Driver;
+		service: StreamService;
+		publisher: string;
+		mode: IceMode;
+		servers: Parameters<typeof publisherEnv>[1];
+		fps: number;
+		write: (bytes: Uint8Array) => void;
+		fail: (code: ErrorCode, message: string, exit: number) => number;
+		input: ReadableStream<Uint8Array>;
+		watch: boolean;
+	}
+): Promise<number> {
+	const line = (message: object) => run.write(new TextEncoder().encode(`${JSON.stringify(message)}\n`));
+	const log = (line: string) => ctx.err(`warden ${SCOPE}: ${line}`);
+	const { openDeviceStream } = await import("@delacour/warden-e2e/driver/device-stream");
+	const stream = await openDeviceStream(run.device.platform, run.service, { fps: run.fps });
+	if (!stream.success) {
+		return stream.error.code === "E_UNSUPPORTED"
+			? run.fail("UNSUPPORTED", stream.error.message, EXIT_REFUSED)
+			: run.fail("SOURCE", stream.error.message, EXIT_FAILED);
+	}
+	const { canLiveTouch } = await import("@delacour/warden-e2e/driver/live-touch");
+	const { liveInput, touchScreenOf } = await import("../stream/input");
+	const { relayStream } = await import("../stream/relay");
+	const health = await run.driver.health();
+	const screen = health.success
+		? touchScreenOf(run.device.platform, health.data.screen)
+		: touchScreenOf(run.device.platform, { width: 1, height: 1, scale: 1 });
+	if (health.success) line({ t: "screen", platform: run.device.platform, width: screen.width, height: screen.height });
+	else log(`cannot read the screen size (${health.error.message}); input is off`);
+	const input = liveInput({
+		driver: {
+			pressButton: (button) => run.driver.pressButton(button),
+			openUrl: (url) => run.driver.app.openUrl(url),
+			typeText: (text) => run.driver.typeText(text),
+			key: (key) => run.driver.key(key),
+			location: (op) => run.driver.location(op),
+			orientation: (set) => run.driver.orientation(set),
+		},
+		live: health.success && canLiveTouch(run.driver) ? run.driver : undefined,
+		screen,
+		log,
+		refuse: (type, message) => line({ t: "input-error", type, message }),
+		watch: run.watch,
+	});
+	const spawn = deps.spawnPublisher ?? defaultSpawnPublisher;
+	const argv = publisherArgv(run.publisher, stream.data.auSocket, run.mode);
+	let publisher: PublisherProcess;
+	try {
+		publisher = spawn(argv, publisherEnv(ctx.env, run.servers));
+	} catch (error) {
+		await stream.data.stop();
+		return run.fail(
+			"SOURCE",
+			`cannot start ${run.publisher}: ${error instanceof Error ? error.message : "spawn failed"}`,
+			EXIT_FAILED
+		);
+	}
+	const abort = new AbortController();
+	const stop = () => abort.abort();
+	process.once("SIGTERM", stop);
+	process.once("SIGHUP", stop);
+	try {
+		return await relayStream({
+			input: run.input,
+			write: run.write,
+			publisher,
+			stream: stream.data,
+			onInput: (data) => input.apply(data),
+			onEnd: () => input.end(),
+			log,
+			signal: abort.signal,
+		});
+	} finally {
+		process.off("SIGTERM", stop);
+		process.off("SIGHUP", stop);
+	}
+}
+
+/**
+ * `warden __device-stream --lease <id> [--ice auto|lan] [--ice-servers <json> | --ice-servers-stdin] [--watch]
+ * [--fps 60]`: live video of the caller's leased device over WebRTC. Starts the device's `stream.*`, runs
+ * `warden-stream` on its socket and relays the publisher's NDJSON signalling on stdin / stdout
+ * (`crates/warden-stream/AGENTS.md`), except data channel `input` (touch as live touch, the other viewer frames as
+ * driver calls, anything else refused as an `{"t":"input-error","type","message"}` line; `--watch` refuses all) and
+ * `keyframe-request` (also sent to the encoder). It adds one `{"t":"screen","platform","width","height"}` line (device
+ * points) once the device answers. `--ice-servers-stdin`: the first stdin line is `{"t":"config","iceServers":[…]}`,
+ * so BYO TURN credentials never reach argv. Run by `warden view` (`viewer/view-live.ts`): here for a local lease, on
+ * the host over `ssh` for a host lease. A refusal is one `{"t":"error","code"}` line.
+ * `--check` prints `{"t":"check","publisher","source"}` (what `warden host doctor` asks). Exit 0 ended · 1 the stream
+ * or the publisher failed · 2 usage (`--ice turn` needs warden cloud), unsupported, or the lease · 3 no driver.
+ */
+export function createDeviceStreamCommand(deps: DeviceStreamDeps = {}) {
+	return defineCommand({
+		name: "__device-stream",
+		summary: "stream a leased device live over WebRTC, signalling on stdin/stdout (internal)",
+		hidden: true,
+		register: (cmd, ctx, done) => {
+			cmd
+				.option("--lease <id>")
+				.option("--ice <mode>", "auto | lan")
+				.option("--ice-servers <json>", "BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS")
+				.option("--ice-servers-stdin", 'read iceServers from a first stdin line {"t":"config","iceServers":[…]}')
+				.option("--watch", "apply no input: every frame comes back as input-error")
+				.option("--fps <n>", "frame rate cap, 1-60 (default 60)")
+				.option("--check", "print the publisher this host would run, then exit")
+				.action(async (opts) => done(await deviceStream(ctx, deps, opts)));
+		},
+	});
+}
+
+export const deviceStreamCommand = createDeviceStreamCommand();

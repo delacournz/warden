@@ -14,6 +14,7 @@ warden-stream: publish a device's live H.264 over WebRTC; signalling is NDJSON o
   --loop                 replay --au-file forever
   --ice auto|lan|turn    candidate policy (default auto)
   --ice-servers <json>   the iceServers array (or {\"iceServers\": [...]}) for TURN
+                         (default: $WARDEN_STREAM_ICE_SERVERS, which keeps credentials off argv)
   --udp-addr <ip:port>   bind exactly this (repeatable); default one socket per host address
   --stats-ms <n>         stats line interval (default 1000)
   --whip <url>           publish to an SFU over WHIP (not supported yet)
@@ -48,7 +49,17 @@ pub enum ArgsError {
     Unsupported(String),
 }
 
+/// The env var `--ice-servers` falls back to: TURN credentials stay off the command line (`ps`).
+pub const ICE_SERVERS_ENV: &str = "WARDEN_STREAM_ICE_SERVERS";
+
 pub fn parse(argv: &[String]) -> Result<Args, ArgsError> {
+    parse_with_env(argv, None)
+}
+
+/// [`parse`], with `env_ice_servers` ([`ICE_SERVERS_ENV`]) used when `--ice-servers` is absent. An empty value is
+/// unset; a bad one is a usage error that never echoes it (it holds credentials).
+pub fn parse_with_env(argv: &[String], env_ice_servers: Option<&str>) -> Result<Args, ArgsError> {
+    let mut ice_servers_given = false;
     let mut socket = None;
     let mut file = None;
     let mut fps = 60.0;
@@ -81,7 +92,8 @@ pub fn parse(argv: &[String]) -> Result<Args, ArgsError> {
             "--loop" => looped = true,
             "--ice" => ice = value(flag)?.parse().map_err(usage)?,
             "--ice-servers" => {
-                ice_servers = ice::parse_ice_servers(&value(flag)?).map_err(usage)?
+                ice_servers = ice::parse_ice_servers(&value(flag)?).map_err(usage)?;
+                ice_servers_given = true;
             }
             "--udp-addr" => udp_addrs.push(
                 value(flag)?
@@ -123,6 +135,13 @@ pub fn parse(argv: &[String]) -> Result<Args, ArgsError> {
             ))
         }
     };
+    if let Some(json) = env_ice_servers.filter(|v| !v.is_empty() && !ice_servers_given) {
+        ice_servers = ice::parse_ice_servers(json).map_err(|_| {
+            usage(format!(
+                "{ICE_SERVERS_ENV} is not an iceServers array (or {{\"iceServers\": [...]}})"
+            ))
+        })?;
+    }
     ice::ice_servers(ice, &ice_servers).map_err(usage)?;
     Ok(Args {
         input,
@@ -211,5 +230,52 @@ mod tests {
             assert!(matches!(args(bad), Err(ArgsError::Usage(_))), "{bad:?}");
         }
         assert_eq!(args("--help"), Err(ArgsError::Help));
+    }
+
+    const SECRET: &str =
+        r#"[{"urls":"turn:t.example:3478","username":"u","credential":"hunter2"}]"#;
+
+    #[test]
+    fn ice_servers_come_from_the_env_when_the_flag_is_absent() {
+        let argv: Vec<String> = ["--au-socket", "s", "--ice", "turn"]
+            .map(str::to_owned)
+            .to_vec();
+        let a = parse_with_env(&argv, Some(SECRET)).unwrap();
+        assert_eq!(
+            a.ice_servers[0].urls,
+            vec!["turn:t.example:3478".to_owned()]
+        );
+        assert_eq!(a.ice_servers[0].credential.as_deref(), Some("hunter2"));
+        // an empty variable is unset
+        assert!(parse_with_env(&argv[..2], Some(""))
+            .unwrap()
+            .ice_servers
+            .is_empty());
+    }
+
+    #[test]
+    fn the_flag_beats_the_env() {
+        let flag = r#"[{"urls":"stun:flag.example:3478"}]"#;
+        let argv: Vec<String> = ["--au-socket", "s", "--ice-servers", flag]
+            .map(str::to_owned)
+            .to_vec();
+        let a = parse_with_env(&argv, Some(SECRET)).unwrap();
+        assert_eq!(
+            a.ice_servers[0].urls,
+            vec!["stun:flag.example:3478".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_bad_env_value_is_a_usage_error_that_never_echoes_it() {
+        let bad = r#"{"credential":"hunter2""#;
+        let argv: Vec<String> = ["--au-socket", "s"].map(str::to_owned).to_vec();
+        match parse_with_env(&argv, Some(bad)) {
+            Err(ArgsError::Usage(m)) => {
+                assert!(m.contains("WARDEN_STREAM_ICE_SERVERS"), "{m}");
+                assert!(!m.contains("hunter2"), "{m}");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

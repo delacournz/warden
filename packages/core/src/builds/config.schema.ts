@@ -197,6 +197,14 @@ export const wardenConfigSchema = z
 			})
 			.strict()
 			.optional(),
+		/** live device streaming (`warden view`, `warden __device-stream`) */
+		stream: z
+			.object({
+				/** ICE policy: `auto` (default) adds Cloudflare's public STUN, `lan` makes no external call; `--ice` / `WARDEN_STREAM_ICE` override it */
+				ice: z.enum(["auto", "lan"]).optional(),
+			})
+			.strict()
+			.optional(),
 		/** physical phones/tablets; `allow` limits what an id-less `--physical` claim may pick (`WARDEN_PHYSICAL_IDS` overrides) */
 		physical: z
 			.object({

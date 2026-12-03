@@ -1,0 +1,216 @@
+/**
+ * `warden view`'s live path: the desktop viewer (`kind: "warden"`) answering `warden __device-stream` (run here for a
+ * local lease, on the host over ssh for a host lease), NDJSON piped both ways. The publisher's lines go to the viewer's
+ * stdin; the viewer's `signal` lines go to the stream's stdin. When no direct path connects the caller falls back to
+ * the screenshot page, so this module only reports why.
+ */
+import type { CommandContext } from "../context";
+import { launchViewer } from "./launch";
+
+/** `__device-stream` as a child process (`Bun.spawn` with piped stdio fits). */
+export type StreamProc = {
+	writeLine: (line: string) => void;
+	closeStdin: () => void;
+	/** every stdout line, in order */
+	onLine: (listener: (line: string) => void) => void;
+	/** the last few stderr lines, for a failure's reason */
+	stderrTail: () => string;
+	exited: Promise<number>;
+	kill: () => void;
+};
+
+export type SpawnStream = (argv: string[], env: Record<string, string | undefined>) => StreamProc;
+
+/** Milliseconds from the start of the view, per phase (undefined = not reached). */
+export type Phases = { ready?: number; offer?: number; answer?: number; connected?: number; firstFrame?: number };
+
+export type WardenSessionResult =
+	| { kind: "closed"; phases: Phases }
+	| { kind: "stopped"; phases: Phases }
+	| { kind: "lease_gone"; phases: Phases }
+	/** the stream never connected, or died: show the screenshot page instead, saying `reason` */
+	| { kind: "fallback"; reason: string; phases: Phases };
+
+export type WardenSessionInput = {
+	/** the viewer executable */
+	binary: string;
+	/** the viewer's first stdin line (`kind: "warden"`) */
+	firstLine: Record<string, unknown>;
+	/** the `__device-stream` argv (local, or `ssh … warden __device-stream …`) */
+	streamArgv: string[];
+	/** written to the stream first (`--ice-servers-stdin`), never logged */
+	configLine?: string;
+	/** where the stream runs, for messages: `this Mac` or the host's name */
+	where: string;
+	/** no `state: connected` this long after the answer went out → fall back (D3: 5 s) */
+	connectTimeoutMs?: number;
+	/** no answer this long after start (viewer download done, ssh, helper start) → fall back */
+	startTimeoutMs?: number;
+	/** false once the lease is gone (checked every `tickMs`; a check may also beat it) */
+	leaseAlive: () => boolean;
+	tickMs?: number;
+	signal?: AbortSignal;
+	/** the stream connected (`phases` so far) */
+	onConnected?: (phases: Phases) => void;
+	spawnStream?: SpawnStream;
+};
+
+export const CONNECT_TIMEOUT_MS = 5_000;
+export const START_TIMEOUT_MS = 60_000;
+/** A closed stream gets this long to exit before it is killed. */
+const STREAM_GRACE_MS = 3_000;
+
+function tagged(line: string): Record<string, unknown> | undefined {
+	try {
+		const parsed: unknown = JSON.parse(line);
+		return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+			? (parsed as Record<string, unknown>)
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** `Bun.spawn` with piped stdio; stderr is kept (its last lines), not shown: the publisher logs unreachable pairs. */
+export const bunSpawnStream: SpawnStream = (argv, env) => {
+	const proc = Bun.spawn(argv, { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+	const listeners: Array<(line: string) => void> = [];
+	const tail: string[] = [];
+	const read = async (stream: ReadableStream<Uint8Array>, each: (line: string) => void) => {
+		let rest = "";
+		const decoder = new TextDecoder();
+		for await (const chunk of stream) {
+			const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+			rest = lines.pop() ?? "";
+			for (const line of lines) each(line);
+		}
+		if (rest) each(rest);
+	};
+	void read(proc.stdout, (line) => {
+		for (const listener of listeners) listener(line);
+	}).catch(() => undefined);
+	void read(proc.stderr, (line) => {
+		tail.push(line);
+		if (tail.length > 5) tail.shift();
+	}).catch(() => undefined);
+	return {
+		writeLine: (line) => {
+			try {
+				proc.stdin.write(`${line}\n`);
+				void proc.stdin.flush();
+			} catch {
+				// the stream already exited
+			}
+		},
+		closeStdin: () => {
+			try {
+				void proc.stdin.end();
+			} catch {
+				// already closed
+			}
+		},
+		onLine: (listener) => void listeners.push(listener),
+		stderrTail: () => tail.join(" | "),
+		exited: proc.exited,
+		kill: () => proc.kill(),
+	};
+};
+
+/** Run one live view until the window closes, Ctrl-C, the lease ends, or the stream never connects. */
+export async function runWardenSession(ctx: CommandContext, input: WardenSessionInput): Promise<WardenSessionResult> {
+	const started = performance.now();
+	const phases: Phases = {};
+	const mark = (phase: keyof Phases) => {
+		phases[phase] ??= Math.round(performance.now() - started);
+	};
+	const stream = (input.spawnStream ?? bunSpawnStream)(input.streamArgv, ctx.env);
+	if (input.configLine !== undefined) stream.writeLine(input.configLine);
+
+	let settle: (result: WardenSessionResult) => void = () => undefined;
+	const done = new Promise<WardenSessionResult>((resolve) => {
+		settle = resolve;
+	});
+	let connected = false;
+	let connectTimer: ReturnType<typeof setTimeout> | undefined;
+	const fallback = (reason: string) => {
+		if (!connected) settle({ kind: "fallback", reason, phases });
+	};
+	const startTimer = setTimeout(
+		() =>
+			fallback(`the stream on ${input.where} did not start in ${(input.startTimeoutMs ?? START_TIMEOUT_MS) / 1000} s`),
+		input.startTimeoutMs ?? START_TIMEOUT_MS
+	);
+
+	const closeViewer = new AbortController();
+	const viewer = launchViewer(ctx, {
+		binary: input.binary,
+		firstLine: JSON.stringify(input.firstLine),
+		detach: false,
+		signal: closeViewer.signal,
+		onEvent: (event) => {
+			if (event.event === "ready") mark("ready");
+			if (event.event === "streaming") mark("firstFrame");
+		},
+		onSignal: (data) => {
+			if (data.t === "answer" && phases.answer === undefined) {
+				mark("answer");
+				clearTimeout(startTimer);
+				const ms = input.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
+				connectTimer = setTimeout(() => fallback(`no direct path to ${input.where} in ${ms / 1000} s`), ms);
+			}
+			stream.writeLine(JSON.stringify(data));
+		},
+	});
+	if (viewer.detached) throw new Error("a warden session is never detached");
+
+	const errorOf = (message: Record<string, unknown>) =>
+		typeof message.message === "string" ? message.message : "the stream failed";
+	stream.onLine((line) => {
+		const message = tagged(line);
+		if (message === undefined) return;
+		if (message.t === "offer") mark("offer");
+		if (message.t === "error" && !connected) fallback(errorOf(message));
+		if (message.t === "state" && message.state === "connected" && !connected) {
+			connected = true;
+			mark("connected");
+			clearTimeout(connectTimer);
+			clearTimeout(startTimer);
+			input.onConnected?.({ ...phases });
+		}
+		if (viewer.isOpen()) viewer.writeLine(line);
+	});
+	const poll = setInterval(() => {
+		if (!input.leaseAlive()) settle({ kind: "lease_gone", phases });
+	}, input.tickMs ?? 250);
+
+	void viewer.exited.then(() => {
+		const error = viewer.events.find((e) => e.event === "error");
+		if (error?.event === "error" && !connected) fallback(`the viewer could not open: ${error.message}`);
+		settle({ kind: "closed", phases });
+	});
+	// Whatever ends first wins: a window close or Ctrl-C settles before the stream we then close exits.
+	void stream.exited.then((code) => {
+		const why = stream.stderrTail();
+		const when = connected ? "ended" : "ended before it connected";
+		settle({
+			kind: "fallback",
+			reason: `the stream on ${input.where} ${when} (exit ${code}${why ? `: ${why}` : ""})`,
+			phases,
+		});
+	});
+	if (input.signal?.aborted) settle({ kind: "stopped", phases });
+	input.signal?.addEventListener("abort", () => settle({ kind: "stopped", phases }), { once: true });
+
+	const result = await done;
+	clearTimeout(startTimer);
+	clearTimeout(connectTimer);
+	clearInterval(poll);
+	stream.writeLine('{"t":"close"}');
+	stream.closeStdin();
+	closeViewer.abort();
+	const sleep = ctx.sleep ?? ((ms: number) => Bun.sleep(ms));
+	const gone = await Promise.race([stream.exited.then(() => true), sleep(STREAM_GRACE_MS).then(() => false)]);
+	if (!gone) stream.kill();
+	if (viewer.isOpen()) await Promise.race([viewer.exited, sleep(STREAM_GRACE_MS)]);
+	return result;
+}

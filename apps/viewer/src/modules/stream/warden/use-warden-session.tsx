@@ -1,0 +1,205 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { DeviceError, type InputFrame, type ViewerInfo } from "../../../core/api/device.api.ts";
+import type { LiveInput } from "../../interaction/device-actions.ts";
+import type { Size } from "../../interaction/geometry.ts";
+import type { SessionArgs, SessionUi } from "../session-ui.ts";
+import type { SessionHooks, StartSession } from "../stream-session.ts";
+import { useDeviceStream } from "../use-device-stream.ts";
+import { createWardenDevice } from "./device.ts";
+import { decodedRate } from "./hud.ts";
+import { Hud } from "./hud-overlay.tsx";
+import { createWardenPeer, type WardenPeer } from "./peer.ts";
+import { type Inbound, type PublisherStats, parseInbound } from "./signal.ts";
+import { saveScreenshot, signal, subscribe } from "./warden.api.ts";
+
+const STATS_MS = 1000;
+
+/** Everything one page load's stream shares with the hook: the peer, the picture and the device's size. */
+type Live = {
+	peer: WardenPeer | null;
+	video: HTMLVideoElement | null;
+	screen: Promise<Size>;
+	setScreen: (size: Size) => void;
+};
+
+function deferredScreen(): Pick<Live, "screen" | "setScreen"> {
+	let setScreen: (size: Size) => void = () => undefined;
+	const screen = new Promise<Size>((resolve) => {
+		setScreen = resolve;
+	});
+	return { screen, setScreen };
+}
+
+/** The picture as a PNG, from the `<video>` the stream plays into. */
+async function grab(video: HTMLVideoElement | null): Promise<Uint8Array> {
+	if (!video || video.videoWidth === 0) throw new DeviceError("NO_FRAME", "no picture yet");
+	const canvas = document.createElement("canvas");
+	canvas.width = video.videoWidth;
+	canvas.height = video.videoHeight;
+	canvas.getContext("2d")?.drawImage(video, 0, 0);
+	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+	if (!blob) throw new DeviceError("NO_FRAME", "could not encode the picture");
+	return new Uint8Array(await blob.arrayBuffer());
+}
+
+type Callbacks = {
+	hooks: SessionHooks;
+	live: Live;
+	showNotice: (text: string) => void;
+	setStats: (s: PublisherStats) => void;
+	setLiveReady: (ready: boolean) => void;
+};
+
+/** One line from the publisher (or `__device-stream`), on the window. */
+function onLine(line: Inbound, cb: Callbacks) {
+	const { hooks, live } = cb;
+	switch (line.t) {
+		case "offer":
+		case "candidate":
+		case "end-of-candidates":
+			live.peer?.handle(line);
+			return;
+		case "state":
+			if (line.state === "disconnected") hooks.onStatus("reconnecting");
+			if (line.state === "failed") {
+				hooks.onError({ code: "UNREACHABLE", message: "the stream's connection failed" });
+				hooks.onStatus("reconnecting");
+			}
+			if (line.state === "closed") hooks.onStatus("stopped");
+			return;
+		case "stats":
+			cb.setStats(line);
+			return;
+		case "screen":
+			live.setScreen({ width: line.width, height: line.height });
+			return;
+		case "input-error":
+			cb.showNotice(`${line.type}: ${line.message}`);
+			return;
+		case "error":
+			cb.showNotice(line.message);
+			hooks.onError({ code: line.code, message: line.message });
+	}
+}
+
+/**
+ * The `warden` kind's session: the webview answers `warden-stream`'s offer (signalling relayed by Rust from the CLI's
+ * `__device-stream`), plays the track into the window's `<video>`, and sends input frames on the publisher's data
+ * channels. The HUD shows the publisher's `stats` with this window's decoded frame rate. Closing the window ends the
+ * stream; the lease stays the CLI's.
+ */
+export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>): SessionUi {
+	const live = useRef<Live>({ peer: null, video: null, ...deferredScreen() }).current;
+	const [liveReady, setLiveReady] = useState(false);
+	const [stats, setStats] = useState<PublisherStats | null>(null);
+	const [decoded, setDecoded] = useState<number | undefined>(undefined);
+	const callbacks = useRef({ showNotice, setStats, setLiveReady, setDecoded });
+	callbacks.current = { showNotice, setStats, setLiveReady, setDecoded };
+
+	const start: StartSession = useCallback(
+		(video, hooks) => {
+			let stopped = false;
+			let sample: { framesDecoded: number; timestamp: number } | undefined;
+			const early: Inbound[] = [];
+			live.video = video;
+			hooks.onStatus("connecting");
+			const cb = (): Callbacks => ({ hooks, live, ...callbacks.current });
+			const onPlaying = () => {
+				hooks.onError(null);
+				hooks.onStatus("streaming");
+			};
+			video.addEventListener("playing", onPlaying);
+			const poll = setInterval(async () => {
+				const report = await live.peer?.getStats().catch(() => undefined);
+				report?.forEach((s: unknown) => {
+					const r = s as { type?: string; kind?: string; framesDecoded?: number; timestamp?: number };
+					if (r.type !== "inbound-rtp" || r.kind !== "video" || r.framesDecoded === undefined) return;
+					const next = { framesDecoded: r.framesDecoded, timestamp: r.timestamp ?? performance.now() };
+					const rate = decodedRate(sample, next);
+					sample = next;
+					if (rate !== undefined) callbacks.current.setDecoded(rate);
+				});
+			}, STATS_MS);
+			// StrictMode mounts, cleans up and mounts again in one go: only a mount still live a tick later subscribes,
+			// so the window never answers the one offer twice.
+			const begin = setTimeout(() => {
+				if (stopped) return;
+				subscribe((raw) => {
+					const line = parseInbound(raw);
+					if (stopped || !line) return;
+					if (live.peer) onLine(line, cb());
+					else early.push(line);
+				})
+					.then(({ iceServers }) => {
+						if (stopped) return;
+						live.peer = createWardenPeer({
+							iceServers,
+							send: (line) => void signal(line).catch(() => undefined),
+							onTrack: (stream) => {
+								video.srcObject = stream;
+								void video.play().catch(() => undefined);
+							},
+							onState: () => undefined,
+							onInputReady: (ready) => callbacks.current.setLiveReady(ready),
+							onError: (message) => callbacks.current.showNotice(message),
+						});
+						for (const line of early.splice(0)) onLine(line, cb());
+					})
+					.catch((e: unknown) => hooks.onError({ code: "SUBSCRIBE", message: String(e) }));
+			}, 0);
+			return () => {
+				stopped = true;
+				clearTimeout(begin);
+				clearInterval(poll);
+				video.removeEventListener("playing", onPlaying);
+				live.peer?.close();
+				live.peer = null;
+				video.srcObject = null;
+				callbacks.current.setLiveReady(false);
+			};
+		},
+		[live]
+	);
+
+	const stream = useDeviceStream(true, start);
+
+	const liveInput: LiveInput = useMemo(
+		() => ({
+			ready: () => live.peer?.inputReady() ?? false,
+			send: async (frame: InputFrame) => {
+				if (!live.peer?.sendFrame(frame)) throw new DeviceError("NO_INPUT", "the stream isn't connected yet");
+			},
+		}),
+		[live]
+	);
+
+	const device = useMemo(
+		() =>
+			createWardenDevice({
+				send: liveInput.send,
+				screenshot: async () => {
+					const path = await saveScreenshot(await grab(live.video), `${info.deviceId}.png`);
+					if (path) callbacks.current.showNotice(`Saved ${path}`);
+					return path;
+				},
+			}),
+		[liveInput, live, info.deviceId]
+	);
+
+	const deviceScreen = useCallback(() => live.screen, [live]);
+	const requestClose = useCallback(() => void getCurrentWindow().close(), []);
+	const onTopUp = useCallback(() => undefined, []);
+
+	return {
+		stream,
+		device,
+		live: liveInput,
+		liveReady,
+		deviceScreen,
+		lowBalance: false,
+		onTopUp,
+		requestClose,
+		overlays: stats && stream.status === "streaming" ? <Hud stats={stats} decodedFps={decoded} /> : null,
+	};
+}
