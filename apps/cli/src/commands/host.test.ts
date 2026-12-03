@@ -245,6 +245,36 @@ describe("warden host grant / revoke (on the host)", () => {
 		expect(readFileSync(keys, "utf8")).toBe("ssh-rsa AAAAother me@x\n");
 	});
 
+	test("a second key for a granted machine id is refused; --replace revokes the old key first", async () => {
+		const OTHER = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBq9xZ1d2k7mWc0yL4p8rT6uV3nE5aS1fG2hJ7kQ0wPz warden:m1:sam";
+		const ctx = context([]);
+		const keys = join(ctx.cwd, "authorized_keys");
+		ctx.argv = ["grant", "--key", PUB, "--authorized-keys", keys, "--json"];
+		expect(await run(ctx)).toBe(0);
+		const first = JSON.parse(ctx.stdout.join(""));
+		ctx.argv = ["grant", "--key", OTHER, "--authorized-keys", keys, "--json"];
+		expect(await run(ctx)).toBe(1);
+		expect(ctx.stderr.join("\n")).toContain("--replace");
+		expect(getGrant(ctx.db, first.fingerprint)).toBeDefined();
+		const seen = ctx.stdout.length;
+		ctx.argv = ["grant", "--key", OTHER, "--authorized-keys", keys, "--replace", "--json"];
+		expect(await run(ctx)).toBe(0);
+		const second = JSON.parse(ctx.stdout.slice(seen).join(""));
+		expect(second).toMatchObject({ machineId: "m1", user: "sam", replaced: [first.fingerprint] });
+		expect(getGrant(ctx.db, first.fingerprint)).toBeUndefined();
+		const text = readFileSync(keys, "utf8");
+		expect(text).not.toContain(first.fingerprint);
+		expect(text).toContain(second.fingerprint);
+	});
+
+	test("re-granting the same key needs no --replace", async () => {
+		const ctx = context([]);
+		const keys = join(ctx.cwd, "authorized_keys");
+		ctx.argv = ["grant", "--key", PUB, "--authorized-keys", keys];
+		expect(await run(ctx)).toBe(0);
+		expect(await run(ctx)).toBe(0);
+	});
+
 	test("a key without a warden comment needs --machine and --user", async () => {
 		const ctx = context(["grant", "--key", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAh3 me@x"]);
 		ctx.argv.push("--authorized-keys", join(ctx.cwd, "ak"));
