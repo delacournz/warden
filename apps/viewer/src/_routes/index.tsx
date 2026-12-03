@@ -3,9 +3,11 @@ import { type ReactNode, useEffect, useState } from "react";
 import { type ViewerInfo, viewerInfo } from "../core/api/device.api.ts";
 import { isProviderInfo } from "../modules/stream/provider/provider.api.ts";
 import { ProviderViewer } from "../modules/stream/provider/provider-viewer.tsx";
+import { WardenWindow } from "../modules/stream/warden/warden-window.tsx";
 
 /** The window for the session's kind. Rust refuses kinds this build does not carry. */
 function windowFor(info: ViewerInfo): ReactNode {
+	if (info.kind === "warden") return <WardenWindow info={info} />;
 	if (isProviderInfo(info)) return <ProviderViewer info={info} />;
 	console.warn("[viewer] no window for session kind", info.kind);
 	return null;
@@ -13,7 +15,7 @@ function windowFor(info: ViewerInfo): ReactNode {
 
 /**
  * Loads the session info from Rust once, then mounts the window for its kind. Each kind's module
- * owns its session states (a provider session's expiry, say).
+ * owns its session states (an expiry, say).
  */
 function Home() {
 	const [info, setInfo] = useState<ViewerInfo | null>(null);

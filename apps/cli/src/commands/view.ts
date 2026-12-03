@@ -1,42 +1,23 @@
-import { wardenHome } from "@delacour/warden-core/store";
 import type { Lease } from "@delacour/warden-core/types";
-import type { AsyncResult } from "@delacour/warden-types/result";
+import { resolveOwner } from "../claim-flags";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
-import { VIEWER_BINARY, viewerAsset } from "../npm/viewer";
 import { emit, note, reportError, warn } from "../output";
 import type { ViewerScope } from "../remote/api.types";
-import { withSpinner } from "../spinner-context";
-import { currentBuild } from "../update/build-info";
-import { tarExtract } from "../update/fetch-asset";
+import type { IceMode } from "../stream/ice";
+import type { ViewLiveDeps } from "../viewer/view-live";
 
-type ViewOpts = { watch?: true; detach?: true; json?: true };
+type ViewOpts = { watch?: true; detach?: true; json?: true; browser?: true; ice?: string; iceServers?: string };
 
 export type AttachOptions = { scope: ViewerScope; detach: boolean; json: boolean; report: boolean };
 
-/** The viewer executable, downloading it on first use (a spinner covers the download). */
-async function ensureViewer(ctx: CommandContext): AsyncResult<string> {
-	const { locateViewer, fetchViewer } = await import("../remote/viewer");
-	const input = {
-		env: ctx.env,
-		platform: ctx.os ?? process.platform,
-		arch: process.arch,
-		version: currentBuild().version,
-		wardenHome: wardenHome(ctx.env),
-	};
-	const found = locateViewer(input);
-	if (found) return { success: true, data: found };
-	return withSpinner(ctx, "downloading the warden viewer…", async (sctx, spinner) => {
-		const fetched = await fetchViewer({
-			...input,
-			fetch: ctx.fetch ?? ((url) => fetch(url)),
-			extract: (target) => tarExtract(sctx.exec, viewerAsset(target), VIEWER_BINARY[target]),
-		});
-		if (fetched.success) spinner.succeed(`downloaded the warden viewer (${fetched.data.url})`);
-		else spinner.fail("viewer download failed");
-		return fetched.success ? { success: true as const, data: fetched.data.binary } : fetched;
-	});
-}
+export type ViewDeps = {
+	live?: ViewLiveDeps;
+	/** `stream.ice` of the nearest `warden.config.ts` */
+	config?: (ctx: CommandContext) => Promise<IceMode | undefined>;
+	/** the screenshot page (default `hosts/view-run.ts` `viewHost`) */
+	page?: typeof import("../hosts/view-run").viewHost;
+};
 
 /** Stop the hosted device behind `lease` and drop the lease: the window's Shut down choice, or Ctrl+C. */
 async function endRemoteLease(ctx: CommandContext, lease: Lease): Promise<Ended> {
@@ -82,9 +63,9 @@ function reportViewer(
 }
 
 /**
- * Open the viewer on `lease` and stay attached until the window closes; with `detach` it returns as soon as the
- * viewer has its token. Ctrl+C, or Shut down in the window's close prompt, stops the hosted device and releases the
- * lease; Keep running leaves both (the lease TTL applies). Returns the command's exit code: the viewer's own.
+ * Open the viewer on a hosted device's `lease` and stay attached until the window closes; with `detach` it returns as
+ * soon as the viewer has its token. Ctrl+C, or Shut down in the window's close prompt, stops the hosted device and
+ * releases the lease; Keep running leaves both (the lease TTL applies). Returns the command's exit code: the viewer's.
  */
 export async function attachViewer(
 	ctx: CommandContext,
@@ -92,7 +73,8 @@ export async function attachViewer(
 	lease: Lease,
 	opts: AttachOptions
 ): Promise<number> {
-	const binary = await ensureViewer(ctx);
+	const { ensureViewer } = await import("../viewer/ensure");
+	const binary = await ensureViewer(ctx, ctx.fetch ? { fetch: ctx.fetch } : {});
 	if (!binary.success) {
 		reportError(ctx, scope, binary.error);
 		return 1;
@@ -128,40 +110,42 @@ export async function attachViewer(
 	return exitCode;
 }
 
-/** A host's device: a browser tab on this Mac (`hosts/view-run.ts`), until Ctrl-C or the lease ends. */
-async function viewOnHost(ctx: CommandContext, arg: string | undefined, opts: ViewOpts): Promise<number | undefined> {
-	const { hasOwnRemoteLease, hostLeaseHint, pickHostLease, viewHost } = await import("../hosts/view-run");
-	const lease = pickHostLease(ctx, arg);
-	if (lease === undefined) {
-		const hint = arg === undefined ? hostLeaseHint(ctx) : undefined;
-		if (hint === undefined || hasOwnRemoteLease(ctx)) return undefined;
-		reportError(ctx, "view", hint);
-		return 1;
-	}
-	if (opts.detach) {
-		reportError(ctx, "view", "--detach is for hosted devices; a host's device is viewed while warden view runs");
-		return 1;
-	}
-	const stop = new AbortController();
-	const onSignal = () => stop.abort();
-	process.once("SIGINT", onSignal);
-	process.once("SIGTERM", onSignal);
-	try {
-		return await viewHost(
-			ctx,
-			lease,
-			{ watch: opts.watch === true, json: opts.json === true },
-			{ signal: stop.signal }
-		);
-	} finally {
-		process.off("SIGINT", onSignal);
-		process.off("SIGTERM", onSignal);
-	}
+async function defaultConfig(ctx: CommandContext): Promise<IceMode | undefined> {
+	const { findWardenConfig } = await import("@delacour/warden-core/builds/config");
+	const found = findWardenConfig(ctx.cwd, undefined, ctx.env);
+	return found.success ? found.data?.config.stream?.ice : undefined;
 }
 
-async function view(ctx: CommandContext, arg: string | undefined, opts: ViewOpts): Promise<number> {
-	const onHost = await viewOnHost(ctx, arg, opts);
-	if (onHost !== undefined) return onHost;
+function noLeaseMessage(arg: string | undefined, hint: string | undefined): string {
+	if (hint !== undefined) return hint;
+	return arg === undefined
+		? "no device lease to view: claim one with warden claim ios|android (--host <name> for a host's device)"
+		: `${arg} is not a device lease (see warden ls)`;
+}
+
+/** The caller's own hosted device leases (`claim --remote`): a bare `warden view` is about those. */
+function ownRemoteLeases(ctx: CommandContext): boolean {
+	return ctx
+		.store()
+		.listLeasesByOwner(resolveOwner(ctx))
+		.some((l) => l.resource.kind === "remote-device");
+}
+
+/** `arg` names a hosted device: a remote-device lease id or a hosted device id. */
+function namesRemote(ctx: CommandContext, arg: string): boolean {
+	const store = ctx.store();
+	const byId = store.getLease(arg);
+	if (byId) return byId.resource.kind === "remote-device";
+	return store.listLeases().some((l) => l.resource.kind === "remote-device" && l.resource.id === arg);
+}
+
+/** A hosted device (warden cloud) in the viewer's provider session; `--browser` / `--ice*` don't apply. */
+async function viewRemote(ctx: CommandContext, arg: string | undefined, opts: ViewOpts): Promise<number> {
+	const misfit = opts.browser ? "--browser" : opts.ice !== undefined ? "--ice" : opts.iceServers ? "--ice-servers" : "";
+	if (misfit) {
+		reportError(ctx, "view", `${misfit} is for local and host leases; a hosted device streams from warden cloud`);
+		return 1;
+	}
 	const { pickRemoteLease } = await import("../remote/viewer");
 	const lease = pickRemoteLease(ctx, arg);
 	if (!lease.success) {
@@ -177,16 +161,78 @@ async function view(ctx: CommandContext, arg: string | undefined, opts: ViewOpts
 	});
 }
 
-export const viewCommand = defineCommand({
-	name: "view",
-	group: "Account",
-	summary: "watch and drive a device: hosted (the warden viewer window) or on a warden host (a browser tab)",
-	register: (cmd, ctx, done) => {
-		cmd
-			.argument("[leaseId|remoteId]", "remote or host lease, or hosted device id (default: your only one)")
-			.option("--watch", "read-only: no taps, swipes or typing")
-			.option("--detach", "leave the window open and return (one 30 min token; the lease TTL applies)")
-			.option("--json", "machine-readable output")
-			.action(async (arg, opts) => done(await view(ctx, arg, opts)));
-	},
-});
+/**
+ * A leased device in the desktop viewer. Local and host leases stream live over WebRTC (`viewer/view-live.ts`); no
+ * viewer for this OS, or no direct path within 5 s, falls back to the screenshot page in a browser tab
+ * (`hosts/view-run.ts`), as does `--browser`. Holds until the window closes, Ctrl-C, or the lease ends (exit 11); the
+ * lease is kept. A hosted device (`claim --remote`) opens the viewer's provider session instead (`attachViewer`).
+ */
+async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined, opts: ViewOpts): Promise<number> {
+	const { hostLeaseHint, pickViewLease, viewHost } = await import("../hosts/view-run");
+	const remote = arg === undefined ? ownRemoteLeases(ctx) : namesRemote(ctx, arg);
+	const lease = remote ? undefined : pickViewLease(ctx, arg);
+	if (lease === undefined) {
+		if (remote) return viewRemote(ctx, arg, opts);
+		reportError(ctx, "view", noLeaseMessage(arg, arg === undefined ? hostLeaseHint(ctx) : undefined));
+		return 1;
+	}
+	if (opts.detach) {
+		reportError(ctx, "view", "--detach is for hosted devices; a local or host device is viewed while warden view runs");
+		return 1;
+	}
+	const { resolveIce } = await import("../stream/ice");
+	const config = await (deps.config ?? defaultConfig)(ctx).catch(() => undefined);
+	const ice = resolveIce({
+		...(opts.ice !== undefined ? { flag: opts.ice } : {}),
+		...(opts.iceServers !== undefined ? { servers: opts.iceServers } : {}),
+		env: ctx.env,
+		...(config !== undefined ? { config } : {}),
+	});
+	if (!ice.success) {
+		reportError(ctx, "view", ice.error.message);
+		return 1;
+	}
+	const stop = new AbortController();
+	const onSignal = () => stop.abort();
+	process.once("SIGINT", onSignal);
+	process.once("SIGTERM", onSignal);
+	const page = deps.page ?? viewHost;
+	const watch = opts.watch === true;
+	const json = opts.json === true;
+	try {
+		if (opts.browser) return await page(ctx, lease, { watch, json }, { signal: stop.signal });
+		const { triedPaths, viewLive } = await import("../viewer/view-live");
+		const live = await viewLive(ctx, lease, { watch, json, ice: ice.data, signal: stop.signal }, deps.live);
+		if (live.kind === "done") return live.code;
+		if (stop.signal.aborted) return 0;
+		warn(ctx, `${live.reason} (tried: ${triedPaths(ice.data)}); showing screenshots instead`);
+		return await page(ctx, lease, { watch, json, reason: live.reason }, { signal: stop.signal });
+	} finally {
+		process.off("SIGINT", onSignal);
+		process.off("SIGTERM", onSignal);
+	}
+}
+
+export function createViewCommand(deps: ViewDeps = {}) {
+	return defineCommand({
+		name: "view",
+		group: "Devices",
+		summary: "watch and drive a leased device live in the desktop viewer: local, a host's, or hosted",
+		register: (cmd, ctx, done) => {
+			cmd
+				.argument(
+					"[leaseId|remoteId]",
+					"device lease (local, a host's or hosted) or hosted device id (default: your only one)"
+				)
+				.option("--watch", "read-only: no taps, swipes or typing")
+				.option("--browser", "the screenshot page in a browser tab instead of the live viewer")
+				.option("--ice <mode>", "auto (LAN, tailnet + Cloudflare STUN) | lan (no external call)")
+				.option("--ice-servers <json>", "BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS")
+				.option("--detach", "hosted device: leave the window open and return (one 30 min token; the lease TTL applies)")
+				.option("--json", "machine-readable output")
+				.action(async (arg, opts) => done(await view(ctx, deps, arg, opts)));
+		},
+	});
+}
+
+export const viewCommand = createViewCommand();

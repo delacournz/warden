@@ -33,5 +33,9 @@ describe("helper layout", () => {
 			"bin/libwarden-inject.dylib",
 			"bin/warden-emud",
 		]);
+		expect(helperFiles("bin", ["A.framework"], true, true, true).slice(-2)).toEqual([
+			"bin/warden-emud",
+			"bin/warden-stream",
+		]);
 	});
 });

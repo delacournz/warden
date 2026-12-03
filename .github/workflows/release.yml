@@ -90,6 +90,15 @@ jobs:
           bun run --cwd packages/e2e native:deps
           bun run --cwd packages/e2e native:build
 
+      # warden-stream (crates/warden-stream), the live stream publisher: staged beside warden-simd in native/dist, so
+      # the platform package and the helper tarball carry it (`build:npm --require-helper` fails without it).
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # v1 (stable toolchain)
+        with:
+          toolchain: stable
+
+      - name: Build warden-stream
+        run: bun run --cwd packages/e2e native:stream
+
       - name: Build release binaries
         run: bun run --cwd apps/cli build:release
 

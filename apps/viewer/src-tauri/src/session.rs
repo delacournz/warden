@@ -1,7 +1,7 @@
 //! The session a CLI hands over on stdin (relayed to the host), and the stdout events going back.
 //!
 //! The first stdin line names its `kind` (missing means `provider`) and `parse_start` hands the
-//! line to that kind's parser. Everything else in the core (registry, host, relay, window) sees
+//! line to that kind's parser, or refuses a kind this build does not carry. Everything else in the core (registry, host, relay, window) sees
 //! a session only through the `Session` trait, so a kind's module can be removed without touching
 //! them. A kind keeps its secrets (a token, say) inside its own type and never serialises them
 //! towards the webview.
@@ -26,8 +26,9 @@ pub enum Platform {
     Android,
 }
 
-/// Who serves the device: `provider` (a hosted cloud device; the default when the first line has
-/// no `kind`) or `warden` (a self-hosted device streamed by warden itself).
+/// Who serves the device: `warden` (a self-hosted device streamed by warden itself) or `provider`
+/// (a hosted cloud device; the default when the first line has no `kind`). A build that does not
+/// carry a kind refuses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -133,9 +134,12 @@ pub fn parse_start(line: &str) -> Result<Arc<dyn Session>, StartError> {
     let head: Head =
         serde_json::from_str(line.trim()).map_err(|e| StartError::Invalid(e.to_string()))?;
     match head.kind.unwrap_or(Kind::Provider) {
+        Kind::Warden => crate::warden::parse(line),
         Kind::Provider => crate::provider::session::parse(line),
         #[cfg(test)]
         Kind::Test => testing::parse(line),
+        // Unreachable while this build carries every kind; a build that drops one refuses it here.
+        #[allow(unreachable_patterns)]
         other => Err(StartError::Unsupported(other)),
     }
 }
@@ -167,6 +171,11 @@ pub enum Event<'a> {
     /// The user closed the window from its prompt; `release` = Shut down. Attached only.
     Close {
         release: bool,
+    },
+    /// A line for the CLI to pass to the device's stream publisher (a kind with its own signalling:
+    /// `warden`'s answer, candidates and close). `data` is one JSON object with a string `t`.
+    Signal {
+        data: &'a serde_json::Value,
     },
 }
 
@@ -224,7 +233,9 @@ pub mod testing {
         let l: Line =
             serde_json::from_str(line.trim()).map_err(|e| StartError::Invalid(e.to_string()))?;
         if l.device_id.is_empty() || l.tag.is_empty() {
-            return Err(StartError::Invalid("deviceId and tag must be non-empty".into()));
+            return Err(StartError::Invalid(
+                "deviceId and tag must be non-empty".into(),
+            ));
         }
         Ok(Arc::new(FakeSession {
             device_id: l.device_id,
@@ -235,9 +246,7 @@ pub mod testing {
     }
 
     pub fn line(device_id: &str, tag: &str, detached: bool) -> String {
-        format!(
-            r#"{{"kind":"test","deviceId":"{device_id}","tag":"{tag}","detached":{detached}}}"#
-        )
+        format!(r#"{{"kind":"test","deviceId":"{device_id}","tag":"{tag}","detached":{detached}}}"#)
     }
 
     pub fn session(device_id: &str, tag: &str) -> Arc<dyn Session> {
@@ -295,19 +304,16 @@ mod tests {
     }
 
     #[test]
-    fn a_warden_line_is_parsed_and_refused() {
+    fn a_warden_line_is_a_warden_session_and_a_provider_line_a_provider_one() {
         let line = r#"{"kind":"warden","deviceId":"d1","title":"t","platform":"ios","scope":"view","detached":false}"#;
-        let err = parse_start(line).err().unwrap();
-        assert_eq!(err, StartError::Unsupported(Kind::Warden));
-        assert_eq!(
-            err.to_string(),
-            "warden sessions are not supported in this build"
-        );
+        assert_eq!(parse_start(line).ok().unwrap().kind(), Kind::Warden);
+        let provider = r#"{"apiUrl":"https://api.warden.co.nz","deviceId":"d1","token":"wvt_a","expiresAt":"2030-01-01T00:00:00Z","scope":"drive","title":"t","platform":"ios","detached":false}"#;
+        assert_eq!(parse_start(provider).ok().unwrap().kind(), Kind::Provider);
         assert_eq!(
             event_line(&Event::Error {
-                message: &err.to_string()
+                message: &StartError::Unsupported(Kind::Provider).to_string()
             }),
-            r#"{"event":"error","message":"warden sessions are not supported in this build"}"#
+            r#"{"event":"error","message":"provider sessions are not supported in this build"}"#
         );
     }
 
@@ -358,6 +364,11 @@ mod tests {
         assert_eq!(
             event_line(&Event::Close { release: false }),
             r#"{"event":"close","release":false}"#
+        );
+        let data = serde_json::json!({"t": "answer", "sdp": "v=0"});
+        assert_eq!(
+            event_line(&Event::Signal { data: &data }),
+            r#"{"event":"signal","data":{"sdp":"v=0","t":"answer"}}"#
         );
     }
 }

@@ -12,7 +12,7 @@ export function needsRefit(fitted: number | null, aspect: number): boolean {
 }
 
 /**
- * The aspect (w / h) the window should hold. Revyl keeps the frame portrait when the device
+ * The aspect (w / h) the window should hold. A source may keep the frame portrait when the device
  * rotates and the viewer shows it turned a quarter, so landscape swaps width and height.
  */
 export function effectiveAspect(

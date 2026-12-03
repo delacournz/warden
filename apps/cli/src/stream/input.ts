@@ -1,0 +1,181 @@
+import type {
+	DriverResult,
+	HardwareButton,
+	KeyName,
+	Orientation,
+	Platform,
+	ScreenInfo,
+} from "@delacour/warden-e2e/driver/driver.types";
+import {
+	applyTouchOps,
+	type LiveTouch,
+	type TouchOp,
+	type TouchPointer,
+	type TouchScreen,
+	viewerFrameToTouch,
+} from "@delacour/warden-e2e/driver/live-touch";
+
+/**
+ * How the viewer's frames (device points, portrait as the stream shows it) map onto the driver: iOS drivers take
+ * points (`scale` 1); Android takes pixels, so its `wm size` pixels are turned back into points by the density.
+ * Rotation stays 0: the stream is the framebuffer the driver sees.
+ */
+export function touchScreenOf(platform: Platform, screen: Pick<ScreenInfo, "width" | "height" | "scale">): TouchScreen {
+	if (platform === "ios") return { width: screen.width, height: screen.height, scale: 1, rotation: 0 };
+	const scale = screen.scale > 0 ? screen.scale : 1;
+	return { width: screen.width / scale, height: screen.height / scale, scale, rotation: 0 };
+}
+
+export type LiveInput = {
+	/** one data channel message (a viewer input frame as JSON) */
+	apply(data: string): Promise<void>;
+	/** lift any finger still down */
+	end(): Promise<void>;
+};
+
+function frameOf(data: string): unknown {
+	try {
+		return JSON.parse(data);
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The ops to send: moves ride `input-moves` (unordered) and can beat their finger's down on `input`, so a move or up
+ * for a pointer that is not down is dropped.
+ */
+function dueOps(ops: readonly TouchOp[], held: ReadonlySet<TouchPointer>): TouchOp[] {
+	return ops.filter((op) => op.op === "cancel" || op.op === "down" || held.has(op.pointer));
+}
+
+/** `held` after `op` was sent. */
+function track(held: Set<TouchPointer>, op: TouchOp): void {
+	if (op.op === "cancel") held.clear();
+	else if (op.op === "down") held.add(op.pointer);
+	else if (op.op === "up") held.delete(op.pointer);
+}
+
+/** The driver calls a viewer frame can become. */
+export type InputDriver = {
+	pressButton(button: HardwareButton): DriverResult<void>;
+	openUrl(url: string): DriverResult<void>;
+	typeText(text: string): DriverResult<void>;
+	key(key: KeyName): DriverResult<void>;
+	location(op: { kind: "point"; lat: number; lon: number }): DriverResult<void>;
+	orientation(set: Orientation): DriverResult<unknown>;
+};
+
+type InputDeps = {
+	driver: InputDriver;
+	live: LiveTouch | undefined;
+	screen: TouchScreen;
+	log: (line: string) => void;
+	/**
+	 * A frame that was not applied, back to the viewer (`__device-stream` writes an `input-error` line). `message`
+	 * never holds the frame's text.
+	 */
+	refuse?: (type: string, message: string) => void;
+	/** `warden view --watch`: every frame is refused (moves quietly) */
+	watch?: boolean;
+};
+
+/** The viewer's keys (`DeviceKey`) as driver keys. */
+const KEYS: Readonly<Record<string, KeyName>> = { ENTER: "Enter", BACKSPACE: "Backspace" };
+/** The viewer's two orientations as the driver's. */
+const ORIENTATIONS: Readonly<Record<string, Orientation>> = { portrait: "portrait", landscape: "landscapeLeft" };
+
+const field = (frame: unknown, key: string): unknown =>
+	typeof frame === "object" && frame !== null ? Reflect.get(frame, key) : undefined;
+
+type Call = { run: () => DriverResult<unknown> } | { refused: string };
+
+/** The driver call a non-touch frame means, or why it can't be one. */
+function callFor(driver: InputDriver, type: string, frame: unknown): Call {
+	switch (type) {
+		case "goHome":
+			return { run: () => driver.pressButton("home") };
+		case "shake":
+			return { run: () => driver.pressButton("shake") };
+		case "openUrl": {
+			const url = field(frame, "url");
+			return typeof url === "string" ? { run: () => driver.openUrl(url) } : { refused: "openUrl needs a url" };
+		}
+		case "key": {
+			const key = KEYS[String(field(frame, "key"))];
+			return key ? { run: () => driver.key(key) } : { refused: "only ENTER and BACKSPACE keys are supported" };
+		}
+		case "input": {
+			const text = field(frame, "text");
+			if (typeof text !== "string") return { refused: "input needs text" };
+			if (field(frame, "clearFirst") === true) return { refused: "clearing a field first is not supported here" };
+			return { run: () => driver.typeText(text) };
+		}
+		case "location": {
+			const lat = field(frame, "latitude");
+			const lon = field(frame, "longitude");
+			return typeof lat === "number" && typeof lon === "number"
+				? { run: () => driver.location({ kind: "point", lat, lon }) }
+				: { refused: "location needs latitude and longitude" };
+		}
+		case "orientation": {
+			const set = ORIENTATIONS[String(field(frame, "orientation"))];
+			return set ? { run: () => driver.orientation(set) } : { refused: "orientation is portrait or landscape" };
+		}
+		default:
+			return { refused: `${type} is not an input this device takes` };
+	}
+}
+
+/**
+ * The viewer's input frames on the leased device: `touch` / `multiTouch` → live touch (`LiveTouch`); `goHome`,
+ * `shake`, `openUrl`, `key`, `input`, `location` and `orientation` → driver calls (`callFor`). A frame that can't be
+ * applied (unknown, malformed, unsupported, or the driver failed) goes to `refuse` by type, never with its text, and is
+ * logged the same way. A driver without live touch refuses touches (once). `watch` refuses everything.
+ */
+export function liveInput(deps: InputDeps): LiveInput {
+	const { live, screen, log } = deps;
+	const refuse = (type: string, message: string) => {
+		log(`input: ${type} not applied: ${message}`);
+		deps.refuse?.(type, message);
+	};
+	/** pointers down on the device, as far as this side knows */
+	const held = new Set<TouchPointer>();
+	let warnedNoTouch = false;
+	const applyTouch = async (ops: readonly TouchOp[]) => {
+		if (live === undefined) {
+			if (!warnedNoTouch) refuse("touch", "this device's driver has no live touch");
+			warnedNoTouch = true;
+			return;
+		}
+		const due = dueOps(ops, held);
+		const sent = await applyTouchOps(live, due);
+		for (const op of due) track(held, op);
+		if (!sent.success) refuse("touch", `${sent.error.code} ${sent.error.message}`);
+	};
+	const applyOther = async (type: string, frame: unknown) => {
+		const call = callFor(deps.driver, type, frame);
+		if ("refused" in call) return refuse(type, call.refused);
+		const done = await call.run();
+		if (!done.success) refuse(type, done.error.message);
+	};
+	return {
+		async apply(data) {
+			const frame = frameOf(data);
+			const touch = viewerFrameToTouch(frame, screen);
+			if (touch.kind === "invalid") return refuse("invalid", touch.reason);
+			if (deps.watch) {
+				const moving = touch.kind === "touch" && touch.ops.every((op) => op.op === "move");
+				if (!moving) refuse(touch.kind === "touch" ? "touch" : touch.type, "watch only (warden view --watch)");
+				return;
+			}
+			if (touch.kind === "touch") await applyTouch(touch.ops);
+			else await applyOther(touch.type, frame);
+		},
+		async end() {
+			if (held.size === 0 || live === undefined) return;
+			held.clear();
+			await live.touchCancel();
+		},
+	};
+}

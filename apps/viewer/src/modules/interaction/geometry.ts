@@ -22,7 +22,7 @@ export function pictureFit(box: Rect, picture: Size): Rect | null {
 export type DisplayOrientation = "portrait" | "landscape";
 
 /**
- * Which coordinate space the device expects touches in while landscape. Revyl's frame stays
+ * Which coordinate space the device expects touches in while landscape. A source whose frame stays
  * portrait with the content turned inside it, so "native" sends the portrait point under the
  * pointer; "rotated" sends the landscape point as displayed. Flip after a hands-on check.
  */

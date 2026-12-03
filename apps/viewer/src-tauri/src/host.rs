@@ -37,6 +37,9 @@ impl EventSink for RelaySink {
             Event::Error { message } => ToRelay::Error {
                 message: (*message).to_string(),
             },
+            Event::Signal { data } => ToRelay::Signal {
+                data: (*data).clone(),
+            },
         };
         let _ = self.tx.send(frame);
     }
@@ -384,9 +387,7 @@ mod tests {
         let _d2 = connect(&host, start_line("d2", "tag_2", false));
         settle().await;
         d1.stdin
-            .send(StdinMsg::Line(
-                r#"{"tag":"tag_1b"}"#.into(),
-            ))
+            .send(StdinMsg::Line(r#"{"tag":"tag_1b"}"#.into()))
             .unwrap();
         settle().await;
         let reg = host.registry();
@@ -492,17 +493,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_warden_line_is_refused_until_the_kind_lands() {
+    async fn a_warden_session_relays_signalling_both_ways() {
         let (host, rec) = host();
         let line = r#"{"kind":"warden","deviceId":"d1","title":"t","platform":"ios","scope":"view","detached":false}"#;
         let d1 = connect(&host, line.to_string());
+        settle().await;
+        assert_eq!(*rec.created.lock().unwrap(), vec!["dev-d1"]);
+        d1.stdin
+            .send(StdinMsg::Line(r#"{"t":"offer","sdp":"v=0"}"#.into()))
+            .unwrap();
+        settle().await;
+        let viewer = host.registry().get("dev-d1").unwrap();
+        let session = viewer
+            .session()
+            .into_any()
+            .downcast::<crate::warden::WardenSession>()
+            .ok()
+            .unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        session.subscribe(Box::new(move |v| {
+            sink.lock().unwrap().push(v.to_string());
+            true
+        }));
+        assert_eq!(*seen.lock().unwrap(), vec![r#"{"sdp":"v=0","t":"offer"}"#]);
+        let answer = serde_json::json!({"t": "answer", "sdp": "a"});
+        viewer.send(&Event::Signal { data: &answer });
+        settle().await;
+        d1.stdin.send(StdinMsg::Eof).unwrap();
         let (code, out) = d1.done.await.unwrap();
-        assert_eq!(code, 1);
+        assert_eq!(code, 0);
         assert_eq!(
             out,
-            vec![r#"{"event":"error","message":"warden sessions are not supported in this build"}"#]
+            vec![
+                r#"{"event":"ready"}"#,
+                r#"{"event":"signal","data":{"sdp":"a","t":"answer"}}"#
+            ]
         );
-        assert!(rec.created.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

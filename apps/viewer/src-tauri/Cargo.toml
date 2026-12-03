@@ -1,6 +1,6 @@
 [package]
 name = "warden-viewer"
-description = "Native viewer for a hosted warden device"
+description = "Native viewer for a warden device"
 version = "0.0.0"
 edition = "2021"
 publish = false

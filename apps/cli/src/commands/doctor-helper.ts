@@ -5,6 +5,7 @@ import { wardenHome } from "@delacour/warden-core/store";
 import { DOCTOR_HINT, locateHelper } from "@delacour/warden-e2e/driver/ios/locate-helper";
 import type { CommandContext } from "../context";
 import { HELPER_MANIFEST, HELPER_TARGET, type HelperInfo, parseHelperManifest } from "../npm/helper";
+import { locateStreamPublisher } from "../stream/publisher";
 import { type BuildInfo, currentBuild } from "../update/build-info";
 import type { DoctorCheck } from "./doctor";
 
@@ -254,4 +255,39 @@ export async function helperChecks(ctx: CommandContext, deps: HelperDeps): Promi
 	const { status, detail } =
 		(standalone.status === "ok" && (await runningHelperRow(deps, socketPath, udid))) || standalone;
 	return [...rows, row("sim-helper-health", status, detail)];
+}
+
+/**
+ * The `stream-publisher` row: where `warden-stream` (live view, `warden __device-stream`) was found, beside the helper
+ * or by `WARDEN_STREAM_PATH`. darwin-arm64 only, like the helper it ships with.
+ */
+export function streamPublisherChecks(ctx: CommandContext, deps: HelperDeps): DoctorCheck[] {
+	if (`${deps.platform}-${deps.arch}` !== HELPER_TARGET) return [];
+	const located = locateStreamPublisher({
+		env: ctx.env,
+		exists: deps.exists,
+		helper: () => {
+			const helper = locateHelper({
+				env: ctx.env,
+				execPath: deps.execPath,
+				importDir: deps.importDir,
+				wardenHome: wardenHome(ctx.env),
+				version: deps.version,
+				exists: deps.exists,
+				realpath: deps.realpath,
+			});
+			return helper.success ? helper.data.path : undefined;
+		},
+	});
+	const row = (status: DoctorCheck["status"], detail: string): DoctorCheck => ({
+		name: "stream-publisher",
+		level: "optional",
+		status,
+		detail,
+	});
+	return [
+		located.success
+			? row("ok", `${located.data.path} (${located.data.source})`)
+			: row("warn", `${located.error.message} — live view (\`warden view\`) needs it`),
+	];
 }

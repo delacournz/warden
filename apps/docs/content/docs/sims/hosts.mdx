@@ -80,14 +80,19 @@ warden ui snapshot -i
 
 `app ensure` builds or fetches the app here, sends it to the host once per content hash, and installs it there. `warden ui` runs its driver on the host over ssh. Verbs that run local tools (screenshots, rotation, network conditions, devtools) don't reach a host's device yet, and neither does `warden e2e`.
 
-To watch or drive it yourself, open it in a browser tab:
+To watch or drive it yourself, open it live in the desktop viewer:
 
 ```bash
 warden view            # your only device lease, or: warden view <lease id>
 warden view --watch    # read-only
+warden view --browser  # the screenshot page in a browser tab instead
 ```
 
-The page is served on `127.0.0.1` behind a random link, and frames and input go through the same driver as `warden ui`. Click to tap, drag to swipe, type on the keyboard; Esc is the home button. Ctrl-C stops viewing and keeps the lease.
+The host streams the device over WebRTC at about 60 fps, straight to the viewer window; only the connection setup goes over ssh. Click to tap, drag to swipe, type on the keyboard; the window's bar has home, shake, rotate, location and open URL. The overlay shows the frame rate, round trip and the path the video takes (`P2P lan`, `P2P tailnet`, `P2P srflx` or `TURN`). It works the same for a device on your own Mac. Ctrl-C or closing the window stops viewing and keeps the lease.
+
+`--ice auto` (the default) also asks Cloudflare's public STUN server for your public address, so two machines on different networks can find each other; `--ice lan` makes no outside request. Behind strict NAT, bring your own TURN server with `WARDEN_STREAM_ICE_SERVERS`.
+
+If no direct path connects within 5 seconds, or there is no viewer for your OS, `warden view` says why and opens the screenshot page instead: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
 
 ## Run a dev client on a host
 

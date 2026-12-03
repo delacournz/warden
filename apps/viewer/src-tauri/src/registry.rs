@@ -99,11 +99,15 @@ impl Viewer {
         first
     }
 
+    /// For a kind that runs watchers (`started`); the `warden` kind has none, so the base build
+    /// never reads it.
+    #[allow(dead_code)]
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::SeqCst)
     }
 
     /// True while the window is open and no takeover happened since `generation`.
+    #[allow(dead_code)]
     pub fn is_current(&self, generation: u64) -> bool {
         !self.closed.load(Ordering::SeqCst) && self.generation() == generation
     }

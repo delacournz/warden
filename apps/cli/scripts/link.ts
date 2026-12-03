@@ -5,9 +5,9 @@
  *   bun scripts/link.ts unlink   → whatever was there before: a binary, another link, or nothing
  *
  * `link --viewer` first builds `apps/viewer` (macOS app bundle, debug unless `--release`), then
- * links with `WARDEN_VIEWER_PATH` defaulted in the shim to that build, so `warden view` and
- * `claim --remote --view` open it with no release download. `--login <api-url>` then runs
- * `warden login --account <name>` (default `local`) against that warden-api.
+ * links with `WARDEN_VIEWER_PATH` defaulted in the shim to that build, so the CLI opens it with no
+ * release download. `--login <api-url>` then runs `warden login --account <name>` (default `local`)
+ * against that warden-api.
  *
  * `link` is `warden install --shim`'s binary step with a memory (see `./link/state.ts`): it leaves
  * the hooks, skill and agent config alone, and no build is needed, since the shim runs the source.

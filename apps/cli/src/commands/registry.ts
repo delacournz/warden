@@ -198,6 +198,12 @@ export const COMMANDS: readonly CommandEntry[] = [
 		load: async () => (await import("./driver-serve")).driverServeCommand,
 	},
 	{
+		name: "__device-stream",
+		summary: "stream a leased device live over WebRTC, signalling on stdin/stdout (internal)",
+		hidden: true,
+		load: async () => (await import("./device-stream")).deviceStreamCommand,
+	},
+	{
 		name: "__host-keepalive",
 		summary: "renew a host's leases while the local ones live; end them when the host can't back them (internal)",
 		hidden: true,
@@ -356,8 +362,8 @@ export const COMMANDS: readonly CommandEntry[] = [
 	},
 	{
 		name: "view",
-		group: "Account",
-		summary: "watch and drive a device: hosted (the warden viewer window) or on a warden host (a browser tab)",
+		group: "Devices",
+		summary: "watch and drive a leased device live in the desktop viewer: local, a host's, or hosted",
 		load: async () => (await import("./view")).viewCommand,
 	},
 	{

@@ -68,6 +68,8 @@ Devices:
   host                          drive another Mac's sims / emulators over ssh:
                                 add, setup, doctor, run, fetch, ls, rm (host
                                 side: grant, revoke)
+  view [leaseId|remoteId]       watch and drive a leased device live in the
+                                desktop viewer: local, a host's, or hosted
 
 Builds:
   app                           fingerprint an Expo app and install the matching
@@ -83,9 +85,6 @@ Builds:
                                 install, list, remove, prune
 
 Account:
-  view [leaseId|remoteId]       watch and drive a device: hosted (the warden
-                                viewer window) or on a warden host (a browser
-                                tab)
   login                         log in to warden cloud (remote simulators) in
                                 the browser
   logout                        log out of warden cloud and forget the saved
@@ -4855,6 +4854,24 @@ Options:
   -h, --help    display help for command"
 `;
 
+exports[`help output warden __device-stream --help (and nested subcommands) 1`] = `
+"$ warden __device-stream --help
+Usage: warden __device-stream [options]
+
+stream a leased device live over WebRTC, signalling on stdin/stdout (internal)
+
+Options:
+  --lease <id>
+  --ice <mode>          auto | lan
+  --ice-servers <json>  BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS
+  --ice-servers-stdin   read iceServers from a first stdin line
+                        {"t":"config","iceServers":[…]}
+  --watch               apply no input: every frame comes back as input-error
+  --fps <n>             frame rate cap, 1-60 (default 60)
+  --check               print the publisher this host would run, then exit
+  -h, --help            display help for command"
+`;
+
 exports[`help output warden __host-keepalive --help (and nested subcommands) 1`] = `
 "$ warden __host-keepalive --help
 Usage: warden __host-keepalive [options]
@@ -5419,19 +5436,24 @@ exports[`help output warden view --help (and nested subcommands) 1`] = `
 "$ warden view --help
 Usage: warden view [options] [leaseId|remoteId]
 
-watch and drive a device: hosted (the warden viewer window) or on a warden host
-(a browser tab)
+watch and drive a leased device live in the desktop viewer: local, a host's, or
+hosted
 
 Arguments:
-  leaseId|remoteId  remote or host lease, or hosted device id (default: your
-                    only one)
+  leaseId|remoteId      device lease (local, a host's or hosted) or hosted
+                        device id (default: your only one)
 
 Options:
-  --watch           read-only: no taps, swipes or typing
-  --detach          leave the window open and return (one 30 min token; the
-                    lease TTL applies)
-  --json            machine-readable output
-  -h, --help        display help for command"
+  --watch               read-only: no taps, swipes or typing
+  --browser             the screenshot page in a browser tab instead of the live
+                        viewer
+  --ice <mode>          auto (LAN, tailnet + Cloudflare STUN) | lan (no external
+                        call)
+  --ice-servers <json>  BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS
+  --detach              hosted device: leave the window open and return (one 30
+                        min token; the lease TTL applies)
+  --json                machine-readable output
+  -h, --help            display help for command"
 `;
 
 exports[`help output warden login --help (and nested subcommands) 1`] = `

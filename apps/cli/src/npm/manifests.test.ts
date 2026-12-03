@@ -38,6 +38,7 @@ describe("platformManifest with the simulator helper", () => {
 		frameworks: ["A.framework", "B.framework"],
 		inject: false,
 		emud: false,
+		stream: false,
 	};
 
 	test("darwin-arm64 ships warden-simd, resources, frameworks and records the build for doctor", () => {

@@ -24,8 +24,8 @@ describe("actionAvailability", () => {
 	});
 
 	test("unreachable outranks reconnecting", () => {
-		expect(actionAvailability("reconnecting", true).reason).toBe("Can't reach warden cloud.");
-		expect(actionAvailability("connecting", true).reason).toBe("Can't reach warden cloud.");
+		expect(actionAvailability("reconnecting", true).reason).toBe("Can't reach the device.");
+		expect(actionAvailability("connecting", true).reason).toBe("Can't reach the device.");
 	});
 
 	test("expired outranks unreachable", () => {

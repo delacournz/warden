@@ -36,7 +36,7 @@ async function defaultOpenDriver(ctx: CommandContext, serial: string): Promise<R
  * `stream.*` for the device: `warden-emud` (found beside `warden-simd`) on the emulator's gRPC bridge when both are
  * there, `screenrecord` over adb otherwise. Nothing runs until `stream.start`.
  */
-function defaultOpenStream(ctx: CommandContext, serial: string): StreamService {
+export function defaultOpenStream(ctx: CommandContext, serial: string): StreamService {
 	const emud = locateEmud({ env: ctx.env, wardenHome: wardenHome(ctx.env), version: currentBuild().version });
 	const log = (line: string) => ctx.err(`warden __android-host: ${line}`);
 	return androidStreamService({

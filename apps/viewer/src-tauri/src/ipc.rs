@@ -61,6 +61,12 @@ pub enum ToRelay {
     Error {
         message: String,
     },
+    /// A kind's signalling line for the CLI (`Event::Signal`). Same `proto`: only a host of this
+    /// build sends it, and relay and host are always one build (the endpoint key holds the version
+    /// and the executable path).
+    Signal {
+        data: serde_json::Value,
+    },
 }
 
 /// One frame as a JSON line including the trailing `\n`.
@@ -725,15 +731,15 @@ mod tests {
     #[tokio::test]
     async fn bad_json_error_does_not_leak_the_line() {
         for line in [
-            "not json wvt_secret\n",
-            "{\"t\":\"wvt_secret\"}\n",
-            "{\"t\":\"open\",\"proto\":\"wvt_secret\",\"line\":\"x\"}\n",
-            "\"wvt_secret\"\n",
+            "not json opaque_secret\n",
+            "{\"t\":\"opaque_secret\"}\n",
+            "{\"t\":\"open\",\"proto\":\"opaque_secret\",\"line\":\"x\"}\n",
+            "\"opaque_secret\"\n",
         ] {
             let mut r = BufReader::new(line.as_bytes());
             let err = read_frame::<_, ToHost>(&mut r).await.unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-            assert!(!err.to_string().contains("wvt_secret"), "{err}");
+            assert!(!err.to_string().contains("opaque_secret"), "{err}");
         }
     }
 

@@ -78,7 +78,7 @@ export const logActions: DeviceActions = createActions((action) => {
 	console.log("[interaction]", kind, payload);
 });
 
-/** The request transport the actions call (a session kind supplies it, e.g. `provider.api.ts`); tests pass a fake. */
+/** The request transport the actions call (a session kind supplies it); tests pass a fake. */
 export type DeviceApi = {
 	tap: (x: number, y: number) => Promise<void>;
 	doubleTap: (x: number, y: number) => Promise<void>;

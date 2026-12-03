@@ -109,6 +109,7 @@ pub async fn relay_once<W: Write>(
                 }
                 Some(ToRelay::Streaming) => print(out, &Event::Streaming),
                 Some(ToRelay::Close { release }) => print(out, &Event::Close { release }),
+                Some(ToRelay::Signal { data }) => print(out, &Event::Signal { data: &data }),
                 Some(ToRelay::Error { message }) => {
                     print(out, &Event::Error { message: &message });
                     return Outcome::Exit(1);

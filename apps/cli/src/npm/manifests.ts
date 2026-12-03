@@ -163,7 +163,7 @@ export function platformManifest(target: ReleaseTarget, meta: PackageMeta, helpe
 		cpu: [cpu],
 		files: [
 			BINARY_PATH,
-			...(shipped ? helperFiles(BIN_DIR, shipped.frameworks, shipped.inject, shipped.emud) : []),
+			...(shipped ? helperFiles(BIN_DIR, shipped.frameworks, shipped.inject, shipped.emud, shipped.stream) : []),
 			LICENSE_FILE,
 		],
 		...(shipped

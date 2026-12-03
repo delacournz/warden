@@ -5,7 +5,7 @@ import type { DisplayOrientation } from "../interaction/geometry.ts";
 export const PICTURE_CONTAINER_STYLE: CSSProperties = { containerType: "size" };
 
 /**
- * Inline style for the `<video>`/`<canvas>`. Revyl keeps the frame portrait when the device
+ * Inline style for the `<video>`/`<canvas>`. A source may keep the frame portrait when the device
  * rotates, with the landscape UI turned clockwise inside it. Landscape therefore lays the element
  * out swapped (the screen box's height as its width) and turns it -90° so the UI is upright, then
  * `object-fit: contain` letterboxes it inside the box as usual.

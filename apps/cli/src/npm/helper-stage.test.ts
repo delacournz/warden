@@ -28,6 +28,7 @@ describe("stageHelper", () => {
 				frameworks: ["AccessibilityPlatformTranslationStub.framework", "CoreSimulatorStub.framework"],
 				inject: false,
 				emud: false,
+				stream: false,
 			},
 		});
 		for (const path of [
@@ -43,7 +44,7 @@ describe("stageHelper", () => {
 	});
 
 	test("the injected dylib is staged when built, and a release build requires it", () => {
-		fakeHelperDist(dist, { inject: true, emud: true });
+		fakeHelperDist(dist, { inject: true, emud: true, stream: true });
 		const staged = stageHelper({ distDir: dist, binDir: bin, required: true });
 		expect(staged.success && staged.data?.inject).toBe(true);
 		expect(existsSync(join(bin, "libwarden-inject.dylib"))).toBe(true);
@@ -57,16 +58,34 @@ describe("stageHelper", () => {
 	});
 
 	test("warden-emud (the Android emulator stream encoder) is staged executable when built, and a release build requires it", () => {
-		fakeHelperDist(dist, { inject: true, emud: true });
+		fakeHelperDist(dist, { inject: true, emud: true, stream: true });
 		const staged = stageHelper({ distDir: dist, binDir: bin, required: true });
 		expect(staged.success && staged.data?.emud).toBe(true);
 		expect(statSync(join(bin, "warden-emud")).mode & 0o111).toBe(0o111);
 
 		const bare = join(root, "bare-emud");
-		fakeHelperDist(bare, { inject: true });
+		fakeHelperDist(bare, { inject: true, stream: true });
 		const missing = stageHelper({ distDir: bare, binDir: join(root, "pkg4", "bin"), required: true });
 		expect(missing.success).toBe(false);
 		if (!missing.success) expect(missing.error).toContain("warden-emud");
+	});
+
+	test("warden-stream (the live stream publisher) is staged executable when built, and a release build requires it", () => {
+		fakeHelperDist(dist, { inject: true, emud: true, stream: true });
+		const staged = stageHelper({ distDir: dist, binDir: bin, required: true });
+		expect(staged.success && staged.data?.stream).toBe(true);
+		expect(statSync(join(bin, "warden-stream")).mode & 0o111).toBe(0o111);
+
+		const bare = join(root, "bare-stream");
+		fakeHelperDist(bare, { inject: true, emud: true });
+		const missing = stageHelper({ distDir: bare, binDir: join(root, "pkg5", "bin"), required: true });
+		expect(missing.success).toBe(false);
+		if (!missing.success) {
+			expect(missing.error).toContain("warden-stream");
+			expect(missing.error).toContain("native:stream");
+		}
+		const optional = stageHelper({ distDir: bare, binDir: join(root, "pkg6", "bin"), required: false });
+		expect(optional.success && optional.data?.stream).toBe(false);
 	});
 
 	test("no helper built: skipped, unless required", () => {

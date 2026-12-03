@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type Scope = "view" | "drive";
 export type Platform = "ios" | "android";
-/** Who serves the device: a hosted cloud device (`provider`) or warden itself (`warden`). */
+/** Who serves the device: `warden` itself, or `provider` (a kind this build does not carry). */
 export type SessionKind = "provider" | "warden";
 
 /**

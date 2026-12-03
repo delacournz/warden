@@ -8,6 +8,7 @@ import {
 	HELPER_INJECT,
 	HELPER_MANIFEST,
 	HELPER_RESOURCES,
+	HELPER_STREAM,
 	parseHelperManifest,
 	type StagedHelper,
 } from "./helper";
@@ -63,6 +64,13 @@ export function stageHelper(input: {
 		);
 	}
 
+	const stream = existsSync(join(distDir, HELPER_STREAM));
+	if (required && !stream) {
+		return err(
+			`--require-helper: no ${HELPER_STREAM} in ${distDir} — run \`bun run --cwd packages/e2e native:stream\` after native:build (it builds the live stream publisher beside the helper; needs cargo)`
+		);
+	}
+
 	mkdirSync(binDir, { recursive: true });
 	const copy = (name: string) =>
 		cpSync(join(distDir, name), join(binDir, name), { recursive: true, verbatimSymlinks: true });
@@ -75,6 +83,10 @@ export function stageHelper(input: {
 		copy(HELPER_EMUD);
 		chmodSync(join(binDir, HELPER_EMUD), 0o755);
 	}
+	if (stream) {
+		copy(HELPER_STREAM);
+		chmodSync(join(binDir, HELPER_STREAM), 0o755);
+	}
 	chmodSync(join(binDir, HELPER_BINARY), 0o755);
-	return ok({ ...info.data, frameworks, inject, emud });
+	return ok({ ...info.data, frameworks, inject, emud, stream });
 }

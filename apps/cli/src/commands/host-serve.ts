@@ -4,7 +4,7 @@ import { type HostOwner, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
-import { checkHostCommand } from "../hosts/allowlist";
+import { checkHostCommand, redactArgv } from "../hosts/allowlist";
 import { SERVE_LOG_ENV, serveLogLine } from "../hosts/attach-log";
 import { reportError } from "../output";
 import { selfCommand } from "../self-command";
@@ -105,7 +105,13 @@ function callerOwner(ctx: CommandContext, opts: ServeOpts): Result<HostOwner, Re
 function logServe(ctx: CommandContext, owner: HostOwner, argv: readonly string[], refused?: string): void {
 	const path = ctx.env[SERVE_LOG_ENV];
 	if (path === undefined || path === "") return;
-	const entry = { at: ctx.now(), machineId: owner.machineId, user: owner.user, argv, ...(refused ? { refused } : {}) };
+	const entry = {
+		at: ctx.now(),
+		machineId: owner.machineId,
+		user: owner.user,
+		argv: redactArgv(argv),
+		...(refused ? { refused } : {}),
+	};
 	try {
 		appendFileSync(path, `${serveLogLine(entry)}\n`);
 	} catch {}

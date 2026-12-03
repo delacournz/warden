@@ -17,7 +17,7 @@ function copyFor(status: StreamStatus, unreachable: boolean): Copy | null {
 	if (unreachable) {
 		return {
 			icon: <WifiSlash size={22} />,
-			title: "Can't reach warden cloud",
+			title: "Can't reach the device",
 			hint: "Retrying automatically. Check your connection.",
 		};
 	}

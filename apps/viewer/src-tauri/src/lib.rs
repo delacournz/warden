@@ -10,6 +10,7 @@ mod provider;
 mod registry;
 mod relay;
 mod session;
+mod warden;
 
 use host::{Host, WindowOps};
 use registry::{Registry, Viewer};
@@ -38,6 +39,15 @@ commands::command_set!(
     commands::viewer_streaming,
     commands::fit_window,
 );
+
+commands::command_set!(
+    WARDEN_COMMANDS, warden_handler;
+    warden_commands::warden_subscribe,
+    warden_commands::warden_signal,
+    warden_commands::warden_save_screenshot,
+);
+
+use warden::commands as warden_commands;
 
 /// The windowing side of the host: one undecorated window per device, built at runtime.
 struct TauriWindows {
@@ -128,6 +138,7 @@ fn run_host() {
     let registry = Arc::new(Registry::new());
 
     let core = core_handler();
+    let warden = warden_handler();
     let builder = tauri::Builder::default()
         .plugin(
             tauri_plugin_log::Builder::new()
@@ -174,7 +185,13 @@ fn run_host() {
                 }
             }
         })
-        .invoke_handler(move |invoke| provider::route(invoke, &core))
+        .invoke_handler(move |invoke| {
+            if WARDEN_COMMANDS.contains(&invoke.message.command()) {
+                warden(invoke)
+            } else {
+                provider::route(invoke, &core)
+            }
+        })
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {
             eprintln!("warden viewer host: could not start: {e}");
@@ -217,6 +234,18 @@ mod tests {
         assert_eq!(
             super::CORE_COMMANDS,
             ["viewer_info", "viewer_streaming", "fit_window"]
+        );
+    }
+
+    #[test]
+    fn the_warden_kind_routes_its_own_commands() {
+        assert_eq!(
+            super::WARDEN_COMMANDS,
+            [
+                "warden_subscribe",
+                "warden_signal",
+                "warden_save_screenshot"
+            ]
         );
     }
 }

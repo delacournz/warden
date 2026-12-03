@@ -168,6 +168,25 @@ describe("warden __host-serve: host attach's live log", () => {
 		}
 	});
 
+	test("never writes an --ice-servers value (TURN credentials) to the log or stderr, run or refused", async () => {
+		const { readFileSync } = await import("node:fs");
+		const { join } = await import("node:path");
+		const ran = setup(
+			`warden __device-stream --lease L1 --ice-servers '[{"urls":"turn:t:3478","credential":"hunter2"}]'`
+		);
+		const log = join(ran.ctx.env.WARDEN_HOME ?? "", "serve.log");
+		ran.ctx.env.WARDEN_HOST_SERVE_LOG = log;
+		await ran.run();
+		const refused = setup(`warden __device-stream --lease L1 --ice-servers '[{"credential":"hunter2$"}]'`);
+		refused.ctx.env.WARDEN_HOST_SERVE_LOG = log;
+		expect(await refused.run()).toBe(2);
+		const text = readFileSync(log, "utf8");
+		expect(text.trim().split("\n")).toHaveLength(2);
+		expect(text).toContain("--ice-servers");
+		expect(text).not.toContain("hunter2");
+		expect(refused.ctx.stderr.join("\n")).not.toContain("hunter2");
+	});
+
 	test("no log env, no file", async () => {
 		const { spawned, run } = setup("warden ls --json");
 		expect(await run()).toBe(0);

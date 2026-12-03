@@ -1,4 +1,4 @@
-import type { Lease } from "@delacour/warden-core/types";
+import type { DeviceResource, Lease } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
@@ -8,18 +8,45 @@ import { type HostLease, hostLeases } from "./claim";
 import { type HostView, serveHostView, type ViewDriver } from "./view";
 
 /**
- * `warden view <host lease>`: the host's device in a browser tab on this Mac, frames and input over the same
- * `__driver-serve` channel `warden ui` uses (ssh or the relay). Holds until Ctrl-C or the lease ends; the lease is
- * left as it is (release it as usual).
+ * `warden view`'s screenshot page: the device in a browser tab on this Mac. A host's device takes frames and input over
+ * the same `__driver-serve` channel `warden ui` uses over ssh; a local lease over its own driver. The fallback when the
+ * live stream can't connect, and `--browser`. Holds until Ctrl-C or the lease ends; the lease is left as it is.
  */
+
+export type LocalLease = Lease & { resource: DeviceResource };
+/** A device lease `warden view` can show: a host's device or one on this Mac. */
+export type ViewLease = HostLease | LocalLease;
+
+export const isHostLease = (lease: ViewLease): lease is HostLease => lease.resource.kind === "host-device";
+
+function viewLeases(leases: readonly Lease[]): ViewLease[] {
+	return leases.filter((l): l is ViewLease => l.resource.kind === "host-device" || l.resource.kind === "device");
+}
+
+/** The lease to view: `arg` when it names a device lease (host or local), else the caller's only one. */
+export function pickViewLease(ctx: CommandContext, arg: string | undefined): ViewLease | undefined {
+	const store = ctx.store();
+	if (arg !== undefined) {
+		const [byId] = viewLeases([store.getLease(arg)].filter((l): l is Lease => l !== undefined));
+		return byId;
+	}
+	const mine = viewLeases(store.listLeasesByOwner(resolveOwner(ctx)));
+	const [only] = mine;
+	return only && mine.length === 1 ? only : undefined;
+}
 
 const SCOPE = "view";
 const BEAT_MS = 30_000;
 
-export type ViewHostOptions = { watch: boolean; json: boolean };
+export type ViewHostOptions = {
+	watch: boolean;
+	json: boolean;
+	/** why the live stream is not used (the fallback), in the JSON document */
+	reason?: string;
+};
 
 export type ViewHostDeps = {
-	connect?: (ctx: CommandContext, lease: HostLease) => Promise<Result<ViewDriver & { close: () => Promise<void> }>>;
+	connect?: (ctx: CommandContext, lease: ViewLease) => Promise<Result<ViewDriver & { close: () => Promise<void> }>>;
 	open?: (ctx: CommandContext, url: string) => Promise<boolean>;
 	/** aborting ends the view (Ctrl-C) */
 	signal?: AbortSignal;
@@ -35,17 +62,8 @@ export function pickHostLease(ctx: CommandContext, arg: string | undefined): Hos
 	}
 	const mine = store.listLeasesByOwner(resolveOwner(ctx));
 	const hosts = hostLeases(mine);
-	const remotes = mine.filter((l) => l.resource.kind === "remote-device");
 	const [only] = hosts;
-	return only && hosts.length === 1 && remotes.length === 0 ? only : undefined;
-}
-
-/** The caller holds a hosted device lease (`claim --remote`): then a bare `warden view` is about that one. */
-export function hasOwnRemoteLease(ctx: CommandContext): boolean {
-	return ctx
-		.store()
-		.listLeasesByOwner(resolveOwner(ctx))
-		.some((l) => l.resource.kind === "remote-device");
+	return only && hosts.length === 1 ? only : undefined;
 }
 
 /**
@@ -63,15 +81,21 @@ export function hostLeaseHint(ctx: CommandContext): string | undefined {
 
 async function defaultConnect(
 	ctx: CommandContext,
-	lease: HostLease
+	lease: ViewLease
 ): Promise<Result<ViewDriver & { close: () => Promise<void> }>> {
+	if (!isHostLease(lease)) {
+		const { uiDriver } = await import("../agent-ui/ui-driver");
+		const { id: udid, platform, name } = lease.resource;
+		const driver = await uiDriver(ctx, { udid, platform, name, lease, action: "own", source: "lease" });
+		return driver.success ? ok(driver.data) : err(driver.error.message);
+	}
 	const { connectHostDriver } = await import("./driver");
 	const driver = await connectHostDriver(ctx, lease);
 	return driver.success ? ok(driver.data) : err(driver.error.message);
 }
 
 /** Until `signal` aborts or the local lease is gone (released, expired, lost); beats the lease meanwhile. */
-async function hold(ctx: CommandContext, lease: HostLease, deps: ViewHostDeps): Promise<"stopped" | "lease_gone"> {
+async function hold(ctx: CommandContext, lease: ViewLease, deps: ViewHostDeps): Promise<"stopped" | "lease_gone"> {
 	const tick = deps.tickMs ?? BEAT_MS;
 	for (;;) {
 		if (deps.signal?.aborted) return "stopped";
@@ -93,11 +117,13 @@ async function hold(ctx: CommandContext, lease: HostLease, deps: ViewHostDeps): 
 
 export async function viewHost(
 	ctx: CommandContext,
-	lease: HostLease,
+	lease: ViewLease,
 	opts: ViewHostOptions,
 	deps: ViewHostDeps = {}
 ): Promise<number> {
-	const { host, name } = lease.resource;
+	const { name } = lease.resource;
+	const host = isHostLease(lease) ? lease.resource.host : undefined;
+	const where = host ?? "this Mac";
 	const driver = await (deps.connect ?? defaultConnect)(ctx, lease);
 	if (!driver.success) {
 		reportError(ctx, SCOPE, driver.error);
@@ -105,12 +131,23 @@ export async function viewHost(
 	}
 	let view: HostView | undefined;
 	try {
-		view = serveHostView({ driver: driver.data, title: `${name} · ${host} · warden`, watch: opts.watch });
+		view = serveHostView({
+			driver: driver.data,
+			title: host ? `${name} · ${host} · warden` : `${name} · warden`,
+			watch: opts.watch,
+		});
 		emit(
 			ctx,
 			opts.json,
-			{ leaseId: lease.id, host, url: view.url, watch: opts.watch },
-			`${name} on ${host}: ${view.url}\n(Ctrl-C to stop viewing; the lease stays yours)`
+			{
+				leaseId: lease.id,
+				...(host ? { host } : {}),
+				mode: "browser",
+				url: view.url,
+				watch: opts.watch,
+				...(opts.reason ? { reason: opts.reason } : {}),
+			},
+			`${name} on ${where}: ${view.url}\n(Ctrl-C to stop viewing; the lease stays yours)`
 		);
 		if (!opts.json) await (deps.open ?? openBrowser)(ctx, view.url);
 		const why = await hold(ctx, lease, deps);
