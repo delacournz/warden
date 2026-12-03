@@ -157,7 +157,7 @@ export async function viewHost(
 				watch: opts.watch,
 				...(opts.reason ? { reason: opts.reason } : {}),
 			},
-			`${name} on ${where}: ${view.url}\n(Ctrl-C to stop viewing; the lease stays yours)`
+			`${name} on ${where}: ${view.url}\n(Ctrl-C to stop viewing; the lease is kept)`
 		);
 		if (!opts.json) await (deps.open ?? openBrowser)(ctx, view.url);
 		const why = await hold(ctx, lease, deps);
@@ -165,7 +165,7 @@ export async function viewHost(
 			reportError(ctx, SCOPE, `lease ${lease.id} ended; the view closed`);
 			return 11;
 		}
-		if (!opts.json) note(ctx, `stopped viewing ${name}; lease ${lease.id} is still yours`);
+		if (!opts.json) note(ctx, `stopped viewing ${name}; lease ${lease.id} is kept`);
 		return 0;
 	} finally {
 		view?.stop();

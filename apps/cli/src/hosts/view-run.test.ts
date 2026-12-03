@@ -130,8 +130,6 @@ describe("hostLeaseHint", () => {
 });
 
 describe("viewHost", () => {
-	const seen: number[] = [];
-
 	test("prints the page url, holds while the lease lives, then closes the driver and keeps the lease", async () => {
 		const { ctx, lease } = withHostLease();
 		const f = fakeDriver();
@@ -187,6 +185,7 @@ describe("viewHost", () => {
 		] as const) {
 			const { ctx, lease } = withLocalLease(owner);
 			ctx.now = () => 2_000_000;
+			const seen: number[] = [];
 			const f = fakeDriver();
 			const code = await viewHost(
 				ctx,
@@ -194,11 +193,11 @@ describe("viewHost", () => {
 				{ watch: true, json: true },
 				{
 					connect: async () => {
-						setTimeout(() => ctx.db.deleteLeases([lease.id]), 30);
 						setTimeout(() => {
 							const row = ctx.db.getLease(lease.id);
 							if (row) seen.push(row.heartbeatAt);
-						}, 15);
+							ctx.db.deleteLeases([lease.id]);
+						}, 30);
 						return ok(f.driver);
 					},
 					tickMs: 5,

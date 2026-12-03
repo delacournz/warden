@@ -20,7 +20,7 @@ export type DriverServeDeps = {
 };
 
 const SCOPE = "__driver-serve";
-/** exit codes: 1 bad arguments · 2 the lease is unknown, dead, not a device or not the caller's · 3 no driver */
+/** exit codes: 1 bad arguments · 2 the lease is unknown, dead, not a device or not the caller's (nor `warden view`'s pick) · 3 no driver */
 const EXIT_LEASE = 2;
 const EXIT_ENGINE = 3;
 

@@ -79,7 +79,7 @@ export async function viewLive(
 			ctx,
 			opts.json,
 			{ leaseId: lease.id, ...(host ? { host } : {}), mode: "stream", watch: opts.watch, phases },
-			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window or Ctrl-C to stop viewing; the lease stays yours)`
+			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window or Ctrl-C to stop viewing; the lease is kept)`
 		);
 	};
 	const result = await (deps.run ?? runWardenSession)(ctx, {
@@ -124,6 +124,6 @@ function outcome(
 		reportError(ctx, "view", `lease ${lease.id} ended; the view closed`);
 		return { kind: "done", code: 11 };
 	}
-	if (!opts.json) note(ctx, `stopped viewing ${lease.resource.name}; lease ${lease.id} is still yours`);
+	if (!opts.json) note(ctx, `stopped viewing ${lease.resource.name}; lease ${lease.id} is kept`);
 	return { kind: "done", code: 0 };
 }
