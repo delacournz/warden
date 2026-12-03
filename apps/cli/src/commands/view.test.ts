@@ -195,7 +195,7 @@ describe("warden view: warden cloud TURN", () => {
 		return { ...h, server };
 	}
 
-	test("--ice turn logged in: the cloud's servers reach the viewer and the stream on stdin, never argv or stdout", async () => {
+	test("--ice turn logged in: relay only; the cloud's servers reach the viewer and the stream on stdin, never argv or stdout", async () => {
 		const h = loggedIn(["--ice", "turn", "--json"]);
 		expect(await h.cmd.run(h.ctx)).toBe(0);
 		const [run] = h.runs;
@@ -204,7 +204,7 @@ describe("warden view: warden cloud TURN", () => {
 			"--lease",
 			"R1",
 			"--ice",
-			"auto",
+			"turn",
 			"--ice-servers-stdin",
 		]);
 		expect(run?.streamArgv.join(" ")).not.toContain(FAKE_TURN_CREDENTIAL);

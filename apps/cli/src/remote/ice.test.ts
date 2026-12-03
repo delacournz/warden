@@ -19,7 +19,7 @@ function setup(loggedIn: boolean) {
 }
 
 const AUTO: ResolvedIce = { mode: "auto", servers: [] };
-const TURN: ResolvedIce = { mode: "auto", servers: [], turn: true };
+const TURN: ResolvedIce = { mode: "turn", servers: [] };
 const BYO = { urls: ["turn:mine:3478"], username: "me", credential: "mine" };
 
 describe("withCloudIce", () => {
@@ -39,12 +39,12 @@ describe("withCloudIce", () => {
 		expect(iceCalls()).toEqual([]);
 	});
 
-	test("turn logged in: warden cloud's servers join any BYO ones; the stream stays auto", async () => {
+	test("turn logged in: warden cloud's servers join any BYO ones; the mode stays turn (relay only)", async () => {
 		const { ctx, iceCalls } = setup(true);
 		const r = await withCloudIce(ctx, { ...TURN, servers: [BYO] });
 		expect(r).toEqual({
 			success: true,
-			data: { mode: "auto", servers: [BYO, ...FAKE_RTC_ICE.iceServers], turn: true, cloudTurn: true },
+			data: { mode: "turn", servers: [BYO, ...FAKE_RTC_ICE.iceServers], cloudTurn: true },
 		});
 		expect(iceCalls()).toHaveLength(1);
 	});

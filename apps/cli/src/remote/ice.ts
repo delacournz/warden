@@ -30,7 +30,7 @@ export async function withCloudIce(
 	deps: CloudIceDeps = {}
 ): Promise<Result<ResolvedIce, IceError>> {
 	if (ice.mode === "lan") return ok(ice);
-	const required = ice.turn === true;
+	const required = ice.mode === "turn";
 	const authed = authedApi(ctx);
 	if (!authed.success) return required ? usage(TURN_LOGGED_OUT) : ok(ice);
 	const timeoutMs = deps.timeoutMs ?? (required ? TURN_TIMEOUT_MS : AUTO_TIMEOUT_MS);

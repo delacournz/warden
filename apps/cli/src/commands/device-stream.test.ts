@@ -298,6 +298,20 @@ describe("warden __device-stream: the relay", () => {
 		expect([...w.stdout, ...ctx.stderr, ...(spawned?.argv ?? [])].join("\n")).not.toContain("hunter2");
 	});
 
+	test("--ice turn with servers on stdin runs the publisher relay only (warden view's warden cloud TURN)", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id, "--ice", "turn", "--ice-servers-stdin"];
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		w.stdin.push(`${JSON.stringify({ t: "config", iceServers: JSON.parse(SECRET) })}\n`);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		await Bun.sleep(20);
+		w.stdin.end();
+		expect(await run).toBe(0);
+		const argv = w.spawned[0]?.argv ?? [];
+		expect(argv.slice(argv.indexOf("--ice"), argv.indexOf("--ice") + 2)).toEqual(["--ice", "turn"]);
+		expect([...w.stdout, ...ctx.stderr, ...argv].join("\n")).not.toContain("hunter2");
+	});
+
 	test("--ice-servers-stdin without a good config line is USAGE, never echoed, nothing started", async () => {
 		const ctx = context();
 		ctx.argv = ["--lease", leaseFor(ctx).id, "--ice-servers-stdin"];

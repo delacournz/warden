@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import type { Result } from "@delacour/warden-types/result";
-import { ICE_SERVERS_ENV, type IceMode, type IceServer } from "./ice";
+import { ICE_SERVERS_ENV, type IceServer, type StreamIceMode } from "./ice";
 
 /** The publisher binary, staged beside `warden-simd` (`native/dist`, the platform package's `bin/`, `$WARDEN_HOME/simd/<version>/`). */
 export const STREAM_BINARY = "warden-stream";
@@ -42,7 +42,7 @@ export function locateStreamPublisher(input: {
 }
 
 /** `warden-stream`'s argv. ICE servers never go here (argv is visible to `ps`): see `publisherEnv`. */
-export function publisherArgv(binary: string, auSocket: string, mode: IceMode): string[] {
+export function publisherArgv(binary: string, auSocket: string, mode: StreamIceMode): string[] {
 	return [binary, "--au-socket", auSocket, "--ice", mode];
 }
 

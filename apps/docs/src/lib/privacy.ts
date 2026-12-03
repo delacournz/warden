@@ -205,7 +205,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "To run the device and stream its screen to you. Each device stops when its lease ends or it sits idle. Revyl keeps session data for the period its own policy sets.",
 			},
 			{
-				what: "During a live `warden view` while logged in: a request for short-lived TURN credentials and, only when your machines find no direct path, the stream's encrypted packets (the device's picture and your input)",
+				what: "During a live `warden view` while logged in: a request for short-lived TURN credentials and, with `--ice turn` or when your machines find no direct path, the stream's encrypted packets (the device's picture and your input)",
 				to: "Our own server, which asks Cloudflare (`rtc.live.cloudflare.com`) for the credentials, and Cloudflare's TURN relay, `turn.cloudflare.com`",
 				why: "So a live view works across strict NAT and firewalls. WebRTC encrypts the stream end to end, so the relay passes it on without being able to read it. `warden view --ice lan` makes no such request, and logged out `warden view` never asks for TURN.",
 			},

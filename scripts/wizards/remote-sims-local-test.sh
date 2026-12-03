@@ -312,12 +312,12 @@ step "Optional: try 'WARDEN_HOME=$LAPTOP_HOME warden ui press <ref>' from the sn
 pause
 
 # ── 8 ─────────────────────────────────────────────────────────────────────
-stage "Hosts: watch + drive it in the browser (warden view)"
-step "In a THIRD terminal run this. It opens a browser tab:"
+stage "Hosts: watch + drive it live in the desktop viewer (warden view)"
+step "In a THIRD terminal run this. It opens the desktop viewer (screenshots in a browser tab if no live path):"
 other_terminal "WARDEN_HOME=$LAPTOP_HOME warden view"
-step "Click = tap, drag = swipe, typing types, Esc = home. Portrait only."
-step "Ctrl-C in that terminal when done (the lease stays yours)."
-pause "Done with the browser view? Press Enter"
+step "Click = tap, drag = swipe, typing types."
+step "Close the window or Ctrl-C in that terminal when done (the lease stays yours)."
+pause "Done with the viewer? Press Enter"
 
 # ── 9 ─────────────────────────────────────────────────────────────────────
 stage "Hosts: dev client on the host, Metro here (optional)"

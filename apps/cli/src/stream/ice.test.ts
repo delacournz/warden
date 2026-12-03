@@ -16,7 +16,7 @@ describe("resolveIce mode", () => {
 		expect(mode({ env: { WARDEN_STREAM_ICE: "" }, config: "lan" })).toBe("lan");
 	});
 
-	test("turn needs warden cloud: USAGE, from any source", () => {
+	test("turn without TURN servers needs warden cloud: USAGE, from any source", () => {
 		for (const input of [{ flag: "turn", env: {} }, { env: { WARDEN_STREAM_ICE: "turn" } }]) {
 			const r = resolveIce(input);
 			expect(r.success).toBe(false);
@@ -27,15 +27,23 @@ describe("resolveIce mode", () => {
 		}
 	});
 
-	test("a caller that can fetch warden cloud TURN (warden view) takes turn: the stream runs auto, turn is flagged", () => {
+	test("a caller that can fetch warden cloud TURN (warden view) takes turn before it has servers", () => {
 		for (const input of [{ flag: "turn", env: {} }, { env: { WARDEN_STREAM_ICE: "turn" } }]) {
 			const r = resolveIce({ ...input, cloud: true });
-			expect(r.success && r.data).toEqual({ mode: "auto", servers: [], turn: true });
+			expect(r.success && r.data).toEqual({ mode: "turn", servers: [] });
 		}
 		expect(resolveIce({ flag: "auto", env: {}, cloud: true })).toEqual({
 			success: true,
 			data: { mode: "auto", servers: [] },
 		});
+	});
+
+	test("turn with TURN servers (stdin, flag or env) is relay only: __device-stream on a host takes it", () => {
+		expect(resolveIce({ flag: "turn", servers: SECRET, serversFrom: "the stdin config line", env: {} })).toEqual({
+			success: true,
+			data: { mode: "turn", servers: [{ urls: ["turn:t.example:3478"], username: "u", credential: "hunter2" }] },
+		});
+		expect(resolveIce({ env: { WARDEN_STREAM_ICE: "turn", WARDEN_STREAM_ICE_SERVERS: SECRET } }).success).toBe(true);
 	});
 
 	test("anything else is USAGE naming where it came from", () => {

@@ -242,7 +242,7 @@ export function createViewCommand(deps: ViewDeps = {}) {
 				.option("--browser", "the screenshot page in a browser tab instead of the live viewer")
 				.option(
 					"--ice <mode>",
-					"auto (LAN, tailnet + Cloudflare STUN, + warden cloud TURN when logged in) | lan (no external call) | turn (warden cloud TURN; needs warden login)"
+					"auto (LAN, tailnet + Cloudflare STUN, + warden cloud TURN when logged in) | lan (no external call) | turn (relay only, warden cloud TURN; needs warden login)"
 				)
 				.option("--ice-servers <json>", "BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS")
 				.option("--detach", "hosted device: leave the window open and return (one 30 min token; the lease TTL applies)")
