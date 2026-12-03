@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import type { HostDeviceResource } from "@delacour/warden-core/types";
+import { FAKE_RTC_ICE, FAKE_TURN_CREDENTIAL, fakeServer } from "../remote/api.testing";
 import { type TestContext, testContext } from "../testing";
+import { fakeViewer } from "../viewer/launch.testing";
 import type { WardenSessionInput } from "../viewer/warden-session";
 import { createViewCommand, viewCommand } from "./view";
 
@@ -149,10 +151,280 @@ describe("warden view: live", () => {
 		expect(b.pages).toEqual([{ leaseId: b.lease.id, watch: false }]);
 	});
 
-	test("--ice turn is refused: it needs warden cloud", async () => {
+	test("--ice turn is refused while logged out: it needs warden login (warden cloud)", async () => {
 		const h = harness(["--ice", "turn"], "connect");
 		expect(await h.cmd.run(h.ctx)).toBe(1);
 		expect(h.ctx.stderr.join("\n")).toContain("warden cloud");
+		expect(h.ctx.stderr.join("\n")).toContain("warden login");
+		expect(h.runs).toEqual([]);
+	});
+});
+
+describe("warden view: relayed host (host add --cloud)", () => {
+	test("__device-stream rides __relay-dial (signalling only), never ssh; the media is WebRTC", async () => {
+		const h = harness([], "connect");
+		putHost(h.ctx.db, {
+			name: "mac",
+			ssh: { hostname: "relay" },
+			relay: { apiUrl: "https://api.test", hostId: "h1", account: "work" },
+			addedAt: 1,
+		});
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		const argv = h.runs[0]?.streamArgv ?? [];
+		expect(argv).not.toContain("ssh");
+		expect(argv.slice(argv.indexOf("__relay-dial"), argv.indexOf("--") + 1)).toEqual([
+			"__relay-dial",
+			"--api",
+			"https://api.test",
+			"--host-id",
+			"h1",
+			"--account",
+			"work",
+			"--",
+		]);
+		expect(argv.slice(-5)).toEqual(["__device-stream", "--lease", "R1", "--ice", "auto"]);
+	});
+});
+
+describe("warden view: warden cloud TURN", () => {
+	function loggedIn(argv: string[], live: "connect" | "fallback" = "connect") {
+		const h = harness(argv, live);
+		const server = fakeServer();
+		h.ctx.fetch = server.fetch;
+		h.ctx.env = { ...h.ctx.env, WARDEN_API_URL: "https://api.test", WARDEN_TOKEN: server.token };
+		return { ...h, server };
+	}
+
+	test("--ice turn logged in: relay only; the cloud's servers reach the viewer and the stream on stdin, never argv or stdout", async () => {
+		const h = loggedIn(["--ice", "turn", "--json"]);
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		const [run] = h.runs;
+		expect(run?.streamArgv.slice(-6)).toEqual([
+			"__device-stream",
+			"--lease",
+			"R1",
+			"--ice",
+			"turn",
+			"--ice-servers-stdin",
+		]);
+		expect(run?.streamArgv.join(" ")).not.toContain(FAKE_TURN_CREDENTIAL);
+		expect(JSON.parse(run?.configLine ?? "{}")).toEqual({ t: "config", iceServers: FAKE_RTC_ICE.iceServers });
+		expect(run?.firstLine.iceServers).toEqual([
+			{ urls: ["stun:stun.cloudflare.com:3478"] },
+			...FAKE_RTC_ICE.iceServers,
+		]);
+		expect(h.ctx.stdout.join("") + h.ctx.stderr.join("")).not.toContain(FAKE_TURN_CREDENTIAL);
+		expect(h.server.calls.filter((c) => c.path === "/v1/rtc/ice")).toHaveLength(1);
+	});
+
+	test("WARDEN_STREAM_ICE=turn works the same; a 503 is an error that names the reason", async () => {
+		const h = loggedIn([]);
+		h.ctx.env.WARDEN_STREAM_ICE = "turn";
+		h.server.rtcIce = {
+			status: 503,
+			body: { success: false, error: "TURN is not configured", code: "RTC_UNAVAILABLE" },
+		};
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		expect(h.ctx.stderr.join("\n")).toContain("TURN is not configured");
+		expect(h.runs).toEqual([]);
+	});
+
+	test("auto logged in adds the cloud's TURN; the fallback names it", async () => {
+		const h = loggedIn([], "fallback");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.runs[0]?.configLine).toContain("turn:turn.cloudflare.com");
+		expect(h.ctx.stderr.join("\n")).toContain("tried: LAN, tailnet, STUN and warden cloud TURN");
+		expect(h.ctx.stderr.join("\n")).not.toContain(FAKE_TURN_CREDENTIAL);
+	});
+
+	test("--ice turn's fallback says only the relay was tried", async () => {
+		const h = loggedIn(["--ice", "turn"], "fallback");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		const stderr = h.ctx.stderr.join("\n");
+		expect(stderr).toContain("tried: warden cloud TURN relay only");
+		expect(stderr).not.toContain("LAN, tailnet");
+	});
+
+	test("auto logged in with an API that has no /v1/rtc/ice streams with STUN alone, silently", async () => {
+		const h = loggedIn([]);
+		h.server.rtcIce = { status: 404, body: { success: false, error: "no route", code: "NOT_FOUND" } };
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.runs[0]?.configLine).toBeUndefined();
+		expect(h.runs[0]?.firstLine.iceServers).toEqual([{ urls: ["stun:stun.cloudflare.com:3478"] }]);
+	});
+
+	test("--ice lan logged in makes no warden cloud call", async () => {
+		const h = loggedIn(["--ice", "lan"]);
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.server.calls.filter((c) => c.path === "/v1/rtc/ice")).toEqual([]);
+	});
+});
+
+function setup(argv: string[], opts: { leases?: number; env?: Record<string, string> } = {}) {
+	const server = fakeServer();
+	const viewer = fakeViewer();
+	const c = testContext(argv, { fetch: server.fetch, sleep: () => new Promise(() => undefined), spawn: viewer.spawn });
+	ctxs.push(c);
+	c.env = {
+		...c.env,
+		WARDEN_API_URL: "https://api.test",
+		WARDEN_TOKEN: server.token,
+		WARDEN_SESSION_ID: "me",
+		WARDEN_VIEWER_PATH: "/dev/warden-viewer",
+		...opts.env,
+	};
+	for (let n = 1; n <= (opts.leases ?? 1); n++) {
+		server.devices.set(`rd${n}`, {
+			id: `rd${n}`,
+			platform: "ios",
+			status: "ready",
+			deviceModel: "iphone-17",
+			idleTimeoutS: 300,
+			startedAt: "2026-10-28T00:00:00.000Z",
+		});
+		c.db.insertLease(
+			{
+				resource: { kind: "remote-device", platform: "ios", id: `rd${n}`, name: "iphone-17" },
+				owner: { kind: "agent", sessionId: "me", cwd: "/" },
+				ttlMs: 60_000,
+			},
+			c.now()
+		);
+	}
+	return { c, server, viewer };
+}
+
+describe("warden view: hosted (provider kind)", () => {
+	test("opens the only remote lease as drive, returns the viewer's exit code, --json summary", async () => {
+		const { c, server, viewer } = setup(["--json"]);
+		viewer.exit(3);
+		expect(await viewCommand.run(c)).toBe(3);
+		expect(viewer.spawns[0]?.cmd).toEqual(["/dev/warden-viewer"]);
+		expect(server.viewerTokens[0]?.scope).toBe("drive");
+		const [lease] = c.db.listLeases();
+		expect(JSON.parse(c.stdout.join("\n"))).toEqual({
+			leaseId: lease?.id,
+			remoteId: "rd1",
+			scope: "drive",
+			detached: false,
+			exitCode: 3,
+		});
+	});
+
+	test("--watch is the view scope", async () => {
+		const { c, server, viewer } = setup(["--watch"]);
+		viewer.exit(0);
+		expect(await viewCommand.run(c)).toBe(0);
+		expect(server.viewerTokens[0]?.scope).toBe("view");
+	});
+
+	test("--detach --json adds the pid and returns while the viewer runs", async () => {
+		const { c, server, viewer } = setup(["--detach", "--json"]);
+		expect(await viewCommand.run(c)).toBe(0);
+		expect(server.viewerTokens[0]).toMatchObject({ scope: "drive", ttlS: 1800 });
+		expect(viewer.stdinClosed()).toBe(true);
+		expect(JSON.parse(c.stdout.join("\n"))).toMatchObject({ detached: true, exitCode: 0, pid: 4242 });
+	});
+
+	test("a viewer error event is reported on stderr", async () => {
+		const { c, viewer } = setup([]);
+		viewer.say({ event: "error", message: "webrtc unavailable" });
+		viewer.exit(1);
+		expect(await viewCommand.run(c)).toBe(1);
+		expect(c.stderr.join("\n")).toContain("webrtc unavailable");
+	});
+
+	test("closing with Shut down stops the hosted device and releases the lease", async () => {
+		const { c, server, viewer } = setup(["--json"]);
+		viewer.say({ event: "close", release: true });
+		viewer.exit(0);
+		expect(await viewCommand.run(c)).toBe(0);
+		expect(server.devices.get("rd1")?.status).toBe("stopped");
+		expect(c.db.listLeases()).toEqual([]);
+		expect(JSON.parse(c.stdout.join("\n"))).toMatchObject({ released: true, remoteStopped: ["rd1"] });
+	});
+
+	test("closing with Keep running leaves the device and the lease", async () => {
+		const { c, server, viewer } = setup([]);
+		viewer.say({ event: "close", release: false });
+		viewer.exit(0);
+		expect(await viewCommand.run(c)).toBe(0);
+		expect(server.devices.get("rd1")?.status).toBe("ready");
+		expect(c.db.listLeases()).toHaveLength(1);
+	});
+
+	test("Ctrl+C stops the hosted device and releases the lease", async () => {
+		const { c, server, viewer } = setup([]);
+		const run = viewCommand.run(c);
+		await Bun.sleep(5);
+		process.emit("SIGINT");
+		viewer.exit(0);
+		expect(await run).toBe(0);
+		expect(server.devices.get("rd1")?.status).toBe("stopped");
+		expect(c.db.listLeases()).toEqual([]);
+	});
+
+	test("--detach never releases", async () => {
+		const { c, server } = setup(["--detach"]);
+		expect(await viewCommand.run(c)).toBe(0);
+		expect(server.devices.get("rd1")?.status).toBe("ready");
+		expect(c.db.listLeases()).toHaveLength(1);
+	});
+
+	test("no lease at all → hint to claim one", async () => {
+		const { c, viewer } = setup([], { leases: 0 });
+		expect(await viewCommand.run(c)).toBe(1);
+		expect(c.stderr.join("\n")).toContain("warden claim ios|android");
+		expect(viewer.spawns).toEqual([]);
+	});
+
+	test("several remote leases → listed; naming one works", async () => {
+		const { c, viewer } = setup([], { leases: 2 });
+		expect(await viewCommand.run(c)).toBe(1);
+		expect(c.stderr.join("\n")).toContain("2 remote device leases");
+		c.stderr.length = 0;
+		c.argv = ["rd2"];
+		viewer.exit(0);
+		expect(await viewCommand.run(c)).toBe(0);
+		expect(viewer.stdin[0]?.deviceId).toBe("rd2");
+	});
+
+	test("without a build for this OS (and no override) it says so and starts nothing", async () => {
+		const { c, viewer } = setup([], { env: { WARDEN_VIEWER_PATH: "" } });
+		c.os = "linux";
+		expect(await viewCommand.run(c)).toBe(1);
+		expect(c.stderr.join("\n")).toContain("warden view isn't available on linux yet");
+		expect(viewer.spawns).toEqual([]);
+	});
+});
+
+describe("warden view: picks the session kind by lease", () => {
+	test("a bare view with an own hosted lease and an own host lease opens the hosted one", async () => {
+		const { c, server, viewer } = setup([]);
+		putHost(c.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
+		c.db.insertLease(
+			{ resource: HOST_DEVICE, owner: { kind: "agent", sessionId: "me", cwd: "/" }, ttlMs: 60_000 },
+			c.now()
+		);
+		viewer.exit(0);
+		expect(await viewCommand.run(c)).toBe(0);
+		expect(server.viewerTokens[0]?.scope).toBe("drive");
+		expect(viewer.stdin[0]?.deviceId).toBe("rd1");
+	});
+
+	test("--browser and --ice are refused for a hosted device", async () => {
+		for (const flags of [["--browser"], ["--ice", "lan"], ["--ice-servers", "[]"]]) {
+			const { c, viewer } = setup(flags);
+			expect(await viewCommand.run(c)).toBe(1);
+			expect(c.stderr.join("\n")).toContain("is for local and host leases");
+			expect(viewer.spawns).toEqual([]);
+		}
+	});
+
+	test("--detach is refused for a host lease", async () => {
+		const h = harness(["--detach"], "connect");
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		expect(h.ctx.stderr.join("\n")).toContain("--detach is for hosted devices");
 		expect(h.runs).toEqual([]);
 	});
 });

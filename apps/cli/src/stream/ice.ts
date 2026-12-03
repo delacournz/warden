@@ -3,6 +3,9 @@ import { ok, type Result } from "@delacour/warden-types/result";
 /** `auto`: host candidates + Cloudflare's credential-free public STUN (+ any BYO servers); `lan`: host candidates only, no external call. */
 export type IceMode = "auto" | "lan";
 
+/** The stream's mode: `IceMode`, or `turn` = relayed pairs only (`warden-stream --ice turn`), which needs TURN servers. */
+export type StreamIceMode = IceMode | "turn";
+
 export type IceServer = { urls: string[]; username?: string; credential?: string };
 
 export const ICE_ENV = "WARDEN_STREAM_ICE";
@@ -13,7 +16,8 @@ export const CLOUDFLARE_STUN: IceServer = { urls: ["stun:stun.cloudflare.com:347
 
 export type IceError = { code: "USAGE"; message: string };
 
-export type ResolvedIce = { mode: IceMode; servers: IceServer[] };
+/** `cloudTurn`: `servers` holds warden cloud's TURN servers (`remote/ice.ts` `withCloudIce`). */
+export type ResolvedIce = { mode: StreamIceMode; servers: IceServer[]; cloudTurn?: true };
 
 const TURN_NEEDS_CLOUD =
 	"--ice turn needs warden login (warden cloud); use --ice auto or lan, or bring your own TURN servers with --ice-servers / WARDEN_STREAM_ICE_SERVERS";
@@ -22,10 +26,9 @@ function usage(message: string): Result<never, IceError> {
 	return { success: false, error: { code: "USAGE", message } };
 }
 
-function parseMode(value: string, from: string): Result<IceMode, IceError> {
-	if (value === "auto" || value === "lan") return ok(value);
-	if (value === "turn") return usage(TURN_NEEDS_CLOUD);
-	return usage(`${from} must be auto or lan, got ${JSON.stringify(value)}`);
+function parseMode(value: string, from: string): Result<StreamIceMode, IceError> {
+	if (value === "auto" || value === "lan" || value === "turn") return ok(value);
+	return usage(`${from} must be auto, lan or turn, got ${JSON.stringify(value)}`);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -71,7 +74,8 @@ export function parseIceServers(json: string, from: string): Result<IceServer[],
 
 /**
  * The stream's ICE policy. Mode: `--ice` > `WARDEN_STREAM_ICE` > `warden.config.ts` `stream.ice` > `auto`; `turn` is
- * USAGE (warden cloud only). Servers: `--ice-servers` > `WARDEN_STREAM_ICE_SERVERS` (an empty value is unset).
+ * relay only and needs TURN servers: USAGE without any, unless `cloud` (a caller that fetches warden cloud's next).
+ * Servers: `--ice-servers` > `WARDEN_STREAM_ICE_SERVERS` (an empty value is unset).
  */
 export function resolveIce(input: {
 	flag?: string;
@@ -80,6 +84,8 @@ export function resolveIce(input: {
 	serversFrom?: string;
 	env: Readonly<Record<string, string | undefined>>;
 	config?: IceMode;
+	/** the caller adds warden cloud TURN servers to `turn` (`warden view`); else `turn` needs servers given here */
+	cloud?: true;
 }): Result<ResolvedIce, IceError> {
 	const envMode = input.env[ICE_ENV] || undefined;
 	const mode =
@@ -97,10 +103,11 @@ export function resolveIce(input: {
 				? parseIceServers(envServers, ICE_SERVERS_ENV)
 				: ok([]);
 	if (!servers.success) return servers;
+	if (mode.data === "turn" && servers.data.length === 0 && input.cloud !== true) return usage(TURN_NEEDS_CLOUD);
 	return ok({ mode: mode.data, servers: servers.data });
 }
 
 /** The `iceServers` both ends use for `mode` (the viewer's peer gets the same list `warden-stream` builds). */
-export function iceServersFor(mode: IceMode, given: readonly IceServer[]): IceServer[] {
+export function iceServersFor(mode: StreamIceMode, given: readonly IceServer[]): IceServer[] {
 	return mode === "lan" ? [] : [CLOUDFLARE_STUN, ...given];
 }

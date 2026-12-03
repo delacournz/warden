@@ -1,5 +1,5 @@
 import { appendFileSync } from "node:fs";
-import { getGrant, HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
+import { getGrant, HOST_OWNER_ENV, parseHostOwner } from "@delacour/warden-core/hosts/registry";
 import { type HostOwner, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
@@ -75,9 +75,12 @@ function leaseRefusal(
 	return foreign.length > 0 ? `refused: ${foreign.join(" ")} is held by another owner on this host` : undefined;
 }
 
-type ServeOpts = { key?: string };
+type ServeOpts = { key?: string; relayOwner?: string };
 
-/** Who the command runs as: the grant of the ssh key (`--key`, written into authorized_keys by `host grant`). */
+/**
+ * Who the command runs as: the grant of the ssh key (`--key`, written into authorized_keys by `host grant`), or the
+ * owner warden-api vouched for on a relayed channel (`--relay-owner`, passed only by `host serve --uplink`).
+ */
 type Refused = { message: string; exit: number };
 
 const refuse = (message: string, exit: number): Result<HostOwner, Refused> => ({
@@ -86,6 +89,10 @@ const refuse = (message: string, exit: number): Result<HostOwner, Refused> => ({
 });
 
 function callerOwner(ctx: CommandContext, opts: ServeOpts): Result<HostOwner, Refused> {
+	if (opts.relayOwner !== undefined) {
+		const owner = opts.key === undefined ? parseHostOwner(opts.relayOwner) : undefined;
+		return owner ? ok(owner) : refuse("--relay-owner: not a {machineId, user} owner", 1);
+	}
 	if (opts.key === undefined) return refuse("--key is required", 1);
 	const grant = getGrant(ctx.store(), opts.key);
 	if (grant === undefined) {
@@ -156,7 +163,10 @@ export function createHostServeCommand(deps: HostServeDeps = {}) {
 		summary: "the forced command a warden host grant installs: runs one allowed warden command for a laptop (internal)",
 		hidden: true,
 		register: (cmd, ctx, done) => {
-			cmd.option("--key <fingerprint>").action(async (opts) => done(await serve(ctx, deps, opts)));
+			cmd
+				.option("--key <fingerprint>")
+				.option("--relay-owner <json>")
+				.action(async (opts) => done(await serve(ctx, deps, opts)));
 		},
 	});
 }

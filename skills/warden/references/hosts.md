@@ -22,23 +22,32 @@ A **host** is another Mac (a desk Mac, a Mac mini over Tailscale, EC2 Mac, MacSt
 
 Example GitHub Actions workflow (macOS runner, userspace tailscaled, `TS_AUTHKEY` secret): `.github/workflows/remote-host.yml` in the warden repo.
 
+## No inbound at all: through warden-api (`host uplink`, `host add --cloud`)
+
+| Where | Command | What happens |
+|---|---|---|
+| the machine | `WARDEN_HOST_TOKEN=<t> warden host uplink [--api <url>] [--token-file <file>]` | One outbound WebSocket to warden-api (`--api`, else `$WARDEN_API_URL`, else the hosted one); the token comes from `--token-file` or `$WARDEN_HOST_TOKEN`, never a flag value. Each command a laptop sends runs through the same forced `__host-serve`, allowlist and TTL leases as ssh. Redials 1 s → 30 s; holds until Ctrl-C / SIGTERM, or exits 1 when warden-api ends it for good (token refused or revoked, another uplink for the host took over, hosted session over) |
+| laptop | `warden host add <name> --cloud [--host-id <id>] [--json]` | Uses this laptop's `warden login` session (account + org pinned on the record): picks `--host-id`, else the account's host called `<name>`, else its only one. Records it with the hosted session's end (`expiresAt`) and reads its warden if it is online. Can't go with `--ssh`, `--identity`, `--proxy-command`, `--jump`, `--host-key`, `--granted` |
+
+Then `claim --host`, `ui`, `app ensure`, `host run`, `host fetch` and `host doctor` work as over ssh. Not yet over the relay: `warden dev --host` (no port forward for Metro; row 151). A hosted Mac's leases are capped at its `expiresAt` and end `LEASE_LOST` `host_expired`. A relay failure is exit 255 like ssh's: `HOST_AUTH` for a refused session, else `HOST_UNREACHABLE` (`relay: HOST_OFFLINE` = no uplink).
+
 ## Claim on a host (`claim --host`)
 
 `warden claim ios|android --host <name> [--profile <slug>] [--runtime <r>] [--count <n>] [--max <n>] [--wait <d> | --no-wait] [--priority <n>] [--label <x>] [--ttl <d>] [--idempotency-key <k>] [--json]`
 
-→ `{ leases: [{ leaseId, host, remoteLeaseId, platform, udid, name, action, ttlMs, label? }], udids }`
+→ `{ leases: [{ leaseId, host, remoteLeaseId, platform, udid, name, action, ttlMs, expiresAt?, label? }], udids }`
 
 | Step | What happens |
 |---|---|
 | claim | The host's warden runs `claim <platform> --json --idempotency-key <key> --ttl <WARDEN_REMOTE_TTL, default 90s>` with the flags above: allocation, the boot queue and capacity are the host's. Its wait lines are printed here as `<host>: …` |
 | unreachable | Tried 3 times with the same key, so a claim that landed before the link dropped comes back, not twice. Then exit 12 `HOST_UNREACHABLE`. `HOST_AUTH` is not retried |
 | host refused | Its claim error keeps its code and exit (`NO_DEVICE` 5, `NO_CAPACITY` 7, …), prefixed `<host>: ` |
-| lease | One local `host-device` lease per device, owned by the caller, `--ttl` as usual (default 30m). |
+| lease | One local `host-device` lease per device, owned by the caller, `--ttl` as usual (default 30m). A hosted Mac's session end caps it (`expiresAt`) |
 | keepalive | A detached `warden __host-keepalive --host <name>` (one per host) renews the host leases every 30 s while the local ones live |
 
 `warden heartbeat` / `warden release [--shutdown]` on a host lease forward to the host (`heartbeat <remote ids> --json`, `release <remote ids> --json [--shutdown]`). An unreachable host on release is a note: the lease is gone here, and the host's expires within its TTL. `warden ls` shows a `HOST` column when there are host leases; `warden ls --hosts` lists only them. `warden check --udid <udid>` knows host leases. `warden host rm <name>` refuses while it backs leases.
 
-`--host` can't go with `--physical`, `--serial` or `--udid` (exit 1).
+`--host` can't go with `--remote`, `--view`, `--physical`, `--serial` or `--udid` (exit 1).
 
 How a host lease ends without a release (`host_lost` in `warden events`; a `warden run` / `warden dev` holding it stops with `LEASE_LOST`, exit 11):
 
@@ -46,6 +55,7 @@ How a host lease ends without a release (`host_lost` in `warden events`; a `ward
 |---|---|
 | `unreachable` | 3 renewals in a row could not reach the host (≈ 90 s) |
 | `remote_gone` | the host no longer holds the lease (its gc expired it, or a person released it there) |
+| `host_expired` | a hosted Mac's session ended (`expiresAt`); heartbeats warn from 10 min before. Renewing is a person's call, never automatic |
 
 A laptop that vanishes (sleep, crash, network) holds the host's device for at most its TTL: the host's lease has no pid, only heartbeat + TTL, and the host's gc reaps it.
 
@@ -61,7 +71,7 @@ Put the app on it first: `warden app ensure --lease <host lease id> [--kind <dev
 
 `warden e2e` / `warden batch` on a host's devices: not yet. `close --release` releases the lease on the host too. Someone else's host lease is `device_foreign` (exit 2).
 
-A person watches or drives it: `warden view [<lease id>] [--watch] [--browser] [--ice auto|lan] [--ice-servers <json>] [--json]`, for a device lease here or a host lease. It opens the desktop viewer (downloaded once per version to `$WARDEN_HOME/viewer/<version>/`; `WARDEN_VIEWER_PATH` overrides) playing `warden __device-stream` live over WebRTC (≈58 fps; for a host lease the stream runs on the host and its signalling rides ssh). The window is the peer: click = tap, drag = swipe, keys type, plus home / shake / rotate / location / open URL in its bar; its HUD reads `<fps> · <rtt> · <Mb/s> · P2P lan|tailnet|srflx|TURN`. Input the device refuses shows as a notice (`input: clearing a field first is not supported here`, keys other than Enter / Backspace). `--ice` (> `WARDEN_STREAM_ICE` > `stream.ice` > `auto`) as for the stream below; `turn` exits 1; your own TURN: `WARDEN_STREAM_ICE_SERVERS` or `--ice-servers` (the flag wins; either reaches the stream on stdin, never its argv or logs; prefer the env, a flag shows in `ps`). No viewer for this OS, no connection within 5 s of the answer, or the stream ending mid-view warns `<reason> (tried: …); showing screenshots instead` and falls back to the page; `--browser` goes straight to it. The page is served on `127.0.0.1` (a random token path; only that host and origin) and opened in the browser (not with `--json`); frames come from the driver's screenshot (half scale, a few per second), a click is a tap, a drag a swipe, keys type (Enter / Backspace / Tab / arrows as keys, Esc = home), portrait input only. `--json`: one line, live `{ leaseId, host?, mode: "stream", watch, phases: { ready?, offer, answer, connected } }` (ms since start), page `{ leaseId, host?, mode: "browser", url, watch, reason? }`. `--watch` refuses input. Holds until the window closes, Ctrl-C (exit 0, the lease stays yours) or the lease ends (exit 11). A bare `warden view` picks only this terminal's own lease (a user lease belongs to the shell that claimed it): from another terminal pass the id; with none of its own it exits 1 listing the host leases here and `warden view <leaseId>`.
+A person watches or drives it: `warden view [<lease id>] [--watch] [--browser] [--ice auto|lan|turn] [--ice-servers <json>] [--json]`, for a device lease here or a host lease. It opens the desktop viewer (downloaded once per version to `$WARDEN_HOME/viewer/<version>/`; `WARDEN_VIEWER_PATH` overrides) playing `warden __device-stream` live over WebRTC (≈58 fps; for a host lease the stream runs on the host and its signalling rides ssh, or warden-api for a relayed host (`host add --cloud`); the media never goes through warden-api). The window is the peer: click = tap, drag = swipe, keys type, plus home / shake / rotate / location / open URL in its bar; its HUD reads `<fps> · <rtt> · <Mb/s> · P2P lan|tailnet|srflx|TURN`. Input the device refuses shows as a notice (`input: clearing a field first is not supported here`, keys other than Enter / Backspace). `--ice` (> `WARDEN_STREAM_ICE` > `stream.ice` > `auto`) as for the stream below, plus warden cloud TURN: `turn` = relayed pairs only (HUD `TURN`) through short-lived TURN servers from warden cloud (`POST /v1/rtc/ice`, 10 min; a stream keeps its relay past that, a later reconnect needs a new `warden view`), with your own TURN servers added if set; it exits 1 naming `warden login` when logged out or when warden cloud has none; `auto` while logged in adds warden cloud TURN as a fallback path, and quietly streams with STUN alone when warden cloud can't (2.5 s); `lan` never calls out. Either way the servers reach the viewer and the stream on stdin only; your own TURN: `WARDEN_STREAM_ICE_SERVERS` or `--ice-servers` (the flag wins; either reaches the stream on stdin, never its argv or logs; prefer the env, a flag shows in `ps`). No viewer for this OS, no connection within 5 s of the answer, or the stream ending mid-view warns `<reason> (tried: …); showing screenshots instead` and falls back to the page; `--browser` goes straight to it. The page is served on `127.0.0.1` (a random token path; only that host and origin) and opened in the browser (not with `--json`); frames come from the driver's screenshot (half scale, a few per second), a click is a tap, a drag a swipe, keys type (Enter / Backspace / Tab / arrows as keys, Esc = home), portrait input only. `--json`: one line, live `{ leaseId, host?, mode: "stream", watch, phases: { ready?, offer, answer, connected } }` (ms since start), page `{ leaseId, host?, mode: "browser", url, watch, reason? }`. `--watch` refuses input. Holds until the window closes, Ctrl-C (exit 0, the lease stays yours) or the lease ends (exit 11). A bare `warden view` picks only this terminal's own lease (a user lease belongs to the shell that claimed it): from another terminal pass the id; with none of its own it exits 1 listing the host leases here and `warden view <leaseId>`. `--detach` is for hosted devices only.
 
 ## Dev client on a host's device (`warden dev --host`)
 
@@ -98,7 +108,7 @@ The grant is a forced command in the host's `~/.ssh/authorized_keys`: `command="
 | `claim … --json` | the session selector refused; no `--ttl` = `WARDEN_REMOTE_TTL` on the host (default `90s`) |
 | `heartbeat … --json`, `release … --json` | the session selector, `--all` and `--udid` refused; a lease id held by another owner refused |
 | `__driver-serve --lease <id>` | the driver of the caller's own device lease, on stdio |
-| `__device-stream --lease <id> [--ice auto\|lan] [--ice-servers <json> \| --ice-servers-stdin] [--watch] [--fps <n>]`, `__device-stream --check` | live WebRTC video of the caller's own device lease (what `warden view` runs): `warden-stream`'s NDJSON signalling on stdio plus `screen` / `input-error` lines, viewer input applied as live touch and driver calls (or refused as `input-error`); `--ice-servers-stdin` reads `{"t":"config","iceServers":[…]}` as the first stdin line; `--watch` refuses all input; `--ice turn` exits 2 (warden cloud only); `--check` names the publisher the host would run |
+| `__device-stream --lease <id> [--ice auto\|lan] [--ice-servers <json> \| --ice-servers-stdin] [--watch] [--fps <n>]`, `__device-stream --check` | live WebRTC video of the caller's own device lease (what `warden view` runs): `warden-stream`'s NDJSON signalling on stdio plus `screen` / `input-error` lines, viewer input applied as live touch and driver calls (or refused as `input-error`); `--ice-servers-stdin` reads `{"t":"config","iceServers":[…]}` as the first stdin line; `--watch` refuses all input; `--ice turn` = relayed pairs only and needs TURN servers (stdin, `--ice-servers` or the env), else exits 2 (`warden view --ice turn` fetches warden cloud's and passes `--ice turn --ice-servers-stdin`); `--check` names the publisher the host would run |
 | `__host-recv … --json` | an app build as a tar on stdin, named by its content hash: unpacked into the host's uploads only if its content matches; `app ensure` asks first whether the host has it |
 | `port claim … --json`, `port release … --json`, `port ls --json` | the host end of `dev --host`'s forward; `port release --force` refused |
 | `perf <sub>`, `golden ls\|ensure`, `builds ls`, `capacity`, `queue` (text or `--json`) | `host run`; see above |
@@ -122,4 +132,4 @@ Every call is `ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnown
 | `HOST_VERSION_SKEW` | 14 | the host runs another warden version: `warden host setup <name>` |
 | `HOST_UNKNOWN` | 15 | no host by that name: `warden host ls` |
 
-Rows 140-150 in troubleshooting.md.
+Rows 140-151 in troubleshooting.md.

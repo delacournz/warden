@@ -8,7 +8,7 @@ import { ok, type Result } from "@delacour/warden-types/result";
 import type { UiDevice } from "../agent-ui/device";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
-import { type IceMode, type ResolvedIce, resolveIce } from "../stream/ice";
+import { type IceMode, type ResolvedIce, resolveIce, type StreamIceMode } from "../stream/ice";
 import {
 	locateStreamPublisher,
 	type PublisherError,
@@ -288,7 +288,7 @@ async function relay(
 		driver: Driver;
 		service: StreamService;
 		publisher: string;
-		mode: IceMode;
+		mode: StreamIceMode;
 		servers: Parameters<typeof publisherEnv>[1];
 		fps: number;
 		write: (bytes: Uint8Array) => void;
@@ -385,7 +385,7 @@ export function createDeviceStreamCommand(deps: DeviceStreamDeps = {}) {
 		register: (cmd, ctx, done) => {
 			cmd
 				.option("--lease <id>")
-				.option("--ice <mode>", "auto | lan")
+				.option("--ice <mode>", "auto | lan | turn (relay only; needs TURN servers)")
 				.option("--ice-servers <json>", "BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS")
 				.option("--ice-servers-stdin", 'read iceServers from a first stdin line {"t":"config","iceServers":[…]}')
 				.option("--watch", "apply no input: every frame comes back as input-error")

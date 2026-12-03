@@ -68,8 +68,8 @@ Devices:
   host                          drive another Mac's sims / emulators over ssh:
                                 add, setup, doctor, run, fetch, ls, rm (host
                                 side: grant, revoke)
-  view [leaseId]                watch and drive a leased device live in the
-                                desktop viewer
+  view [leaseId|remoteId]       watch and drive a leased device live in the
+                                desktop viewer: local, a host's, or hosted
 
 Builds:
   app                           fingerprint an Expo app and install the matching
@@ -83,6 +83,20 @@ Builds:
                                 native app builds
   pods                          CocoaPods install shared across worktrees:
                                 install, list, remove, prune
+
+Account:
+  login                         log in to warden cloud (remote simulators) in
+                                the browser
+  logout                        log out of warden cloud and forget the saved
+                                token
+  account                       list warden cloud accounts, pick the default, or
+                                remove one
+  whoami                        show the warden cloud account, organization,
+                                balance and remote-device status
+  billing                       show the warden cloud balance and ledger, or top
+                                up credit
+  org                           list, create or switch warden cloud
+                                organizations, or link directories to one
 
 Commands:
   ui                            drive a leased simulator / emulator (agents):
@@ -163,6 +177,10 @@ Options:
                            (implies --physical)
   --udid <udid...>         ios: claim these physical devices by CoreDevice UDID
                            (implies --physical)
+  --remote                 lease a hosted device from warden cloud (warden login
+                           first)
+  --view                   with --remote: open the device in the warden viewer
+                           and stay until it closes
   --host <name>            claim on a warden host (warden host add) over ssh;
                            the host allocates and boots
   --idempotency-key <key>  a repeat claim with this key (same owner, leases
@@ -2079,6 +2097,8 @@ Commands:
                             to grant on a host or pass to host attach
   attach                    on a machine with no inbound ssh (a CI runner): a
                             user-level sshd that lets one laptop key in
+  uplink                    on the host: keep an outbound link to warden-api so
+                            laptops reach it with no inbound at all
   setup <name>              install this warden on the host (no sudo), fetch its
                             helper, grant this laptop's key
   doctor <name>             check a host: reachable, key accepted, same warden
@@ -2114,6 +2134,10 @@ Options:
                          trusting the first one seen
   --granted              the host already grants this laptop's key (host
                          attach): use it, no setup
+  --cloud                reach it through warden-api (warden host uplink there,
+                         or a hosted Mac), not ssh
+  --host-id <id>         with --cloud: which of the account's hosts (default:
+                         the one named <name>)
   --json                 machine-readable output
   -h, --help             display help for command
 
@@ -2151,6 +2175,18 @@ Options:
   --for <duration>        stop after this long (default: until Ctrl-C / SIGTERM)
   --json                  machine-readable output
   -h, --help              display help for command
+
+$ warden host uplink --help
+Usage: warden host uplink [options]
+
+on the host: keep an outbound link to warden-api so laptops reach it with no
+inbound at all
+
+Options:
+  --api <url>          warden-api (default: $WARDEN_API_URL, else the hosted
+                       one)
+  --token-file <file>  the host token (default: $WARDEN_HOST_TOKEN)
+  -h, --help           display help for command
 
 $ warden host setup --help
 Usage: warden host setup [options] <name>
@@ -4826,7 +4862,7 @@ stream a leased device live over WebRTC, signalling on stdin/stdout (internal)
 
 Options:
   --lease <id>
-  --ice <mode>          auto | lan
+  --ice <mode>          auto | lan | turn (relay only; needs TURN servers)
   --ice-servers <json>  BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS
   --ice-servers-stdin   read iceServers from a first stdin line
                         {"t":"config","iceServers":[…]}
@@ -4884,7 +4920,8 @@ for a laptop (internal)
 
 Options:
   --key <fingerprint>
-  -h, --help           display help for command"
+  --relay-owner <json>
+  -h, --help            display help for command"
 `;
 
 exports[`help output warden __host-tunnel --help (and nested subcommands) 1`] = `
@@ -4898,6 +4935,20 @@ Options:
   --lease <id>
   --json
   -h, --help     display help for command"
+`;
+
+exports[`help output warden __relay-dial --help (and nested subcommands) 1`] = `
+"$ warden __relay-dial --help
+Usage: warden __relay-dial [options] [cmd...]
+
+run one command on a relayed host through warden-api, like ssh would (internal)
+
+Options:
+  --api <url>
+  --host-id <id>
+  --account <name>
+  --organization <id>
+  -h, --help           display help for command"
 `;
 
 exports[`help output warden __ios-runner-host --help (and nested subcommands) 1`] = `
@@ -5383,22 +5434,233 @@ Options:
 
 exports[`help output warden view --help (and nested subcommands) 1`] = `
 "$ warden view --help
-Usage: warden view [options] [leaseId]
+Usage: warden view [options] [leaseId|remoteId]
 
-watch and drive a leased device live in the desktop viewer
+watch and drive a leased device live in the desktop viewer: local, a host's, or
+hosted
 
 Arguments:
-  leaseId               device lease, local or a host's (default: your only one)
+  leaseId|remoteId      device lease (local, a host's or hosted) or hosted
+                        device id (default: your only one)
 
 Options:
   --watch               read-only: no taps, swipes or typing
   --browser             the screenshot page in a browser tab instead of the live
                         viewer
-  --ice <mode>          auto (LAN, tailnet + Cloudflare STUN) | lan (no external
-                        call)
+  --ice <mode>          auto (LAN, tailnet + Cloudflare STUN, + warden cloud
+                        TURN when logged in) | lan (no external call) | turn
+                        (relay only, warden cloud TURN; needs warden login)
   --ice-servers <json>  BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS
+  --detach              hosted device: leave the window open and return (one 30
+                        min token; the lease TTL applies)
   --json                machine-readable output
   -h, --help            display help for command"
+`;
+
+exports[`help output warden login --help (and nested subcommands) 1`] = `
+"$ warden login --help
+Usage: warden login [options]
+
+log in to warden cloud (remote simulators) in the browser
+
+Options:
+  --account <name>  save this login as a named account (default: default)
+  --api-url <url>   warden-api to log in to (default: $WARDEN_API_URL or
+                    https://api.warden.co.nz)
+  --org <org>       default organization for this login, slug or id (asks when
+                    you have several)
+  --no-browser      print the approval link instead of opening it
+  --json            machine-readable output
+  -h, --help        display help for command"
+`;
+
+exports[`help output warden logout --help (and nested subcommands) 1`] = `
+"$ warden logout --help
+Usage: warden logout [options]
+
+log out of warden cloud and forget the saved token
+
+Options:
+  --account <name>  log out of this account (default: the one this directory
+                    uses)
+  --all             log out of every account
+  --json            machine-readable output
+  -h, --help        display help for command"
+`;
+
+exports[`help output warden account --help (and nested subcommands) 1`] = `
+"$ warden account --help
+Usage: warden account [options] [command]
+
+list warden cloud accounts, pick the default, or remove one
+
+Options:
+  -h, --help      display help for command
+
+Commands:
+  list            list saved accounts (the default)
+  default <name>  make an account the default (used where no link or
+                  WARDEN_ACCOUNT applies)
+  rm <name>       log out of an account and forget it (= warden logout --account
+                  <name>)
+  help [command]  display help for command
+
+$ warden account list --help
+Usage: warden account list [options]
+
+list saved accounts (the default)
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
+$ warden account default --help
+Usage: warden account default [options] <name>
+
+make an account the default (used where no link or WARDEN_ACCOUNT applies)
+
+Arguments:
+  name        account name
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
+$ warden account rm --help
+Usage: warden account rm [options] <name>
+
+log out of an account and forget it (= warden logout --account <name>)
+
+Arguments:
+  name        account name
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command"
+`;
+
+exports[`help output warden whoami --help (and nested subcommands) 1`] = `
+"$ warden whoami --help
+Usage: warden whoami [options]
+
+show the warden cloud account, organization, balance and remote-device status
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command"
+`;
+
+exports[`help output warden billing --help (and nested subcommands) 1`] = `
+"$ warden billing --help
+Usage: warden billing [options]
+
+show the warden cloud balance and ledger, or top up credit
+
+Options:
+  --top-up [amount]  buy credit in USD ($10–$500) through Stripe Checkout; no
+                     amount = pick one
+  --limit <n>        ledger entries to show (default 10)
+  --no-browser       print the checkout link instead of opening it
+  --json             machine-readable output
+  -h, --help         display help for command"
+`;
+
+exports[`help output warden org --help (and nested subcommands) 1`] = `
+"$ warden org --help
+Usage: warden org [options] [command]
+
+list, create or switch warden cloud organizations, or link directories to one
+
+Options:
+  -h, --help      display help for command
+
+Commands:
+  list            list your organizations (the default)
+  use <org>       switch the active organization (remote devices are billed to
+                  it)
+  create [name]   create an organization (asks name and slug when omitted at a
+                  terminal)
+  link [org]      bill remote devices claimed in this directory (or repo remote)
+                  to an organization
+  unlink          remove the link for this directory (or repo remote)
+  links           list directory and remote links; * marks the one governing
+                  this directory
+  help [command]  display help for command
+
+$ warden org list --help
+Usage: warden org list [options]
+
+list your organizations (the default)
+
+Options:
+  --account <name>  saved account (default: the one for this directory)
+  --json            machine-readable output
+  -h, --help        display help for command
+
+$ warden org use --help
+Usage: warden org use [options] <org>
+
+switch the active organization (remote devices are billed to it)
+
+Arguments:
+  org               organization slug or id
+
+Options:
+  --account <name>  saved account (default: the one for this directory)
+  --json            machine-readable output
+  -h, --help        display help for command
+
+$ warden org create --help
+Usage: warden org create [options] [name]
+
+create an organization (asks name and slug when omitted at a terminal)
+
+Arguments:
+  name              organization name; the slug is made from it
+
+Options:
+  --slug <slug>     slug instead of the one made from the name (must be free)
+  --account <name>  saved account (default: the one for this directory)
+  --json            machine-readable output
+  -h, --help        display help for command
+
+$ warden org link --help
+Usage: warden org link [options] [org]
+
+bill remote devices claimed in this directory (or repo remote) to an
+organization
+
+Arguments:
+  org               organization slug or id (asks when omitted)
+
+Options:
+  --account <name>  saved account (default: the one for this directory)
+  --path <dir>      directory to link (default: the git toplevel, else the
+                    current directory)
+  --remote          link this checkout's git origin instead of a directory
+  --json            machine-readable output
+  -h, --help        display help for command
+
+$ warden org unlink --help
+Usage: warden org unlink [options]
+
+remove the link for this directory (or repo remote)
+
+Options:
+  --path <dir>  directory to unlink (default: the git toplevel, else the current
+                directory)
+  --remote      unlink this checkout's git origin
+  --json        machine-readable output
+  -h, --help    display help for command
+
+$ warden org links --help
+Usage: warden org links [options]
+
+list directory and remote links; * marks the one governing this directory
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command"
 `;
 
 exports[`help output unknown command suggests the closest registered one 1`] = `
