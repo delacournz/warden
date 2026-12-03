@@ -107,7 +107,7 @@ A claim that can't reach the host is tried three times with the same idempotency
 The grant is a forced command in the host's `~/.ssh/authorized_keys`:
 
 ```text
-command="/Users/me/.local/bin/warden __host-serve --key SHA256:…",restrict,port-forwarding ssh-ed25519 AAAA… warden:<machine>:<user>
+command="/Users/me/.local/bin/warden __host-serve --key SHA256:…",restrict,port-forwarding,permitopen="192.0.2.1:9",permitlisten="127.0.0.1:*" ssh-ed25519 AAAA… warden:<machine>:<user>
 ```
 
 The key cannot open a shell. It can run `version`, `claim`, `heartbeat`, `release`, `ls`, `port` and `doctor` (all with `--json`), serve the driver of its own leased device, take an app build, hold the far end of a `warden dev --host` forward, and run the `warden host run` commands above. Selectors that would reach other people's leases are refused, and so is a lease id another owner holds. On the host, every session from one laptop is one owner, `host:<machine>`, whose leases live by heartbeat and a short TTL (90 s by default, `WARDEN_REMOTE_TTL`): a laptop that disappears frees its devices within that.
@@ -117,6 +117,8 @@ Manage grants on the host itself: `warden host grants`, `warden host revoke --ke
 ## Security
 
 - Key auth only, `BatchMode=yes`, never agent or X11 forwarding.
+- A granted key can't open any `ssh -L` (its one allowed target, `192.0.2.1:9`, is a reserved documentation address), so it can't reach the host's adb server, other leases' Metro or the host's network. Its `ssh -R` listens only on the host's loopback, which is all `warden dev --host` needs.
+- `authorized_keys` can't limit a remote Unix-socket forward. Add `AllowStreamLocalForwarding no` to the host's `/etc/ssh/sshd_config`. The sshd `warden host attach` runs already sets it.
 - The host key is pinned per host (`~/.warden/hosts/<name>.known_hosts`); a changed key fails with `HOST_AUTH` instead of being accepted.
 - `warden host setup` never uses sudo.
 

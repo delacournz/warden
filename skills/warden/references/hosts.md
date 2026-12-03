@@ -90,7 +90,7 @@ A spec process reaches a host's device the same way when `WARDEN_HOST` (its name
 
 ## What the granted key can do
 
-The grant is a forced command in the host's `~/.ssh/authorized_keys`: `command="<warden> __host-serve --key SHA256:…",restrict,port-forwarding <key>`. Whatever the laptop asks for arrives in `SSH_ORIGINAL_COMMAND` and runs only if allowed (as an argv, never a shell):
+The grant is a forced command in the host's `~/.ssh/authorized_keys`: `command="<warden> __host-serve --key SHA256:…",restrict,port-forwarding,permitopen="192.0.2.1:9",permitlisten="127.0.0.1:*" <key>`. No `-L` reaches anything (TCP or Unix socket); `-R` listens only on `127.0.0.1` (dev --host binds `127.0.0.1:<port>`; a bare `-R <port>:…` is refused). A grant made before this is re-written by `warden host grant` again. authorized_keys cannot limit a remote Unix-socket `-R`: set `AllowStreamLocalForwarding no` in the host's sshd (`host attach`'s sshd already does, with `AllowTcpForwarding remote`, `PermitListen 127.0.0.1:*`, `PermitOpen none`). Whatever the laptop asks for arrives in `SSH_ORIGINAL_COMMAND` and runs only if allowed (as an argv, never a shell):
 
 | Allowed | Notes |
 |---|---|

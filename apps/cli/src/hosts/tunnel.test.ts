@@ -64,7 +64,7 @@ describe("tunnelArgv", () => {
 	test("one ssh: the -R forward (failing hard), no ControlMaster, __host-tunnel as its command", () => {
 		const argv = tunnelArgv(HOST, "/home", { remotePort: 8093, localPort: 8081, leaseId: "P1" });
 		const at = argv.indexOf("-R");
-		expect(argv[at + 1]).toBe("8093:127.0.0.1:8081");
+		expect(argv[at + 1]).toBe("127.0.0.1:8093:127.0.0.1:8081");
 		expect(argv).toContain("ExitOnForwardFailure=yes");
 		expect(argv.some((a) => a.startsWith("ControlMaster"))).toBe(false);
 		expect(argv.slice(argv.indexOf("--") + 1)).toEqual([
@@ -95,7 +95,7 @@ describe("openTunnel", () => {
 		if (!r.success) throw new Error(r.error);
 		expect(r.data.remotePort).toBe(8093);
 		expect(remotes[0]).toEqual(["port", "claim", "--from", "8091", "--ttl", "90s", "--json"]);
-		expect(proc.state.argv).toContain("8093:127.0.0.1:8081");
+		expect(proc.state.argv).toContain("127.0.0.1:8093:127.0.0.1:8081");
 		await r.data.close();
 		expect(proc.state.ended).toBe(true);
 	});

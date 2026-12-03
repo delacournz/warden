@@ -25,13 +25,16 @@ export function hostMetroUrl(platform: Platform, port: number): string {
 
 export type TunnelTarget = { remotePort: number; localPort: number; leaseId: string };
 
-/** The tunnel's ssh: `-R` failing hard, its own connection (a shared master would outlive it), `__host-tunnel`. */
+/**
+ * The tunnel's ssh: `-R` failing hard, its own connection (a shared master would outlive it), `__host-tunnel`. The
+ * bind is spelled `127.0.0.1`: a grant's `permitlisten` matches that, not the `localhost` ssh sends for a bare port.
+ */
 export function tunnelArgv(host: HostRecord, home: string, t: TunnelTarget): string[] {
 	const cmd = wardenArgv(host, ["__host-tunnel", "--port", String(t.remotePort), "--lease", t.leaseId, "--json"]);
 	return sshArgv(host, cmd, {
 		home,
 		control: false,
-		forwards: ["-o", "ExitOnForwardFailure=yes", "-R", `${t.remotePort}:127.0.0.1:${t.localPort}`],
+		forwards: ["-o", "ExitOnForwardFailure=yes", "-R", `127.0.0.1:${t.remotePort}:127.0.0.1:${t.localPort}`],
 	});
 }
 

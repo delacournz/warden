@@ -64,9 +64,9 @@ describe("authorized_keys", () => {
 	const key = { type: "ssh-ed25519", blob: "AAAAkey1", comment: "warden:m1:chris" };
 	const line = authorizedLine(["/Users/me/.local/bin/warden"], "SHA256:fp1", key);
 
-	test("the line forces __host-serve with the fingerprint, restricts, and allows only port forwarding", () => {
+	test("the line forces __host-serve, refuses every -L and lets -R listen on the host's loopback only", () => {
 		expect(line).toBe(
-			'command="/Users/me/.local/bin/warden __host-serve --key SHA256:fp1",restrict,port-forwarding ssh-ed25519 AAAAkey1 warden:m1:chris'
+			'command="/Users/me/.local/bin/warden __host-serve --key SHA256:fp1",restrict,port-forwarding,permitopen="192.0.2.1:9",permitlisten="127.0.0.1:*" ssh-ed25519 AAAAkey1 warden:m1:chris'
 		);
 	});
 
