@@ -6,8 +6,8 @@
 //! connection state goes to the webview on a Tauri `Channel`.
 
 use super::device::{close_resource, fetch_ice_servers, post_offer, IceServer};
-use crate::commands::ApiError;
 use super::local_publish::{self, Outlet};
+use crate::commands::ApiError;
 use crate::registry::Registry;
 use rtc::interceptor::Registry as InterceptorRegistry;
 use rtc::peer_connection::configuration::interceptor_registry::register_default_interceptors;

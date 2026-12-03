@@ -327,7 +327,11 @@ mod tests {
             .replace("\"drive\"", "\"view\"")
             .replace("\"detached\":false", "\"detached\":true");
         let t = viewer.take_over(parse(&next).unwrap(), Arc::new(RecordingSink::default()));
-        let old = t.old_session.into_any().downcast::<ProviderSession>().unwrap();
+        let old = t
+            .old_session
+            .into_any()
+            .downcast::<ProviderSession>()
+            .unwrap();
         assert_eq!(old.credentials().token, "wvt_a");
         assert_eq!(old.resource().as_deref(), Some("https://api/r/1"));
         let now = of(&viewer).unwrap();
@@ -447,10 +451,7 @@ mod tests {
                 &format!("\"detached\":false,\"billingUrl\":\"{bad}\""),
             );
             assert_eq!(parse_start(&line).unwrap().billing_url, None, "{bad}");
-            assert_eq!(
-                info(session(&line).as_ref()).extra["hasBillingUrl"],
-                false
-            );
+            assert_eq!(info(session(&line).as_ref()).extra["hasBillingUrl"], false);
         }
     }
 

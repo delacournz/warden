@@ -689,13 +689,7 @@ pub async fn open_url(
     let viewer = viewer_for(&registry, window.label())?;
     let c = session::of(&viewer)?.credentials();
     require_drive(&c)?;
-    post_json(
-        client(),
-        &c,
-        "/open-url",
-        serde_json::json!({ "url": url }),
-    )
-    .await
+    post_json(client(), &c, "/open-url", serde_json::json!({ "url": url })).await
 }
 
 /// Fetch a PNG from the API, ask where to save it, write it. Returns the path, or None when the panel was
