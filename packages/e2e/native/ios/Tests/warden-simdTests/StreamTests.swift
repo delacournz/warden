@@ -283,3 +283,61 @@ struct UnixClient {
     return out
   }
 }
+
+final class StreamSlotTests: XCTestCase {
+  final class FakeStream: @unchecked Sendable {
+    let id: Int
+    private let lock = NSLock()
+    private var stoppedFlag = false
+    var stopped: Bool { lock.withLock { stoppedFlag } }
+    init(id: Int) { self.id = id }
+    func stop() { lock.withLock { stoppedFlag = true } }
+  }
+
+  /// Opens hand out streams only when the test lets each one through, in call order.
+  actor Gate {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    func wait() async { await withCheckedContinuation { waiting.append($0) } }
+    func pending() -> Int { waiting.count }
+    func open() { if !waiting.isEmpty { waiting.removeFirst().resume() } }
+  }
+
+  private func waitFor(_ gate: Gate, _ count: Int) async {
+    while await gate.pending() < count { await Task.yield() }
+  }
+
+  func testOverlappingStartsLeaveOnlyTheLatestRunning() async throws {
+    let slot = StreamSlot<FakeStream>(stop: { $0.stop() })
+    let gate = Gate()
+    let first = FakeStream(id: 1)
+    let second = FakeStream(id: 2)
+    let a = Task { try await slot.start { await gate.wait(); return first } }
+    await waitFor(gate, 1)
+    let b = Task { try await slot.start { await gate.wait(); return second } }
+    await waitFor(gate, 2)
+    await gate.open()
+    await gate.open()
+    let gotA = try? await a.value
+    let gotB = try await b.value
+    XCTAssertNil(gotA)
+    XCTAssertTrue(first.stopped)
+    XCTAssertEqual(gotB.id, 2)
+    XCTAssertFalse(second.stopped)
+    XCTAssertEqual(slot.current?.id, 2)
+  }
+
+  func testStopMidStartEndsThatStream() async throws {
+    let slot = StreamSlot<FakeStream>(stop: { $0.stop() })
+    let gate = Gate()
+    let stream = FakeStream(id: 1)
+    let starting = Task { try await slot.start { await gate.wait(); return stream } }
+    await waitFor(gate, 1)
+    XCTAssertTrue(slot.stop())
+    await gate.open()
+    let got = try? await starting.value
+    XCTAssertNil(got)
+    XCTAssertTrue(stream.stopped)
+    XCTAssertNil(slot.current)
+    XCTAssertFalse(slot.stop())
+  }
+}

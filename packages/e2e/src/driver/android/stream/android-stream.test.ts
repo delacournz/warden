@@ -221,6 +221,53 @@ describe("androidStreamService (gRPC)", () => {
 		expect(stopped).toBe(1);
 	});
 
+	test("overlapping start / stop run one at a time: no encoder is orphaned, a stop mid-start ends that stream", async () => {
+		const live = new Set<number>();
+		let next = 0;
+		const gates: (() => void)[] = [];
+		const service = androidStreamService({
+			serial: "emulator-5554",
+			adb: "/adb",
+			exec: wm,
+			spawn: () => recorder().process,
+			grpcEndpoint: () => endpoint,
+			startGrpc: async (_endpoint, _params, path, size) => {
+				const id = next++;
+				await new Promise<void>((resolve) => gates.push(resolve));
+				live.add(id);
+				return {
+					success: true,
+					data: {
+						reply: { path, width: size.width, height: size.height, source: "grpc", id },
+						keyframe: async () => ({ success: true, data: {} }),
+						stats: async () => ({ success: true, data: { id } }),
+						stop: async () => {
+							live.delete(id);
+						},
+					},
+				};
+			},
+			defaultSocketPath: join(dir, "g.sock"),
+		});
+		const release = async () => {
+			while (gates.length === 0) await Bun.sleep(1);
+			gates.shift()?.();
+		};
+		const first = service.start({});
+		const second = service.start({});
+		await release();
+		await first;
+		await release();
+		await second;
+		expect([...live]).toEqual([1]);
+		const third = service.start({});
+		const stop = service.stop();
+		await release();
+		await third;
+		expect(await stop).toEqual({ success: true, data: { stopped: true } });
+		expect(live.size).toBe(0);
+	});
+
 	test("auto: a gRPC start that fails falls back to screenrecord; source grpc does not", async () => {
 		const logs: string[] = [];
 		const deps = {
