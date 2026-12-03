@@ -370,7 +370,7 @@ async function relay(
 
 /**
  * `warden __device-stream --lease <id> [--ice auto|lan] [--ice-servers <json> | --ice-servers-stdin] [--watch]
- * [--fps 60]`: live video of the caller's leased device over WebRTC. Starts the device's `stream.*`, runs
+ * [--fps 60]`: live video of the caller's leased device (or the one `warden view` picked, `VIEW_LEASE_ENV`) over WebRTC. Starts the device's `stream.*`, runs
  * `warden-stream` on its socket and relays the publisher's NDJSON signalling on stdin / stdout
  * (`crates/warden-stream/AGENTS.md`), except data channel `input` (touch as live touch, the other viewer frames as
  * driver calls, anything else refused as an `{"t":"input-error","type","message"}` line; `--watch` refuses all) and

@@ -309,7 +309,7 @@ describe("warden __device-stream: the relay", () => {
 		ctx.argv = ["--lease", leaseFor(ctx).id];
 		const w = wire(['{"t":"offer","sdp":"v=0"}']);
 		const run = createDeviceStreamCommand(w.deps).run(ctx);
-		await Bun.sleep(20);
+		for (let i = 0; i < 200 && process.listenerCount("SIGINT") === 0; i++) await Bun.sleep(5);
 		process.emit("SIGINT");
 		const code = await Promise.race([run, Bun.sleep(1000).then(() => "hung")]);
 		expect(code).not.toBe("hung");
