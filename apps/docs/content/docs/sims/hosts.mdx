@@ -107,7 +107,7 @@ command="/Users/me/.local/bin/warden __host-serve --key SHA256:…",restrict,por
 
 The key cannot open a shell. It can run `version`, `claim`, `heartbeat`, `release`, `ls`, `port` and `doctor` (all with `--json`), serve the driver of its own leased device, take an app build, hold the far end of a `warden dev --host` forward, and run the `warden host run` commands above. Selectors that would reach other people's leases are refused, and so is a lease id another owner holds. On the host, every session from one laptop is one owner, `host:<machine>`, whose leases live by heartbeat and a short TTL (90 s by default, `WARDEN_REMOTE_TTL`): a laptop that disappears frees its devices within that.
 
-Manage grants on the host itself: `warden host grants`, `warden host revoke --key SHA256:…`.
+Manage grants on the host itself: `warden host grants`, `warden host revoke --key SHA256:…`. A machine id has one key: granting a second key for it is refused unless you pass `warden host grant --replace`, which revokes the old one. `warden host setup` does that for you, so a laptop whose key was re-made just runs setup again.
 
 ## Security
 

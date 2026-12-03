@@ -252,6 +252,7 @@ type GrantOpts = {
 	user?: string;
 	authorizedKeys?: string;
 	warden?: string;
+	replace?: true;
 	json?: true;
 };
 
@@ -268,6 +269,7 @@ function grant(ctx: CommandContext, opts: GrantOpts): number {
 			...(opts.user !== undefined ? { user: opts.user } : {}),
 			...(opts.authorizedKeys !== undefined ? { authorizedKeys: opts.authorizedKeys } : {}),
 			...(opts.warden !== undefined ? { warden: opts.warden } : {}),
+			...(opts.replace === true ? { replace: true } : {}),
 		},
 		ctx.now()
 	);
@@ -463,6 +465,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.option("--user <name>", "user name when the key comment has none")
 				.option("--authorized-keys <file>", "default ~/.ssh/authorized_keys")
 				.option("--warden <path>", "the warden the forced command runs (default: this one)")
+				.option("--replace", "revoke another key already granted to this machine id")
 				.option("--json", "machine-readable output")
 				.action((opts) => done(grant(ctx, opts)));
 			cmd

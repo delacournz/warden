@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { deleteGrant, getGrant, putGrant } from "@delacour/warden-core/hosts/registry";
+import { deleteGrant, getGrant, listGrants, putGrant } from "@delacour/warden-core/hosts/registry";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { selfCommand } from "../self-command";
@@ -24,9 +24,18 @@ export type GrantOptions = {
 	authorizedKeys?: string;
 	/** the warden the forced command runs (default: this one) */
 	warden?: string;
+	/** revoke other keys granted to the same machine id first (else such a grant is refused) */
+	replace?: boolean;
 };
 
-export type GrantOutcome = { fingerprint: string; machineId: string; user: string; authorizedKeys: string };
+export type GrantOutcome = {
+	fingerprint: string;
+	machineId: string;
+	user: string;
+	authorizedKeys: string;
+	/** fingerprints of the other keys of this machine id that `--replace` revoked */
+	replaced?: string[];
+};
 
 export function authorizedKeysPath(ctx: CommandContext, path: string | undefined): string {
 	return path ?? join(ctx.env.HOME ?? "", ".ssh", "authorized_keys");
@@ -51,7 +60,11 @@ function readKey(raw: string): Result<PublicKey> {
 	return parsePublicKey(text);
 }
 
-/** Record the grant and write the forced-command line (replacing an earlier one for the same key). */
+/**
+ * Record the grant and write the forced-command line (replacing an earlier one for the same key). Owner identity on
+ * the host is the machine id, so a second key for a machine id already granted is refused unless `replace`, which
+ * revokes the other key(s) first.
+ */
 export function grantKey(ctx: CommandContext, opts: GrantOptions, now: number): Result<GrantOutcome> {
 	const key = readKey(opts.key);
 	if (!key.success) return key;
@@ -62,11 +75,22 @@ export function grantKey(ctx: CommandContext, opts: GrantOptions, now: number): 
 		return err("the key's comment is not `warden:<machineId>:<user>`: pass --machine and --user");
 	}
 	const fingerprint = sshFingerprint(key.data);
-	const self = opts.warden !== undefined ? [opts.warden] : selfCommand();
 	const path = authorizedKeysPath(ctx, opts.authorizedKeys);
+	const others = listGrants(ctx.store()).filter((g) => g.machineId === machineId && g.fingerprint !== fingerprint);
+	if (others.length > 0 && opts.replace !== true) {
+		return err(
+			`machine id ${machineId} is already granted to ${others.map((g) => g.fingerprint).join(", ")}: a second key would act as the same owner. Pass --replace to revoke it, or another --machine`
+		);
+	}
+	for (const other of others) {
+		const revoked = revokeKey(ctx, { key: other.fingerprint, authorizedKeys: path });
+		if (!revoked.success) return revoked;
+	}
+	const self = opts.warden !== undefined ? [opts.warden] : selfCommand();
 	writeAuthorized(path, upsertAuthorized(readText(path), key.data, authorizedLine(self, fingerprint, key.data)));
 	putGrant(ctx.store(), { fingerprint, machineId, user, publicKey: key.data.blob, addedAt: now });
-	return ok({ fingerprint, machineId, user, authorizedKeys: path });
+	const replaced = others.map((g) => g.fingerprint);
+	return ok({ fingerprint, machineId, user, authorizedKeys: path, ...(replaced.length > 0 ? { replaced } : {}) });
 }
 
 /** Drop a grant by fingerprint or key, and its authorized_keys line. */
