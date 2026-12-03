@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 describe("sshdConfig", () => {
-	test("a user-level sshd: keys only, no root, no agent, TCP forwarding for dev --host", () => {
+	test("a user-level sshd: keys only, no root, no agent, only loopback -R for dev --host", () => {
 		const text = sshdConfig({ listen: "127.0.0.1", port: 2222, dir: "/a" });
 		for (const line of [
 			"ListenAddress 127.0.0.1",
@@ -30,11 +30,15 @@ describe("sshdConfig", () => {
 			"KbdInteractiveAuthentication no",
 			"PermitRootLogin no",
 			"AllowAgentForwarding no",
-			"AllowTcpForwarding yes",
+			"AllowTcpForwarding remote",
+			"PermitListen 127.0.0.1:*",
+			"PermitOpen none",
+			"AllowStreamLocalForwarding no",
 			"X11Forwarding no",
 		]) {
 			expect(text).toContain(line);
 		}
+		expect(text).not.toContain("AllowTcpForwarding yes");
 	});
 });
 
