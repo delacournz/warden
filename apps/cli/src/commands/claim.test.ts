@@ -483,7 +483,7 @@ describe("warden claim --remote", () => {
 
 	test("--remote --view opens the viewer on the new lease and returns its exit code", async () => {
 		const { fakeServer } = await import("../remote/api.testing");
-		const { fakeViewer } = await import("../remote/viewer.testing");
+		const { fakeViewer } = await import("../viewer/launch.testing");
 		const server = fakeServer();
 		const viewer = fakeViewer();
 		viewer.exit(0);

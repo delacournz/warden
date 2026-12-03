@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import type { HostDeviceResource } from "@delacour/warden-core/types";
 import { fakeServer } from "../remote/api.testing";
-import { fakeViewer } from "../remote/viewer.testing";
 import { type TestContext, testContext } from "../testing";
+import { fakeViewer } from "../viewer/launch.testing";
 import type { WardenSessionInput } from "../viewer/warden-session";
 import { createViewCommand, viewCommand } from "./view";
 

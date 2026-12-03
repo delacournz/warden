@@ -1,33 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { Lease } from "@delacour/warden-core/types";
-import { ok } from "@delacour/warden-types/result";
-import { VIEWER_BINARY, viewerAsset } from "../npm/viewer";
 import { type TestContext, testContext } from "../testing";
+import { CLOSE_GRACE_MS } from "../viewer/launch";
+import { fakeViewer } from "../viewer/launch.testing";
 import { fakeServer } from "./api.testing";
-import {
-	CLOSE_GRACE_MS,
-	DETACHED_TTL_S,
-	fetchViewer,
-	locateViewer,
-	openViewer,
-	pickRemoteLease,
-	REFRESH_MS,
-	viewerHomeDir,
-} from "./viewer";
-import { fakeViewer } from "./viewer.testing";
+import { DETACHED_TTL_S, openViewer, pickRemoteLease, REFRESH_MS } from "./viewer";
 
 let ctx: TestContext | undefined;
-const dirs: string[] = [];
-afterEach(() => {
-	ctx?.cleanup();
-	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+afterEach(() => ctx?.cleanup());
 
 /** A context on a fake warden-api with one ready hosted device `rd1` and its lease; `sleepFor` observes the waits. */
 function setup(sleepFor: (ms: number) => Promise<void> = async () => undefined) {
@@ -298,108 +278,5 @@ describe("pickRemoteLease", () => {
 		const many = pickRemoteLease(ctx, undefined);
 		expect(!many.success && many.error).toContain("2 remote device leases");
 		expect(!many.success && many.error).toContain(mine.id);
-	});
-});
-
-describe("locateViewer / fetchViewer", () => {
-	const TGZ = new TextEncoder().encode("pretend viewer tarball");
-	const base = (version: string) => `https://github.com/delacournz/warden/releases/download/v${version}`;
-	const target = { platform: "darwin", arch: "arm64", version: "0.4.0" };
-	const serve = (files: Record<string, Uint8Array | string>) => async (url: string) => {
-		const body = files[url];
-		return body === undefined ? new Response("nope", { status: 404 }) : new Response(body);
-	};
-	const home = () => {
-		const dir = mkdtempSync(join(tmpdir(), "warden-viewer-"));
-		dirs.push(dir);
-		return dir;
-	};
-	/** writes the layout the real extractor would leave */
-	const extract = (target: keyof typeof VIEWER_BINARY) => async (_tgz: Uint8Array, dir: string) => {
-		const binary = join(dir, VIEWER_BINARY[target]);
-		mkdirSync(join(binary, ".."), { recursive: true });
-		writeFileSync(binary, "x");
-		return ok(undefined);
-	};
-
-	test("WARDEN_VIEWER_PATH wins, even where no build exists", () => {
-		const found = locateViewer({
-			...target,
-			platform: "linux",
-			env: { WARDEN_VIEWER_PATH: "/dev/viewer" },
-			wardenHome: "/h",
-		});
-		expect(found).toBe("/dev/viewer");
-	});
-
-	test("nothing cached → undefined; after a fetch it is found in $WARDEN_HOME/viewer/<version>", async () => {
-		const wardenHome = home();
-		const input = { ...target, env: {}, wardenHome };
-		expect(locateViewer(input)).toBeUndefined();
-		const fetched = await fetchViewer({
-			...input,
-			fetch: serve({
-				[`${base("0.4.0")}/SHA256SUMS`]: `${sha(TGZ)}  ${viewerAsset("darwin-arm64")}\n`,
-				[`${base("0.4.0")}/${viewerAsset("darwin-arm64")}`]: TGZ,
-			}),
-			extract,
-		});
-		expect(fetched.success && fetched.data.binary).toBe(
-			join(viewerHomeDir(wardenHome, "0.4.0"), "warden viewer.app/Contents/MacOS/warden-viewer")
-		);
-		expect(locateViewer(input)).toBe(fetched.success ? fetched.data.binary : undefined);
-	});
-
-	test("WARDEN_VIEWER_URL replaces the release base", async () => {
-		const asked: string[] = [];
-		await fetchViewer({
-			...target,
-			env: { WARDEN_VIEWER_URL: "http://localhost:9/v/" },
-			wardenHome: home(),
-			fetch: async (url) => {
-				asked.push(url);
-				return new Response("", { status: 404 });
-			},
-			extract,
-		});
-		expect(asked).toEqual(["http://localhost:9/v/SHA256SUMS"]);
-	});
-
-	test("a checksum mismatch is refused: nothing extracted, nothing left on disk", async () => {
-		const wardenHome = home();
-		const fetched = await fetchViewer({
-			...target,
-			env: {},
-			wardenHome,
-			fetch: serve({
-				[`${base("0.4.0")}/SHA256SUMS`]: `${"0".repeat(64)}  ${viewerAsset("darwin-arm64")}\n`,
-				[`${base("0.4.0")}/${viewerAsset("darwin-arm64")}`]: TGZ,
-			}),
-			extract,
-		});
-		expect(!fetched.success && fetched.error).toContain("checksum mismatch");
-		expect(existsSync(viewerHomeDir(wardenHome, "0.4.0"))).toBe(false);
-		expect(locateViewer({ ...target, env: {}, wardenHome })).toBeUndefined();
-	});
-
-	test("windows asks for the .exe layout; linux is an honest not-yet", async () => {
-		expect(VIEWER_BINARY["win32-x64"]).toBe("warden-viewer.exe");
-		const asked: string[] = [];
-		const linux = await fetchViewer({
-			...target,
-			platform: "linux",
-			arch: "x64",
-			env: {},
-			wardenHome: home(),
-			fetch: async (url) => {
-				asked.push(url);
-				return new Response("");
-			},
-			extract,
-		});
-		expect(!linux.success && linux.error).toBe(
-			"warden view isn't available on linux yet (viewer builds: darwin-arm64, darwin-x64, win32-x64)"
-		);
-		expect(asked).toEqual([]);
 	});
 });
