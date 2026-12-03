@@ -131,10 +131,17 @@ type Running =
  * `stream.*` for one Android device, the same ops and replies as the iOS helper, so the stream publisher drives both
  * alike. The emulator's gRPC frames (hardware VideoToolbox encode on the Mac) when the device has the bridge and
  * `startGrpc` is wired, else `screenrecord` at half size (the guest's own encoder), re-framed onto the same socket.
- * A new `start` replaces a running stream.
+ * A new `start` replaces a running stream. `start` and `stop` run one at a time (the remote server runs `stream.*`
+ * beside the driver chain): two starts never both spawn an encoder, and a `stop` sent mid-start ends that stream.
  */
 export function androidStreamService(deps: AndroidStreamDeps) {
 	let running: Running | undefined;
+	let queue: Promise<unknown> = Promise.resolve();
+	const serial = <T>(work: () => Promise<T>): Promise<T> => {
+		const run = queue.then(work, work);
+		queue = run.catch(() => undefined);
+		return run;
+	};
 
 	const stopRunning = async (): Promise<boolean> => {
 		const current = running;
@@ -195,35 +202,35 @@ export function androidStreamService(deps: AndroidStreamDeps) {
 		});
 	};
 
+	const start = async (raw: Record<string, unknown>): DriverResult<unknown> => {
+		const params = parseStreamParams(raw);
+		if (!params.success) return params;
+		await stopRunning();
+		const path =
+			params.data.path ?? deps.defaultSocketPath ?? join(tmpdir(), `wand-${deps.serial.replace(/[^\w.-]/g, "_")}.sock`);
+		const endpoint = params.data.source === "screenrecord" ? undefined : deps.grpcEndpoint();
+		if (params.data.source === "grpc" && (endpoint === undefined || deps.startGrpc === undefined)) {
+			return fail(driverError("E_UNSUPPORTED", `${deps.serial} has no emulator gRPC bridge to stream from`));
+		}
+		const display = await displaySize();
+		if (!display.success) return display;
+		if (endpoint !== undefined && deps.startGrpc !== undefined) {
+			const grpc = await deps.startGrpc(endpoint, params.data, path, emudSize(display.data, params.data.maxEdge));
+			if (grpc.success) {
+				running = { kind: "grpc", stream: grpc.data };
+				return ok(grpc.data.reply);
+			}
+			if (params.data.source === "grpc") return grpc;
+			deps.log?.(`${deps.serial}: gRPC stream failed (${grpc.error.message}), using screenrecord`);
+		}
+		const started = await startScreenrecord(params.data, path, display.data);
+		if (!started.success) return started;
+		running = started.data;
+		return started.data.kind === "screenrecord" ? ok(started.data.reply) : ok(started.data.stream.reply);
+	};
+
 	return {
-		async start(raw: Record<string, unknown>): DriverResult<unknown> {
-			const params = parseStreamParams(raw);
-			if (!params.success) return params;
-			await stopRunning();
-			const path =
-				params.data.path ??
-				deps.defaultSocketPath ??
-				join(tmpdir(), `wand-${deps.serial.replace(/[^\w.-]/g, "_")}.sock`);
-			const endpoint = params.data.source === "screenrecord" ? undefined : deps.grpcEndpoint();
-			if (params.data.source === "grpc" && (endpoint === undefined || deps.startGrpc === undefined)) {
-				return fail(driverError("E_UNSUPPORTED", `${deps.serial} has no emulator gRPC bridge to stream from`));
-			}
-			const display = await displaySize();
-			if (!display.success) return display;
-			if (endpoint !== undefined && deps.startGrpc !== undefined) {
-				const grpc = await deps.startGrpc(endpoint, params.data, path, emudSize(display.data, params.data.maxEdge));
-				if (grpc.success) {
-					running = { kind: "grpc", stream: grpc.data };
-					return ok(grpc.data.reply);
-				}
-				if (params.data.source === "grpc") return grpc;
-				deps.log?.(`${deps.serial}: gRPC stream failed (${grpc.error.message}), using screenrecord`);
-			}
-			const started = await startScreenrecord(params.data, path, display.data);
-			if (!started.success) return started;
-			running = started.data;
-			return started.data.kind === "screenrecord" ? ok(started.data.reply) : ok(started.data.stream.reply);
-		},
+		start: (raw: Record<string, unknown>): DriverResult<unknown> => serial(() => start(raw)),
 		async keyframe(): DriverResult<unknown> {
 			if (running === undefined) return fail(badRequest("no stream is running"));
 			if (running.kind === "grpc") return running.stream.keyframe();
@@ -234,8 +241,6 @@ export function androidStreamService(deps: AndroidStreamDeps) {
 			if (running === undefined) return fail(badRequest("no stream is running"));
 			return running.kind === "grpc" ? running.stream.stats() : ok(running.stats());
 		},
-		async stop(): DriverResult<unknown> {
-			return ok({ stopped: await stopRunning() });
-		},
+		stop: (): DriverResult<unknown> => serial(async () => ok({ stopped: await stopRunning() })),
 	};
 }
