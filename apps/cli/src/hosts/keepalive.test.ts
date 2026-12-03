@@ -4,7 +4,7 @@ import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import type { Owner } from "@delacour/warden-core/types";
 import { type TestContext, testContext } from "../testing";
 import { claimOnHost, hostLeases } from "./claim";
-import { KEEPALIVE_META, keepaliveTick, shouldStartKeepalive } from "./keepalive";
+import { KEEPALIVE_META, keepaliveTick, runKeepalive, shouldStartKeepalive } from "./keepalive";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -94,6 +94,58 @@ describe("keepaliveTick", () => {
 		expect((await keepaliveTick(ctx, "mac", 0)).done).toBe(true);
 		expect(lost(ctx)).toEqual(["host_expired"]);
 		expect(world.remotes.at(-1)?.[0]).toBe("release");
+	});
+});
+
+describe("runKeepalive", () => {
+	test("a lease recorded as the last tick ends keeps the keepalive running, and the row is cleared once none are left", async () => {
+		const remotes: string[][] = [];
+		let now = 1_000_000;
+		const ctx = testContext([], {
+			now: () => now,
+			exec: async (cmd: readonly string[]): Promise<ExecResult> => {
+				const remote = cmd.slice(cmd.indexOf("--") + 2);
+				remotes.push(remote);
+				if (remote[0] === "claim") return { exitCode: 0, stdout: CLAIMED, stderr: "" };
+				if (remote[0] === "release") {
+					ctx.db.insertLease(
+						{
+							resource: {
+								kind: "host-device",
+								host: "mac",
+								remoteLeaseId: "R2",
+								platform: "ios",
+								id: "U2",
+								name: "two",
+							},
+							owner: OWNER,
+							ttlMs: 30 * 60_000,
+						},
+						1_000_000
+					);
+					return { exitCode: 0, stdout: '{"released":["R1"]}', stderr: "" };
+				}
+				return { exitCode: 0, stdout: JSON.stringify({ heartbeat: [], unknown: [] }), stderr: "" };
+			},
+		});
+		ctxs.push(ctx);
+		putHost(ctx.db, { ...HOST, expiresAt: 1_500_000 });
+		const r = await claimOnHost(ctx, {
+			host: "mac",
+			platform: "ios",
+			owner: OWNER,
+			ttlMs: 30 * 60_000,
+			pid: 999,
+			remoteArgs: [],
+		});
+		if (!r.success) throw new Error(r.error);
+		now = 2_000_000;
+		const sleep = async () => {
+			ctx.db.deleteLeases(ctx.db.listLeases().map((l) => l.id));
+		};
+		await runKeepalive(ctx, "mac", { pid: 4242, pidAlive: () => true, sleep });
+		expect(remotes).toContainEqual(["heartbeat", "R2", "--json"]);
+		expect(ctx.db.getMeta(`${KEEPALIVE_META}mac`)).toBeUndefined();
 	});
 });
 
