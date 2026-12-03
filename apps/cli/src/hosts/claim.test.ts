@@ -141,6 +141,39 @@ describe("claimOnHost", () => {
 		for (const remote of remotes) expect(remote.slice(3, 5)).toEqual(["--idempotency-key", "mine"]);
 	});
 
+	test("a repeat claim with the same key hands back the lease already recorded here", async () => {
+		const ctx = context(() => ({ stdout: claimed() }));
+		const first = await claimOnHost(ctx, { ...input, idempotencyKey: "same", remoteArgs: [] });
+		const again = await claimOnHost(ctx, { ...input, idempotencyKey: "same", remoteArgs: [] });
+		if (!first.success || !again.success) throw new Error("claim failed");
+		expect(again.data.claimed.map((c) => c.lease.id)).toEqual(first.data.claimed.map((c) => c.lease.id));
+		expect(hostLeases(ctx.db.listLeases())).toHaveLength(1);
+	});
+
+	test("a remote lease recorded here for another owner fails the claim and releases only the new ones", async () => {
+		const remotes: string[][] = [];
+		const ctx = context((remote) => (remote[0] === "claim" ? { stdout: claimed(2) } : { stdout: "{}" }), remotes);
+		ctx.db.insertLease(
+			{
+				resource: {
+					kind: "host-device",
+					host: "mac",
+					remoteLeaseId: "R1",
+					platform: "ios",
+					id: "UDID-1",
+					name: "warden-iphone-1",
+				},
+				owner: { kind: "agent", sessionId: "someone-else", cwd: "/" },
+				ttlMs: 60_000,
+			},
+			ctx.now()
+		);
+		const r = await claimOnHost(ctx, { ...input, idempotencyKey: "k", remoteArgs: ["--count", "2"] });
+		expect(!r.success && r.error).toContain("R1");
+		expect(remotes.find((x) => x[0] === "release")).toEqual(["release", "R2", "--json"]);
+		expect(hostLeases(ctx.db.listLeases()).map((l) => l.resource.remoteLeaseId)).toEqual(["R1"]);
+	});
+
 	test("three unreachable tries is HOST_UNREACHABLE; auth is not retried", async () => {
 		const down = context(() => ({ exitCode: 255, stderr: "ssh: connect to host mac.tail: No route to host" }));
 		const r = await claimOnHost(down, { ...input, remoteArgs: [] }, { retryDelayMs: 0 });
