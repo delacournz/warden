@@ -304,6 +304,21 @@ describe("warden __device-stream: the relay", () => {
 		expect([...w.stdout, ...ctx.stderr, ...(spawned?.argv ?? [])].join("\n")).not.toContain("hunter2");
 	});
 
+	test("Ctrl-C (SIGINT, sent to warden view's whole group) stops the device stream before exiting", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		await Bun.sleep(20);
+		process.emit("SIGINT");
+		const code = await Promise.race([run, Bun.sleep(1000).then(() => "hung")]);
+		expect(code).not.toBe("hung");
+		expect(w.ops).toContain("stop");
+		expect(w.ops.at(-1)).toBe("close-client");
+		expect(process.listenerCount("SIGINT")).toBe(0);
+		w.stdin.end();
+	});
+
 	test("--ice lan reaches the publisher; WARDEN_STREAM_ICE and the config are read in order", async () => {
 		const ctx = context();
 		ctx.env.WARDEN_STREAM_ICE = "lan";

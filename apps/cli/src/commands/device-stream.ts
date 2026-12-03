@@ -280,6 +280,12 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 	}
 }
 
+/**
+ * Each ends the relay through its `finally` (`stream.stop()`, driver closed). SIGINT too: Ctrl-C on `warden view` reaches
+ * its whole foreground group, this child included, and dying on it would leave the helper encoding and a finger down.
+ */
+const STOP_SIGNALS = ["SIGTERM", "SIGHUP", "SIGINT"] as const;
+
 async function relay(
 	ctx: CommandContext,
 	deps: DeviceStreamDeps,
@@ -345,8 +351,7 @@ async function relay(
 	}
 	const abort = new AbortController();
 	const stop = () => abort.abort();
-	process.once("SIGTERM", stop);
-	process.once("SIGHUP", stop);
+	for (const signal of STOP_SIGNALS) process.once(signal, stop);
 	try {
 		return await relayStream({
 			input: run.input,
@@ -359,8 +364,7 @@ async function relay(
 			signal: abort.signal,
 		});
 	} finally {
-		process.off("SIGTERM", stop);
-		process.off("SIGHUP", stop);
+		for (const signal of STOP_SIGNALS) process.off(signal, stop);
 	}
 }
 
