@@ -10,6 +10,7 @@ import {
 	type Owner,
 	type Platform,
 	resourceKey,
+	sameOwner,
 } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
@@ -184,51 +185,79 @@ export async function claimOnHost(
 	const { exitCode, json } = ran.data;
 	const remote = exitCode === 0 ? parseClaimed(json) : undefined;
 	if (remote === undefined) return err(hostClaimFailure(host.name, json, exitCode));
-	return ok({ host, claimed: recordClaimed(ctx, host, input, remote) });
+	const store = ctx.store();
+	const fresh = remote.filter((r) => store.findLeaseByResource(hostResource(host, r)) === undefined);
+	const recorded = recordClaimed(ctx, host, input, remote);
+	if (!recorded.success) {
+		if (fresh.length > 0) {
+			await wardenJson(ctx, host, ["release", ...fresh.map((r) => r.leaseId), "--json"], { timeoutMs: 60_000 });
+		}
+		return recorded;
+	}
+	return ok({ host, claimed: recorded.data });
 }
 
+function hostResource(host: HostRecord, r: RemoteClaimed): HostDeviceResource {
+	return {
+		kind: "host-device",
+		host: host.name,
+		remoteLeaseId: r.leaseId,
+		platform: r.platform,
+		id: r.udid,
+		name: r.name,
+		...(host.expiresAt !== undefined ? { expiresAt: host.expiresAt } : {}),
+	};
+}
+
+/**
+ * Record each remote lease here as a `host-device` lease. One already recorded for this owner (a repeat claim with
+ * the same idempotency key) is handed back as is; one recorded for another owner fails the whole claim, and nothing
+ * is recorded (the caller then releases the remote leases it just took).
+ */
 function recordClaimed(
 	ctx: CommandContext,
 	host: HostRecord,
 	input: HostClaimInput,
 	remote: readonly RemoteClaimed[]
-): HostClaimed[] {
+): Result<HostClaimed[]> {
 	const store = ctx.store();
 	const now = ctx.now();
 	const ttlMs = localTtl(host, input.ttlMs, now);
-	return store.transaction(() =>
-		remote.map((r) => {
-			const resource: HostDeviceResource = {
-				kind: "host-device",
-				host: host.name,
-				remoteLeaseId: r.leaseId,
-				platform: r.platform,
-				id: r.udid,
-				name: r.name,
-				...(host.expiresAt !== undefined ? { expiresAt: host.expiresAt } : {}),
-			};
-			const lease = store.insertLease(
-				{
-					resource,
-					owner: input.owner,
-					ttlMs,
-					...(input.label !== undefined ? { label: input.label } : {}),
-					...(input.pid !== undefined ? { pid: input.pid } : {}),
-				},
-				now
-			);
-			store.recordEvent({
-				at: now,
-				type: "host_claimed",
-				data: { host: host.name, platform: r.platform, remoteLeaseId: r.leaseId, deviceId: r.udid, deviceName: r.name },
-				leaseId: lease.id,
-				resourceKey: resourceKey(resource),
-				ownerKey: ownerKey(input.owner),
+	const recordOne = (r: RemoteClaimed): HostClaimed => {
+		const resource = hostResource(host, r);
+		const existing = store.findLeaseByResource(resource);
+		if (existing !== undefined) {
+			if (existing.resource.kind !== "host-device" || !sameOwner(existing.owner, input.owner)) {
+				throw new Error(`${host.name}: remote lease ${r.leaseId} is already recorded here for another owner`);
+			}
+			return { lease: { ...existing, resource: existing.resource }, action: r.action };
+		}
+		const lease = store.insertLease(
+			{
+				resource,
+				owner: input.owner,
+				ttlMs,
 				...(input.label !== undefined ? { label: input.label } : {}),
-			});
-			return { lease: { ...lease, resource }, action: r.action };
-		})
-	);
+				...(input.pid !== undefined ? { pid: input.pid } : {}),
+			},
+			now
+		);
+		store.recordEvent({
+			at: now,
+			type: "host_claimed",
+			data: { host: host.name, platform: r.platform, remoteLeaseId: r.leaseId, deviceId: r.udid, deviceName: r.name },
+			leaseId: lease.id,
+			resourceKey: resourceKey(resource),
+			ownerKey: ownerKey(input.owner),
+			...(input.label !== undefined ? { label: input.label } : {}),
+		});
+		return { lease: { ...lease, resource }, action: r.action };
+	};
+	try {
+		return ok(store.transaction(() => remote.map(recordOne)));
+	} catch (error) {
+		return err(error instanceof Error ? error.message : String(error));
+	}
 }
 
 /** Host leases grouped by host name, in first-seen order. */
