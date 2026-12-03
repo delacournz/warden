@@ -13,7 +13,8 @@ import Foundation
 // pressed. Two fingers down → `twoFingerTouch`; one of two lifting → `twoFingerTouch(.up)` and the other finger stays
 // held but unpressed until its next move presses it again (a new contact; the HID cannot lift one of two fingers).
 //
-// A finger with no down/move for `staleAfter` (10 s) is lifted by the watchdog, so a lost `up` never leaves it stuck.
+// A gesture with no down/move on any finger for `staleAfter` (10 s) is lifted by the watchdog, so a lost `up` never
+// leaves a finger stuck. A move refreshes every held finger, so a pinch's anchored finger stays down.
 
 /// The pure state machine: which fingers are held, where, and what HID events a change needs.
 struct LiveTouchState: Sendable {
@@ -66,7 +67,8 @@ struct LiveTouchState: Sendable {
   mutating func touchMove(_ pointer: Int, to point: CGPoint, now: Double) throws -> [HIDEvent] {
     guard fingers[pointer] != nil else { throw Self.notDown(pointer) }
     fingers[pointer]?.point = point
-    fingers[pointer]?.lastAt = now
+    // Any move keeps every held finger alive: a pinch's anchored finger never moves but is still in the gesture.
+    for key in fingers.keys { fingers[key]?.lastAt = now }
     pressAll()
     return event(.down).map { [$0] } ?? []
   }

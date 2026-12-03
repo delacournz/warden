@@ -11,8 +11,10 @@ import android.view.MotionEvent;
  * cancel ACTION_CANCEL. One down time per gesture (first finger down to last finger up). Pointer ids are the pointer
  * numbers (0, 1). Coordinates are display pixels in the current rotation, like `tap`.
  *
- * A move/up on a pointer that is not down, or a down on one that is, is E_BAD_REQUEST. A finger with no down/move for
- * 10 s is lifted by a watchdog thread, so a lost up never leaves it stuck. Ops run on the protocol thread and the
+ * A move/up on a pointer that is not down, or a down on one that is, is E_BAD_REQUEST. A gesture with no down/move on
+ * any finger for 10 s is lifted by a watchdog thread, so a lost up never leaves a finger stuck; a move refreshes every
+ * held finger, so a pinch's anchored finger stays down. The watchdog survives any exception from the injector (a
+ * failed release forgets the fingers), so it always re-arms. Ops run on the protocol thread and the
  * watchdog on its own, so every method is synchronized.
  */
 final class LiveTouch {
@@ -115,7 +117,11 @@ final class LiveTouch {
 		if (!held[pointer]) throw bad("pointer " + pointer + " is not down (touch.down first)", "not_down");
 		at[pointer][0] = x;
 		at[pointer][1] = y;
-		lastMs[pointer] = SystemClock.uptimeMillis();
+		// Any move keeps every held finger alive: a pinch's anchored finger never moves but is still in the gesture.
+		long now = SystemClock.uptimeMillis();
+		for (int p = 0; p < 2; p++) {
+			if (held[p]) lastMs[p] = now;
+		}
 		send(MotionEvent.ACTION_MOVE, false);
 		return reply();
 	}
@@ -168,8 +174,10 @@ final class LiveTouch {
 				}
 			}
 			Main.log("warn", "touch: released " + stale + " finger(s) after " + STALE_MS + " ms with no move");
-		} catch (Uia.OpError e) {
-			Main.log("warn", "touch: releasing a stale finger failed: " + e.getMessage());
+		} catch (Throwable e) {
+			held[0] = false;
+			held[1] = false;
+			Main.log("warn", "touch: releasing a stale finger failed: " + e);
 		}
 		return stale;
 	}
@@ -182,7 +190,11 @@ final class LiveTouch {
 				while (true) {
 					SystemClock.sleep(WATCH_MS);
 					synchronized (LiveTouch.this) {
-						expire(SystemClock.uptimeMillis());
+						try {
+							expire(SystemClock.uptimeMillis());
+						} catch (Throwable e) {
+							Main.log("warn", "touch: watchdog look failed: " + e);
+						}
 						if (count() == 0) {
 							watchdog = null;
 							return;

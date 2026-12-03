@@ -205,7 +205,22 @@ final class LiveTouchTests: XCTestCase {
     XCTAssertEqual(late?.code, .badRequest)
   }
 
-  func testOnlyTheStaleFingerOfTwoIsReleased() async throws {
+  func testAnAnchoredFingerStaysDownWhileTheOtherMoves() async throws {
+    let sink = Sink()
+    let clock = FakeClock()
+    let live = touch(sink, clock: clock)
+    _ = try await call(live, "touch.down", ["x": 1, "y": 1])
+    _ = try await call(live, "touch.down", ["x": 2, "y": 2, "pointer": 1])
+    for step in 0..<4 {
+      clock.advance(6)
+      _ = try await call(live, "touch.move", ["x": .int(3 + step), "y": 3, "pointer": 1])
+      let released = await live.expire()
+      XCTAssertEqual(released, 0)
+    }
+    XCTAssertEqual(sink.events.last, .twoFingerTouch(direction: .down, finger1: p(1, 1), finger2: p(6, 3)))
+  }
+
+  func testTwoFingersWithNoMoveFor10SecondsAreBothReleased() async throws {
     let sink = Sink()
     let clock = FakeClock()
     let live = touch(sink, clock: clock)
@@ -213,12 +228,10 @@ final class LiveTouchTests: XCTestCase {
     _ = try await call(live, "touch.down", ["x": 2, "y": 2, "pointer": 1])
     clock.advance(6)
     _ = try await call(live, "touch.move", ["x": 3, "y": 3, "pointer": 1])
-    clock.advance(4)
+    clock.advance(10)
     let released = await live.expire()
-    XCTAssertEqual(released, 1)
+    XCTAssertEqual(released, 2)
     XCTAssertEqual(sink.events.last, .twoFingerTouch(direction: .up, finger1: p(1, 1), finger2: p(3, 3)))
-    _ = try await call(live, "touch.move", ["x": 4, "y": 4, "pointer": 1])
-    XCTAssertEqual(sink.events.last, .touch(direction: .down, x: 4, y: 4))
   }
 
   func testTheWatchdogReleasesAStuckFingerByItself() async throws {
