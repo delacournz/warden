@@ -237,6 +237,14 @@ describe("warden view: warden cloud TURN", () => {
 		expect(h.ctx.stderr.join("\n")).not.toContain(FAKE_TURN_CREDENTIAL);
 	});
 
+	test("--ice turn's fallback says only the relay was tried", async () => {
+		const h = loggedIn(["--ice", "turn"], "fallback");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		const stderr = h.ctx.stderr.join("\n");
+		expect(stderr).toContain("tried: warden cloud TURN relay only");
+		expect(stderr).not.toContain("LAN, tailnet");
+	});
+
 	test("auto logged in with an API that has no /v1/rtc/ice streams with STUN alone, silently", async () => {
 		const h = loggedIn([]);
 		h.server.rtcIce = { status: 404, body: { success: false, error: "no route", code: "NOT_FOUND" } };

@@ -181,6 +181,12 @@ async function streamIce(ctx: CommandContext, deps: ViewDeps, opts: ViewOpts): P
 	return withCloudIce(ctx, resolved.data);
 }
 
+/** The fallback warning's `tried:` list: `turn` tries the relay alone, a cloud-backed `auto` every path plus the relay. */
+function triedFor(ice: ResolvedIce, triedPaths: (ice: ResolvedIce) => string): string {
+	if (ice.mode === "turn") return ice.cloudTurn ? "warden cloud TURN relay only" : "TURN relay only";
+	return ice.cloudTurn ? "LAN, tailnet, STUN and warden cloud TURN" : triedPaths(ice);
+}
+
 /**
  * A leased device in the desktop viewer. Local and host leases stream live over WebRTC (`viewer/view-live.ts`); no
  * viewer for this OS, or no direct path within 5 s, falls back to the screenshot page in a browser tab
@@ -218,7 +224,7 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 		const live = await viewLive(ctx, lease, { watch, json, ice: ice.data, signal: stop.signal }, deps.live);
 		if (live.kind === "done") return live.code;
 		if (stop.signal.aborted) return 0;
-		const tried = ice.data.cloudTurn ? "LAN, tailnet, STUN and warden cloud TURN" : triedPaths(ice.data);
+		const tried = triedFor(ice.data, triedPaths);
 		warn(ctx, `${live.reason} (tried: ${tried}); showing screenshots instead`);
 		return await page(ctx, lease, { watch, json, reason: live.reason }, { signal: stop.signal });
 	} finally {
