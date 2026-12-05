@@ -65,6 +65,11 @@ Devices:
   golden                        golden iOS images / Android snapshots new
                                 devices start from (fast boots): ensure | ls |
                                 prune | key | export | import
+  host                          drive another Mac's sims / emulators over ssh:
+                                add, setup, doctor, run, fetch, ls, rm (host
+                                side: grant, revoke)
+  view [leaseId]                watch and drive a leased device live in the
+                                desktop viewer
 
 Builds:
   app                           fingerprint an Expo app and install the matching
@@ -158,6 +163,8 @@ Options:
                            (implies --physical)
   --udid <udid...>         ios: claim these physical devices by CoreDevice UDID
                            (implies --physical)
+  --host <name>            claim on a warden host (warden host add) over ssh;
+                           the host allocates and boots
   --idempotency-key <key>  a repeat claim with this key (same owner, leases
                            alive) returns the same leases (env
                            WARDEN_IDEMPOTENCY_KEY)
@@ -331,6 +338,8 @@ Options:
   --no-keychain-acl           turn the Keychain ACL shim off for the device
   --no-open                   don't open the dev client (Metro + the leases
                               only)
+  --host <name>               run on a device of this warden host: Metro stays
+                              here, reached over ssh -R
   --no-tui                    plain output: Metro on this terminal, no dashboard
                               (also WARDEN_TUI=0; --json and pipes are always
                               plain)
@@ -1508,6 +1517,7 @@ Usage: warden ls [options]
 list leases (resource, state, owner, repo/worktree, age, heartbeat)
 
 Options:
+  --hosts     only leases on warden hosts (claim --host)
   --json      machine-readable output
   -h, --help  display help for command"
 `;
@@ -2050,6 +2060,220 @@ Options:
   --force          repack even when this JS is already cached
   --json           machine-readable output
   -h, --help       display help for command"
+`;
+
+exports[`help output warden host --help (and nested subcommands) 1`] = `
+"$ warden host --help
+Usage: warden host [options] [command]
+
+drive another Mac's sims / emulators over ssh: add, setup, doctor, run, fetch,
+ls, rm (host side: grant, revoke)
+
+Options:
+  -h, --help                display help for command
+
+Commands:
+  add <name>                record a Mac to drive over ssh and pin its host key
+                            (first contact)
+  key                       print this laptop's warden key (made on first use),
+                            to grant on a host or pass to host attach
+  attach                    on a machine with no inbound ssh (a CI runner): a
+                            user-level sshd that lets one laptop key in
+  setup <name>              install this warden on the host (no sudo), fetch its
+                            helper, grant this laptop's key
+  doctor <name>             check a host: reachable, key accepted, same warden
+                            version, lease drift there
+  run <name> [args...]      run one allowed warden command on the host (perf,
+                            golden ls/ensure, builds ls, capacity, queue)
+  fetch <name> <kind> <id>  copy a perf session's files back from the host (into
+                            this machine's perf dir)
+  ls                        list hosts
+  rm <name>                 forget a host
+  grant                     on the host: let a laptop key in, through the forced
+                            warden __host-serve
+  revoke                    on the host: remove a laptop's grant and its
+                            authorized_keys line
+  grants                    on the host: list the laptops granted
+  help [command]            display help for command
+
+$ warden host add --help
+Usage: warden host add [options] <name>
+
+record a Mac to drive over ssh and pin its host key (first contact)
+
+Arguments:
+  name                   short name for the host
+
+Options:
+  --ssh <target>         user@host[:port]
+  --identity <file>      ssh key for the setup shell (default: ssh's own)
+  --proxy-command <cmd>  ssh ProxyCommand (cloudflared, tailscale nc, an SSM
+                         bridge)
+  --jump <host>          ssh jump host (ProxyJump), for a host with no inbound
+  --host-key <key>       pin this host key (\`ssh-ed25519 AAAA…\`) instead of
+                         trusting the first one seen
+  --granted              the host already grants this laptop's key (host
+                         attach): use it, no setup
+  --json                 machine-readable output
+  -h, --help             display help for command
+
+$ warden host key --help
+Usage: warden host key [options]
+
+print this laptop's warden key (made on first use), to grant on a host or pass
+to host attach
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
+$ warden host attach --help
+Usage: warden host attach [options]
+
+on a machine with no inbound ssh (a CI runner): a user-level sshd that lets one
+laptop key in
+
+Options:
+  --grant <key>           the laptop's key (warden host key there): public key
+                          line or .pub file
+  --as <name>             the name to give this host on the laptop (default:
+                          "ci")
+  --listen <addr>         sshd listen address (default: "127.0.0.1")
+  --port <port>           sshd port (default: a free one)
+  --tailscale             listen on this machine's tailnet address (tailscale ip
+                          -4)
+  --advertise <addr>      the address the laptop dials (a userspace tailscaled's
+                          IP, a NAT); sshd stays on --listen
+  --jump <target>         dial out to this bastion (user@host) and forward its
+                          --jump-port here
+  --jump-port <port>      the bastion's loopback port that reaches this sshd
+  --jump-identity <file>  ssh key for the bastion
+  --for <duration>        stop after this long (default: until Ctrl-C / SIGTERM)
+  --json                  machine-readable output
+  -h, --help              display help for command
+
+$ warden host setup --help
+Usage: warden host setup [options] <name>
+
+install this warden on the host (no sudo), fetch its helper, grant this laptop's
+key
+
+Arguments:
+  name                      host name
+
+Options:
+  --setup-identity <file>   ssh key that opens a normal shell on the host
+                            (default: --identity)
+  --binary <file>           install this warden binary (a dev / local build)
+                            instead of the release
+  --install-dir <dir>       where warden goes on the host (default:
+                            ~/.local/bin)
+  --authorized-keys <file>  the host's authorized_keys (default:
+                            ~/.ssh/authorized_keys)
+  --golden                  also build the iOS golden image there (minutes)
+  --no-helper               skip fetching the iOS driver helper there
+  --json                    machine-readable output
+  -h, --help                display help for command
+
+$ warden host doctor --help
+Usage: warden host doctor [options] <name>
+
+check a host: reachable, key accepted, same warden version, lease drift there
+
+Arguments:
+  name        host name
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
+$ warden host run --help
+Usage: warden host run [options] <name> [args...]
+
+run one allowed warden command on the host (perf, golden ls/ensure, builds ls,
+capacity, queue)
+
+Arguments:
+  name        host name
+  args        the warden command and its flags, after --
+
+Options:
+  -h, --help  display help for command
+
+$ warden host fetch --help
+Usage: warden host fetch [options] <name> <kind> <id>
+
+copy a perf session's files back from the host (into this machine's perf dir)
+
+Arguments:
+  name         host name
+  kind         perf
+  id           the perf session id
+
+Options:
+  --out <dir>  put it here instead (default: $WARDEN_HOME/perf, where warden
+               perf report reads)
+  --json       machine-readable output
+  -h, --help   display help for command
+
+$ warden host ls --help
+Usage: warden host ls [options]
+
+list hosts
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
+$ warden host rm --help
+Usage: warden host rm [options] <name>
+
+forget a host
+
+Arguments:
+  name        host name
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
+$ warden host grant --help
+Usage: warden host grant [options]
+
+on the host: let a laptop key in, through the forced warden __host-serve
+
+Options:
+  --key <key>               the laptop's public key line or .pub file (comment
+                            warden:<machine>:<user>)
+  --machine <id>            machine id when the key comment has none
+  --user <name>             user name when the key comment has none
+  --authorized-keys <file>  default ~/.ssh/authorized_keys
+  --warden <path>           the warden the forced command runs (default: this
+                            one)
+  --replace                 revoke another key already granted to this machine
+                            id
+  --json                    machine-readable output
+  -h, --help                display help for command
+
+$ warden host revoke --help
+Usage: warden host revoke [options]
+
+on the host: remove a laptop's grant and its authorized_keys line
+
+Options:
+  --key <key>               fingerprint (SHA256:…), public key line or .pub file
+  --authorized-keys <file>  default ~/.ssh/authorized_keys
+  --json                    machine-readable output
+  -h, --help                display help for command
+
+$ warden host grants --help
+Usage: warden host grants [options]
+
+on the host: list the laptops granted
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command"
 `;
 
 exports[`help output warden ci --help (and nested subcommands) 1`] = `
@@ -4585,6 +4809,99 @@ Options:
   -h, --help                display help for command"
 `;
 
+exports[`help output warden __driver-serve --help (and nested subcommands) 1`] = `
+"$ warden __driver-serve --help
+Usage: warden __driver-serve [options]
+
+serve a leased device's driver on stdin/stdout for a remote warden (internal)
+
+Options:
+  --lease <id>
+  -h, --help    display help for command"
+`;
+
+exports[`help output warden __device-stream --help (and nested subcommands) 1`] = `
+"$ warden __device-stream --help
+Usage: warden __device-stream [options]
+
+stream a leased device live over WebRTC, signalling on stdin/stdout (internal)
+
+Options:
+  --lease <id>
+  --ice <mode>          auto | lan
+  --ice-servers <json>  BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS
+  --ice-servers-stdin   read iceServers from a first stdin line
+                        {"t":"config","iceServers":[…]}
+  --watch               apply no input: every frame comes back as input-error
+  --fps <n>             frame rate cap, 1-60 (default 60)
+  --check               print the publisher this host would run, then exit
+  -h, --help            display help for command"
+`;
+
+exports[`help output warden __host-keepalive --help (and nested subcommands) 1`] = `
+"$ warden __host-keepalive --help
+Usage: warden __host-keepalive [options]
+
+renew a host's leases while the local ones live; end them when the host can't
+back them (internal)
+
+Options:
+  --host <name>
+  -h, --help     display help for command"
+`;
+
+exports[`help output warden __host-recv --help (and nested subcommands) 1`] = `
+"$ warden __host-recv --help
+Usage: warden __host-recv [options]
+
+receive an app build from a laptop into the host's uploads, checked against its
+hash (internal)
+
+Options:
+  --hash <sha256>
+  --name <name>
+  --check
+  --json
+  -h, --help       display help for command"
+`;
+
+exports[`help output warden __host-send --help (and nested subcommands) 1`] = `
+"$ warden __host-send --help
+Usage: warden __host-send [options]
+
+send a perf session's files to the laptop that holds its device, as a tar on
+stdout (internal)
+
+Options:
+  --perf <id>
+  -h, --help   display help for command"
+`;
+
+exports[`help output warden __host-serve --help (and nested subcommands) 1`] = `
+"$ warden __host-serve --help
+Usage: warden __host-serve [options]
+
+the forced command a warden host grant installs: runs one allowed warden command
+for a laptop (internal)
+
+Options:
+  --key <fingerprint>
+  -h, --help           display help for command"
+`;
+
+exports[`help output warden __host-tunnel --help (and nested subcommands) 1`] = `
+"$ warden __host-tunnel --help
+Usage: warden __host-tunnel [options]
+
+hold a laptop's Metro forward open on this host while its ssh lives (internal)
+
+Options:
+  --port <port>
+  --lease <id>
+  --json
+  -h, --help     display help for command"
+`;
+
 exports[`help output warden __ios-runner-host --help (and nested subcommands) 1`] = `
 "$ warden __ios-runner-host --help
 Usage: warden __ios-runner-host [options]
@@ -5064,6 +5381,26 @@ profiles of \`warden dev\`
 
 Options:
   -h, --help  display help for command"
+`;
+
+exports[`help output warden view --help (and nested subcommands) 1`] = `
+"$ warden view --help
+Usage: warden view [options] [leaseId]
+
+watch and drive a leased device live in the desktop viewer
+
+Arguments:
+  leaseId               device lease, local or a host's (default: your only one)
+
+Options:
+  --watch               read-only: no taps, swipes or typing
+  --browser             the screenshot page in a browser tab instead of the live
+                        viewer
+  --ice <mode>          auto (LAN, tailnet + Cloudflare STUN) | lan (no external
+                        call)
+  --ice-servers <json>  BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS
+  --json                machine-readable output
+  -h, --help            display help for command"
 `;
 
 exports[`help output unknown command suggests the closest registered one 1`] = `
