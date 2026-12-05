@@ -10,7 +10,7 @@ import { mergeClaudeSettings } from "../hooks/claude-settings";
 import { codexConfigPath, codexHooksPath, codexTomlHasWardenHook, mergeCodexHooks } from "../hooks/codex-hooks";
 import { errorMessage } from "../hooks/json";
 import { lineDiff } from "../hooks/text-diff";
-import { heading, reportError } from "../output";
+import { heading, note, reportError } from "../output";
 import { RULE_MD, SKILL_NAME, staleSkillFiles } from "../skill";
 import {
 	CLAUDE_AGENT,
@@ -423,7 +423,6 @@ function stepLine(ctx: CommandContext, s: StepReport): string {
 
 /** `warden install` with an injectable runtime (tests use a temp HOME + scripted prompts). */
 export async function runInstall(ctx: CommandContext, deps: InstallDeps, flags: InstallFlags): Promise<number> {
-	const { color } = ctx.ui;
 	const home = ctx.env.HOME;
 	if (!home) {
 		reportError(ctx, "install", "$HOME is not set");
@@ -438,7 +437,7 @@ export async function runInstall(ctx: CommandContext, deps: InstallDeps, flags: 
 		ctx.out(JSON.stringify({ steps, notes }, null, 2));
 	} else {
 		for (const s of steps) ctx.out(stepLine(ctx, s));
-		for (const n of notes) ctx.out(color.yellow(n));
+		for (const n of notes) note(ctx, n);
 	}
 	return steps.some((s) => s.status === "error" || s.status === "failed") ? 1 : 0;
 }

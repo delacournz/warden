@@ -91,7 +91,7 @@ describe("warden install", () => {
 		expect(statSync(target).mode & 0o777).toBe(0o755);
 		expect(existsSync(join(home, ".claude"))).toBe(false);
 		expect(existsSync(join(home, ".codex"))).toBe(false);
-		expect(c.stdout.join("\n")).toContain("no Claude Code or Codex detected");
+		expect(c.stderr.join("\n")).toContain("no Claude Code or Codex detected");
 	});
 
 	test("second run → binary unchanged", async () => {

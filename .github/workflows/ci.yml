@@ -269,13 +269,32 @@ jobs:
       - run: cargo test --manifest-path crates/warden-rtc/Cargo.toml
       - run: cargo test --manifest-path crates/warden-stream/Cargo.toml
 
+  # A shipping change carries a valid changeset (scripts/signoff/changeset-guard.ts). Needs the history to find the
+  # merge base with develop; the script itself passes when nothing shipping changed, so it runs on every dispatch.
+  changeset:
+    needs: validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.signoff-sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - run: git fetch --no-tags origin develop:refs/remotes/origin/develop
+      - run: bun scripts/signoff/changeset-guard.ts
+
   # Writes the statuses, sub-contexts first and the required `signoff` umbrella last, only when every
   # applicable check passed. Skipped jobs count as passing for `needs`, so results are checked explicitly.
   # A failed or cancelled check settles the pending `signoff` as failure, so the PR never shows a run
   # that is still "in progress" after it ended. Nothing to settle when validate was skipped (develop,
   # main) or refused the SHA: no pending status was posted.
   signoff:
-    needs: [validate, pending, checks, native-changes, native, viewer, stream]
+    needs: [validate, pending, checks, changeset, native-changes, native, viewer, stream]
     if: always() && needs.validate.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
@@ -285,6 +304,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ inputs.signoff-sha }}
           CHECKS: ${{ needs.checks.result }}
+          CHANGESET: ${{ needs.changeset.result }}
           NATIVE: ${{ needs.native.result }}
           VIEWER: ${{ needs.viewer.result }}
           STREAM: ${{ needs.stream.result }}
@@ -298,6 +318,7 @@ jobs:
             exit 1
           }
           if [ "$CHECKS" != "success" ]; then fail "checks $CHECKS"; fi
+          if [ "$CHANGESET" != "success" ]; then fail "changeset $CHANGESET"; fi
           if [ "$NATIVE_CHANGES" != "success" ]; then fail "native-changes $NATIVE_CHANGES"; fi
           # native is skipped when the commit does not touch packages/e2e/native/**.
           if [ "$NATIVE" != "success" ] && [ "$NATIVE" != "skipped" ]; then fail "native $NATIVE"; fi
@@ -314,6 +335,7 @@ jobs:
           post signoff/typecheck
           post signoff/check
           post signoff/test
+          post signoff/changeset
           if [ "$NATIVE" = "success" ]; then
             post signoff/native
           fi

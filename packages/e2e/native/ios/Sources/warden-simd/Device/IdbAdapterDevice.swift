@@ -8,6 +8,10 @@ import IOSurface
 
 /// Opens one booted simulator through idb's FBSimulatorControl and wraps what the ops use behind the seams in
 /// `Seams.swift`. This file, `IdbAdapterAX.swift` and `IdbAdapterErrors.swift` are the only ones that import idb.
+/// Non-public API that breaks first on a new Xcode: `Simulator.defaultHIDTransport` (mirrored in `negotiatedTransport`),
+/// `SimulatorDeviceOrientation.hidOrientation` (mirrored in `IdbOrientation.hidOrientation`), the CoreDevice
+/// orientation service (a failed read falls back to `OrientationMemory`), plus idb's private CoreSimulator and
+/// Accessibility use.
 enum IdbBackend {
   /// Bootstraps FBSimulatorControl, requires the simulator to be booted, connects HID, builds the AX readers.
   /// Throws `WireError` (`E_UNKNOWN_UDID`, `E_NOT_BOOTED`, `E_HID`, `E_INTERNAL`).

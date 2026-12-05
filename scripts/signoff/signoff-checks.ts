@@ -169,6 +169,25 @@ export const SIGNOFF_CHECKS: readonly SignoffCheck[] = [
 		locks: ["viewer-cargo"],
 	},
 	{
+		context: "changeset",
+		label: "changeset (shipping change carries a valid changeset)",
+		always: false,
+		// Mirrors SHIPPING_GLOBS in ./changeset-guard.ts; a changeset file or a package.json edit is checked too.
+		paths: [
+			"apps/cli/**",
+			"packages/e2e/**",
+			"packages/core/**",
+			"packages/perf/**",
+			"packages/types/**",
+			"skills/warden/**",
+			".changeset/**",
+			"**/CHANGELOG.md",
+			"**/package.json",
+		],
+		workflow: "ci.yml",
+		run: [{ argv: ["bun", "scripts/signoff/changeset-guard.ts"] }],
+	},
+	{
 		context: "cpu-guard",
 		label: "warden CPU guard (bench compare vs baseline)",
 		always: false,
@@ -199,6 +218,9 @@ export type PlannedCheck = {
 /** Files that can never affect a path-gated check. Nothing here imports a markdown file. */
 const IGNORED_PATHS = ["**/*.md"] as const;
 
+/** Markdown that still counts: the embedded skill ships, and changesets/changelogs are what the changeset check reads. */
+const KEPT_MARKDOWN = ["skills/warden/**", ".changeset/**", "**/CHANGELOG.md"] as const;
+
 /** Whether any changed path matches any of the check's globs. */
 function matches(changed: readonly string[], patterns: readonly string[]): boolean {
 	const globs = patterns.map((pattern) => new Bun.Glob(pattern));
@@ -211,7 +233,10 @@ function matches(changed: readonly string[], patterns: readonly string[]): boole
  */
 export function planChecks(changed: readonly string[]): PlannedCheck[] {
 	const ignored = IGNORED_PATHS.map((pattern) => new Bun.Glob(pattern));
-	const relevant = changed.filter((file) => !ignored.some((glob) => glob.match(file)));
+	const kept = KEPT_MARKDOWN.map((pattern) => new Bun.Glob(pattern));
+	const relevant = changed.filter(
+		(file) => kept.some((glob) => glob.match(file)) || !ignored.some((glob) => glob.match(file))
+	);
 	return SIGNOFF_CHECKS.map((check) => {
 		if (check.always || matches(relevant, check.paths)) {
 			return { check, applicable: true, reason: "", filtered: false };
