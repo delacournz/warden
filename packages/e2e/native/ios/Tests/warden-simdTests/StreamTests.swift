@@ -283,3 +283,107 @@ struct UnixClient {
     return out
   }
 }
+
+final class StreamSlotTests: XCTestCase {
+  final class FakeStream: @unchecked Sendable {
+    let id: Int
+    private let lock = NSLock()
+    private var stoppedFlag = false
+    var stopped: Bool { lock.withLock { stoppedFlag } }
+    init(id: Int) { self.id = id }
+    func stop() { lock.withLock { stoppedFlag = true } }
+  }
+
+  /// Opens hand out streams only when the test lets each one through, in call order.
+  actor Gate {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    func wait() async { await withCheckedContinuation { waiting.append($0) } }
+    func pending() -> Int { waiting.count }
+    func open() { if !waiting.isEmpty { waiting.removeFirst().resume() } }
+  }
+
+  private func waitFor(_ gate: Gate, _ count: Int) async {
+    while await gate.pending() < count { await Task.yield() }
+  }
+
+  func testOverlappingStartsLeaveOnlyTheLatestRunning() async throws {
+    let slot = StreamSlot<FakeStream>(stop: { $0.stop() })
+    let gate = Gate()
+    let first = FakeStream(id: 1)
+    let second = FakeStream(id: 2)
+    let a = Task { try await slot.start { await gate.wait(); return first } }
+    await waitFor(gate, 1)
+    let b = Task { try await slot.start { await gate.wait(); return second } }
+    for _ in 0..<50 { await Task.yield() }
+    await gate.open()
+    await waitFor(gate, 1)
+    XCTAssertTrue(first.stopped)
+    await gate.open()
+    let gotA = try? await a.value
+    let gotB = try await b.value
+    XCTAssertNil(gotA)
+    XCTAssertTrue(first.stopped)
+    XCTAssertEqual(gotB.id, 2)
+    XCTAssertFalse(second.stopped)
+    XCTAssertEqual(slot.current?.id, 2)
+  }
+
+  func testOpensNeverOverlapAndASupersededWaiterNeverOpens() async throws {
+    let slot = StreamSlot<FakeStream>(stop: { $0.stop() })
+    let gate = Gate()
+    let counter = OpenCounter()
+    func opener(_ id: Int) -> () async throws -> FakeStream {
+      {
+        await counter.enter(id)
+        await gate.wait()
+        await counter.leave()
+        return FakeStream(id: id)
+      }
+    }
+    let a = Task { try await slot.start(opener(1)) }
+    await waitFor(gate, 1)
+    let b = Task { try await slot.start(opener(2)) }
+    let c = Task { try await slot.start(opener(3)) }
+    for _ in 0..<50 { await Task.yield() }
+    let waiting = await gate.pending()
+    XCTAssertEqual(waiting, 1)
+    await gate.open()
+    await waitFor(gate, 1)
+    await gate.open()
+    _ = try? await a.value
+    _ = try? await b.value
+    let gotC = try await c.value
+    XCTAssertEqual(gotC.id, 3)
+    let maxConcurrent = await counter.maxConcurrent
+    let opened = await counter.opened
+    XCTAssertEqual(maxConcurrent, 1)
+    XCTAssertEqual(opened, [1, 3])
+  }
+
+  actor OpenCounter {
+    private(set) var maxConcurrent = 0
+    private(set) var opened: [Int] = []
+    private var inside = 0
+    func enter(_ id: Int) {
+      inside += 1
+      opened.append(id)
+      maxConcurrent = max(maxConcurrent, inside)
+    }
+    func leave() { inside -= 1 }
+  }
+
+  func testStopMidStartEndsThatStream() async throws {
+    let slot = StreamSlot<FakeStream>(stop: { $0.stop() })
+    let gate = Gate()
+    let stream = FakeStream(id: 1)
+    let starting = Task { try await slot.start { await gate.wait(); return stream } }
+    await waitFor(gate, 1)
+    XCTAssertTrue(slot.stop())
+    await gate.open()
+    let got = try? await starting.value
+    XCTAssertNil(got)
+    XCTAssertTrue(stream.stopped)
+    XCTAssertNil(slot.current)
+    XCTAssertFalse(slot.stop())
+  }
+}

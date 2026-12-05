@@ -42,12 +42,22 @@ export function parseKeyComment(comment: string | undefined): { machineId: strin
 }
 
 /**
+ * The only `-L` target a granted key may open: TEST-NET-1 (RFC 5737), never routed. sshd has no `permitopen="none"` in
+ * authorized_keys (it rejects the whole key), and one permitopen limits every `-L`, TCP and Unix socket alike.
+ */
+export const NO_LOCAL_FORWARD = "192.0.2.1:9";
+/** Where a granted key's `-R` may listen: the host's loopback (`warden dev --host` binds `127.0.0.1:<port>`). */
+export const REMOTE_LISTEN = "127.0.0.1:*";
+
+/**
  * The `authorized_keys` line a grant writes: the key may only run `__host-serve --key <fingerprint>` (`restrict`
- * turns off pty, agent and X11 forwarding), with port forwarding back on for `warden dev --host` (`-R` / `-L`).
+ * turns off pty, agent and X11 forwarding). Port forwarding is back on for `warden dev --host`'s one `-R`, held to
+ * the host's loopback; no `-L` can reach anything. A remote Unix-socket `-R` is not limited by authorized_keys: the
+ * host's sshd needs `AllowStreamLocalForwarding no` for that.
  */
 export function authorizedLine(self: readonly string[], fingerprint: string, key: PublicKey): string {
 	const command = [...self.map(shellQuote), "__host-serve", "--key", fingerprint].join(" ").replaceAll('"', '\\"');
-	return `command="${command}",restrict,port-forwarding ${formatPublicKey(key)}`;
+	return `command="${command}",restrict,port-forwarding,permitopen="${NO_LOCAL_FORWARD}",permitlisten="${REMOTE_LISTEN}" ${formatPublicKey(key)}`;
 }
 
 function linesWithout(text: string, blob: string): { kept: string[]; removed: number } {

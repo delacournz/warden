@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import type { Owner } from "@delacour/warden-core/types";
 import { el, fakeDriver, snapshotOf } from "@delacour/warden-e2e/driver/driver.testing";
 import type { Driver, DriverResult } from "@delacour/warden-e2e/driver/driver.types";
 import { driverError } from "@delacour/warden-e2e/driver/errors";
@@ -27,10 +28,7 @@ function context(argv: string[] = []): TestContext {
 	return ctx;
 }
 
-function leaseFor(
-	ctx: TestContext,
-	opts: { platform?: "ios" | "android"; id?: string; owner?: typeof ME | typeof OTHER } = {}
-) {
+function leaseFor(ctx: TestContext, opts: { platform?: "ios" | "android"; id?: string; owner?: Owner } = {}) {
 	return ctx.db.insertLease(
 		{
 			resource: { kind: "device", platform: opts.platform ?? "ios", id: opts.id ?? "SIM-1", name: "warden-iphone-1" },
@@ -219,6 +217,53 @@ describe("warden __device-stream: refusals (one error line on stdout)", () => {
 	});
 });
 
+describe("warden __device-stream: the lease warden view names (WARDEN_VIEW_LEASE)", () => {
+	/** A plain terminal's lease: `warden view`'s child resolves its own owner (ppid = the view), never this one. */
+	const SHELL: Owner = { kind: "user", pid: process.pid, cwd: "/" };
+
+	function shellContext(): { ctx: TestContext; leaseId: string } {
+		const ctx = context();
+		delete ctx.env.WARDEN_SESSION_ID;
+		const leaseId = leaseFor(ctx, { owner: SHELL }).id;
+		ctx.argv = ["--lease", leaseId];
+		return { ctx, leaseId };
+	}
+
+	test("a kind:user lease is not this process's: refused without the marker", async () => {
+		const { ctx } = shellContext();
+		const w = wire();
+		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(2);
+		expect(lines(w.stdout)[0]).toMatchObject({ code: "LEASE", message: expect.stringContaining("not yours") });
+	});
+
+	test("the marker naming this lease streams it whoever owns it", async () => {
+		const { ctx, leaseId } = shellContext();
+		ctx.env.WARDEN_VIEW_LEASE = leaseId;
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		await Bun.sleep(20);
+		w.stdin.end();
+		expect(await run).toBe(0);
+		expect(lines(w.stdout).some((l) => l.t === "error")).toBe(false);
+		expect(w.spawned).toHaveLength(1);
+	});
+
+	test("a marker naming another lease, or one under __host-serve, is still refused", async () => {
+		const other = shellContext();
+		other.ctx.env.WARDEN_VIEW_LEASE = "someone-else";
+		const w = wire();
+		expect(await createDeviceStreamCommand(w.deps).run(other.ctx)).toBe(2);
+		expect(lines(w.stdout)[0]?.code).toBe("LEASE");
+
+		const hosted = shellContext();
+		hosted.ctx.env.WARDEN_VIEW_LEASE = hosted.leaseId;
+		hosted.ctx.env.WARDEN_HOST_OWNER = JSON.stringify({ machineId: "m1", user: "u" });
+		const w2 = wire();
+		expect(await createDeviceStreamCommand(w2.deps).run(hosted.ctx)).toBe(2);
+		expect(lines(w2.stdout)[0]?.code).toBe("LEASE");
+	});
+});
+
 describe("warden __device-stream --check", () => {
 	test("names the publisher it would run, no lease needed", async () => {
 		const w = wire();
@@ -257,6 +302,21 @@ describe("warden __device-stream: the relay", () => {
 		expect(spawned?.stdin).toEqual(['{"t":"answer","sdp":"x"}\n']);
 		expect(JSON.parse(spawned?.env.WARDEN_STREAM_ICE_SERVERS ?? "[]")[0].credential).toBe("hunter2");
 		expect([...w.stdout, ...ctx.stderr, ...(spawned?.argv ?? [])].join("\n")).not.toContain("hunter2");
+	});
+
+	test("Ctrl-C (SIGINT, sent to warden view's whole group) stops the device stream before exiting", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		for (let i = 0; i < 200 && process.listenerCount("SIGINT") === 0; i++) await Bun.sleep(5);
+		process.emit("SIGINT");
+		const code = await Promise.race([run, Bun.sleep(1000).then(() => "hung")]);
+		expect(code).not.toBe("hung");
+		expect(w.ops).toContain("stop");
+		expect(w.ops.at(-1)).toBe("close-client");
+		expect(process.listenerCount("SIGINT")).toBe(0);
+		w.stdin.end();
 	});
 
 	test("--ice lan reaches the publisher; WARDEN_STREAM_ICE and the config are read in order", async () => {

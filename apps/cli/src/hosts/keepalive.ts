@@ -83,7 +83,8 @@ export type KeepaliveDeps = { sleep?: (ms: number) => Promise<void>; pid?: numbe
 
 /**
  * The `__host-keepalive` loop: take the host's row (a live other keepalive wins), beat every 30 s until nothing is
- * left, then give the row back.
+ * left, then give the row back. "Nothing left" is checked again in the transaction that clears the row: a claim that
+ * recorded a lease after the last tick saw this keepalive alive and started none, so this one keeps going.
  */
 export async function runKeepalive(ctx: CommandContext, host: string, deps: KeepaliveDeps = {}): Promise<number> {
 	const store = ctx.store();
@@ -98,16 +99,25 @@ export async function runKeepalive(ctx: CommandContext, host: string, deps: Keep
 	});
 	if (!took) return 0;
 	const sleep = deps.sleep ?? ctx.sleep ?? ((ms: number) => Bun.sleep(ms));
+	const letGo = (): boolean =>
+		store.transaction(() => {
+			if (store.getMeta(key) !== String(me)) return true;
+			if (leasesOn(ctx, host).length > 0) return false;
+			store.deleteMeta(key);
+			return true;
+		});
 	let state: KeepaliveState = { done: false, failures: 0 };
 	try {
-		while (!state.done) {
+		for (;;) {
 			state = await keepaliveTick(ctx, host, state.failures, pidAlive);
-			if (!state.done) await sleep(KEEPALIVE_INTERVAL_MS);
+			if (state.done && letGo()) return 0;
+			if (state.done) state = { done: false, failures: 0 };
+			else await sleep(KEEPALIVE_INTERVAL_MS);
 		}
-	} finally {
+	} catch (error) {
 		store.transaction(() => {
 			if (store.getMeta(key) === String(me)) store.deleteMeta(key);
 		});
+		throw error;
 	}
-	return 0;
 }

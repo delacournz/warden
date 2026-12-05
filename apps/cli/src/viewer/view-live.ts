@@ -1,9 +1,10 @@
 import { wardenHome } from "@delacour/warden-core/store";
 import type { AsyncResult } from "@delacour/warden-types/result";
+import { VIEW_LEASE_ENV } from "../commands/driver-serve";
 import type { CommandContext } from "../context";
 import { lookupHost, wardenArgv } from "../hosts/remote";
 import { sshArgv } from "../hosts/ssh";
-import { isHostLease, type ViewLease } from "../hosts/view-run";
+import { isHostLease, leaseAliveBeat, type ViewLease } from "../hosts/view-run";
 import { emit, note, reportError } from "../output";
 import { selfCommand } from "../self-command";
 import { type IceServer, iceServersFor, type ResolvedIce } from "../stream/ice";
@@ -78,7 +79,7 @@ export async function viewLive(
 			ctx,
 			opts.json,
 			{ leaseId: lease.id, ...(host ? { host } : {}), mode: "stream", watch: opts.watch, phases },
-			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window or Ctrl-C to stop viewing; the lease stays yours)`
+			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window or Ctrl-C to stop viewing; the lease is kept)`
 		);
 	};
 	const result = await (deps.run ?? runWardenSession)(ctx, {
@@ -87,11 +88,8 @@ export async function viewLive(
 		streamArgv: argv.data,
 		...(servers.length > 0 ? { configLine: JSON.stringify({ t: "config", iceServers: servers }) } : {}),
 		where,
-		leaseAlive: () => {
-			if (ctx.store().getLease(lease.id) === undefined) return false;
-			ctx.store().heartbeat([lease.id], ctx.now());
-			return true;
-		},
+		...(isHostLease(lease) ? {} : { streamEnv: { [VIEW_LEASE_ENV]: lease.id } }),
+		leaseAlive: () => leaseAliveBeat(ctx, lease),
 		tickMs: deps.tickMs ?? 1000,
 		...(deps.connectTimeoutMs !== undefined ? { connectTimeoutMs: deps.connectTimeoutMs } : {}),
 		...(opts.signal ? { signal: opts.signal } : {}),
@@ -126,6 +124,6 @@ function outcome(
 		reportError(ctx, "view", `lease ${lease.id} ended; the view closed`);
 		return { kind: "done", code: 11 };
 	}
-	if (!opts.json) note(ctx, `stopped viewing ${lease.resource.name}; lease ${lease.id} is still yours`);
+	if (!opts.json) note(ctx, `stopped viewing ${lease.resource.name}; lease ${lease.id} is kept`);
 	return { kind: "done", code: 0 };
 }

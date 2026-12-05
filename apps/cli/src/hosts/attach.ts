@@ -65,7 +65,10 @@ export function sshdConfig(p: { listen: string; port: number; dir: string }): st
 		"PermitRootLogin no",
 		"PermitUserEnvironment no",
 		"AllowAgentForwarding no",
-		"AllowTcpForwarding yes",
+		"AllowTcpForwarding remote",
+		"PermitListen 127.0.0.1:*",
+		"PermitOpen none",
+		"AllowStreamLocalForwarding no",
 		"X11Forwarding no",
 		"PermitTunnel no",
 		"ClientAliveInterval 15",
@@ -207,7 +210,12 @@ export async function startAttach(
 	const serveLog = join(dir, "serve.log");
 	rmSync(serveLog, { force: true });
 	const wrapper = writeWrapper(dir, home, opts.warden ?? selfCommand(), serveLog);
-	const granted = grantKey(ctx, { key: opts.grant, authorizedKeys: authorized, warden: wrapper }, ctx.now());
+	// replace: whoever runs attach owns this machine's warden, so the key they hand it takes over its machine id.
+	const granted = grantKey(
+		ctx,
+		{ key: opts.grant, authorizedKeys: authorized, warden: wrapper, replace: true },
+		ctx.now()
+	);
 	if (!granted.success) return granted;
 	const port = opts.port ?? (await freePort(opts.listen));
 	writeFileSync(join(dir, "sshd_config"), sshdConfig({ listen: opts.listen, port, dir }));

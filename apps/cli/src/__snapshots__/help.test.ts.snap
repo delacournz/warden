@@ -2286,6 +2286,8 @@ Options:
   --authorized-keys <file>  default ~/.ssh/authorized_keys
   --warden <path>           the warden the forced command runs (default: this
                             one)
+  --replace                 revoke another key already granted to this machine
+                            id
   --json                    machine-readable output
   -h, --help                display help for command
 

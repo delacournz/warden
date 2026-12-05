@@ -207,6 +207,7 @@ export async function setupHost(
 		}
 
 		log("granting this laptop's key…");
+		// --replace: setup runs over the host user's own login, so a re-made laptop key takes over its machine id.
 		const grantArgs = [
 			"host",
 			"grant",
@@ -215,6 +216,7 @@ export async function setupHost(
 			"--warden",
 			wardenPath,
 			...(opts.authorizedKeys !== undefined ? ["--authorized-keys", opts.authorizedKeys] : []),
+			"--replace",
 			"--json",
 		];
 		const granted = await wardenJson(ctx, installed, grantArgs);

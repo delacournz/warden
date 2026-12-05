@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { wardenHome } from "@delacour/warden-core/store";
 import { sameOwner } from "@delacour/warden-core/types";
@@ -48,10 +48,11 @@ export function packPerfSession(ctx: CommandContext, id: string): ReadableStream
 }
 
 /**
- * On the laptop: unpack a tar that holds exactly one top-level directory into `dir`, replacing an earlier copy.
- * tar's own guards refuse absolute paths and `..`; a tar with anything beside that one directory leaves nothing.
+ * On the laptop: unpack a tar that holds exactly one top-level directory, named `id`, into `dir`, replacing an
+ * earlier copy. tar's own guards refuse absolute paths and `..`; a tar with anything else (another name, a file or
+ * symlink in its place, a second entry) leaves nothing, so a host can never replace a sibling of `id`.
  */
-export async function unpackInto(dir: string, input: ReadableStream<Uint8Array>): Promise<Result<string>> {
+export async function unpackInto(dir: string, id: string, input: ReadableStream<Uint8Array>): Promise<Result<string>> {
 	mkdirSync(dir, { recursive: true });
 	const scratch = join(dir, `.fetch-${randomUUID()}`);
 	mkdirSync(scratch, { mode: 0o700 });
@@ -62,9 +63,11 @@ export async function unpackInto(dir: string, input: ReadableStream<Uint8Array>)
 		const entries = readdirSync(scratch);
 		const [only] = entries;
 		if (entries.length !== 1 || only === undefined) return err(`expected one directory, got ${entries.length} entries`);
-		const final = join(dir, only);
+		if (only !== id) return err(`expected ${id}, got ${only}`);
+		if (!lstatSync(join(scratch, id)).isDirectory()) return err(`${id} is not a directory`);
+		const final = join(dir, id);
 		if (existsSync(final)) rmSync(final, { recursive: true, force: true });
-		renameSync(join(scratch, only), final);
+		renameSync(join(scratch, id), final);
 		return ok(final);
 	} finally {
 		rmSync(scratch, { recursive: true, force: true });
@@ -93,7 +96,7 @@ export async function fetchPerfFromHost(
 	const argv = sshArgv(host.data, wardenArgv(host.data, ["__host-send", "--perf", id]), { home: wardenHome(ctx.env) });
 	const proc = (deps.spawn ?? spawnFetch)(argv);
 	const [unpacked, code, stderr] = await Promise.all([
-		unpackInto(dir ?? perfRoot(ctx), proc.stdout),
+		unpackInto(dir ?? perfRoot(ctx), id, proc.stdout),
 		proc.exited,
 		proc.stderr,
 	]);

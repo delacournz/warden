@@ -15,8 +15,13 @@ use serde_json::Value;
 use std::any::Any;
 use std::sync::{Arc, Mutex};
 
-/// Signalling lines kept for a window that subscribes late (or reloads). `stats` is never kept.
+/// Signalling lines kept for a window that subscribes late (or reloads). Past it the log stops
+/// growing; live lines still reach the window.
 const MAX_LOG: usize = 512;
+
+/// Never replayed: `stats` (only the latest matters, every second) and `input-error` (a notice
+/// for input already gone; a failing live touch refuses every move at ~60 Hz).
+const NOT_LOGGED: &[&str] = &["stats", "input-error"];
 
 /// The window's outbound types: the only lines `warden_signal` passes on.
 pub const OUTBOUND: &[&str] = &["answer", "candidate", "end-of-candidates", "close"];
@@ -143,16 +148,13 @@ impl Session for WardenSession {
         false
     }
     /// A publisher line from the CLI: to the window now, and kept for a later subscriber unless it
-    /// is `stats` (only the latest matters, and it comes every second).
+    /// is in `NOT_LOGGED` or the log is full.
     fn apply_line(&self, line: &str) -> Result<(), String> {
         let value: Value = serde_json::from_str(line.trim())
             .map_err(|e| format!("not a JSON line ({})", e.classify() as u8))?;
         let t = tag(&value).ok_or("a signalling line is an object with a string t")?;
         let mut signals = self.signals.lock().unwrap_or_else(|e| e.into_inner());
-        if t != "stats" {
-            if signals.log.len() >= MAX_LOG {
-                return Err("too many signalling lines".into());
-            }
+        if !NOT_LOGGED.contains(&t) && signals.log.len() < MAX_LOG {
             signals.log.push(value.clone());
         }
         if let Some(subscriber) = &signals.subscriber {
@@ -263,6 +265,36 @@ mod tests {
         let (again, seen_again) = recorder();
         s.subscribe(again);
         assert_eq!(seen_again.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn past_the_log_cap_lines_still_reach_the_window() {
+        let s = session(LINE);
+        for i in 0..MAX_LOG + 10 {
+            s.apply_line(&format!(r#"{{"t":"candidate","candidate":"c{i}"}}"#))
+                .unwrap();
+        }
+        let (sub, seen) = recorder();
+        s.subscribe(sub);
+        assert_eq!(seen.lock().unwrap().len(), MAX_LOG);
+        s.apply_line(r#"{"t":"state","state":"closed"}"#).unwrap();
+        assert_eq!(
+            seen.lock().unwrap().last().map(String::as_str),
+            Some(r#"{"state":"closed","t":"state"}"#)
+        );
+    }
+
+    #[test]
+    fn input_errors_go_live_but_are_never_replayed() {
+        let s = session(LINE);
+        let (sub, seen) = recorder();
+        s.subscribe(sub);
+        s.apply_line(r#"{"t":"input-error","type":"touch","message":"not_down"}"#)
+            .unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let (again, seen_again) = recorder();
+        s.subscribe(again);
+        assert!(seen_again.lock().unwrap().is_empty());
     }
 
     #[test]

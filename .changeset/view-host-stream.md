@@ -8,3 +8,4 @@
 - `warden view --json` prints `mode` (`stream` or `browser`), connect `phases` for a live view and the fallback `reason` for the page.
 - The stream reports its network again when the viewer's peer hides its own addresses, so the path reads `P2P lan` instead of `P2P`.
 - Input the device cannot take over the live stream (clearing a field first, keys other than Enter and Backspace) is refused with a notice in the viewer instead of being dropped silently.
+- `warden view <leaseId>` plays any device lease on this Mac live, including another terminal's. A view heartbeats only your own lease, so another terminal's lease still ends on its owner's terms.

@@ -178,6 +178,36 @@ describe("viewHost", () => {
 		expect(doc.host).toBeUndefined();
 	});
 
+	test("beats only the caller's own lease: another terminal's is viewed, never kept alive", async () => {
+		for (const [owner, beaten] of [
+			["me", true],
+			["other", false],
+		] as const) {
+			const { ctx, lease } = withLocalLease(owner);
+			ctx.now = () => 2_000_000;
+			const seen: number[] = [];
+			const f = fakeDriver();
+			const code = await viewHost(
+				ctx,
+				lease,
+				{ watch: true, json: true },
+				{
+					connect: async () => {
+						setTimeout(() => {
+							const row = ctx.db.getLease(lease.id);
+							if (row) seen.push(row.heartbeatAt);
+							ctx.db.deleteLeases([lease.id]);
+						}, 30);
+						return ok(f.driver);
+					},
+					tickMs: 5,
+				}
+			);
+			expect(code).toBe(11);
+			expect(seen.pop()).toBe(beaten ? 2_000_000 : lease.heartbeatAt);
+		}
+	});
+
 	test("the lease ending closes the view with exit 11", async () => {
 		const { ctx, lease } = withHostLease();
 		const f = fakeDriver();

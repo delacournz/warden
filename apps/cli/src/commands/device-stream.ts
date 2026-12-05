@@ -19,7 +19,7 @@ import {
 import type { PublisherProcess } from "../stream/relay";
 import { currentBuild } from "../update/build-info";
 import { importDirFor } from "./doctor-helper";
-import { leasedDevice } from "./driver-serve";
+import { leasedDevice, viewPicked } from "./driver-serve";
 
 /** The device's `stream.*` and whatever must be closed after it (the iOS helper client). */
 export type OpenedStream = { service: StreamService; close(): Promise<void> };
@@ -248,7 +248,7 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 	if (!args.success) return fail("USAGE", args.error, EXIT_REFUSED);
 	const { ice, lease, fps } = args.data;
 
-	const device = leasedDevice(ctx, lease);
+	const device = leasedDevice(ctx, lease, { anyOwner: viewPicked(ctx, lease) });
 	if (!device.success) return fail("LEASE", device.error, EXIT_REFUSED);
 	if (device.data.platform === "ios" && isPhysicalIosId(device.data.udid)) {
 		return fail(
@@ -279,6 +279,12 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 		await driver.data.close().catch(() => undefined);
 	}
 }
+
+/**
+ * Each ends the relay through its `finally` (`stream.stop()`, driver closed). SIGINT too: Ctrl-C on `warden view` reaches
+ * its whole foreground group, this child included, and dying on it would leave the helper encoding and a finger down.
+ */
+const STOP_SIGNALS = ["SIGTERM", "SIGHUP", "SIGINT"] as const;
 
 async function relay(
 	ctx: CommandContext,
@@ -345,8 +351,7 @@ async function relay(
 	}
 	const abort = new AbortController();
 	const stop = () => abort.abort();
-	process.once("SIGTERM", stop);
-	process.once("SIGHUP", stop);
+	for (const signal of STOP_SIGNALS) process.once(signal, stop);
 	try {
 		return await relayStream({
 			input: run.input,
@@ -359,14 +364,13 @@ async function relay(
 			signal: abort.signal,
 		});
 	} finally {
-		process.off("SIGTERM", stop);
-		process.off("SIGHUP", stop);
+		for (const signal of STOP_SIGNALS) process.off(signal, stop);
 	}
 }
 
 /**
  * `warden __device-stream --lease <id> [--ice auto|lan] [--ice-servers <json> | --ice-servers-stdin] [--watch]
- * [--fps 60]`: live video of the caller's leased device over WebRTC. Starts the device's `stream.*`, runs
+ * [--fps 60]`: live video of the caller's leased device (or the one `warden view` picked, `VIEW_LEASE_ENV`) over WebRTC. Starts the device's `stream.*`, runs
  * `warden-stream` on its socket and relays the publisher's NDJSON signalling on stdin / stdout
  * (`crates/warden-stream/AGENTS.md`), except data channel `input` (touch as live touch, the other viewer frames as
  * driver calls, anything else refused as an `{"t":"input-error","type","message"}` line; `--watch` refuses all) and

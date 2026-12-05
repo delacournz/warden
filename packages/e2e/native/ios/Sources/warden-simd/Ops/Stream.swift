@@ -74,20 +74,96 @@ struct StreamStartRequest: Equatable, Sendable {
   }
 }
 
-/// The helper's one stream (a device has one display). A new `stream.start` replaces a running one.
-final class StreamHolder: @unchecked Sendable {
+/// One running value where only the latest `start` wins. Every `start` and `stop` takes a new generation: a start
+/// whose open finishes after a later start or a stop stops what it opened and throws, so overlapping starts never
+/// leave an encoder orphaned and a stop sent mid-start keeps that stream from coming up. Opens run one at a time (a
+/// loser's stop unlinks the shared default socket path, so it must finish before the next open binds it), and a
+/// start superseded while it waited never opens.
+final class StreamSlot<Value>: @unchecked Sendable {
   private let lock = NSLock()
-  private var current: StreamSession?
+  private var value: Value?
+  private var generation = 0
+  private var starting = 0
+  /// ends when the latest start is done with its open (kept, stopped or failed)
+  private var openTail: Task<Void, Never>?
+  private let stopValue: (Value) -> Void
+
+  init(stop: @escaping (Value) -> Void) {
+    stopValue = stop
+  }
+
+  var current: Value? { lock.withLock { value } }
+
+  func start(_ open: () async throws -> Value) async throws -> Value {
+    let (turns, myTurn) = AsyncStream<Void>.makeStream()
+    let turnOver = Task { for await _ in turns {} }
+    defer { myTurn.finish() }
+    let (mine, previous, before) = lock.withLock { () -> (Int, Value?, Task<Void, Never>?) in
+      generation += 1
+      starting += 1
+      defer {
+        value = nil
+        openTail = turnOver
+      }
+      return (generation, value, openTail)
+    }
+    if let previous { stopValue(previous) }
+    // One open at a time: the start before this one has stopped what it opened (and unlinked its socket) first.
+    await before?.value
+    if lock.withLock({ generation != mine }) {
+      lock.withLock { starting -= 1 }
+      throw Self.superseded
+    }
+    let opened: Value
+    do {
+      opened = try await open()
+    } catch {
+      lock.withLock { starting -= 1 }
+      throw error
+    }
+    let kept = lock.withLock { () -> Bool in
+      starting -= 1
+      guard generation == mine else { return false }
+      value = opened
+      return true
+    }
+    guard kept else {
+      stopValue(opened)
+      throw Self.superseded
+    }
+    return opened
+  }
+
+  private static var superseded: WireError {
+    WireError(.badRequest, "stream.start was superseded by a later stream.start or stream.stop")
+  }
+
+  /// True when a value was running or a start was in flight (that start then stops what it opens).
+  func stop() -> Bool {
+    let (previous, wasStarting) = lock.withLock { () -> (Value?, Bool) in
+      generation += 1
+      defer { value = nil }
+      return (value, starting > 0)
+    }
+    if let previous { stopValue(previous) }
+    return previous != nil || wasStarting
+  }
+}
+
+/// The helper's one stream (a device has one display). A new `stream.start` replaces a running one; starts and stops
+/// that overlap leave only the latest standing (`StreamSlot`).
+final class StreamHolder: @unchecked Sendable {
+  private let slot = StreamSlot<StreamSession>(stop: { $0.stop() })
 
   func start(session: Session, request: StreamStartRequest) async throws -> JSON {
-    _ = stop()
     let defaultPath = (NSTemporaryDirectory() as NSString).appendingPathComponent(
       "wsimd-\(session.udid.prefix(8)).sock")
     guard let display = session.display else {
       throw WireError(.unsupported, "this helper's device backend has no display stream")
     }
-    let stream = try await StreamSession.start(display: display, request: request, defaultPath: defaultPath)
-    lock.withLock { current = stream }
+    let stream = try await slot.start {
+      try await StreamSession.start(display: display, request: request, defaultPath: defaultPath)
+    }
     let size = stream.size
     return .object([
       "path": .string(stream.socket.path), "width": .int(size.width), "height": .int(size.height),
@@ -97,23 +173,18 @@ final class StreamHolder: @unchecked Sendable {
   }
 
   func keyframe() throws -> JSON {
-    guard let stream = lock.withLock({ current }) else { throw WireError(.badRequest, "no stream is running") }
+    guard let stream = slot.current else { throw WireError(.badRequest, "no stream is running") }
     stream.forceKeyframe()
     return .object([:])
   }
 
   func stats() throws -> JSON {
-    guard let stream = lock.withLock({ current }) else { throw WireError(.badRequest, "no stream is running") }
+    guard let stream = slot.current else { throw WireError(.badRequest, "no stream is running") }
     return stream.stats
   }
 
-  /// True when a stream was running.
+  /// True when a stream was running or starting.
   func stop() -> Bool {
-    guard let stream = lock.withLock({ () -> StreamSession? in
-      defer { current = nil }
-      return current
-    }) else { return false }
-    stream.stop()
-    return true
+    slot.stop()
   }
 }
