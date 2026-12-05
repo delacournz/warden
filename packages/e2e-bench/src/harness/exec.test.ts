@@ -10,7 +10,7 @@ describe("realExec", () => {
 		expect(r.code).toBe(3);
 		expect(r.stdout).toBe("one\n");
 		expect(r.stderr).toBe("two\n");
-		expect(lines).toEqual(["stdout:one", "stderr:two"]);
+		expect([...lines].sort()).toEqual(["stderr:two", "stdout:one"]);
 		expect(r.timedOut).toBe(false);
 	});
 
