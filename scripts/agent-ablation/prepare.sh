@@ -11,5 +11,5 @@ done
 cd "$DEST"
 git init -q -b develop
 git -c user.name=dev -c user.email=dev@example.invalid add -A >/dev/null
-git -c user.name=dev -c user.email=dev@example.invalid commit -qm "base" --no-verify
-git rev-parse HEAD > /dev/null
+git -c user.name=dev -c user.email=dev@example.invalid commit -qm "base"
+git checkout -q -b feature/task
