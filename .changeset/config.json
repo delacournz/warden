@@ -6,6 +6,7 @@
 	"baseBranch": "develop",
 	"updateInternalDependencies": "patch",
 	"privatePackages": { "version": true, "tag": false },
+	"snapshot": { "useCalculatedVersion": true, "prereleaseTemplate": "{tag}.{datetime}" },
 	"fixed": [["@delacour/warden", "@delacour/warden-e2e"]],
 	"ignore": [
 		"@delacour/warden-docs",
