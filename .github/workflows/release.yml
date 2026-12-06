@@ -353,7 +353,12 @@ jobs:
             echo "release $GITHUB_REF_NAME already exists, replacing assets"
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+            # Notes start at the previous stable release, not the last alpha prerelease tag in between.
+            # `gh release view` with no tag reads `releases/latest`, which never names a prerelease.
+            start=()
+            prev=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
+            if [ -n "$prev" ]; then start=(--notes-start-tag "$prev"); fi
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes ${start[@]+"${start[@]}"}
           fi
 
       # Platform packages first so @delacour/warden's optionalDependencies resolve the moment it lands;
