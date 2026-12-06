@@ -2,7 +2,7 @@ name: ci
 
 # Pull requests into develop are gated on local signoff, not on this workflow: `bun run signoff` runs
 # the checks on the authoring machine and writes the `signoff` commit status branch protection
-# requires (scripts/signoff/, AGENTS.md § Signoff). Running the same checks again on billed macOS
+# requires (scripts/signoff/, .claude/skills/signoff). Running the same checks again on billed macOS
 # runners for every push was the cost this replaced.
 #
 # This is the escape hatch for a machine that cannot run a check (no Mac, no Xcode for `native`).

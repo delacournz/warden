@@ -28,7 +28,7 @@
 		// honest if the hash covers everything the task reads. A package's own files and its declared
 		// workspace dependencies (via `transit`) are covered by default. Anything else a task reads MUST
 		// be declared below as a `$TURBO_ROOT$/…` input or a `<pkg>#transit` dependency. A test that reads
-		// outside its workspace without one replays stale greens: AGENTS.md § Signoff.
+		// outside its workspace without one replays stale greens (scripts/signoff/turbo-cache.test.ts).
 		"typecheck": { "dependsOn": ["transit"], "cache": true, "outputs": [] },
 		// Biome only reads its own package plus the shared config; no dependency can change its verdict,
 		// so no `transit` edge. `.gitignore` because the shared config sets `vcs.useIgnoreFile`. The

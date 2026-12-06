@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * The mechanical half of `.claude/rules/changesets.md`: a diff that changes what `@delacour/warden`
+ * A diff that changes what `@delacour/warden`
  * ships has to add a changeset, every added changeset names only `@delacour/warden` with a valid bump,
  * and nobody hand-edits a `version` field or a `CHANGELOG.md`.
  *
@@ -92,7 +92,7 @@ function changesetProblems({ path, text }: AddedChangeset): string[] {
 	return problems;
 }
 
-const FIX = `add .changeset/<kebab-slug>.md:\n---\n"${PACKAGE}": minor\n---\n\n- user-facing, present-tense bullet naming the command/flag/env var/error code\n(patch = fix, minor = new command/flag/option/API or changed default, major = removed/renamed). See .claude/rules/changesets.md.`;
+const FIX = `add .changeset/<kebab-slug>.md:\n---\n"${PACKAGE}": minor\n---\n\n- user-facing, present-tense bullet naming the command/flag/env var/error code\n(patch = fix, minor = new command/flag/option/API or changed default, major = removed/renamed).`;
 
 /** Whether a diff that changes shipping code carries a valid changeset and no hand-edited release files. */
 export function checkChangesets(input: ChangesetGuardInput): ChangesetGuardResult {

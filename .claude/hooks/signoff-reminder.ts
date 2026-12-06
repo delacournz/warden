@@ -3,7 +3,7 @@
  * `git push`, `gh pr update-branch`), remind the agent that the new head has no `signoff` status
  * and must be signed off before the PR is called ready. Emits nothing for every other command.
  * `gh pr merge` is not matched: it ends the PR instead of moving its head. Wired in
- * `.claude/settings.json`; rule in `.claude/rules/signoff.md`; matcher tested in
+ * `.claude/settings.json`; matcher tested in
  * `signoff-reminder.test.ts`.
  */
 
@@ -34,7 +34,7 @@ export function reminderFor(trigger: "opened" | "moved"): string {
 			: "The branch head moved. Any `signoff` status on the previous SHA is gone.";
 	return [
 		why,
-		"If this branch has an open PR into develop, load the `signoff` skill (.claude/skills/signoff) and run `bun run signoff` now (rule: .claude/rules/signoff.md).",
+		"If this branch has an open PR into develop, load the `signoff` skill (.claude/skills/signoff) and run `bun run signoff` now.",
 		"Do not report the PR as ready until `gh pr view --json statusCheckRollup` shows `signoff` SUCCESS on the current head.",
 	].join(" ");
 }

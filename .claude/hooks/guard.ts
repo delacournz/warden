@@ -216,7 +216,7 @@ const NO_VERIFY =
 const MAIN_PUSH =
 	"Never push `main`: it is a release pointer that only .github/workflows/promote.yml moves, as a fast-forward to a develop commit. Push your feature branch and open a PR into `develop`.";
 const VERSIONS =
-	"Versions are owned by changesets and the version PR that version.yml opens on develop. Add a `.changeset/<slug>.md` instead (see the `changeset` skill) and never run version/release locally; `bun run release` is break-glass for a CI outage and only on an explicit user request.";
+	"Versions are owned by changesets and the version PR that version.yml opens on develop. Add a `.changeset/<slug>.md` instead (`bun run changeset:check` verifies) and never run version/release locally; `bun run release` is break-glass for a CI outage and only on an explicit user request.";
 const SIGNOFF =
 	"Bare `gh signoff` attests without running any check. Run `bun run signoff` (see the `signoff` skill); it runs the checks the diff needs and writes the statuses.";
 

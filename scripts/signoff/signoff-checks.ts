@@ -6,7 +6,7 @@
  * `scripts/signoff/signoff.ts`, not on GitHub Actions jobs. Every check here had already run locally
  * (prek, `bun test`, the agent that wrote the change) and then ran a second time on billed macOS
  * runners. `ci.yml` is now `workflow_dispatch`-only: the escape hatch for a machine that cannot run a
- * check, which writes the same statuses from CI (see AGENTS.md § Signoff).
+ * check, which writes the same statuses from CI (see .claude/skills/signoff).
  *
  * Two kinds of check, and the difference is the whole design:
  *
