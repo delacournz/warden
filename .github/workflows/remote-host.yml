@@ -32,7 +32,6 @@ jobs:
       LAPTOP_KEY: ${{ inputs.laptop_key }}
       HOST_NAME: ${{ inputs.name }}
       MINUTES: ${{ inputs.minutes }}
-      TS_SOCKET: ${{ runner.temp }}/tailscaled.sock
     steps:
       - name: Install warden
         run: |
@@ -43,6 +42,7 @@ jobs:
       - name: Join the tailnet (userspace)
         env:
           TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+          TS_SOCKET: ${{ runner.temp }}/tailscaled.sock
         run: |
           brew install tailscale
           tailscaled --tun=userspace-networking --state=mem: --socket="$TS_SOCKET" >"$RUNNER_TEMP/tailscaled.log" 2>&1 &
@@ -50,6 +50,8 @@ jobs:
           tailscale --socket="$TS_SOCKET" up --auth-key="$TS_AUTHKEY" --hostname="warden-$GITHUB_RUN_ID"
 
       - name: Attach
+        env:
+          TS_SOCKET: ${{ runner.temp }}/tailscaled.sock
         run: |
           case "$MINUTES" in ''|*[!0-9]*) echo "minutes must be a number" >&2; exit 1;; esac
           [ "$MINUTES" -le 120 ] || MINUTES=120
