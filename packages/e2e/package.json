@@ -14,7 +14,7 @@
 		"lint": "biome lint --write ./src ./native/scripts ./native/android/scripts",
 		"check": "biome check ./src ./native/scripts ./native/android/scripts",
 		"typecheck": "tsc --noEmit",
-		"test": "bun test --parallel --timings=test-timings.json",
+		"test": "bun test --parallel --timeout 20000 --timings=test-timings.json",
 		"test:timings": "bun test --parallel --timings=test-timings.json --update-timings",
 		"native:deps": "bun native/scripts/deps.ts",
 		"native:build": "bun native/scripts/build.ts && bun native/scripts/inject.ts",

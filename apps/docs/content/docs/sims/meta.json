@@ -15,6 +15,7 @@
 		"leases",
 		"conditions",
 		"physical-devices",
+		"remote",
 		"hosts",
 		"perf",
 		"---Parallel & capacity---",

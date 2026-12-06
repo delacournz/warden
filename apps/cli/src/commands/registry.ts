@@ -234,6 +234,12 @@ export const COMMANDS: readonly CommandEntry[] = [
 		load: async () => (await import("./host-tunnel")).hostTunnelCommand,
 	},
 	{
+		name: "__relay-dial",
+		summary: "run one command on a relayed host through warden-api, like ssh would (internal)",
+		hidden: true,
+		load: async () => (await import("./relay-dial")).relayDialCommand,
+	},
+	{
 		name: "__ios-runner-host",
 		summary: "resident iPhone runner host behind `warden ui` (internal)",
 		hidden: true,
@@ -357,7 +363,43 @@ export const COMMANDS: readonly CommandEntry[] = [
 	{
 		name: "view",
 		group: "Devices",
-		summary: "watch and drive a leased device live in the desktop viewer",
+		summary: "watch and drive a leased device live in the desktop viewer: local, a host's, or hosted",
 		load: async () => (await import("./view")).viewCommand,
+	},
+	{
+		name: "login",
+		group: "Account",
+		summary: "log in to warden cloud (remote simulators) in the browser",
+		load: async () => (await import("./login")).loginCommand,
+	},
+	{
+		name: "logout",
+		group: "Account",
+		summary: "log out of warden cloud and forget the saved token",
+		load: async () => (await import("./logout")).logoutCommand,
+	},
+	{
+		name: "account",
+		group: "Account",
+		summary: "list warden cloud accounts, pick the default, or remove one",
+		load: async () => (await import("./account")).accountCommand,
+	},
+	{
+		name: "whoami",
+		group: "Account",
+		summary: "show the warden cloud account, organization, balance and remote-device status",
+		load: async () => (await import("./whoami")).whoamiCommand,
+	},
+	{
+		name: "billing",
+		group: "Account",
+		summary: "show the warden cloud balance and ledger, or top up credit",
+		load: async () => (await import("./billing")).billingCommand,
+	},
+	{
+		name: "org",
+		group: "Account",
+		summary: "list, create or switch warden cloud organizations, or link directories to one",
+		load: async () => (await import("./org")).orgCommand,
 	},
 ];

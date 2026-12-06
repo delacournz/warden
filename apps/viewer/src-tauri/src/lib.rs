@@ -6,6 +6,7 @@ mod aspect_windows;
 mod commands;
 mod host;
 mod ipc;
+mod provider;
 mod registry;
 mod relay;
 mod session;
@@ -142,12 +143,15 @@ fn run_host() {
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
+                // Retransmitted video packets the SRTP layer already saw: expected, and thousands a minute.
+                .level_for("rtc::peer_connection::handler", log::LevelFilter::Error)
                 .clear_targets()
                 .target(Target::new(TargetKind::Stderr))
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
         .manage(registry.clone());
+    let builder = provider::install(builder);
 
     let app = builder
         .setup(move |app| {
@@ -185,7 +189,7 @@ fn run_host() {
             if WARDEN_COMMANDS.contains(&invoke.message.command()) {
                 warden(invoke)
             } else {
-                core(invoke)
+                provider::route(invoke, &core)
             }
         })
         .build(tauri::generate_context!())

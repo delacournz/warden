@@ -136,6 +136,7 @@ jobs:
     environment: release
     permissions:
       contents: read
+      packages: read
     strategy:
       fail-fast: true
       matrix:
@@ -188,11 +189,12 @@ jobs:
           workspaces: apps/viewer/src-tauri -> target
           key: ${{ matrix.triple }}
 
-      # apps/viewer depends on `@delacournz/apogee` (GitHub Packages), which needs the read:packages token.
+      # apps/viewer depends on `@delacournz/apogee` (GitHub Packages): NPM_READ_TOKEN when set, else the job
+      # token (`packages: read`; the package grants this repo Actions read access).
       # Only the viewer's dependency closure is installed.
       - run: bun install --frozen-lockfile --filter @delacour/warden-viewer
         env:
-          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || github.token }}
 
       # Secrets cannot gate a step directly: report presence through a step output. Nothing here prints a value.
       - name: Detect signing credentials

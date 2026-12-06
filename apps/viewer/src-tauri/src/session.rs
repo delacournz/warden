@@ -27,7 +27,8 @@ pub enum Platform {
 }
 
 /// Who serves the device: `warden` (a self-hosted device streamed by warden itself) or `provider`
-/// (the default when the first line has no `kind`; refused by a build that does not carry it).
+/// (a hosted cloud device; the default when the first line has no `kind`). A build that does not
+/// carry a kind refuses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -134,8 +135,11 @@ pub fn parse_start(line: &str) -> Result<Arc<dyn Session>, StartError> {
         serde_json::from_str(line.trim()).map_err(|e| StartError::Invalid(e.to_string()))?;
     match head.kind.unwrap_or(Kind::Provider) {
         Kind::Warden => crate::warden::parse(line),
+        Kind::Provider => crate::provider::session::parse(line),
         #[cfg(test)]
         Kind::Test => testing::parse(line),
+        // Unreachable while this build carries every kind; a build that drops one refuses it here.
+        #[allow(unreachable_patterns)]
         other => Err(StartError::Unsupported(other)),
     }
 }
@@ -300,14 +304,14 @@ mod tests {
     }
 
     #[test]
-    fn a_warden_line_is_a_warden_session_and_provider_is_refused() {
+    fn a_warden_line_is_a_warden_session_and_a_provider_line_a_provider_one() {
         let line = r#"{"kind":"warden","deviceId":"d1","title":"t","platform":"ios","scope":"view","detached":false}"#;
         assert_eq!(parse_start(line).ok().unwrap().kind(), Kind::Warden);
-        let err = parse_start(r#"{"deviceId":"d1"}"#).err().unwrap();
-        assert_eq!(err, StartError::Unsupported(Kind::Provider));
+        let provider = r#"{"apiUrl":"https://api.warden.co.nz","deviceId":"d1","token":"wvt_a","expiresAt":"2030-01-01T00:00:00Z","scope":"drive","title":"t","platform":"ios","detached":false}"#;
+        assert_eq!(parse_start(provider).ok().unwrap().kind(), Kind::Provider);
         assert_eq!(
             event_line(&Event::Error {
-                message: &err.to_string()
+                message: &StartError::Unsupported(Kind::Provider).to_string()
             }),
             r#"{"event":"error","message":"provider sessions are not supported in this build"}"#
         );
