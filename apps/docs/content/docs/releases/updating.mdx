@@ -28,4 +28,15 @@ Flags: `--check` (report only), `--release` (install the latest GitHub release; 
 <Step>The same workflow stages the npm packages (`bun run --cwd apps/cli build:npm`) and publishes `@delacour/warden-<os>-<arch>`, then `@delacour/warden`, then `@delacour/warden-e2e`, with public access, provenance and repository links. Publishing uses npm trusted publishing (OIDC) from the `release` environment, so no token is stored. Versions already on npm are skipped.</Step>
 </Steps>
 
+## Alpha builds
+
+Every push to `develop` that carries a pending changeset publishes an alpha: the version the next release would cut plus `-alpha.<datetime>` (`0.21.0-alpha.20261206093000`), under npm's `alpha` dist-tag, with a matching GitHub prerelease for its assets. `.github/workflows/alpha.yml` runs the same build as a release on an uncommitted `changeset version --snapshot alpha`. `latest` never moves, so `warden update` and plain installs stay on the last release.
+
+```bash
+npm i -g @delacour/warden@alpha
+bun add -d @delacour/warden-e2e@alpha
+```
+
+Pin `@delacour/warden` and `@delacour/warden-e2e` to the same alpha: they are lock-step.
+
 Never edit `version` by hand. `bun run release <version>` is a break-glass for when CI is down. It bypasses changesets and the version PR, and its tag still goes through the normal tag ruleset.

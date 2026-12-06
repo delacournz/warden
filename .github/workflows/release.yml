@@ -12,9 +12,12 @@ name: release
 # checks keep that honest: the `release tags` ruleset restricts who may create them (the
 # delacour-release App from promote.yml, and repo admins), and `build` below refuses a tag whose commit
 # is not on `main`, so a tag made off a feature branch cannot publish.
+#
+# `v*-*` is excluded: those are alpha prerelease tags alpha.yml creates for develop snapshots, which
+# publish under npm's `alpha` dist-tag there and must never start a `latest` release here.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-*"]
 
 permissions: {}
 
