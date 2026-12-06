@@ -1,0 +1,16 @@
+{
+	"model": "claude-opus-5-5",
+	"skills_available": [],
+	"ok": true,
+	"cost_usd": 1.12,
+	"turns": 27,
+	"secs": 137,
+	"input_tokens": 1647106,
+	"output_tokens": 7844,
+	"skills_invoked": [],
+	"text_opened": [],
+	"nested_injected_inferred": [],
+	"device_cmds": [],
+	"ran_changeset_check": true,
+	"paths_outside_workdir": []
+}
