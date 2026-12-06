@@ -168,3 +168,37 @@ describe("alpha.yml", () => {
 		expect(names.indexOf("Publish to npm under alpha")).toBeGreaterThan(names.indexOf("Publish GitHub prerelease"));
 	});
 });
+
+describe("alpha.yml build matches release.yml build", () => {
+	type Step = { run?: string; uses?: string };
+	async function buildSteps(file: string): Promise<Step[]> {
+		const text = await Bun.file(join(WORKFLOWS, file)).text();
+		return (Bun.YAML.parse(text) as { jobs: { build: { steps: Step[] } } }).jobs.build.steps;
+	}
+	/** Commands that produce what gets published: `bun run --cwd <workspace> <script> [args]`. */
+	function artifactCommands(steps: Step[]): string[] {
+		return steps.flatMap((step) =>
+			(step.run ?? "")
+				.split("\n")
+				.map((line) => line.trim())
+				.filter((line) => line.startsWith("bun run --cwd "))
+		);
+	}
+	function actions(steps: Step[]): string[] {
+		return steps.flatMap((step) => (step.uses ? [step.uses.replace(/@.*/, "")] : []));
+	}
+
+	test("every artifact-producing command in the release build also runs in the alpha build", async () => {
+		const release = artifactCommands(await buildSteps("release.yml"));
+		const alpha = artifactCommands(await buildSteps("alpha.yml"));
+		expect(release.length).toBeGreaterThan(0);
+		expect(release.filter((command) => !alpha.includes(command))).toEqual([]);
+	});
+
+	test("every toolchain action the release build sets up is set up in the alpha build", async () => {
+		const ignored = new Set(["actions/upload-artifact"]);
+		const release = actions(await buildSteps("release.yml")).filter((action) => !ignored.has(action));
+		const alpha = actions(await buildSteps("alpha.yml"));
+		expect(release.filter((action) => !alpha.includes(action))).toEqual([]);
+	});
+});

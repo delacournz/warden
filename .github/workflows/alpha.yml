@@ -113,6 +113,14 @@ jobs:
           bun run --cwd packages/e2e native:deps
           bun run --cwd packages/e2e native:build
 
+      # warden-stream: `build:npm --require-helper` fails without it (same as release.yml).
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # v1 (stable toolchain)
+        with:
+          toolchain: stable
+
+      - name: Build warden-stream
+        run: bun run --cwd packages/e2e native:stream
+
       - name: Build release binaries
         run: bun run --cwd apps/cli build:release
 
