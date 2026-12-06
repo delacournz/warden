@@ -236,10 +236,11 @@ jobs:
             apps/viewer/src-tauri -> target
             crates/warden-rtc -> target
 
-      # `@delacournz/apogee` (GitHub Packages) needs the read:packages token; only the viewer's closure is installed.
+      # `@delacournz/apogee` (GitHub Packages): NPM_READ_TOKEN when set, else the job token (the package grants
+      # this repo Actions read access). Only the viewer's closure is installed.
       - run: bun install --frozen-lockfile --filter @delacour/warden-viewer
         env:
-          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || github.token }}
       - run: bun run --cwd apps/viewer build:frontend
       - run: bun run --cwd apps/viewer test:rust
 
