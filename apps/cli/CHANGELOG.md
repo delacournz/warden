@@ -1,5 +1,85 @@
 # @delacour/warden
 
+## 0.21.0
+
+### Minor Changes
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - Emulators warden launches now run the gRPC bridge (`-grpc <port> -grpc-use-token`) on a port leased with the emulator and released with it. `WARDEN_EMULATOR_GRPC=0` launches without it.
+  - `WARDEN_EMULATOR_GPU=<mode>` launches emulators with `-gpu <mode>`. `host` takes a headless emulator from ~15-20 fps (software rendering) to ~60.
+  - Android live stream: `stream.start|keyframe|stats|stop` on the Android device host, with the same replies and H.264 unit framing as the iOS helper.
+    - Emulators stream through the new `warden-emud` encoder, which ships beside `warden-simd`.
+    - Phones and emulators without the bridge fall back to `screenrecord` at half size. It is restarted before its 3-minute cap and switches over on a keyframe.
+  - The live-stream encoder no longer forces a keyframe after a frame that rate control skipped. Before, a full-size stream could fall into sending a keyframe on every other frame.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - New internal `warden __device-stream --lease <id>`: streams a leased simulator or emulator live over WebRTC (H.264 at up to 60 fps) through the `warden-stream` publisher, with NDJSON signalling on stdin/stdout. Viewer input from the data channel lands on the device as live touch, and `goHome` / `openUrl` frames are handled too. A refusal is one `{"t":"error","code"}` line: `USAGE`, `LEASE`, `UNSUPPORTED` or `SOURCE`. `--check` names the publisher the host would run.
+  - Hosts allow `__device-stream` over `warden host`, so a laptop can stream a host lease.
+  - ICE policy for live streams:
+    - `--ice auto` (the default) uses host candidates plus Cloudflare's public STUN. `lan` uses host candidates only and makes no external calls.
+    - Precedence: `--ice`, then `WARDEN_STREAM_ICE`, then `stream: { ice }` in `warden.config.ts`.
+    - `--ice turn` exits 2 `USAGE`: it needs warden cloud.
+    - Bring your own TURN with `WARDEN_STREAM_ICE_SERVERS` (JSON iceServers) or `--ice-servers`. The servers reach the publisher through its environment, never its argv, and are never logged: a `warden host` refusal and the `host attach` log show `<redacted>` in place of an `--ice-servers` value.
+  - `warden-stream` now ships beside `warden-simd` in `@delacour/warden-darwin-arm64` and in the helper release tarball, so `warden doctor --fetch-helper` and `warden host setup` install it. `WARDEN_STREAM_PATH` overrides where it is found.
+  - `warden doctor` shows a `stream-publisher` row. `warden host doctor` shows a `stream` check, which only warns when the host has no publisher.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden view` plays a leased device live in the desktop viewer over WebRTC (≈58 fps on a simulator or emulator), for a device on this Mac as well as a host's device (`warden claim --host`): click to tap, drag to swipe, type, plus home, shake, rotate, location and open URL. The HUD shows fps, round trip, bitrate and the path (`P2P lan`, `P2P tailnet`, `P2P srflx`, `TURN`).
+  - `warden view` falls back to the screenshot page in the browser when there is no viewer for this OS or no direct path within 5 s, and says why; `--browser` opens the page straight away.
+  - `warden view --ice auto|lan` picks how the stream looks for a path (`auto`: LAN, tailnet and Cloudflare's public STUN; `lan`: no external call). Your own TURN servers come from `WARDEN_STREAM_ICE_SERVERS` or `warden view --ice-servers` and are handed to the stream over stdin, never on the command line or in logs.
+  - `warden view --json` prints `mode` (`stream` or `browser`), connect `phases` for a live view and the fallback `reason` for the page.
+  - The stream reports its network again when the viewer's peer hides its own addresses, so the path reads `P2P lan` instead of `P2P`.
+  - Input the device cannot take over the live stream (clearing a field first, keys other than Enter and Backspace) is refused with a notice in the viewer instead of being dropped silently.
+  - `warden view <leaseId>` plays any device lease on this Mac live, including another terminal's. A view heartbeats only your own lease, so another terminal's lease still ends on its owner's terms.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden app ensure --lease <id>` (or `--udid`) on a device claimed with `warden claim --host` builds or fetches the app here, sends it to the host once per content hash, and installs it there through the host's driver; the JSON adds `host` and `hostPath`.
+  - A host keeps received builds under its warden home, takes only a build whose content matches its hash, and prunes builds unused for 7 days.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden claim ios|android --host <name>` claims a device on a warden host over ssh: the host allocates, queues and boots, and the laptop records a lease per device. `--profile`, `--runtime`, `--count`, `--max`, `--wait`, `--priority`, `--label`, `--ttl` and `--idempotency-key` work as for a local claim; the host's claim errors keep their codes and exit codes.
+  - An unreachable host is retried three times with the same idempotency key, so a claim is never made twice.
+  - The host's lease is short (`WARDEN_REMOTE_TTL`, default `90s`) and renewed every 30 s in the background while the local lease lives; a laptop that goes away frees the host's device within that TTL.
+  - `warden heartbeat` and `warden release [--shutdown]` are passed on to the host. `warden ls` shows a `HOST` column, `warden ls --hosts` lists only host leases, and `warden check` knows them. `warden host rm` refuses while a host backs leases.
+  - A host lease that ends without a release is a `host_lost` event (`unreachable` or `remote_gone`); a run holding it stops with `LEASE_LOST`.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden dev [ios|android] --host <name>` runs the dev client on a device of a warden host while Metro stays on this machine: one `ssh -R` makes Metro answer on the host's loopback, the dev build is sent and installed there, and Ctrl-C releases everything here and on the host.
+  - A host's granted key may now run `port claim` / `port release` / `port ls` (`--json`; `--force` refused) for the host end of that forward.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden host attach --grant <key>` makes a machine with no inbound ssh (a CI runner, a fresh hosted Mac) a warden host without sudo: a user-level sshd that lets in only that laptop key, through the same forced command as `warden host grant`, reachable on the tailnet (`--tailscale`, `--advertise <addr>`) or through a bastion it dials out to (`--jump <user@bastion> --jump-port <port>`). It prints the laptop's `warden host add …` line and holds until Ctrl-C or `--for`.
+  - `warden host key` prints this laptop's warden key; `warden host add --granted` uses it for a host that already grants it, with no `host setup`.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden host run <name> -- <command…>` (short: `warden --host <name> <command…>`) runs `perf`, `golden ls` / `golden ensure`, `builds ls`, `capacity` or `queue` with a host's warden, its output and exit code passed back. Perf acts only on your own device there: a local host lease id after `--lease` is translated, and with one device on that host none is needed.
+  - `warden host fetch <name> perf <session id> [--out <dir>]` copies a perf session from the host into this machine's perf directory, so `warden perf report` / `query` / `diff` read it here.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden host add <name> --ssh user@host[:port]` records another Mac to drive over ssh and pins its host key; `--identity`, `--proxy-command`, `--jump` and `--host-key` cover keys, tunnels, bastions and pinning up front.
+  - `warden host setup <name>` installs this warden version on the host without sudo (the release, or `--binary`), fetches the iOS helper (`--no-helper` skips), builds the golden image with `--golden`, and grants this laptop's own key.
+  - `warden host doctor <name>` checks reach, key, version and the host's lease drift; `warden host ls` and `warden host rm` list and forget hosts.
+  - On the host, `warden host grant` / `revoke` / `grants` manage the laptops allowed in. A granted key only runs `version`, `claim`, `heartbeat`, `release`, `ls` and `doctor` with `--json`; everything else exits 2. It cannot open any `ssh -L`, and its `ssh -R` listens only on the host's loopback.
+  - A machine id has one granted key: `warden host grant` refuses a second key for it unless `--replace`, which revokes the old one. `host setup` and `host attach` replace.
+  - New exit codes: 12 `HOST_UNREACHABLE`, 13 `HOST_AUTH`, 14 `HOST_VERSION_SKEW`, 15 `HOST_UNKNOWN`.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden ui` drives a device claimed with `warden claim --host`: `open`, `snapshot`, `find`, `get`, `is`, `wait`, `press`, `tap`, `fill`, `type`, `key`, `scroll`, `gesture` and `close` run against the host's warden over ssh. Other verbs exit 1 with `does not drive a host's device`; `close --release` releases the lease on the host too.
+  - `@delacour/warden-e2e` connects to a host's device when `WARDEN_HOST` and `WARDEN_HOST_DRIVER` (JSON argv that serves the device's driver) are set.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden view` on a lease from `warden claim --host` opens the host's device in a browser tab on this Mac: live frames, click to tap, drag to swipe, keys to type (Esc = home). `--watch` is read-only and `--json` prints the page's link instead of opening it. It holds until Ctrl-C, which keeps the lease, or until the lease ends (exit 11). The page is served on 127.0.0.1 behind a random link.
+
+### Patch Changes
+
+- [#313](https://github.com/delacournz/warden/pull/313) [`8099e2a`](https://github.com/delacournz/warden/commit/8099e2aee78879bb246083605a6cce0300556dbb) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - A simulated camera with a video feed delivers its first frame as soon as the app's capture session starts. The clip is opened and its first frame decoded when the feed is set (`device.camera.set`, `warden ui camera set`), so an app on a slow host no longer sees a black camera for the first second, and the state ack now means the feed is ready.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden host attach` now shows a live log while it holds: when the laptop first connects, each warden command it runs there (`claim`, `release`, `doctor`, …; renewals stay quiet), commands it refused, and any key other than the granted one that connects or is refused. Each line is stamped with the local time.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden host doctor` no longer fails on lease drift in the host's own store (records of deleted devices, orphan claim keys). It prints a `warn leases:` line naming the finding kinds and how to fix them on the host (`warden doctor --leases --fix`), and exits 0. In `--json` the check has `ok: true, warning: true`. Reach, key, version or a broken `doctor --leases` call still fail.
+
+- [#305](https://github.com/delacournz/warden/pull/305) [`e28cf80`](https://github.com/delacournz/warden/commit/e28cf80a0164430d7dad18081a3103960d82e2eb) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - iOS claims, `warden golden ensure` and `warden golden import` now wait up to 60 s when `xcrun simctl create` refuses a listed runtime with `Invalid runtime` (seen on freshly booted CI images), asking again every 3 s and logging the wait. The error after the wait says how long the runtime refused.
+  - The `e2e` GitHub Action creates and deletes one iPhone on each available iOS runtime before the first claim, within 120 s, and only warns when a runtime still refuses.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - The iOS and Android drivers can stream live touches (down/move/up, one or two fingers) as they happen instead of replaying a planned gesture: each move reaches the device in under a millisecond on the host. A finger left down for 10 s is lifted on its own. The groundwork for driving a live `warden view`; nothing in the CLI uses it yet.
+
+- [#308](https://github.com/delacournz/warden/pull/308) [`9aa1876`](https://github.com/delacournz/warden/commit/9aa18768b1c510ef16ed6d925f3653f67a2b4ecc) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - On CI (`CI` or `GITHUB_ACTIONS` set), iOS sims cloned from a golden boot once and shut down before the claim boots them, so the claim's boot is the clone's second. A clone's first boot left the accessibility service silent on the e2e driver's first read, which cost ~100 s of backboardd restart or sim reboot on a 3-vCPU CI runner. The claim logs `primed the clone (first boot) in <s> s`; a failed prime logs `clone not primed (…)` and the claim boots the clone as before. Local claims are unchanged.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - A leased device's driver can be served over a plain byte pipe (stdin / stdout) as well as a local socket, the groundwork for driving a device on another Mac with `warden host`.
+
+- [#324](https://github.com/delacournz/warden/pull/324) [`166d71a`](https://github.com/delacournz/warden/commit/166d71aae6513f7b2708d387e5cffe0d255e0b3f) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - The iOS simulator helper can stream the device display as live H.264 (up to 60 fps, frames only when the screen changes, Constrained Baseline), the groundwork for a live `warden view` of local and host devices. Nothing in the CLI uses it yet.
+- Updated dependencies []:
+  - @delacour/warden-e2e@0.21.0
+
 ## 0.20.0
 
 ### Minor Changes
