@@ -8,6 +8,7 @@ import { accessSync, chmodSync, constants } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { shimChildEnv } from "@delacour/warden-core/shim-owner";
 import { locateBinary } from "./shim";
 
 const require = createRequire(import.meta.url);
@@ -36,7 +37,11 @@ if (!binary.success) {
 	process.exit(1);
 }
 ensureExecutable(binary.data);
-const child = spawnSync(binary.data, process.argv.slice(2), { stdio: "inherit" });
+// The binary's owner is the shell that ran us, not this short-lived shim (see shim-owner).
+const child = spawnSync(binary.data, process.argv.slice(2), {
+	stdio: "inherit",
+	env: shimChildEnv(process.env, process.pid, process.ppid),
+});
 if (child.error) {
 	process.stderr.write(`@delacour/warden: could not run ${binary.data}: ${child.error.message}\n`);
 	process.exit(1);

@@ -1,6 +1,7 @@
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { type GitFactsSyncOptions, readGitFactsSync } from "./git-facts";
 import { HOST_OWNER_ENV, parseHostOwner } from "./hosts/registry";
+import { invokingPid } from "./shim-owner";
 import type { Owner } from "./types";
 
 export type GitInfo = { repo: string; worktree: string };
@@ -25,7 +26,8 @@ export function isCi(env: OwnerContext["env"]): boolean {
 
 /**
  * Who is claiming. Order: a host owner `__host-serve` handed down (`WARDEN_HOST_OWNER`) → hook session id → CI → session env (`WARDEN_SESSION_ID`,
- * `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID`) → the user's parent process (the invoking shell).
+ * `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID`) → the user's parent process (the invoking shell; through the npm shim,
+ * the shim's parent: `invokingPid`).
  */
 export function detectOwner(ctx: OwnerContext): Owner {
 	const host = parseHostOwner(ctx.env[HOST_OWNER_ENV]);
@@ -40,7 +42,7 @@ export function detectOwner(ctx: OwnerContext): Owner {
 		if (sessionId) return { kind: "agent", sessionId, cwd: ctx.cwd, ...location };
 	}
 	const tty = ctx.env.TTY ? { tty: ctx.env.TTY } : {};
-	return { kind: "user", pid: ctx.ppid, ...tty, cwd: ctx.cwd, ...location };
+	return { kind: "user", pid: invokingPid(ctx.env, ctx.ppid), ...tty, cwd: ctx.cwd, ...location };
 }
 
 /** repo = parent dir of the shared git dir; worktree = checkout dir name + `@branch`. */

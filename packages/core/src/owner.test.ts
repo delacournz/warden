@@ -36,6 +36,13 @@ describe("detectOwner", () => {
 		});
 	});
 
+	test("run by the npm shim: the owner is the shell that ran the shim, the same pid on every call", () => {
+		const viaShim = (shimPid: number) =>
+			detectOwner({ ...base, ppid: shimPid, env: { WARDEN_SHIM_PID: String(shimPid), WARDEN_SHIM_PPID: "42" } });
+		expect(viaShim(700)).toEqual({ kind: "user", pid: 42, cwd: "/work/app" });
+		expect(viaShim(701)).toEqual(viaShim(700));
+	});
+
 	test("git info populates repo + worktree", () => {
 		expect(
 			detectOwner({ ...base, env: { CLAUDE_CODE_SESSION_ID: "s" }, git: { repo: "warden", worktree: "cowrie@main" } })
