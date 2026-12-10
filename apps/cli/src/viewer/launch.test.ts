@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { CommandContext } from "../context";
 import { type TestContext, testContext } from "../testing";
-import { CLOSE_GRACE_MS, launchViewer, parseViewerEvent, parseViewerSignal, releaseRequested } from "./launch";
+import {
+	bunSpawnViewer,
+	CLOSE_GRACE_MS,
+	launchViewer,
+	parseViewerEvent,
+	parseViewerSignal,
+	releaseRequested,
+} from "./launch";
 import { fakeViewer } from "./launch.testing";
 
 let ctx: TestContext | undefined;
@@ -143,5 +150,21 @@ describe("launchViewer", () => {
 		if (launched.detached) throw new Error("expected an attached viewer");
 		expect(viewer.stdinClosed()).toBe(true);
 		expect(await launched.exited).toBe(137);
+	});
+});
+
+describe("bunSpawnViewer", () => {
+	test("exited resolves only after the last stdout line, even one written just before a fast exit", async () => {
+		for (let i = 0; i < 20; i++) {
+			const proc = bunSpawnViewer(
+				["sh", "-c", 'printf \'{"event":"ready"}\\n{"event":"closed","reason":"window"}\''],
+				process.env,
+				{ detached: false }
+			);
+			const lines: string[] = [];
+			proc.onLine((line) => lines.push(line));
+			expect(await proc.exited).toBe(0);
+			expect(lines).toEqual(['{"event":"ready"}', '{"event":"closed","reason":"window"}']);
+		}
 	});
 });
