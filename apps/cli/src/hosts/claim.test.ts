@@ -298,3 +298,48 @@ describe("forwarding", () => {
 		expect(r.notes[0]).toContain("expires there on its own");
 	});
 });
+
+describe("releaseViewedLease (warden view closing a host lease)", () => {
+	const viewed = (ctx: TestContext) =>
+		ctx.db.insertLease(
+			{
+				resource: {
+					kind: "host-device",
+					host: "mac",
+					remoteLeaseId: "R1",
+					platform: "ios",
+					id: "UDID-1",
+					name: "warden-iphone-1",
+				},
+				owner: OWNER,
+				ttlMs: 60_000,
+			},
+			ctx.now()
+		);
+
+	test("releases it on the host, then here", async () => {
+		const { releaseViewedLease } = await import("./view-run");
+		const remotes: string[][] = [];
+		const ctx = context(() => ({ stdout: '{"released":["R1"]}' }), remotes);
+		const lease = viewed(ctx);
+		const said = await releaseViewedLease(ctx, hostLeases([lease])[0] ?? assertNever());
+		expect(said).toBe(`released ${lease.id} here and R1 on mac`);
+		expect(remotes.at(-1)).toEqual(["release", "R1", "--json"]);
+		expect(ctx.db.getLease(lease.id)).toBeUndefined();
+	});
+
+	test("an unreachable host: released here, and the message names the remote TTL", async () => {
+		const { releaseViewedLease } = await import("./view-run");
+		const ctx = context(() => ({ exitCode: 255, stderr: "ssh: connect to host mac.tail: Connection refused" }));
+		const lease = viewed(ctx);
+		const said = await releaseViewedLease(ctx, hostLeases([lease])[0] ?? assertNever());
+		expect(said).toContain(`released ${lease.id} here; not on mac (`);
+		expect(said).toContain("Connection refused");
+		expect(said).toContain("it ends there within its remote TTL (WARDEN_REMOTE_TTL, default 90 s)");
+		expect(ctx.db.getLease(lease.id)).toBeUndefined();
+	});
+});
+
+function assertNever(): never {
+	throw new Error("expected a host lease");
+}

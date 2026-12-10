@@ -63,8 +63,14 @@ function harness(argv: string[], live: "connect" | "fallback" | "no-viewer", fre
 	);
 	const pages: PageCall[] = [];
 	const runs: WardenSessionInput[] = [];
+	const released: string[] = [];
 	const cmd = createViewCommand({
 		config: async () => undefined,
+		release: async (c, l) => {
+			released.push(l.id);
+			c.store().deleteLeases([l.id]);
+			return `released ${l.id} here and ${l.resource.remoteLeaseId} on ${l.resource.host}`;
+		},
 		page: async (_c, l, o) => {
 			pages.push({ leaseId: l.id, watch: o.watch, ...(o.reason ? { reason: o.reason } : {}) });
 			return 0;
@@ -83,11 +89,11 @@ function harness(argv: string[], live: "connect" | "fallback" | "no-viewer", fre
 			},
 		},
 	});
-	return { ctx, lease, pages, runs, cmd };
+	return { ctx, lease, pages, runs, released, cmd };
 }
 
 describe("warden view: live", () => {
-	test("a host lease streams over ssh with the warden first line; closing the window ends it, lease kept", async () => {
+	test("a host lease streams over ssh with the warden first line; closing the window releases it here and on the host", async () => {
 		const h = harness(["--json"], "connect");
 		expect(await h.cmd.run(h.ctx)).toBe(0);
 		const [run] = h.runs;
@@ -97,7 +103,48 @@ describe("warden view: live", () => {
 		expect(run?.streamArgv[0]).toBe("ssh");
 		expect(JSON.parse(h.ctx.stdout.join(""))).toMatchObject({ leaseId: h.lease.id, host: "mac", mode: "stream" });
 		expect(h.pages).toEqual([]);
+		expect(h.released).toEqual([h.lease.id]);
+		expect(h.ctx.db.getLease(h.lease.id)).toBeUndefined();
+		expect(h.ctx.stderr.join("\n")).toContain(`released ${h.lease.id} here and R1 on mac`);
+	});
+
+	test("--keep keeps the host lease, and says so", async () => {
+		const h = harness(["--keep"], "connect");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.released).toEqual([]);
 		expect(h.ctx.db.getLease(h.lease.id)).toBeDefined();
+		expect(h.ctx.stdout.join("\n")).toContain("the lease is kept");
+		expect(h.ctx.stderr.join("\n")).toContain(`lease ${h.lease.id} is kept`);
+	});
+
+	test("the hint says closing releases it; the screenshot page releases too (after a fallback or --browser)", async () => {
+		const live = harness([], "connect");
+		expect(await live.cmd.run(live.ctx)).toBe(0);
+		expect(live.ctx.stdout.join("\n")).toContain("that releases the lease; --keep keeps it");
+
+		const fallback = harness([], "fallback");
+		expect(await fallback.cmd.run(fallback.ctx)).toBe(0);
+		expect(fallback.released).toEqual([fallback.lease.id]);
+
+		const browser = harness(["--browser"], "connect");
+		expect(await browser.cmd.run(browser.ctx)).toBe(0);
+		expect(browser.released).toEqual([browser.lease.id]);
+	});
+
+	test("another terminal's host lease viewed by id is never released", async () => {
+		const h = harness([], "connect");
+		const other = h.ctx.db.insertLease(
+			{
+				resource: { ...HOST_DEVICE, remoteLeaseId: "R2", id: "UDID-2" },
+				owner: { kind: "agent", sessionId: "other", cwd: h.ctx.cwd },
+				ttlMs: 60_000,
+			},
+			h.ctx.now()
+		);
+		h.ctx.argv = [other.id];
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.released).toEqual([]);
+		expect(h.ctx.db.getLease(other.id)).toBeDefined();
 	});
 
 	test("a viewer downloaded just now gets 15 s to connect; an installed one the default 5 s", async () => {
@@ -178,6 +225,9 @@ describe("warden view: live", () => {
 		expect(await l.cmd.run(l.ctx)).toBe(0);
 		expect(l.runs[0]?.streamArgv).toEqual(["warden", "__device-stream", "--lease", local.id, "--ice", "auto"]);
 		expect(l.runs[0]?.streamEnv).toEqual({ WARDEN_VIEW_LEASE: local.id });
+		// a lease on this Mac is kept when the view closes
+		expect(l.released).toEqual([]);
+		expect(l.ctx.db.getLease(local.id)).toBeDefined();
 	});
 
 	test("--ice turn is refused: it needs warden cloud", async () => {
