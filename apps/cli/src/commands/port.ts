@@ -1,7 +1,7 @@
 import { DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
 import { formatDuration, parseDuration } from "@delacour/warden-core/duration";
 import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
-import { detectOwner, type OwnerContext, readGitInfo } from "@delacour/warden-core/owner";
+import { detectOwner, inPlaceShellOwner, type OwnerContext, readGitInfo } from "@delacour/warden-core/owner";
 import {
 	claimPorts,
 	DEFAULT_PORT_SPAN,
@@ -26,7 +26,7 @@ function callerOwner(ctx: CommandContext): Owner {
 	const input: OwnerContext = { env: ctx.env, pid: process.pid, ppid: process.ppid, cwd: ctx.cwd };
 	const git = readGitInfo(ctx.cwd, { cache: ctx.git });
 	if (git) input.git = git;
-	return detectOwner(input);
+	return inPlaceShellOwner(detectOwner(input), input, (o) => ctx.store().listLeasesByOwner(o).length > 0);
 }
 
 function portOf(lease: Lease): number | undefined {

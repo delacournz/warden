@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import type { Owner } from "@delacour/warden-core/types";
 import { el, fakeDriver, snapshotOf } from "@delacour/warden-e2e/driver/driver.testing";
 import type { Driver, DriverResult } from "@delacour/warden-e2e/driver/driver.types";
@@ -218,8 +218,13 @@ describe("warden __device-stream: refusals (one error line on stdout)", () => {
 });
 
 describe("warden __device-stream: the lease warden view names (WARDEN_VIEW_LEASE)", () => {
-	/** A plain terminal's lease: `warden view`'s child resolves its own owner (ppid = the view), never this one. */
-	const SHELL: Owner = { kind: "user", pid: process.pid, cwd: "/" };
+	/**
+	 * A plain terminal's lease: `warden view`'s child resolves its own owner (ppid = the view), never this one. Its
+	 * pid is another live process: one held by this process's own pid would be the shell that ran it in place.
+	 */
+	const terminal = Bun.spawn(["sleep", "300"], { stdio: ["ignore", "ignore", "ignore"] });
+	afterAll(() => terminal.kill());
+	const SHELL: Owner = { kind: "user", pid: terminal.pid, cwd: "/" };
 
 	function shellContext(): { ctx: TestContext; leaseId: string } {
 		const ctx = context();

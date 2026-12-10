@@ -24,7 +24,7 @@ warden works out who is asking:
 |---|---|
 | **agent** | hook stdin session id, else `WARDEN_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` or `CLAUDE_SESSION_ID` |
 | **ci** | `CI` set to `true` / `1`, or `GITHUB_ACTIONS=true` |
-| **user** | the parent shell's pid |
+| **user** | the parent shell's pid (in `bash -c "warden claim … && warden view"` bash runs the last command in its own process, and that `warden` still counts as the shell that claimed) |
 
 Checked in that order, except that CI wins over the session env vars: a `CI` run is `ci` even with a session id exported.
 

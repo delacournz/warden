@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createGitFactsCache, type GitSyncRun } from "./git-facts";
-import { detectOwner, parseGitInfo, readGitInfo } from "./owner";
+import { detectOwner, inPlaceShellOwner, parseGitInfo, readGitInfo } from "./owner";
+import type { Owner } from "./types";
 
 const base = { pid: 100, ppid: 50, cwd: "/work/app", env: {} };
 
@@ -150,5 +151,31 @@ describe("detectOwner on a host", () => {
 	test("a malformed value is ignored", () => {
 		const owner = detectOwner({ env: { WARDEN_HOST_OWNER: "{}" }, pid: 1, ppid: 2, cwd: "/" });
 		expect(owner.kind).toBe("user");
+	});
+});
+
+describe("inPlaceShellOwner", () => {
+	const shellOwner: Owner = { kind: "user", pid: 4000, cwd: "/w" };
+	const held = (pids: number[]) => (o: Owner) => o.kind === "user" && pids.includes(o.pid);
+
+	test("a process whose own pid holds user leases is the shell that ran it in place", () => {
+		expect(inPlaceShellOwner(shellOwner, { env: {}, pid: 4242, ppid: 4000 }, held([4242]))).toEqual({
+			...shellOwner,
+			pid: 4242,
+		});
+	});
+
+	test("through the npm shim, the shim's pid is the shell's", () => {
+		const env = { WARDEN_SHIM_PID: "4242", WARDEN_SHIM_PPID: "4000" };
+		expect(inPlaceShellOwner(shellOwner, { env, pid: 6000, ppid: 4242 }, held([4242]))).toMatchObject({ pid: 4242 });
+	});
+
+	test("nothing held by this process: the invoking shell", () => {
+		expect(inPlaceShellOwner(shellOwner, { env: {}, pid: 4242, ppid: 4000 }, held([777]))).toEqual(shellOwner);
+	});
+
+	test("agents and CI are untouched", () => {
+		const agent: Owner = { kind: "agent", sessionId: "s", cwd: "/w" };
+		expect(inPlaceShellOwner(agent, { env: {}, pid: 4242, ppid: 4000 }, () => true)).toEqual(agent);
 	});
 });
