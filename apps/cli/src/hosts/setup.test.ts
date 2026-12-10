@@ -191,3 +191,31 @@ describe("host setup re-run (an upgrade of a set-up host)", () => {
 		expect(isForcedCommandRefusal("uname: command not found")).toBe(false);
 	});
 });
+
+describe("host setup: a kept setup key that stopped working", () => {
+	test("the ssh failure names the kept key and --setup-identity", async () => {
+		ctx = testContext([], {
+			exec: fakeExec([["ssh ", { exitCode: 255, stderr: "chris@mac.tail: Permission denied (publickey).\n" }]]),
+		});
+		const home = ctx.env.WARDEN_HOME ?? "";
+		mkdirSync(join(home, "hosts"), { recursive: true });
+		writeFileSync(join(home, "hosts", "id_ed25519"), "private");
+		writeFileSync(join(home, "hosts", "id_ed25519.pub"), "ssh-ed25519 AAAA warden:abc:me");
+		const host: HostRecord = {
+			name: "mac",
+			ssh: { user: "chris", hostname: "mac.tail" },
+			identity: join(home, "hosts", "id_ed25519"),
+			setupIdentity: "/old/key",
+			hostKey: "ssh-ed25519 HOSTKEY",
+			addedAt: 1,
+		};
+		const got = await setupHost(ctx, host, {});
+		expect(!got.success && got.error).toContain("Permission denied");
+		expect(!got.success && got.error).toContain(
+			"the setup key /old/key was kept from the last `warden host setup mac`: if it changed, pass --setup-identity"
+		);
+		// a flag the user passed is their own choice: no note about a kept key
+		const flagged = await setupHost(ctx, host, { setupIdentity: "/new/key" });
+		expect(!flagged.success && flagged.error).not.toContain("was kept from the last");
+	});
+});

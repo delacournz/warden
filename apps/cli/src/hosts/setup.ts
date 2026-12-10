@@ -64,7 +64,7 @@ export const spawnUpload: UploadFile = async (argv, file) => {
 };
 
 export type SetupOptions = {
-	/** the key that opens a normal shell on the host (default: the host's `--identity`) */
+	/** the key that opens a normal shell on the host (default: `setupShellIdentity`: the key kept from the last setup, else `--identity` unless it is the warden key, else ssh's own) */
 	setupIdentity?: string;
 	/** a warden binary to install instead of downloading this version's release (a dev / local build) */
 	binary?: string;
@@ -217,7 +217,15 @@ export async function setupHost(
 	if (!key.success) return key;
 
 	const uname = await runOnHost(ctx, shell, ["uname", "-sm"], { trustNew: host.hostKey === undefined });
-	if (!uname.success) return uname;
+	if (!uname.success) {
+		// a key kept from the last setup that no longer logs in (rotated, deleted): say where it came from
+		const kept = opts.setupIdentity === undefined && identity !== undefined && identity === host.setupIdentity;
+		return kept
+			? err(
+					`${uname.error} (the setup key ${identity} was kept from the last \`warden host setup ${host.name}\`: if it changed, pass --setup-identity <key that logs in to ${host.name}>)`
+				)
+			: uname;
+	}
 	if (uname.data.exitCode !== 0) {
 		if (isForcedCommandRefusal(uname.data.stderr)) {
 			return err(

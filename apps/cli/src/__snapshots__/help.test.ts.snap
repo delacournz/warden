@@ -2163,7 +2163,8 @@ Arguments:
 
 Options:
   --setup-identity <file>   ssh key that opens a normal shell on the host
-                            (default: --identity)
+                            (default: the one the last setup used, else
+                            --identity)
   --binary <file>           install this warden binary (a dev / local build)
                             instead of the release
   --install-dir <dir>       where warden goes on the host (default:
