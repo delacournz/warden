@@ -23,6 +23,14 @@ function positivePid(raw: string | undefined): number | undefined {
 	return pid > 0 ? pid : undefined;
 }
 
+/**
+ * The process the shell started to run `warden`: the shim when the shim ran us, else this process. A shell that runs
+ * its last command in place (`bash -c "warden claim … && warden view"`) becomes that process, keeping its pid.
+ */
+export function launchedPid(env: Env, pid: number, ppid: number): number {
+	return positivePid(env[SHIM_PID_ENV]) === ppid ? ppid : pid;
+}
+
 /** The process that invoked this warden: the shim's parent when the shim ran us, else our own parent. */
 export function invokingPid(env: Env, ppid: number): number {
 	const shim = positivePid(env[SHIM_PID_ENV]);

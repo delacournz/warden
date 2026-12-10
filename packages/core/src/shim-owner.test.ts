@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { invokingPid, SHIM_PID_ENV, SHIM_PPID_ENV, shimChildEnv } from "./shim-owner";
+import { invokingPid, launchedPid, SHIM_PID_ENV, SHIM_PPID_ENV, shimChildEnv } from "./shim-owner";
 
 describe("shimChildEnv", () => {
 	test("hands the binary the shim's own pid and the shell that ran it", () => {
@@ -35,5 +35,19 @@ describe("invokingPid", () => {
 		expect(invokingPid({ [SHIM_PID_ENV]: "50", [SHIM_PPID_ENV]: "0" }, 50)).toBe(50);
 		expect(invokingPid({ [SHIM_PID_ENV]: "50", [SHIM_PPID_ENV]: "-3" }, 50)).toBe(50);
 		expect(invokingPid({ [SHIM_PID_ENV]: "", [SHIM_PPID_ENV]: "42" }, 50)).toBe(50);
+	});
+});
+
+describe("launchedPid", () => {
+	test("no shim: this process", () => {
+		expect(launchedPid({}, 700, 50)).toBe(700);
+	});
+
+	test("run by the npm shim: the shim", () => {
+		expect(launchedPid({ [SHIM_PID_ENV]: "50", [SHIM_PPID_ENV]: "42" }, 700, 50)).toBe(50);
+	});
+
+	test("a warden started by warden (inherited env, another parent): this process", () => {
+		expect(launchedPid({ [SHIM_PID_ENV]: "50", [SHIM_PPID_ENV]: "42" }, 700, 900)).toBe(700);
 	});
 });
