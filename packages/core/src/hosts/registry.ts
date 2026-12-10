@@ -14,6 +14,11 @@ export type HostRecord = {
 	name: string;
 	ssh: SshTarget;
 	identity?: string;
+	/**
+	 * the key that opens a normal shell on the host, kept by `host setup` when it switches `identity` to the laptop's
+	 * own warden key (which only reaches the forced command): a later `host setup` (an upgrade) reuses it
+	 */
+	setupIdentity?: string;
 	proxyCommand?: string;
 	jump?: string;
 	/** `ssh-ed25519 AAAA…` of the host, pinned at `host add` (trust on first use) or given with `--host-key` */

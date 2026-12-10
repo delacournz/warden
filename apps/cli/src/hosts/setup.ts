@@ -169,6 +169,22 @@ async function releaseBinary(
 	});
 }
 
+/**
+ * The key for `host setup`'s normal shell: `--setup-identity`, else the one kept from an earlier setup, else the
+ * record's `identity` unless that is already this laptop's warden key (a set-up host: that key only reaches the
+ * forced command), in which case ssh's own default keys / agent.
+ */
+export function setupShellIdentity(host: HostRecord, flag: string | undefined, wardenKey: string): string | undefined {
+	if (flag !== undefined) return flag;
+	if (host.setupIdentity !== undefined) return host.setupIdentity;
+	return host.identity === wardenKey ? undefined : host.identity;
+}
+
+/** stderr of a command `warden __host-serve` refused (the ssh key hit warden's forced command). */
+export function isForcedCommandRefusal(stderr: string): boolean {
+	return /__host-serve\b.*\brefused\b/.test(stderr);
+}
+
 /** POSIX sh that installs stdin as `<dir>/warden` atomically and prints its absolute path. */
 export function installScript(installDir: string | undefined): string {
 	const dir = installDir === undefined ? '"$HOME/.local/bin"' : `'${installDir.replaceAll("'", "'\\''")}'`;
@@ -194,14 +210,22 @@ export async function setupHost(
 	opts: SetupOptions
 ): Promise<Result<SetupOutcome>> {
 	const log = opts.log ?? (() => undefined);
-	const identity = opts.setupIdentity ?? host.identity;
-	const shell: HostRecord = { ...host, ...(identity !== undefined ? { identity } : {}) };
+	const identity = setupShellIdentity(host, opts.setupIdentity, laptopKeyPath(wardenHome(ctx.env)));
+	const { identity: _granted, ...rest } = host;
+	const shell: HostRecord = { ...rest, ...(identity !== undefined ? { identity } : {}) };
 	const key = await ensureLaptopKey(ctx);
 	if (!key.success) return key;
 
 	const uname = await runOnHost(ctx, shell, ["uname", "-sm"], { trustNew: host.hostKey === undefined });
 	if (!uname.success) return uname;
-	if (uname.data.exitCode !== 0) return err(`${host.name}: uname failed: ${uname.data.stderr.trim()}`);
+	if (uname.data.exitCode !== 0) {
+		if (isForcedCommandRefusal(uname.data.stderr)) {
+			return err(
+				`${host.name}: the setup shell reached warden's forced command, not a normal shell (${identity ?? "ssh's default key"} is a warden grant there): pass --setup-identity <key that logs in to ${host.name}>`
+			);
+		}
+		return err(`${host.name}: uname failed: ${uname.data.stderr.trim()}`);
+	}
 	const target = targetFromUname(uname.data.stdout);
 	if (!target.success) return target;
 
@@ -271,7 +295,13 @@ export async function setupHost(
 			return err(`${host.name}: host grant failed: ${granted.data.stderr.trim()}`);
 		}
 
-		const final: HostRecord = { ...host, identity: key.data.path, wardenPath, version: version.data };
+		const final: HostRecord = {
+			...host,
+			identity: key.data.path,
+			...(identity !== undefined ? { setupIdentity: identity } : {}),
+			wardenPath,
+			version: version.data,
+		};
 		const through = await hostVersion(ctx, final);
 		if (!through.success) return through;
 		putHost(ctx.store(), final);

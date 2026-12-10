@@ -36,3 +36,17 @@ export function locateBinary(deps: ShimDeps): Result<string> {
 		`${NPM_PACKAGE}: ${name} is not installed. It's an optional dependency; reinstall without --omit=optional / --no-optional (e.g. \`npm i -g ${NPM_PACKAGE}\`), or ${SOURCE_HINT}`
 	);
 }
+
+/**
+ * A warning when the shim's `@delacour/warden` and the platform package it runs are different versions (they are
+ * pinned to each other, so only a half-finished install does this: a fresh release whose platform tarball 404'd for a
+ * while leaves the old binary behind the new shim). `undefined` when they match or either is unknown.
+ */
+export function versionSkewWarning(
+	shimVersion: string | undefined,
+	platformPackage: string,
+	platformVersion: string | undefined
+): string | undefined {
+	if (shimVersion === undefined || platformVersion === undefined || shimVersion === platformVersion) return undefined;
+	return `${NPM_PACKAGE}: this is ${NPM_PACKAGE}@${shimVersion} but ${platformPackage} is ${platformVersion}, so warden ${platformVersion} runs; reinstall to match: npm i -g ${NPM_PACKAGE}@${shimVersion} (or bun add -g ${NPM_PACKAGE}@${shimVersion})`;
+}

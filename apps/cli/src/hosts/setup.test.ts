@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { HostRecord } from "@delacour/warden-core/hosts/registry";
 import { fakeExec, type TestContext, testContext } from "../testing";
-import { fetchReleaseBinary } from "./setup";
+import { fetchReleaseBinary, isForcedCommandRefusal, setupHost, setupShellIdentity } from "./setup";
 
 let ctx: TestContext | undefined;
 const dirs: string[] = [];
@@ -108,5 +109,85 @@ describe("fetchReleaseBinary", () => {
 			`HTTPS (GET ${BASE}/checksums.txt failed: getaddrinfo ENOTFOUND github.com)`
 		);
 		expect(!got.success && got.error).toContain("Pass --binary <path to a warden for darwin-arm64>");
+	});
+});
+
+describe("host setup re-run (an upgrade of a set-up host)", () => {
+	const WARDEN_KEY = (home: string) => join(home, "hosts", "id_ed25519");
+	const withLaptopKey = (home: string) => {
+		mkdirSync(join(home, "hosts"), { recursive: true });
+		writeFileSync(WARDEN_KEY(home), "private");
+		writeFileSync(`${WARDEN_KEY(home)}.pub`, "ssh-ed25519 AAAA warden:abc:me");
+	};
+	const record = (home: string, extra: Partial<HostRecord> = {}): HostRecord => ({
+		name: "mac",
+		ssh: { user: "chris", hostname: "mac.tail" },
+		identity: WARDEN_KEY(home),
+		hostKey: "ssh-ed25519 HOSTKEY",
+		wardenPath: "/Users/chris/.local/bin/warden",
+		addedAt: 1,
+		...extra,
+	});
+	const identityOf = (argv: readonly string[]) => {
+		const at = argv.indexOf("-i");
+		return at === -1 ? undefined : argv[at + 1];
+	};
+
+	test("setupShellIdentity: the flag, else the kept setup key, else identity unless it is the warden key", () => {
+		const host = (extra: Partial<HostRecord>): HostRecord => ({
+			name: "mac",
+			ssh: { hostname: "m" },
+			addedAt: 1,
+			...extra,
+		});
+		expect(setupShellIdentity(host({ identity: "/k/user" }), undefined, "/w/key")).toBe("/k/user");
+		expect(setupShellIdentity(host({ identity: "/w/key", setupIdentity: "/k/user" }), undefined, "/w/key")).toBe(
+			"/k/user"
+		);
+		expect(setupShellIdentity(host({ identity: "/w/key", setupIdentity: "/k/user" }), "/k/flag", "/w/key")).toBe(
+			"/k/flag"
+		);
+		expect(setupShellIdentity(host({ identity: "/w/key" }), undefined, "/w/key")).toBeUndefined();
+		expect(setupShellIdentity(host({}), undefined, "/w/key")).toBeUndefined();
+	});
+
+	test("the shell uses the key kept from the first setup, never the warden key", async () => {
+		const calls: string[][] = [];
+		ctx = testContext([], { exec: fakeExec([["ssh ", { stdout: "Plan9 386\n" }]], calls) });
+		const home = ctx.env.WARDEN_HOME ?? "";
+		withLaptopKey(home);
+		const got = await setupHost(ctx, record(home, { setupIdentity: "/Users/chris/.ssh/id_ed25519" }), {});
+		expect(got.success).toBe(false); // stops at the unknown target, after the uname we look at
+		expect(identityOf(calls[0] ?? [])).toBe("/Users/chris/.ssh/id_ed25519");
+	});
+
+	test("a record from before setupIdentity was kept: ssh's own keys, not the warden key", async () => {
+		const calls: string[][] = [];
+		ctx = testContext([], { exec: fakeExec([["ssh ", { stdout: "Plan9 386\n" }]], calls) });
+		const home = ctx.env.WARDEN_HOME ?? "";
+		withLaptopKey(home);
+		await setupHost(ctx, record(home), {});
+		expect(identityOf(calls[0] ?? [])).toBeUndefined();
+	});
+
+	test("a setup shell that lands in the forced command says to pass --setup-identity", async () => {
+		ctx = testContext([], {
+			exec: fakeExec([
+				[
+					"ssh ",
+					{
+						exitCode: 3,
+						stderr: "warden __host-serve: refused: `uname` is not allowed over warden host (allowed: version, claim)\n",
+					},
+				],
+			]),
+		});
+		const home = ctx.env.WARDEN_HOME ?? "";
+		withLaptopKey(home);
+		const got = await setupHost(ctx, record(home), {});
+		expect(!got.success && got.error).toContain("mac: the setup shell reached warden's forced command");
+		expect(!got.success && got.error).toContain("pass --setup-identity <key that logs in to mac>");
+		expect(isForcedCommandRefusal("warden __host-serve: refused: `uname` is not allowed")).toBe(true);
+		expect(isForcedCommandRefusal("uname: command not found")).toBe(false);
 	});
 });

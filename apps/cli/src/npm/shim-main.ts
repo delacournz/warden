@@ -4,12 +4,13 @@
  * `scripts/npm-packages.ts`: find this platform's binary and run it with the same argv, stdio and exit code.
  */
 import { spawnSync } from "node:child_process";
-import { accessSync, chmodSync, constants } from "node:fs";
+import { accessSync, chmodSync, constants, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { shimChildEnv } from "@delacour/warden-core/shim-owner";
-import { locateBinary } from "./shim";
+import { NPM_PACKAGE, platformPackageName, releaseTarget } from "./platforms";
+import { locateBinary, versionSkewWarning } from "./shim";
 
 const require = createRequire(import.meta.url);
 
@@ -37,6 +38,26 @@ if (!binary.success) {
 	process.exit(1);
 }
 ensureExecutable(binary.data);
+
+/** `version` of a package.json, or undefined when it can't be read. */
+function versionAt(path: () => string): string | undefined {
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(path(), "utf8"));
+		const version = typeof parsed === "object" && parsed !== null ? Reflect.get(parsed, "version") : undefined;
+		return typeof version === "string" ? version : undefined;
+	} catch {
+		return undefined;
+	}
+}
+const target = releaseTarget(process.platform, process.arch);
+if (!process.env.WARDEN_BINARY && target.success) {
+	const skew = versionSkewWarning(
+		versionAt(() => require.resolve(`${NPM_PACKAGE}/package.json`)),
+		platformPackageName(target.data),
+		versionAt(() => join(dirname(binary.data), "..", "package.json"))
+	);
+	if (skew) process.stderr.write(`${skew}\n`);
+}
 // The binary's owner is the shell that ran us, not this short-lived shim (see shim-owner).
 const child = spawnSync(binary.data, process.argv.slice(2), {
 	stdio: "inherit",
