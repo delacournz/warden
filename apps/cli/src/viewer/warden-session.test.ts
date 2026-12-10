@@ -118,6 +118,33 @@ describe("runWardenSession", () => {
 		expect(t.stream.state.closed).toBe(true);
 	});
 
+	test("a viewer that crashes after connecting is viewer_failed, not a window close", async () => {
+		const t = setup();
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		t.stream.say({ t: "offer", sdp: "v=0" });
+		t.viewer.say({ event: "signal", data: { t: "answer", sdp: "a" } });
+		t.stream.say({ t: "state", state: "connected" });
+		await tick();
+		t.viewer.exit(1);
+		const result = await run;
+		expect(result).toMatchObject({ kind: "viewer_failed", reason: "the viewer exited with code 1" });
+	});
+
+	test("an error event after connecting is viewer_failed even on exit 0, with its message", async () => {
+		const t = setup();
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		t.stream.say({ t: "offer", sdp: "v=0" });
+		t.viewer.say({ event: "signal", data: { t: "answer", sdp: "a" } });
+		t.stream.say({ t: "state", state: "connected" });
+		await tick();
+		t.viewer.say({ event: "error", message: "WebView2 crashed" });
+		t.viewer.exit(0);
+		const result = await run;
+		expect(result).toMatchObject({ kind: "viewer_failed", reason: "the viewer exited with code 0: WebView2 crashed" });
+	});
+
 	test("no connected within the connect timeout after the answer → fallback naming where", async () => {
 		const t = setup();
 		const run = runWardenSession(t.ctx, t.input);

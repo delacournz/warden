@@ -26,6 +26,8 @@ export type Phases = { ready?: number; offer?: number; answer?: number; connecte
 
 export type WardenSessionResult =
 	| { kind: "closed"; phases: Phases }
+	/** the viewer exited with an error (a crash, not a window close) after the stream connected */
+	| { kind: "viewer_failed"; reason: string; phases: Phases }
 	| { kind: "stopped"; phases: Phases }
 	| { kind: "lease_gone"; phases: Phases }
 	/** the stream never connected, or died: show the screenshot page instead, saying `reason` */
@@ -187,9 +189,14 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 		if (!input.leaseAlive()) settle({ kind: "lease_gone", phases });
 	}, input.tickMs ?? 250);
 
-	void viewer.exited.then(() => {
+	void viewer.exited.then((code) => {
 		const error = viewer.events.find((e) => e.event === "error");
 		if (error?.event === "error" && !connected) fallback(`the viewer could not open: ${error.message}`);
+		// a window close exits 0; anything else (a crash, an error event) is not the user closing it
+		if (code !== 0 || error !== undefined) {
+			const why = error?.event === "error" && error.message ? `: ${error.message}` : "";
+			settle({ kind: "viewer_failed", reason: `the viewer exited with code ${code}${why}`, phases });
+		}
 		settle({ kind: "closed", phases });
 	});
 	// Whatever ends first wins: a window close or Ctrl-C settles before the stream we then close exits.

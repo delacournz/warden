@@ -290,7 +290,11 @@ describe("forwarding", () => {
 			return { stdout: '{"released":["R1","R2"]}' };
 		}, remotes);
 		const leases = await claimTwo(ctx);
-		expect(await releaseHostLeases(ctx, leases, { shutdown: true })).toEqual({ released: ["R1", "R2"], notes: [] });
+		expect(await releaseHostLeases(ctx, leases, { shutdown: true })).toEqual({
+			released: ["R1", "R2"],
+			notes: [],
+			failed: [],
+		});
 		expect(remotes.at(-1)).toEqual(["release", "R1", "R2", "--json", "--shutdown"]);
 		down = true;
 		const r = await releaseHostLeases(ctx, leases, {});
@@ -326,6 +330,22 @@ describe("releaseViewedLease (warden view closing a host lease)", () => {
 		expect(said).toBe(`released ${lease.id} here and R1 on mac`);
 		expect(remotes.at(-1)).toEqual(["release", "R1", "--json"]);
 		expect(ctx.db.getLease(lease.id)).toBeUndefined();
+		// released here before the ssh call, which says what it is doing (a second Ctrl-C only leaves the host's copy)
+		expect(ctx.stderr.join("\n")).toContain(`released ${lease.id} here; releasing R1 on mac…`);
+	});
+
+	test("the local lease is gone before the host is asked", async () => {
+		const { releaseViewedLease } = await import("./view-run");
+		let localAtSsh: unknown = "unset";
+		const ctx = context(() => ({ stdout: '{"released":["R1"]}' }));
+		const lease = viewed(ctx);
+		const exec = ctx.exec;
+		ctx.exec = async (cmd, opts) => {
+			localAtSsh = ctx.db.getLease(lease.id);
+			return exec(cmd, opts);
+		};
+		await releaseViewedLease(ctx, hostLeases([lease])[0] ?? assertNever());
+		expect(localAtSsh).toBeUndefined();
 	});
 
 	test("an unreachable host: released here, and the message names the remote TTL", async () => {

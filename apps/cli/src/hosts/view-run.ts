@@ -62,20 +62,28 @@ export function closeHint(releaseOnClose: boolean): string {
 	return releaseOnClose ? "that releases the lease; --keep keeps it" : "the lease is kept";
 }
 
+const REMOTE_TTL_NOTE =
+	"it ends there within its remote TTL (WARDEN_REMOTE_TTL, default 90 s) without this laptop's heartbeat";
+
 /**
- * Release a viewed host lease the way `warden release` does: on the host (`release <remote id>` over ssh), then here.
- * An unreachable host is a note: the lease ends there within its remote TTL (`WARDEN_REMOTE_TTL`, 90 s) without
- * this laptop's heartbeat.
+ * Release a viewed host lease the way `warden release` does, here first and then on the host (`release <remote id>`
+ * over ssh, up to 60 s): a second Ctrl-C during the ssh call (it reaches ssh too) leaves only the host's copy, which
+ * ends there within its remote TTL (`WARDEN_REMOTE_TTL`, 90 s) without this laptop's heartbeat. So does an
+ * unreachable host.
  */
 export async function releaseViewedLease(ctx: CommandContext, lease: HostLease): Promise<string> {
 	const { releaseHostLeases } = await import("./claim");
 	const { releaseDevices } = await import("../device-lease");
 	const { host, remoteLeaseId } = lease.resource;
-	const remote = await releaseHostLeases(ctx, [lease], {});
 	await releaseDevices(ctx, [lease.id]);
+	note(
+		ctx,
+		`released ${lease.id} here; releasing ${remoteLeaseId} on ${host}… (Ctrl-C leaves it to the host: ${REMOTE_TTL_NOTE})`
+	);
+	const remote = await releaseHostLeases(ctx, [lease], {});
 	if (remote.released.includes(remoteLeaseId)) return `released ${lease.id} here and ${remoteLeaseId} on ${host}`;
-	const why = remote.notes[0]?.replace(/ \(released here; .*\)$/, "") ?? `${host} did not release ${remoteLeaseId}`;
-	return `released ${lease.id} here; not on ${host} (${why}): it ends there within its remote TTL (WARDEN_REMOTE_TTL, default 90 s) without this laptop's heartbeat`;
+	const why = remote.failed[0]?.error ?? `${host} did not release ${remoteLeaseId}`;
+	return `released ${lease.id} here; not on ${host} (${why}): ${REMOTE_TTL_NOTE}`;
 }
 
 const SCOPE = "view";

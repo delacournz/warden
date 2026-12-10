@@ -54,7 +54,7 @@ describe("warden view", () => {
 
 type PageCall = { leaseId: string; watch: boolean; reason?: string };
 
-function harness(argv: string[], live: "connect" | "fallback" | "no-viewer", fresh = false) {
+function harness(argv: string[], live: "connect" | "fallback" | "no-viewer" | "crash", fresh = false) {
 	const ctx = context(argv);
 	putHost(ctx.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
 	const lease = ctx.db.insertLease(
@@ -84,6 +84,7 @@ function harness(argv: string[], live: "connect" | "fallback" | "no-viewer", fre
 			run: async (_c, input) => {
 				runs.push(input);
 				if (live === "fallback") return { kind: "fallback", reason: "no direct path to mac in 5 s", phases: {} };
+				if (live === "crash") return { kind: "viewer_failed", reason: "the viewer exited with code 1", phases: {} };
 				input.onConnected?.({ connected: 900 });
 				return { kind: "closed", phases: { connected: 900 } };
 			},
@@ -106,6 +107,14 @@ describe("warden view: live", () => {
 		expect(h.released).toEqual([h.lease.id]);
 		expect(h.ctx.db.getLease(h.lease.id)).toBeUndefined();
 		expect(h.ctx.stderr.join("\n")).toContain(`released ${h.lease.id} here and R1 on mac`);
+	});
+
+	test("a viewer crash is not a close: exit 1, the lease is kept", async () => {
+		const h = harness([], "crash");
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		expect(h.released).toEqual([]);
+		expect(h.ctx.db.getLease(h.lease.id)).toBeDefined();
+		expect(h.ctx.stderr.join("\n")).toContain(`the viewer exited with code 1; lease ${h.lease.id} is kept`);
 	});
 
 	test("--keep keeps the host lease, and says so", async () => {
