@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createGitFactsCache, type GitSyncRun } from "./git-facts";
 import { detectOwner, inPlaceShellOwner, parseGitInfo, readGitInfo } from "./owner";
-import type { Owner } from "./types";
+import type { Lease, Owner } from "./types";
 
 const base = { pid: 100, ppid: 50, cwd: "/work/app", env: {} };
 
@@ -156,26 +156,58 @@ describe("detectOwner on a host", () => {
 
 describe("inPlaceShellOwner", () => {
 	const shellOwner: Owner = { kind: "user", pid: 4000, cwd: "/w" };
-	const held = (pids: number[]) => (o: Owner) => o.kind === "user" && pids.includes(o.pid);
+	const STARTED = 1_000_000;
+	const lease = (pid: number, acquiredAt: number) => ({ owner: { kind: "user", pid, cwd: "/w" }, acquiredAt }) as Lease;
+	/** leases by pid, and each pid's start time */
+	const deps = (leases: Lease[], startedAt: number | "unknown" = STARTED) => ({
+		leasesOf: (o: Owner) => leases.filter((l) => l.owner.kind === "user" && o.kind === "user" && l.owner.pid === o.pid),
+		startedAt: () => (startedAt === "unknown" ? undefined : startedAt),
+	});
 
-	test("a process whose own pid holds user leases is the shell that ran it in place", () => {
-		expect(inPlaceShellOwner(shellOwner, { env: {}, pid: 4242, ppid: 4000 }, held([4242]))).toEqual({
-			...shellOwner,
-			pid: 4242,
-		});
+	test("a process whose own pid holds a lease claimed since it started is the shell that ran it in place", () => {
+		const got = inPlaceShellOwner(shellOwner, { env: {}, pid: 4242, ppid: 4000 }, deps([lease(4242, STARTED + 500)]));
+		expect(got).toEqual({ ...shellOwner, pid: 4242 });
 	});
 
 	test("through the npm shim, the shim's pid is the shell's", () => {
 		const env = { WARDEN_SHIM_PID: "4242", WARDEN_SHIM_PPID: "4000" };
-		expect(inPlaceShellOwner(shellOwner, { env, pid: 6000, ppid: 4242 }, held([4242]))).toMatchObject({ pid: 4242 });
+		const got = inPlaceShellOwner(shellOwner, { env, pid: 6000, ppid: 4242 }, deps([lease(4242, STARTED + 500)]));
+		expect(got).toMatchObject({ pid: 4242 });
+	});
+
+	test("a lease from before this process started (a reused pid's earlier holder) is not adopted", () => {
+		const got = inPlaceShellOwner(
+			shellOwner,
+			{ env: {}, pid: 4242, ppid: 4000 },
+			deps([lease(4242, STARTED - 60_000)])
+		);
+		expect(got).toEqual(shellOwner);
+	});
+
+	test("within the start time's one-second resolution it still counts", () => {
+		const got = inPlaceShellOwner(shellOwner, { env: {}, pid: 4242, ppid: 4000 }, deps([lease(4242, STARTED - 900)]));
+		expect(got).toMatchObject({ pid: 4242 });
+	});
+
+	test("an unknown start time adopts nothing", () => {
+		const got = inPlaceShellOwner(
+			shellOwner,
+			{ env: {}, pid: 4242, ppid: 4000 },
+			deps([lease(4242, STARTED + 500)], "unknown")
+		);
+		expect(got).toEqual(shellOwner);
 	});
 
 	test("nothing held by this process: the invoking shell", () => {
-		expect(inPlaceShellOwner(shellOwner, { env: {}, pid: 4242, ppid: 4000 }, held([777]))).toEqual(shellOwner);
+		expect(inPlaceShellOwner(shellOwner, { env: {}, pid: 4242, ppid: 4000 }, deps([lease(777, STARTED + 1)]))).toEqual(
+			shellOwner
+		);
 	});
 
 	test("agents and CI are untouched", () => {
 		const agent: Owner = { kind: "agent", sessionId: "s", cwd: "/w" };
-		expect(inPlaceShellOwner(agent, { env: {}, pid: 4242, ppid: 4000 }, () => true)).toEqual(agent);
+		expect(inPlaceShellOwner(agent, { env: {}, pid: 4242, ppid: 4000 }, deps([lease(4242, STARTED + 1)]))).toEqual(
+			agent
+		);
 	});
 });

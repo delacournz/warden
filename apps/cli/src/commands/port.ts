@@ -11,6 +11,7 @@ import {
 	parsePortSpec,
 	releasePorts,
 } from "@delacour/warden-core/ports";
+import { processStartedAt } from "@delacour/warden-core/process-start";
 import type { Lease, Owner } from "@delacour/warden-core/types";
 import { describeOwner, ownerLocation } from "@delacour/warden-core/types";
 import type { Result } from "@delacour/warden-types/result";
@@ -26,7 +27,10 @@ function callerOwner(ctx: CommandContext): Owner {
 	const input: OwnerContext = { env: ctx.env, pid: process.pid, ppid: process.ppid, cwd: ctx.cwd };
 	const git = readGitInfo(ctx.cwd, { cache: ctx.git });
 	if (git) input.git = git;
-	return inPlaceShellOwner(detectOwner(input), input, (o) => ctx.store().listLeasesByOwner(o).length > 0);
+	return inPlaceShellOwner(detectOwner(input), input, {
+		leasesOf: (o) => ctx.store().listLeasesByOwner(o),
+		startedAt: (pid) => processStartedAt(pid, ctx.now()),
+	});
 }
 
 function portOf(lease: Lease): number | undefined {

@@ -2,7 +2,7 @@ import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { type GitFactsSyncOptions, readGitFactsSync } from "./git-facts";
 import { HOST_OWNER_ENV, parseHostOwner } from "./hosts/registry";
 import { invokingPid, launchedPid } from "./shim-owner";
-import type { Owner } from "./types";
+import type { Lease, Owner } from "./types";
 
 export type GitInfo = { repo: string; worktree: string };
 
@@ -49,19 +49,28 @@ export function detectOwner(ctx: OwnerContext): Owner {
  * A user owner is the invoking shell, except for a shell that ran its last command in place
  * (`bash -c "warden claim … && warden view"`: no fork, so this warden, or the npm shim that started it, now has the
  * shell's pid, and the shell's parent as its parent). A user lease held by that pid can only be the shell's that
- * became this process, so the caller is that shell. `holdsLeases` asks the store.
+ * became this process, so the caller is that shell. Only a lease acquired since that process started counts: one an
+ * earlier holder of a reused pid left behind (a closed terminal's, not yet reaped) does not, and neither does any when
+ * the start time is unknown.
  */
 export function inPlaceShellOwner(
 	owner: Owner,
 	ctx: Pick<OwnerContext, "env" | "pid" | "ppid">,
-	holdsLeases: (owner: Owner) => boolean
+	deps: { leasesOf: (owner: Owner) => readonly Lease[]; startedAt: (pid: number) => number | undefined }
 ): Owner {
 	if (owner.kind !== "user") return owner;
 	const self = launchedPid(ctx.env, ctx.pid, ctx.ppid);
 	if (self === owner.pid) return owner;
 	const shell: Owner = { ...owner, pid: self };
-	return holdsLeases(shell) ? shell : owner;
+	const held = deps.leasesOf(shell);
+	if (held.length === 0) return owner;
+	const started = deps.startedAt(self);
+	if (started === undefined) return owner;
+	return held.some((l) => l.acquiredAt >= started - START_SLACK_MS) ? shell : owner;
 }
+
+/** `ps` reports a start time to the second: a lease acquired within that second of the start still counts. */
+const START_SLACK_MS = 1_000;
 
 /** repo = parent dir of the shared git dir; worktree = checkout dir name + `@branch`. */
 export function parseGitInfo(raw: { toplevel: string; commonDir: string; branch: string }): GitInfo {

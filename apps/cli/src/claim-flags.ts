@@ -11,6 +11,7 @@ import { isGoldenName } from "@delacour/warden-core/golden/golden";
 import { processAlive } from "@delacour/warden-core/liveness";
 import { detectOwner, inPlaceShellOwner, type OwnerContext, readGitInfo } from "@delacour/warden-core/owner";
 import { limitFor, parseOwnerLimit } from "@delacour/warden-core/owner-limit";
+import { processStartedAt } from "@delacour/warden-core/process-start";
 import { listAvds } from "@delacour/warden-core/providers/android";
 import { PRIORITY, parsePriority } from "@delacour/warden-core/queue";
 import type { ReclaimMode } from "@delacour/warden-core/reclaim";
@@ -352,7 +353,10 @@ export function resolveOwnerOf(ctx: CommandContext, pids: { pid: number; ppid: n
 	const git = readGitInfo(ctx.cwd, { cache: ctx.git });
 	if (git) ownerCtx.git = git;
 	if (sessionId) ownerCtx.sessionId = sessionId;
-	return inPlaceShellOwner(detectOwner(ownerCtx), ownerCtx, (o) => ctx.store().listLeasesByOwner(o).length > 0);
+	return inPlaceShellOwner(detectOwner(ownerCtx), ownerCtx, {
+		leasesOf: (o) => ctx.store().listLeasesByOwner(o),
+		startedAt: (pid) => processStartedAt(pid, ctx.now()),
+	});
 }
 
 /** Lookup-only owner for `--session S` (owner_key only uses the session id). */
