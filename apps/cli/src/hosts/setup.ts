@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claimError } from "@delacour/warden-core/claim-errors";
@@ -9,6 +9,8 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { releaseTarget } from "../npm/platforms";
 import { currentBuild } from "../update/build-info";
+import { getAsset, githubReleaseUrl, sha256Hex } from "../update/fetch-asset";
+import type { Fetch } from "../update/npm-registry";
 import { CHECKSUMS_ASSET, downloadRelease, parseChecksums, releaseRepo } from "../update/release";
 import { keyComment } from "./keys";
 import { hostVersion, runOnHost, wardenJson } from "./remote";
@@ -74,6 +76,8 @@ export type SetupOptions = {
 	/** skip `doctor --fetch-helper` (a host whose helper is managed another way, tests) */
 	noHelper?: boolean;
 	upload?: UploadFile;
+	/** the HTTPS download used when `gh` cannot fetch the release (tests) */
+	fetch?: Fetch;
 	log?: (line: string) => void;
 };
 
@@ -95,12 +99,59 @@ export function targetFromUname(uname: string): Result<string> {
 	return releaseTarget(platform, normalized);
 }
 
-function sha256(path: string): string {
-	return createHash("sha256").update(readFileSync(path)).digest("hex");
+/**
+ * `version`'s release binary for `target` in `dir`, checked against the release's `checksums.txt`: through `gh` when
+ * it works (private mirrors, rate limits), else a plain HTTPS download of the public release assets, so a fresh
+ * machine with no `gh` login can set a host up. The error names both attempts.
+ */
+export async function fetchReleaseBinary(
+	ctx: CommandContext,
+	input: { target: string; version: string; dir: string; fetch?: Fetch }
+): Promise<Result<string>> {
+	const asset = `warden-${input.target}`;
+	const path = join(input.dir, asset);
+	const verify = (sumsText: string, bytes: Uint8Array, from: string): Result<string> => {
+		const expected = parseChecksums(sumsText).get(asset);
+		if (expected === undefined) return err(`${from}: ${CHECKSUMS_ASSET} has no entry for ${asset}`);
+		return sha256Hex(bytes) === expected
+			? ok(path)
+			: err(`${asset}: checksum does not match ${CHECKSUMS_ASSET} (${from})`);
+	};
+
+	const tag = `v${input.version}`;
+	const release = { tag, version: input.version, assets: [] };
+	const viaGh = await downloadRelease(ctx.exec, releaseRepo(ctx.env), release, asset, input.dir);
+	if (viaGh.success) {
+		const sumsPath = join(input.dir, CHECKSUMS_ASSET);
+		if (existsSync(sumsPath) && existsSync(path)) {
+			return verify(readFileSync(sumsPath, "utf8"), readFileSync(path), `gh release download ${tag}`);
+		}
+	}
+
+	const base = githubReleaseUrl(ctx.env, input.version);
+	const fetchUrl = input.fetch ?? ((url: string) => fetch(url));
+	const ghWhy = viaGh.success ? "gh left no files" : viaGh.error.split("\n")[0];
+	const tried = (why: string) =>
+		err(
+			`could not download ${asset} ${tag}: gh (${ghWhy}); HTTPS (${why}). Pass --binary <path to a warden for ${input.target}>`
+		);
+	const sums = await getAsset(fetchUrl, `${base}/${CHECKSUMS_ASSET}`, CHECKSUMS_ASSET);
+	if (sums.kind !== "ok") return tried(sums.error);
+	const binary = await getAsset(fetchUrl, `${base}/${asset}`, asset);
+	if (binary.kind !== "ok") return tried(binary.error);
+	const checked = verify(new TextDecoder().decode(sums.data), binary.data, base);
+	if (!checked.success) return checked;
+	writeFileSync(path, binary.data, { mode: 0o755 });
+	return ok(path);
 }
 
-/** This version's release binary for `target`, downloaded with gh and checked against the release checksums. */
-async function releaseBinary(ctx: CommandContext, target: string, dir: string): Promise<Result<string>> {
+/** This build's release binary for `target`; a dev / local build has none to install. */
+async function releaseBinary(
+	ctx: CommandContext,
+	target: string,
+	dir: string,
+	fetchUrl?: Fetch
+): Promise<Result<string>> {
 	const build = currentBuild();
 	if (build.channel !== "release") {
 		return err(
@@ -110,20 +161,12 @@ async function releaseBinary(ctx: CommandContext, target: string, dir: string): 
 			)
 		);
 	}
-	const asset = `warden-${target}`;
-	const tag = `v${build.version}`;
-	const got = await downloadRelease(
-		ctx.exec,
-		releaseRepo(ctx.env),
-		{ tag, version: build.version, assets: [] },
-		asset,
-		dir
-	);
-	if (!got.success) return got;
-	const sums = parseChecksums(readFileSync(join(dir, CHECKSUMS_ASSET), "utf8"));
-	const path = join(dir, asset);
-	if (sums.get(asset) !== sha256(path)) return err(`${asset}: checksum does not match ${CHECKSUMS_ASSET}`);
-	return ok(path);
+	return fetchReleaseBinary(ctx, {
+		target,
+		version: build.version,
+		dir,
+		...(fetchUrl !== undefined ? { fetch: fetchUrl } : {}),
+	});
 }
 
 /** POSIX sh that installs stdin as `<dir>/warden` atomically and prints its absolute path. */
@@ -167,7 +210,7 @@ export async function setupHost(
 		let binary = opts.binary;
 		if (binary === undefined) {
 			log(`downloading warden ${currentBuild().version} for ${target.data}…`);
-			const got = await releaseBinary(ctx, target.data, scratch);
+			const got = await releaseBinary(ctx, target.data, scratch, opts.fetch);
 			if (!got.success) return got;
 			binary = got.data;
 		}

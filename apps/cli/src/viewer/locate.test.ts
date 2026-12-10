@@ -111,8 +111,23 @@ describe("locateViewer / fetchViewer", () => {
 			extract,
 		});
 		expect(!linux.success && linux.error).toBe(
-			"warden view isn't available on linux yet (viewer builds: darwin-arm64, darwin-x64, win32-x64)"
+			"warden view isn't available on linux yet (viewer builds: darwin-arm64, darwin-x64, win32-x64; under WSL2 on x64 warden uses the Windows viewer)"
 		);
 		expect(asked).toEqual([]);
+	});
+
+	test("WSL: the win32-x64 tarball, extracted under viewerRoot", async () => {
+		const root = join(home(), "win-local", "warden", "viewer");
+		const input = { ...target, platform: "linux", arch: "x64", wsl: true, viewerRoot: root, env: {}, wardenHome: "/h" };
+		const fetched = await fetchViewer({
+			...input,
+			fetch: serve({
+				[`${base("0.4.0")}/SHA256SUMS`]: `${sha(TGZ)}  ${viewerAsset("win32-x64")}\n`,
+				[`${base("0.4.0")}/${viewerAsset("win32-x64")}`]: TGZ,
+			}),
+			extract,
+		});
+		expect(fetched.success && fetched.data.binary).toBe(join(root, "0.4.0", "warden-viewer.exe"));
+		expect(locateViewer(input)).toBe(join(root, "0.4.0", "warden-viewer.exe"));
 	});
 });

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { type TestContext, testContext } from "../testing";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fakeExec, type TestContext, testContext } from "../testing";
 import { ensureViewer } from "./ensure";
 
 let ctx: TestContext | undefined;
@@ -13,7 +15,7 @@ describe("ensureViewer", () => {
 		ctx = testContext([]);
 		ctx.env.WARDEN_VIEWER_PATH = "/dev/viewer";
 		const r = await ensureViewer(ctx, { fetch: () => Promise.reject(new Error("no network")) });
-		expect(r).toEqual({ success: true, data: "/dev/viewer" });
+		expect(r).toEqual({ success: true, data: { path: "/dev/viewer", fresh: false } });
 	});
 
 	test("no copy and a failed download is an error (the caller shows the browser page)", async () => {
@@ -31,5 +33,58 @@ describe("ensureViewer", () => {
 		ctx.os = "linux";
 		const r = await ensureViewer(ctx, { version: "0.0.1", fetch: async () => new Response("", { status: 404 }) });
 		expect(r.success).toBe(false);
+	});
+
+	test.skipIf(process.arch !== "x64")(
+		"WSL on x64: the Windows viewer, downloaded to %LOCALAPPDATA%\\warden\\viewer on the Windows drive",
+		async () => {
+			ctx = testContext([]);
+			ctx.os = "linux";
+			ctx.env.WSL_DISTRO_NAME = "Ubuntu";
+			const root = join(ctx.env.WARDEN_HOME ?? "", "mnt-c", "Users", "chris", "AppData", "Local");
+			const calls: string[][] = [];
+			ctx.exec = fakeExec(
+				[
+					["cmd.exe /d /c echo %LOCALAPPDATA%", { stdout: "C:\\Users\\chris\\AppData\\Local\r\n" }],
+					["wslpath -u C:\\Users\\chris\\AppData\\Local", { stdout: `${root}\n` }],
+				],
+				calls
+			);
+			const asked: string[] = [];
+			const r = await ensureViewer(ctx, {
+				version: "0.0.1",
+				fetch: async (url) => {
+					asked.push(url);
+					return new Response("", { status: 404 });
+				},
+			});
+			expect(r.success).toBe(false);
+			expect(asked).toEqual(["https://github.com/delacournz/warden/releases/download/v0.0.1/SHA256SUMS"]);
+			expect(calls.map((c) => c[0])).toEqual(["cmd.exe", "wslpath"]);
+
+			// once extracted there, it is found without a download
+			const exe = join(root, "warden", "viewer", "0.0.1", "warden-viewer.exe");
+			mkdirSync(join(exe, ".."), { recursive: true });
+			writeFileSync(exe, "x");
+			const found = await ensureViewer(ctx, { version: "0.0.1", fetch: () => Promise.reject(new Error("offline")) });
+			expect(found).toEqual({ success: true, data: { path: exe, fresh: false } });
+		}
+	);
+
+	test("WSL without interop falls back to $WARDEN_HOME/viewer", async () => {
+		ctx = testContext([]);
+		ctx.os = "linux";
+		ctx.exec = fakeExec([]);
+		const asked: string[] = [];
+		const r = await ensureViewer(ctx, {
+			version: "0.0.1",
+			osrelease: () => "5.15.167.4-microsoft-standard-WSL2",
+			fetch: async (url) => {
+				asked.push(url);
+				return new Response("", { status: 404 });
+			},
+		});
+		expect(r.success).toBe(false);
+		expect(asked.length).toBe(process.arch === "x64" ? 1 : 0);
 	});
 });

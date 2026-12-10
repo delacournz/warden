@@ -58,6 +58,8 @@ export type WardenSessionInput = {
 };
 
 export const CONNECT_TIMEOUT_MS = 5_000;
+/** The connect budget for a viewer's first launch after its download (`view-live.ts`). */
+export const FIRST_CONNECT_TIMEOUT_MS = 15_000;
 export const START_TIMEOUT_MS = 60_000;
 /** A closed stream gets this long to exit before it is killed. */
 const STREAM_GRACE_MS = 3_000;
