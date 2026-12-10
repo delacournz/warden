@@ -1715,9 +1715,22 @@ describe("claimDevices idempotency key", () => {
 			store.setClaimKey({ ownerKey: "agent:a", key, claimId, platform: "ios", profile: "p", count: 1 }, at);
 		set("old", "c-old", NOW - 10 * 60_000);
 		set("young", "c-young", NOW - 60_000);
+		set("queued", "c-queued", NOW - 10 * 60_000);
+		store.enqueue({
+			id: "q1",
+			platform: "ios",
+			profile: "p",
+			units: 1,
+			priority: 0,
+			enqueuedAt: NOW - 10 * 60_000,
+			heartbeatAt: NOW,
+			owner: other,
+			claimId: "c-queued",
+		});
 		expect(store.sweepClaimKeys(NOW, 5 * 60_000)).toBe(1);
 		expect(store.getClaimKey("agent:a", "old")).toBeUndefined();
 		expect(store.getClaimKey("agent:a", "young")).toBeDefined();
+		expect(store.getClaimKey("agent:a", "queued")).toBeDefined();
 	});
 
 	test("the key is free again once the lease is released", async () => {
