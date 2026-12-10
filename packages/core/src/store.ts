@@ -704,6 +704,22 @@ export class Store {
 		this.db.query("DELETE FROM claim_keys WHERE owner_key = ? AND key = ?").run(ownerKey, key);
 	}
 
+	/**
+	 * Forget idempotency keys whose claim holds nothing any more (every lease released or reclaimed, no queue row), set
+	 * more than `olderThanMs` ago so a claim still being set up is never touched. A repeat of such a key would replace
+	 * the mapping anyway; without this every released claim left one row behind (`warden doctor --leases`:
+	 * `stale_claim_key`). Returns how many went.
+	 */
+	sweepClaimKeys(now: number, olderThanMs: number): number {
+		return this.db
+			.query(
+				`DELETE FROM claim_keys WHERE created_at < ?
+				AND claim_id NOT IN (SELECT claim_id FROM leases WHERE claim_id IS NOT NULL)
+				AND claim_id NOT IN (SELECT claim_id FROM boot_queue WHERE claim_id IS NOT NULL)`
+			)
+			.run(now - olderThanMs).changes;
+	}
+
 	/** Forget the keys of a claim that failed (its leases are gone). */
 	deleteClaimKeysOf(claimId: string): void {
 		this.db.query("DELETE FROM claim_keys WHERE claim_id = ?").run(claimId);
