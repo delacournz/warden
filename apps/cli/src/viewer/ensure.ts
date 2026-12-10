@@ -1,30 +1,72 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { wardenHome } from "@delacour/warden-core/store";
 import type { AsyncResult } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
-import { VIEWER_BINARY, viewerAsset } from "../npm/viewer";
+import { isWsl, VIEWER_BINARY, viewerAsset } from "../npm/viewer";
 import { withSpinner } from "../spinner-context";
 import { currentBuild } from "../update/build-info";
 import { tarExtract } from "../update/fetch-asset";
 import type { Fetch } from "../update/npm-registry";
 import { fetchViewer, locateViewer } from "./locate";
 
-export type EnsureViewerDeps = { fetch?: Fetch; version?: string };
+export type EnsureViewerDeps = {
+	fetch?: Fetch;
+	version?: string;
+	/** `/proc/sys/kernel/osrelease` (default: read it, only when `ctx.os` is unset, i.e. the real OS) */
+	osrelease?: () => string;
+};
+
+/** The viewer executable, and whether it was downloaded just now (its first launch: give it longer to connect). */
+export type ViewerBinary = { path: string; fresh: boolean };
+
+function readOsRelease(): string {
+	try {
+		return readFileSync("/proc/sys/kernel/osrelease", "utf8");
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * Under WSL, the folder the Windows viewer goes in: `%LOCALAPPDATA%\warden\viewer` as a `/mnt/<drive>/…` path, so
+ * Windows runs the `.exe` from its own disk rather than over `\\wsl$`. `undefined` (no interop, no `wslpath`) keeps
+ * the default `$WARDEN_HOME/viewer`, which works, only slower to start.
+ */
+export async function wslViewerRoot(ctx: CommandContext): Promise<string | undefined> {
+	// cmd.exe warns on a `\\wsl$` cwd; run it from the Windows drive when there is one.
+	const cwd = existsSync("/mnt/c") ? { cwd: "/mnt/c" } : {};
+	const echoed = await ctx.exec(["cmd.exe", "/d", "/c", "echo", "%LOCALAPPDATA%"], { ...cwd, timeoutMs: 10_000 });
+	const windows = echoed.stdout.trim();
+	if (echoed.exitCode !== 0 || windows === "" || windows.includes("%")) return undefined;
+	const converted = await ctx.exec(["wslpath", "-u", windows], { timeoutMs: 10_000 });
+	const unix = converted.stdout.trim();
+	if (converted.exitCode !== 0 || !unix.startsWith("/")) return undefined;
+	return join(unix, "warden", "viewer");
+}
 
 /**
  * The viewer executable for this Mac / PC: `WARDEN_VIEWER_PATH`, the copy already downloaded, or a download of this
- * warden version's release asset under a spinner. An error (no build for this OS, offline, a dev build with no release)
- * is the caller's cue to show the browser page instead.
+ * warden version's release asset under a spinner. Under WSL (x64) that is the Windows viewer, kept on the Windows
+ * drive. An error (no build for this OS, offline, a dev build with no release) is the caller's cue to show the
+ * browser page instead.
  */
-export async function ensureViewer(ctx: CommandContext, deps: EnsureViewerDeps = {}): AsyncResult<string> {
+export async function ensureViewer(ctx: CommandContext, deps: EnsureViewerDeps = {}): AsyncResult<ViewerBinary> {
+	const platform = ctx.os ?? process.platform;
+	const osrelease = deps.osrelease ?? (() => (ctx.os === undefined ? readOsRelease() : ""));
+	const wsl = !ctx.env.WARDEN_VIEWER_PATH && isWsl(platform, ctx.env, osrelease());
+	const viewerRoot = wsl && process.arch === "x64" ? await wslViewerRoot(ctx) : undefined;
 	const input = {
 		env: ctx.env,
-		platform: ctx.os ?? process.platform,
+		platform,
 		arch: process.arch,
 		version: deps.version ?? currentBuild().version,
 		wardenHome: wardenHome(ctx.env),
+		wsl,
+		...(viewerRoot !== undefined ? { viewerRoot } : {}),
 	};
 	const found = locateViewer(input);
-	if (found) return { success: true, data: found };
+	if (found) return { success: true, data: { path: found, fresh: false } };
 	return withSpinner(ctx, "downloading the warden viewer…", async (sctx, spinner) => {
 		const fetched = await fetchViewer({
 			...input,
@@ -33,6 +75,6 @@ export async function ensureViewer(ctx: CommandContext, deps: EnsureViewerDeps =
 		});
 		if (fetched.success) spinner.succeed(`downloaded the warden viewer (${fetched.data.url})`);
 		else spinner.fail("viewer download failed");
-		return fetched.success ? { success: true as const, data: fetched.data.binary } : fetched;
+		return fetched.success ? { success: true as const, data: { path: fetched.data.binary, fresh: true } } : fetched;
 	});
 }

@@ -8,13 +8,19 @@ import { isHostLease, leaseAliveBeat, type ViewLease } from "../hosts/view-run";
 import { emit, note, reportError } from "../output";
 import { selfCommand } from "../self-command";
 import { type IceServer, iceServersFor, type ResolvedIce } from "../stream/ice";
-import { ensureViewer } from "./ensure";
-import { type Phases, runWardenSession, type WardenSessionInput, type WardenSessionResult } from "./warden-session";
+import { ensureViewer, type ViewerBinary } from "./ensure";
+import {
+	FIRST_CONNECT_TIMEOUT_MS,
+	type Phases,
+	runWardenSession,
+	type WardenSessionInput,
+	type WardenSessionResult,
+} from "./warden-session";
 
 export type ViewLiveOptions = { watch: boolean; json: boolean; ice: ResolvedIce; signal?: AbortSignal };
 
 export type ViewLiveDeps = {
-	ensure?: (ctx: CommandContext) => AsyncResult<string>;
+	ensure?: (ctx: CommandContext) => AsyncResult<ViewerBinary>;
 	/** the argv prefix that runs this warden (default `selfCommand()`) */
 	self?: () => string[];
 	run?: (ctx: CommandContext, input: WardenSessionInput) => Promise<WardenSessionResult>;
@@ -83,7 +89,7 @@ export async function viewLive(
 		);
 	};
 	const result = await (deps.run ?? runWardenSession)(ctx, {
-		binary: binary.data,
+		binary: binary.data.path,
 		firstLine: firstLine(lease, opts, servers),
 		streamArgv: argv.data,
 		...(servers.length > 0 ? { configLine: JSON.stringify({ t: "config", iceServers: servers }) } : {}),
@@ -91,7 +97,13 @@ export async function viewLive(
 		...(isHostLease(lease) ? {} : { streamEnv: { [VIEW_LEASE_ENV]: lease.id } }),
 		leaseAlive: () => leaseAliveBeat(ctx, lease),
 		tickMs: deps.tickMs ?? 1000,
-		...(deps.connectTimeoutMs !== undefined ? { connectTimeoutMs: deps.connectTimeoutMs } : {}),
+		// A viewer downloaded just now gets longer: its first launch (Windows: a Defender scan, the firewall prompt,
+		// WebView2's first start) can hold up ICE after the answer is out.
+		...(deps.connectTimeoutMs !== undefined
+			? { connectTimeoutMs: deps.connectTimeoutMs }
+			: binary.data.fresh
+				? { connectTimeoutMs: FIRST_CONNECT_TIMEOUT_MS }
+				: {}),
 		...(opts.signal ? { signal: opts.signal } : {}),
 		onConnected,
 	});

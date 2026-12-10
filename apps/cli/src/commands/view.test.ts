@@ -54,7 +54,7 @@ describe("warden view", () => {
 
 type PageCall = { leaseId: string; watch: boolean; reason?: string };
 
-function harness(argv: string[], live: "connect" | "fallback" | "no-viewer") {
+function harness(argv: string[], live: "connect" | "fallback" | "no-viewer", fresh = false) {
 	const ctx = context(argv);
 	putHost(ctx.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
 	const lease = ctx.db.insertLease(
@@ -71,7 +71,9 @@ function harness(argv: string[], live: "connect" | "fallback" | "no-viewer") {
 		},
 		live: {
 			ensure: async () =>
-				live === "no-viewer" ? { success: false, error: "no viewer for linux" } : { success: true, data: "/viewer" },
+				live === "no-viewer"
+					? { success: false, error: "no viewer for linux" }
+					: { success: true, data: { path: "/viewer", fresh } },
 			self: () => ["warden"],
 			run: async (_c, input) => {
 				runs.push(input);
@@ -96,6 +98,15 @@ describe("warden view: live", () => {
 		expect(JSON.parse(h.ctx.stdout.join(""))).toMatchObject({ leaseId: h.lease.id, host: "mac", mode: "stream" });
 		expect(h.pages).toEqual([]);
 		expect(h.ctx.db.getLease(h.lease.id)).toBeDefined();
+	});
+
+	test("a viewer downloaded just now gets 15 s to connect; an installed one the default 5 s", async () => {
+		const fresh = harness([], "connect", true);
+		expect(await fresh.cmd.run(fresh.ctx)).toBe(0);
+		expect(fresh.runs[0]?.connectTimeoutMs).toBe(15_000);
+		const installed = harness([], "connect");
+		expect(await installed.cmd.run(installed.ctx)).toBe(0);
+		expect(installed.runs[0]?.connectTimeoutMs).toBeUndefined();
 	});
 
 	test("--watch is a view-scope window and a --watch stream; --ice lan has no servers", async () => {
