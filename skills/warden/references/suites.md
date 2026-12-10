@@ -349,7 +349,7 @@ A failed run leaves sims booted (so does a passed one with `shutdown: "idle"`, u
 | `device_missing` | drift | an iOS sim recorded in the store that is neither listed nor on disk (Android records follow running emulators and are `gc`'s to forget) | forgets the record unless a lease holds it |
 | `marker_mismatch` | drift | the sim's ownership marker names another warden instance, or is unreadable | report only |
 | `marker_missing` | info | a recorded sim made before markers existed | report only |
-| `stale_claim_key` | info | an idempotency key whose claim holds no lease or queue row, older than the ready timeout | deletes the key |
+| `stale_claim_key` | info | an idempotency key whose claim holds no lease or queue row, older than the ready timeout (every claim and `warden gc` delete these too, so only a store nothing has claimed in since shows them) | deletes the key |
 | `orphan_reclaim_state` | info | reclaim retry state for a device no longer in a reclaim quarantine | deletes it |
 
 `--fix` only deletes registry rows, each re-checked inside one store transaction. It never shuts down, erases or deletes a device and never touches a leased or foreign one.
