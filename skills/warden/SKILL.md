@@ -72,7 +72,7 @@ Open the reference file for details before acting; this file only routes.
 | independent jobs over N devices | `warden batch ios\|<preset> --count N --jobs-from <file\|-> -- <cmd {job} {udid}>` |
 | a free port | `warden port claim --json` (`--from 8091 --span 20`) · `warden port ls` · `warden port release <port…>\|--lease <id…>\|--mine` |
 | who holds what / all devices | `warden ls` · `warden devices` (`list`) |
-| a person watches / drives a leased device live | `warden view [leaseId] [--watch] [--browser] [--ice auto\|lan] [--json]`: desktop viewer over WebRTC, screenshot page when no path in 5 s (hosts.md) |
+| a person watches / drives a leased device live | `warden view [leaseId] [--watch] [--browser] [--keep] [--ice auto\|lan] [--json]`: desktop viewer over WebRTC (closing it releases your host lease: pass `--keep` if you keep using the device after the person closes it), screenshot page when no path in 5 s (hosts.md) |
 | host budget (and whether limits are enforced) / my place in the boot queue | `warden capacity` · `warden queue` |
 | lease history / numbers | `warden events [--since 1h] [--lease <id>] [--owner <s>] [--follow] [--json]` · `warden stats [--since 7d] [--json\|--csv]` (suites.md "Lease history") |
 | is this device free or mine | `warden check --udid <udid>` (exit 2 = someone else's) |

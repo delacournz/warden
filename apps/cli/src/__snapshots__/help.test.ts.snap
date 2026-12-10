@@ -5397,6 +5397,8 @@ Options:
   --watch               read-only: no taps, swipes or typing
   --browser             the screenshot page in a browser tab instead of the live
                         viewer
+  --keep                keep a host lease when the view closes (default: release
+                        it, here and on the host)
   --ice <mode>          auto (LAN, tailnet + Cloudflare STUN) | lan (no external
                         call)
   --ice-servers <json>  BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS

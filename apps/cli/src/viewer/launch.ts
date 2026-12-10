@@ -6,13 +6,20 @@ import type { CommandContext } from "../context";
 
 /** How long a closed viewer gets to exit on its own before it is killed. */
 export const CLOSE_GRACE_MS = 5_000;
+/** How long an exited viewer's stdout gets to be read to the end before its exit is reported anyway. */
+const STDOUT_DRAIN_MS = 1_000;
 
 export type ViewerEvent =
 	| { event: "ready" }
 	| { event: "streaming" }
 	| { event: "error"; message: string }
 	/** the user closed the window from its prompt: `release` = Shut down (stop the device, end the lease) */
-	| { event: "close"; release: boolean };
+	| { event: "close"; release: boolean }
+	/**
+	 * why the window's session ended, just before exit 0: `window` = the user closed it, `superseded` = another view of
+	 * the same device took the window, `eof` = we closed stdin. A viewer whose host died prints none.
+	 */
+	| { event: "closed"; reason: string };
 
 /** The viewer process as `launchViewer` drives it. Injected (`ctx.spawn`) so tests never start a window. */
 export type ViewerProc = {
@@ -41,8 +48,9 @@ export const bunSpawnViewer: SpawnViewer = (cmd, env, { detached }) => {
 	const proc = Bun.spawn(cmd, { env, stdin: "pipe", stdout: detached ? "ignore" : "pipe", stderr: "ignore" });
 	const listeners: Array<(line: string) => void> = [];
 	const stdout = proc.stdout;
+	let drained: Promise<void> = Promise.resolve();
 	if (!detached && stdout instanceof ReadableStream) {
-		void (async () => {
+		drained = (async () => {
 			let rest = "";
 			const decoder = new TextDecoder();
 			for await (const chunk of stdout) {
@@ -50,8 +58,15 @@ export const bunSpawnViewer: SpawnViewer = (cmd, env, { detached }) => {
 				rest = lines.pop() ?? "";
 				for (const line of lines) for (const listener of listeners) listener(line);
 			}
+			if (rest !== "") for (const listener of listeners) listener(rest);
 		})().catch(() => undefined);
 	}
+	// The viewer prints its last line (`closed`) and exits at once: report the exit only once stdout has been read to
+	// the end, or the line can arrive after the caller has looked. Capped, in case something else holds the pipe open.
+	const exited = proc.exited.then(async (code) => {
+		await Promise.race([drained, Bun.sleep(STDOUT_DRAIN_MS)]);
+		return code;
+	});
 	return {
 		pid: proc.pid,
 		writeLine: (line) => {
@@ -60,7 +75,7 @@ export const bunSpawnViewer: SpawnViewer = (cmd, env, { detached }) => {
 		},
 		closeStdin: () => void proc.stdin.end(),
 		onLine: (listener) => void listeners.push(listener),
-		exited: proc.exited,
+		exited,
 		kill: () => proc.kill(),
 		release: () => proc.unref(),
 	};
@@ -88,6 +103,7 @@ export function parseViewerEvent(line: string): ViewerEvent | undefined {
 		if (data.event === "ready" || data.event === "streaming") return { event: data.event };
 		if (data.event === "error") return { event: "error", message: "message" in data ? String(data.message) : "" };
 		if (data.event === "close") return { event: "close", release: "release" in data && data.release === true };
+		if (data.event === "closed") return { event: "closed", reason: "reason" in data ? String(data.reason) : "" };
 	} catch {
 		// not a protocol line
 	}

@@ -40,6 +40,8 @@ impl EventSink for RelaySink {
             Event::Signal { data } => ToRelay::Signal {
                 data: (*data).clone(),
             },
+            // Printed by the relay from the host's `closed` frame; never emitted by a session.
+            Event::Closed { reason } => ToRelay::Closed { reason: *reason },
         };
         let _ = self.tx.send(frame);
     }
@@ -352,7 +354,13 @@ mod tests {
         d1.stdin.send(StdinMsg::Eof).unwrap();
         let (code, out) = d1.done.await.unwrap();
         assert_eq!(code, 0);
-        assert_eq!(out, vec![r#"{"event":"ready"}"#]);
+        assert_eq!(
+            out,
+            vec![
+                r#"{"event":"ready"}"#,
+                r#"{"event":"closed","reason":"eof"}"#
+            ]
+        );
         assert_eq!(*rec.closed.lock().unwrap(), vec!["dev-d1"]);
         assert!(host.registry().get("dev-d1").is_none());
         assert!(host.registry().get("dev-d2").is_some());
@@ -402,7 +410,13 @@ mod tests {
         d1.stdin.send(StdinMsg::Eof).unwrap();
         let (code, out) = d1.done.await.unwrap();
         assert_eq!(code, 0);
-        assert_eq!(out, vec![r#"{"event":"ready"}"#]);
+        assert_eq!(
+            out,
+            vec![
+                r#"{"event":"ready"}"#,
+                r#"{"event":"closed","reason":"detached"}"#
+            ]
+        );
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(rec.closed.lock().unwrap().is_empty());
         assert!(host.registry().get("dev-d1").is_some());
@@ -423,7 +437,13 @@ mod tests {
         let second = connect(&host, start_line("d1", "tag_new", false));
         let (code, out) = first.done.await.unwrap();
         assert_eq!(code, 0);
-        assert_eq!(out, vec![r#"{"event":"ready"}"#]);
+        assert_eq!(
+            out,
+            vec![
+                r#"{"event":"ready"}"#,
+                r#"{"event":"closed","reason":"superseded"}"#
+            ]
+        );
         assert_eq!(rec.created.lock().unwrap().len(), 1);
         assert_eq!(*rec.taken_over.lock().unwrap(), vec!["dev-d1"]);
         let viewer = host.registry().get("dev-d1").unwrap();
@@ -434,7 +454,13 @@ mod tests {
         second.stdin.send(StdinMsg::Eof).unwrap();
         let (code, out) = second.done.await.unwrap();
         assert_eq!(code, 0);
-        assert_eq!(out, vec![r#"{"event":"ready"}"#]);
+        assert_eq!(
+            out,
+            vec![
+                r#"{"event":"ready"}"#,
+                r#"{"event":"closed","reason":"eof"}"#
+            ]
+        );
         assert_eq!(*rec.closed.lock().unwrap(), vec!["dev-d1"]);
     }
 
@@ -449,7 +475,11 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(
             out,
-            vec![r#"{"event":"ready"}"#, r#"{"event":"streaming"}"#]
+            vec![
+                r#"{"event":"ready"}"#,
+                r#"{"event":"streaming"}"#,
+                r#"{"event":"closed","reason":"window"}"#
+            ]
         );
         drop(d1.stdin);
     }
@@ -471,13 +501,20 @@ mod tests {
             out,
             vec![
                 r#"{"event":"ready"}"#,
-                r#"{"event":"close","release":true}"#
+                r#"{"event":"close","release":true}"#,
+                r#"{"event":"closed","reason":"window"}"#,
             ]
         );
         assert!(host.registry().get("dev-d2").is_some());
         d2.stdin.send(StdinMsg::Eof).unwrap();
         let (_, out) = d2.done.await.unwrap();
-        assert_eq!(out, vec![r#"{"event":"ready"}"#]);
+        assert_eq!(
+            out,
+            vec![
+                r#"{"event":"ready"}"#,
+                r#"{"event":"closed","reason":"eof"}"#
+            ]
+        );
     }
 
     #[tokio::test]
@@ -527,7 +564,8 @@ mod tests {
             out,
             vec![
                 r#"{"event":"ready"}"#,
-                r#"{"event":"signal","data":{"sdp":"a","t":"answer"}}"#
+                r#"{"event":"signal","data":{"sdp":"a","t":"answer"}}"#,
+                r#"{"event":"closed","reason":"eof"}"#,
             ]
         );
     }
