@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { releaseTarget } from "../npm/platforms";
 import { currentBuild } from "../update/build-info";
+import { getAsset, githubReleaseUrl, sha256Hex } from "../update/fetch-asset";
 import type { Fetch } from "../update/npm-registry";
 import { CHECKSUMS_ASSET, downloadRelease, parseChecksums, releaseRepo } from "../update/release";
 import { keyComment } from "./keys";
@@ -112,13 +113,14 @@ export async function fetchReleaseBinary(
 	const verify = (sumsText: string, bytes: Uint8Array, from: string): Result<string> => {
 		const expected = parseChecksums(sumsText).get(asset);
 		if (expected === undefined) return err(`${from}: ${CHECKSUMS_ASSET} has no entry for ${asset}`);
-		const actual = createHash("sha256").update(bytes).digest("hex");
-		return actual === expected ? ok(path) : err(`${asset}: checksum does not match ${CHECKSUMS_ASSET} (${from})`);
+		return sha256Hex(bytes) === expected
+			? ok(path)
+			: err(`${asset}: checksum does not match ${CHECKSUMS_ASSET} (${from})`);
 	};
 
-	const repo = releaseRepo(ctx.env);
 	const tag = `v${input.version}`;
-	const viaGh = await downloadRelease(ctx.exec, repo, { tag, version: input.version, assets: [] }, asset, input.dir);
+	const release = { tag, version: input.version, assets: [] };
+	const viaGh = await downloadRelease(ctx.exec, releaseRepo(ctx.env), release, asset, input.dir);
 	if (viaGh.success) {
 		const sumsPath = join(input.dir, CHECKSUMS_ASSET);
 		if (existsSync(sumsPath) && existsSync(path)) {
@@ -126,26 +128,17 @@ export async function fetchReleaseBinary(
 		}
 	}
 
-	const base = `https://github.com/${repo}/releases/download/${tag}`;
-	const get = input.fetch ?? ((url: string) => fetch(url));
-	const download = async (url: string): Promise<Result<Uint8Array>> => {
-		try {
-			const response = await get(url);
-			if (!response.ok) return err(`GET ${url} → HTTP ${response.status}`);
-			return ok(new Uint8Array(await response.arrayBuffer()));
-		} catch (error) {
-			return err(`GET ${url} failed: ${error instanceof Error ? error.message : String(error)}`);
-		}
-	};
+	const base = githubReleaseUrl(ctx.env, input.version);
+	const fetchUrl = input.fetch ?? ((url: string) => fetch(url));
 	const ghWhy = viaGh.success ? "gh left no files" : viaGh.error.split("\n")[0];
 	const tried = (why: string) =>
 		err(
 			`could not download ${asset} ${tag}: gh (${ghWhy}); HTTPS (${why}). Pass --binary <path to a warden for ${input.target}>`
 		);
-	const sums = await download(`${base}/${CHECKSUMS_ASSET}`);
-	if (!sums.success) return tried(sums.error);
-	const binary = await download(`${base}/${asset}`);
-	if (!binary.success) return tried(binary.error);
+	const sums = await getAsset(fetchUrl, `${base}/${CHECKSUMS_ASSET}`, CHECKSUMS_ASSET);
+	if (sums.kind !== "ok") return tried(sums.error);
+	const binary = await getAsset(fetchUrl, `${base}/${asset}`, asset);
+	if (binary.kind !== "ok") return tried(binary.error);
 	const checked = verify(new TextDecoder().decode(sums.data), binary.data, base);
 	if (!checked.success) return checked;
 	writeFileSync(path, binary.data, { mode: 0o755 });
