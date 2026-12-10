@@ -36,7 +36,8 @@ export type ViewLiveDeps = {
 };
 
 /** `done`: the view ended with `code`. `fallback`: the stream never connected; show the page and say `reason`. */
-export type LiveOutcome = { kind: "done"; code: number } | { kind: "fallback"; reason: string };
+/** `kept`: the view ended without the user closing it (another view took the device over): never release on it. */
+export type LiveOutcome = { kind: "done"; code: number; kept?: true } | { kind: "fallback"; reason: string };
 
 /** What the ICE policy tried, for the fallback message. */
 export function triedPaths(ice: ResolvedIce): string {
@@ -142,6 +143,11 @@ function outcome(
 	if (result.kind === "viewer_failed") {
 		reportError(ctx, "view", `${result.reason}; lease ${lease.id} is kept`);
 		return { kind: "done", code: 1 };
+	}
+	if (result.kind === "superseded") {
+		if (!opts.json)
+			note(ctx, `another warden view opened ${lease.resource.name}; this one closed and lease ${lease.id} is kept`);
+		return { kind: "done", code: 0, kept: true };
 	}
 	if (result.kind === "lease_gone") {
 		reportError(ctx, "view", `lease ${lease.id} ended; the view closed`);

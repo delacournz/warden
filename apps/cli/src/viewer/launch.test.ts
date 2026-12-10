@@ -54,6 +54,7 @@ describe("parseViewerEvent", () => {
 		expect(parseViewerEvent('{"event":"error","message":"boom"}')).toEqual({ event: "error", message: "boom" });
 		expect(parseViewerEvent('{"event":"close","release":true}')).toEqual({ event: "close", release: true });
 		expect(parseViewerEvent('{"event":"close"}')).toEqual({ event: "close", release: false });
+		expect(parseViewerEvent('{"event":"closed","reason":"window"}')).toEqual({ event: "closed", reason: "window" });
 	});
 
 	test("anything else is not a protocol line", () => {

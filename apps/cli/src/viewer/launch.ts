@@ -12,7 +12,12 @@ export type ViewerEvent =
 	| { event: "streaming" }
 	| { event: "error"; message: string }
 	/** the user closed the window from its prompt: `release` = Shut down (stop the device, end the lease) */
-	| { event: "close"; release: boolean };
+	| { event: "close"; release: boolean }
+	/**
+	 * why the window's session ended, just before exit 0: `window` = the user closed it, `superseded` = another view of
+	 * the same device took the window, `eof` = we closed stdin. A viewer whose host died prints none.
+	 */
+	| { event: "closed"; reason: string };
 
 /** The viewer process as `launchViewer` drives it. Injected (`ctx.spawn`) so tests never start a window. */
 export type ViewerProc = {
@@ -88,6 +93,7 @@ export function parseViewerEvent(line: string): ViewerEvent | undefined {
 		if (data.event === "ready" || data.event === "streaming") return { event: data.event };
 		if (data.event === "error") return { event: "error", message: "message" in data ? String(data.message) : "" };
 		if (data.event === "close") return { event: "close", release: "release" in data && data.release === true };
+		if (data.event === "closed") return { event: "closed", reason: "reason" in data ? String(data.reason) : "" };
 	} catch {
 		// not a protocol line
 	}

@@ -54,7 +54,7 @@ describe("warden view", () => {
 
 type PageCall = { leaseId: string; watch: boolean; reason?: string };
 
-function harness(argv: string[], live: "connect" | "fallback" | "no-viewer" | "crash", fresh = false) {
+function harness(argv: string[], live: "connect" | "fallback" | "no-viewer" | "crash" | "superseded", fresh = false) {
 	const ctx = context(argv);
 	putHost(ctx.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
 	const lease = ctx.db.insertLease(
@@ -86,6 +86,7 @@ function harness(argv: string[], live: "connect" | "fallback" | "no-viewer" | "c
 				if (live === "fallback") return { kind: "fallback", reason: "no direct path to mac in 5 s", phases: {} };
 				if (live === "crash") return { kind: "viewer_failed", reason: "the viewer exited with code 1", phases: {} };
 				input.onConnected?.({ connected: 900 });
+				if (live === "superseded") return { kind: "superseded", phases: { connected: 900 } };
 				return { kind: "closed", phases: { connected: 900 } };
 			},
 		},
@@ -115,6 +116,16 @@ describe("warden view: live", () => {
 		expect(h.released).toEqual([]);
 		expect(h.ctx.db.getLease(h.lease.id)).toBeDefined();
 		expect(h.ctx.stderr.join("\n")).toContain(`the viewer exited with code 1; lease ${h.lease.id} is kept`);
+	});
+
+	test("a view another warden view took over exits 0 and keeps the lease", async () => {
+		const h = harness([], "superseded");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.released).toEqual([]);
+		expect(h.ctx.db.getLease(h.lease.id)).toBeDefined();
+		expect(h.ctx.stderr.join("\n")).toContain(
+			`another warden view opened iPhone 16; this one closed and lease ${h.lease.id} is kept`
+		);
 	});
 
 	test("--keep keeps the host lease, and says so", async () => {

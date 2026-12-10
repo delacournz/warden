@@ -64,6 +64,8 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 	const watch = opts.watch === true;
 	const json = opts.json === true;
 	const releaseOnClose = releasesOnClose(ctx, lease, opts.keep === true);
+	// set when the view ended without the user closing it (another view took the device): nothing to release
+	let kept = false;
 	const shown = async (): Promise<number> => {
 		if (opts.browser) return await page(ctx, lease, { watch, json, releaseOnClose }, { signal: stop.signal });
 		const { triedPaths, viewLive } = await import("../viewer/view-live");
@@ -73,7 +75,10 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 			{ watch, json, ice: ice.data, signal: stop.signal, releaseOnClose },
 			deps.live
 		);
-		if (live.kind === "done") return live.code;
+		if (live.kind === "done") {
+			kept = live.kept === true;
+			return live.code;
+		}
 		if (stop.signal.aborted) return 0;
 		warn(ctx, `${live.reason} (tried: ${triedPaths(ice.data)}); showing screenshots instead`);
 		return await page(ctx, lease, { watch, json, reason: live.reason, releaseOnClose }, { signal: stop.signal });
@@ -81,7 +86,7 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 	try {
 		const code = await shown();
 		// 0 = the window closed or Ctrl-C (11 = the lease already ended; anything else is a failure to show it)
-		if (code === 0 && releaseOnClose && isHostLease(lease)) {
+		if (code === 0 && !kept && releaseOnClose && isHostLease(lease)) {
 			note(ctx, await (deps.release ?? releaseViewedLease)(ctx, lease));
 		}
 		return code;

@@ -115,7 +115,10 @@ pub async fn relay_once<W: Write>(
                     return Outcome::Exit(1);
                 }
                 Some(ToRelay::Closed { reason: CloseReason::Shutdown }) if !ready => return Outcome::Retry,
-                Some(ToRelay::Closed { .. }) => return Outcome::Exit(0),
+                Some(ToRelay::Closed { reason }) => {
+                    print(out, &Event::Closed { reason });
+                    return Outcome::Exit(0);
+                }
                 None if ready => return Outcome::Exit(0),
                 None => {
                     print(out, &Event::Error { message: "the viewer host closed before the window opened" });
@@ -278,7 +281,10 @@ mod tests {
         let (o, eof, out) = task.await.unwrap();
         assert_eq!(o, Outcome::Exit(0));
         assert!(eof);
-        assert_eq!(out, "{\"event\":\"ready\"}\n");
+        assert_eq!(
+            out,
+            "{\"event\":\"ready\"}\n{\"event\":\"closed\",\"reason\":\"eof\"}\n"
+        );
     }
 
     #[tokio::test]
@@ -333,6 +339,35 @@ mod tests {
             .unwrap();
         drop(host);
         assert_eq!(task.await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn closed_after_ready_prints_its_reason() {
+        let (relay_conn, mut host) = pair();
+        let (_tx, rx) = mpsc::unbounded_channel();
+        let task = tokio::spawn(async move {
+            let mut out = Vec::new();
+            let code = relay("{}".into(), rx, relay_conn, &mut out).await;
+            (code, String::from_utf8(out).unwrap())
+        });
+        let _: ToHost = ipc::read_frame(&mut host.reader).await.unwrap().unwrap();
+        ipc::write_frame(&mut host.writer, &ToRelay::Ready)
+            .await
+            .unwrap();
+        ipc::write_frame(
+            &mut host.writer,
+            &ToRelay::Closed {
+                reason: CloseReason::Superseded,
+            },
+        )
+        .await
+        .unwrap();
+        let (code, out) = task.await.unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(
+            out,
+            "{\"event\":\"ready\"}\n{\"event\":\"closed\",\"reason\":\"superseded\"}\n"
+        );
     }
 
     #[tokio::test]
