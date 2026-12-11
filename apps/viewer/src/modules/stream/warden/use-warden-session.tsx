@@ -7,9 +7,9 @@ import type { SessionArgs, SessionUi } from "../session-ui.ts";
 import type { SessionHooks, StartSession } from "../stream-session.ts";
 import { useDeviceStream } from "../use-device-stream.ts";
 import { createWardenDevice } from "./device.ts";
-import { decodedRate } from "./hud.ts";
-import { Hud } from "./hud-overlay.tsx";
+import { decodedRate, hudLine } from "./hud.ts";
 import { createWardenPeer, type WardenPeer } from "./peer.ts";
+import { createScreenshotRequests, type ScreenshotRequests, screenshotName } from "./screenshot.ts";
 import { type Inbound, type PublisherStats, parseInbound } from "./signal.ts";
 import { saveScreenshot, signal, subscribe } from "./warden.api.ts";
 
@@ -49,6 +49,7 @@ type Callbacks = {
 	showNotice: (text: string) => void;
 	setStats: (s: PublisherStats) => void;
 	setLiveReady: (ready: boolean) => void;
+	screenshots: ScreenshotRequests;
 };
 
 /** One line from the publisher (or `__device-stream`), on the window. */
@@ -77,6 +78,9 @@ function onLine(line: Inbound, cb: Callbacks) {
 		case "input-error":
 			cb.showNotice(`${line.type}: ${line.message}`);
 			return;
+		case "screenshot":
+			cb.screenshots.accept(line);
+			return;
 		case "error":
 			cb.showNotice(line.message);
 			hooks.onError({ code: line.code, message: line.message });
@@ -86,7 +90,7 @@ function onLine(line: Inbound, cb: Callbacks) {
 /**
  * The `warden` kind's session: the webview answers `warden-stream`'s offer (signalling relayed by Rust from the CLI's
  * `__device-stream`), plays the track into the window's `<video>`, and sends input frames on the publisher's data
- * channels. The HUD shows the publisher's `stats` with this window's decoded frame rate. Closing the window ends the
+ * channels. The status tooltip in the titlebar shows the publisher's `stats` with this window's decoded frame rate. Closing the window ends the
  * stream; the lease stays the CLI's.
  */
 export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>): SessionUi {
@@ -94,8 +98,17 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 	const [liveReady, setLiveReady] = useState(false);
 	const [stats, setStats] = useState<PublisherStats | null>(null);
 	const [decoded, setDecoded] = useState<number | undefined>(undefined);
-	const callbacks = useRef({ showNotice, setStats, setLiveReady, setDecoded });
-	callbacks.current = { showNotice, setStats, setLiveReady, setDecoded };
+	const [screenshots] = useState(() =>
+		createScreenshotRequests({
+			send: async (id) => {
+				if (!live.peer?.sendFrame({ type: "screenshot", id })) {
+					throw new DeviceError("NO_INPUT", "the stream isn't connected yet");
+				}
+			},
+		})
+	);
+	const callbacks = useRef({ showNotice, setStats, setLiveReady, setDecoded, screenshots });
+	callbacks.current = { showNotice, setStats, setLiveReady, setDecoded, screenshots };
 
 	const start: StartSession = useCallback(
 		(video, hooks) => {
@@ -153,6 +166,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 				clearTimeout(begin);
 				clearInterval(poll);
 				video.removeEventListener("playing", onPlaying);
+				callbacks.current.screenshots.cancel();
 				live.peer?.close();
 				live.peer = null;
 				video.srcObject = null;
@@ -179,12 +193,19 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 			createWardenDevice({
 				send: liveInput.send,
 				screenshot: async () => {
-					const path = await saveScreenshot(await grab(live.video), `${info.deviceId}.png`);
-					if (path) callbacks.current.showNotice(`Saved ${path}`);
+					const { png, note } = await screenshots.request().then(
+						(native) => ({ png: native, note: "" }),
+						async (e: unknown) => ({
+							png: await grab(live.video),
+							note: ` (the stream's frame: ${e instanceof Error ? e.message : String(e)})`,
+						})
+					);
+					const path = await saveScreenshot(png, screenshotName(info.title, new Date()));
+					if (path) callbacks.current.showNotice(`Saved ${path}${note}`);
 					return path;
 				},
 			}),
-		[liveInput, live, info.deviceId]
+		[liveInput, live, info.title, screenshots]
 	);
 
 	const deviceScreen = useCallback(() => live.screen, [live]);
@@ -200,6 +221,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 		lowBalance: false,
 		onTopUp,
 		requestClose,
-		overlays: stats && stream.status === "streaming" ? <Hud stats={stats} decodedFps={decoded} /> : null,
+		statusDetail: stats && stream.status === "streaming" ? hudLine(stats, decoded) : null,
+		overlays: null,
 	};
 }

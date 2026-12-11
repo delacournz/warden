@@ -10,7 +10,7 @@ import { DeviceControls } from "../toolbar/device-controls.tsx";
 import { CHROME_HEIGHT, CHROME_WIDTH, screenPadding } from "../toolbar/layout.ts";
 import { Titlebar } from "../toolbar/titlebar.tsx";
 import { DemoOrbHint } from "./demo-orb-hint.tsx";
-import { PICTURE_CONTAINER_STYLE, pictureStyle } from "./picture-style.ts";
+import { PICTURE_CONTAINER_STYLE, pictureStyle, SCREEN_AREA_STYLE, screenBoxStyle } from "./picture-style.ts";
 import type { UseSessionUi } from "./session-ui.ts";
 import { StreamState } from "./stream-state.tsx";
 import { effectiveAspect, needsRefit } from "./window-fit.ts";
@@ -117,6 +117,7 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 			<Titlebar
 				title={info.title}
 				status={status}
+				statusDetail={session.statusDetail}
 				pinned={pinned}
 				onPinnedChange={onPinnedChange}
 				lowBalance={session.lowBalance}
@@ -125,42 +126,48 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 				onClose={close}
 			/>
 			<div className="min-h-0 flex-1" style={{ padding: screenPadding() }}>
-				<InteractionLayer
-					enabled={canDrive}
-					deviceSize={deviceSize}
-					orientation={orientation}
-					actions={actions}
-					className={`relative h-full overflow-hidden bg-black ${SCREEN_RADIUS[info.platform]} ${ring}`}
-					style={{ ...PICTURE_CONTAINER_STYLE, cursor: canDrive ? "pointer" : "default" }}
-				>
-					{demo ? (
-						<canvas
-							ref={canvasRef}
-							className="h-full w-full touch-none select-none object-contain"
-							style={pictureStyle(orientation)}
-						/>
-					) : (
-						<video
-							ref={videoRef}
-							className="h-full w-full touch-none select-none object-contain"
-							style={pictureStyle(orientation)}
-							autoPlay
-							muted
-							playsInline
-						/>
-					)}
-					{demo && size && <DemoOrbHint size={size} />}
-					<StreamState status={status} unreachable={unreachable} />
-					{session.overlays}
-					{notice && (
-						<p
-							role="alert"
-							className="pointer-events-none absolute inset-x-3 bottom-3 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md/5"
-						>
-							{notice}
-						</p>
-					)}
-				</InteractionLayer>
+				<div className="flex h-full w-full items-center justify-center" style={SCREEN_AREA_STYLE}>
+					<InteractionLayer
+						enabled={canDrive}
+						deviceSize={deviceSize}
+						orientation={orientation}
+						actions={actions}
+						className={`relative overflow-hidden bg-black ${SCREEN_RADIUS[info.platform]} ${ring}`}
+						style={{
+							...PICTURE_CONTAINER_STYLE,
+							...screenBoxStyle(size ? effectiveAspect(size, orientation) : undefined),
+							cursor: canDrive ? "pointer" : "default",
+						}}
+					>
+						{demo ? (
+							<canvas
+								ref={canvasRef}
+								className="h-full w-full touch-none select-none object-contain"
+								style={pictureStyle(orientation)}
+							/>
+						) : (
+							<video
+								ref={videoRef}
+								className="h-full w-full touch-none select-none object-contain"
+								style={pictureStyle(orientation)}
+								autoPlay
+								muted
+								playsInline
+							/>
+						)}
+						{demo && size && <DemoOrbHint size={size} />}
+						<StreamState status={status} unreachable={unreachable} />
+						{session.overlays}
+						{notice && (
+							<p
+								role="alert"
+								className="pointer-events-none absolute inset-x-3 bottom-3 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md/5"
+							>
+								{notice}
+							</p>
+						)}
+					</InteractionLayer>
+				</div>
 			</div>
 			<ActionBar
 				scope={info.scope}

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { DriverResult, Point } from "@delacour/warden-e2e/driver/driver.types";
 import { driverError } from "@delacour/warden-e2e/driver/errors";
 import type { LiveTouch, TouchPointer } from "@delacour/warden-e2e/driver/live-touch";
-import { liveInput, touchScreenOf } from "./input";
+import { liveInput, type ScreenshotLine, screenshotLines, touchScreenOf } from "./input";
 
 type Call = string;
 
@@ -177,5 +177,97 @@ describe("liveInput", () => {
 		await input.apply('{"type":"touch","phase":"up","x":1,"y":1}');
 		expect(t.calls).toEqual([]);
 		expect(logs.length).toBe(1);
+	});
+
+	test("a screenshot frame replies with the device's PNG as numbered base64 lines, even in watch mode", async () => {
+		const t = target();
+		const replies: ScreenshotLine[] = [];
+		const png = new Uint8Array(40_000).map((_, i) => i % 251);
+		const input = liveInput({
+			driver: t.driver,
+			live: t.live,
+			screen: portrait,
+			log: () => undefined,
+			watch: true,
+			screenshot: async () => ({ success: true, data: png }),
+			reply: (line) => replies.push(line),
+		});
+		await input.apply('{"type":"screenshot","id":"s1"}');
+		await Bun.sleep(0);
+		expect(replies.length).toBe(2);
+		expect(replies.map((r) => ("seq" in r ? [r.id, r.seq, r.last] : r))).toEqual([
+			["s1", 0, false],
+			["s1", 1, true],
+		]);
+		const data = replies.map((r) => ("data" in r ? r.data : "")).join("");
+		expect(new Uint8Array(Buffer.from(data, "base64"))).toEqual(png);
+		expect(t.calls).toEqual([]);
+	});
+
+	test("a slow screenshot never holds up the input after it", async () => {
+		const t = target();
+		const replies: ScreenshotLine[] = [];
+		let finish: () => void = () => undefined;
+		const input = liveInput({
+			driver: t.driver,
+			live: t.live,
+			screen: portrait,
+			log: () => undefined,
+			screenshot: () =>
+				new Promise((resolve) => {
+					finish = () => resolve({ success: true, data: new Uint8Array([1]) });
+				}),
+			reply: (line) => replies.push(line),
+		});
+		await input.apply('{"type":"screenshot","id":"s1"}');
+		await input.apply('{"type":"goHome"}');
+		expect(t.calls).toEqual(["button home"]);
+		expect(replies).toEqual([]);
+		finish();
+		await Bun.sleep(0);
+		expect(replies).toEqual([{ t: "screenshot", id: "s1", seq: 0, last: true, data: "AQ==" }]);
+	});
+
+	test("a failed screenshot replies with the error; no id or no source never reaches the driver", async () => {
+		const t = target();
+		const replies: ScreenshotLine[] = [];
+		const refused: string[] = [];
+		const failing = liveInput({
+			driver: t.driver,
+			live: t.live,
+			screen: portrait,
+			log: () => undefined,
+			refuse: (type, message) => refused.push(`${type}: ${message}`),
+			screenshot: async () => ({ success: false, error: driverError("E_INTERNAL", "simctl failed") }),
+			reply: (line) => replies.push(line),
+		});
+		await failing.apply('{"type":"screenshot","id":"s2"}');
+		await failing.apply('{"type":"screenshot","id":"no spaces allowed"}');
+		await Bun.sleep(0);
+		const sourceless = liveInput({
+			driver: t.driver,
+			live: t.live,
+			screen: portrait,
+			log: () => undefined,
+			reply: (line) => replies.push(line),
+		});
+		await sourceless.apply('{"type":"screenshot","id":"s3"}');
+		await Bun.sleep(0);
+		expect(replies).toEqual([
+			{ t: "screenshot", id: "s2", error: "simctl failed" },
+			{ t: "screenshot", id: "s3", error: "this device can't take a screenshot here" },
+		]);
+		expect(refused).toEqual(["screenshot: screenshot needs a plain id"]);
+	});
+});
+
+describe("screenshotLines", () => {
+	test("an empty or small PNG is one last line; chunks split the base64 exactly", () => {
+		expect(screenshotLines("a", new Uint8Array(0))).toEqual([
+			{ t: "screenshot", id: "a", seq: 0, last: true, data: "" },
+		]);
+		const lines = screenshotLines("b", new Uint8Array([1, 2, 3, 4, 5, 6]), 4);
+		expect(lines.map((l) => ("data" in l ? l.data : ""))).toEqual(["AQID", "BAUG"]);
+		expect(lines.map((l) => ("last" in l ? l.last : undefined))).toEqual([false, true]);
 	});
 });

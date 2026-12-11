@@ -66,4 +66,5 @@ export type InputFrame =
 	| { type: "openUrl"; id?: string; url: string }
 	| { type: "location"; id?: string; latitude: number; longitude: number }
 	| { type: "input"; id?: string; text: string; clearFirst?: boolean; paste?: boolean }
-	| { type: "key"; id?: string; key: DeviceKey };
+	| { type: "key"; id?: string; key: DeviceKey }
+	| { type: "screenshot"; id: string };

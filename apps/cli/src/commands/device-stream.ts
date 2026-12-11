@@ -1,7 +1,8 @@
 import { existsSync, realpathSync } from "node:fs";
 import { wardenHome } from "@delacour/warden-core/store";
 import { isPhysicalIosId } from "@delacour/warden-core/types";
-import type { Driver, DriverError } from "@delacour/warden-e2e/driver/driver.types";
+import type { Driver, DriverError, DriverResult } from "@delacour/warden-e2e/driver/driver.types";
+import { driverError } from "@delacour/warden-e2e/driver/errors";
 import { locateHelper } from "@delacour/warden-e2e/driver/ios/locate-helper";
 import type { StreamService } from "@delacour/warden-e2e/driver/remote/remote-server";
 import { ok, type Result } from "@delacour/warden-types/result";
@@ -280,6 +281,20 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 	}
 }
 
+/** The device's screenshot at native resolution as PNG bytes: the driver's own bytes, or the file it wrote. */
+async function screenshotPng(driver: Driver): DriverResult<Uint8Array> {
+	const shot = await driver.screenshot();
+	if (!shot.success) return shot;
+	if (shot.data.png !== undefined) return ok(shot.data.png);
+	if (shot.data.path !== undefined) {
+		const file = Bun.file(shot.data.path);
+		const bytes = await file.bytes().catch(() => undefined);
+		await file.delete().catch(() => undefined);
+		if (bytes !== undefined) return ok(bytes);
+	}
+	return { success: false, error: driverError("E_INTERNAL", "the driver's screenshot had no image") };
+}
+
 /**
  * Each ends the relay through its `finally` (`stream.stop()`, driver closed). SIGINT too: Ctrl-C on `warden view` reaches
  * its whole foreground group, this child included, and dying on it would leave the helper encoding and a finger down.
@@ -334,6 +349,8 @@ async function relay(
 		screen,
 		log,
 		refuse: (type, message) => line({ t: "input-error", type, message }),
+		screenshot: () => screenshotPng(run.driver),
+		reply: line,
 		watch: run.watch,
 	});
 	const spawn = deps.spawnPublisher ?? defaultSpawnPublisher;
@@ -373,7 +390,8 @@ async function relay(
  * [--fps 60]`: live video of the caller's leased device (or the one `warden view` picked, `VIEW_LEASE_ENV`) over WebRTC. Starts the device's `stream.*`, runs
  * `warden-stream` on its socket and relays the publisher's NDJSON signalling on stdin / stdout
  * (`crates/warden-stream/AGENTS.md`), except data channel `input` (touch as live touch, the other viewer frames as
- * driver calls, anything else refused as an `{"t":"input-error","type","message"}` line; `--watch` refuses all) and
+ * driver calls, anything else refused as an `{"t":"input-error","type","message"}` line; `--watch` refuses all but `screenshot`, which
+ * answers with the native-resolution PNG as `{"t":"screenshot","id","seq","last","data"}` base64 lines) and
  * `keyframe-request` (also sent to the encoder). It adds one `{"t":"screen","platform","width","height"}` line (device
  * points) once the device answers. `--ice-servers-stdin`: the first stdin line is `{"t":"config","iceServers":[…]}`,
  * so BYO TURN credentials never reach argv. Run by `warden view` (`viewer/view-live.ts`): here for a local lease, on
