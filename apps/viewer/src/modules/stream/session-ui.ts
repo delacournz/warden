@@ -20,6 +20,11 @@ export type SessionUi = {
 	onTopUp: () => void;
 	/** The close button and Cmd/Ctrl+W: the kind decides whether to ask first. */
 	requestClose: () => void;
+	/**
+	 * A line of connection detail (the `warden` kind: fps, round trip, bitrate, path) shown in the status tooltip in
+	 * the titlebar, off the picture; null for none.
+	 */
+	statusDetail: string | null;
 	/** The kind's overlays on the screen, above the stream state and below the notice. */
 	overlays: ReactNode;
 };

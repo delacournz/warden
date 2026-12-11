@@ -1,6 +1,8 @@
+import type { ScreenshotChunk } from "./screenshot.ts";
+
 /**
  * The lines a `warden` window gets from Rust (`warden_subscribe`): the publisher's signalling and stats
- * (`crates/warden-stream/AGENTS.md`), plus `__device-stream`'s own `screen` and `input-error`.
+ * (`crates/warden-stream/AGENTS.md`), plus `__device-stream`'s own `screen`, `input-error` and `screenshot`.
  */
 export type PeerState = "new" | "connecting" | "connected" | "disconnected" | "failed" | "closed";
 export type CandidatePath = "host" | "srflx" | "prflx" | "relay";
@@ -22,6 +24,7 @@ export type Inbound =
 	| ({ t: "stats" } & PublisherStats)
 	| { t: "screen"; width: number; height: number }
 	| { t: "input-error"; type: string; message: string }
+	| ScreenshotChunk
 	| { t: "error"; code: string; message: string };
 
 /** What the window sends back to the publisher. */
@@ -74,6 +77,13 @@ const READERS: Readonly<Record<string, Reader>> = {
 			: undefined,
 	"input-error": (o) =>
 		str(o.type) && str(o.message) ? { t: "input-error", type: o.type, message: o.message } : undefined,
+	screenshot: (o) => {
+		if (!str(o.id)) return undefined;
+		if (str(o.error)) return { t: "screenshot", id: o.id, error: o.error };
+		return num(o.seq) && typeof o.last === "boolean" && str(o.data)
+			? { t: "screenshot", id: o.id, seq: o.seq, last: o.last, data: o.data }
+			: undefined;
+	},
 	error: (o) => (str(o.message) ? { t: "error", code: str(o.code) ? o.code : "ERROR", message: o.message } : undefined),
 };
 

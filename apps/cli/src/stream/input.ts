@@ -66,8 +66,44 @@ export type InputDriver = {
 	orientation(set: Orientation): DriverResult<unknown>;
 };
 
+/** One `{"t":"screenshot"}` reply line (`__device-stream` writes it to stdout, which reaches the viewer). */
+export type ScreenshotLine =
+	| { t: "screenshot"; id: string; seq: number; last: boolean; data: string }
+	| { t: "screenshot"; id: string; error: string };
+
+/**
+ * Base64 characters per screenshot line. The viewer relays each stdin line to its window inside a 64 KiB frame, so a
+ * native-size PNG (a few MB) goes as many lines.
+ */
+export const SCREENSHOT_CHUNK = 32 * 1024;
+
+/** A PNG as `screenshot` lines: base64 split into `chunk`-character pieces, numbered from 0, the last one marked. */
+export function screenshotLines(id: string, png: Uint8Array, chunk = SCREENSHOT_CHUNK): ScreenshotLine[] {
+	const data = Buffer.from(png).toString("base64");
+	const count = Math.max(1, Math.ceil(data.length / chunk));
+	return Array.from({ length: count }, (_, seq) => ({
+		t: "screenshot" as const,
+		id,
+		seq,
+		last: seq === count - 1,
+		data: data.slice(seq * chunk, (seq + 1) * chunk),
+	}));
+}
+
+const WATCH_ONLY = "watch only (warden view --watch)";
+
+/** A viewer-chosen request id: short and plain, since it is echoed on every reply line. */
+const SCREENSHOT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
 type InputDeps = {
 	driver: InputDriver;
+	/**
+	 * The device's screen at native resolution, as PNG bytes, for a `{"type":"screenshot","id"}` frame. Without it
+	 * the frame is refused.
+	 */
+	screenshot?: () => DriverResult<Uint8Array>;
+	/** where `screenshot` replies go (`__device-stream` writes each as a stdout line) */
+	reply?: (line: ScreenshotLine) => void;
 	live: LiveTouch | undefined;
 	screen: TouchScreen;
 	log: (line: string) => void;
@@ -129,7 +165,8 @@ function callFor(driver: InputDriver, type: string, frame: unknown): Call {
 
 /**
  * The viewer's input frames on the leased device: `touch` / `multiTouch` → live touch (`LiveTouch`); `goHome`,
- * `shake`, `openUrl`, `key`, `input`, `location` and `orientation` → driver calls (`callFor`). A frame that can't be
+ * `shake`, `openUrl`, `key`, `input`, `location` and `orientation` → driver calls (`callFor`); `screenshot` (also in
+ * watch mode: it changes nothing) → the native-resolution PNG back as `screenshot` lines, or one with `error`. A frame that can't be
  * applied (unknown, malformed, unsupported, or the driver failed) goes to `refuse` by type, never with its text, and is
  * logged the same way. A driver without live touch refuses touches (once). `watch` refuses everything.
  */
@@ -153,24 +190,39 @@ export function liveInput(deps: InputDeps): LiveInput {
 		for (const op of due) track(held, op);
 		if (!sent.success) refuse("touch", `${sent.error.code} ${sent.error.message}`);
 	};
+	const applyScreenshot = async (frame: unknown) => {
+		const id = field(frame, "id");
+		if (typeof id !== "string" || !SCREENSHOT_ID.test(id)) return refuse("screenshot", "screenshot needs a plain id");
+		if (deps.screenshot === undefined || deps.reply === undefined) {
+			return deps.reply?.({ t: "screenshot", id, error: "this device can't take a screenshot here" });
+		}
+		const shot = await deps.screenshot();
+		if (!shot.success) {
+			log(`input: screenshot failed: ${shot.error.message}`);
+			return deps.reply({ t: "screenshot", id, error: shot.error.message });
+		}
+		for (const line of screenshotLines(id, shot.data)) deps.reply(line);
+	};
 	const applyOther = async (type: string, frame: unknown) => {
 		const call = callFor(deps.driver, type, frame);
 		if ("refused" in call) return refuse(type, call.refused);
 		const done = await call.run();
 		if (!done.success) refuse(type, done.error.message);
 	};
+	/** A non-touch frame: a screenshot always (it changes nothing), the rest unless watching. */
+	const applyFrame = async (type: string, frame: unknown) => {
+		if (type === "screenshot") return applyScreenshot(frame);
+		if (deps.watch) return refuse(type, WATCH_ONLY);
+		return applyOther(type, frame);
+	};
 	return {
 		async apply(data) {
 			const frame = frameOf(data);
 			const touch = viewerFrameToTouch(frame, screen);
 			if (touch.kind === "invalid") return refuse("invalid", touch.reason);
-			if (deps.watch) {
-				const moving = touch.kind === "touch" && touch.ops.every((op) => op.op === "move");
-				if (!moving) refuse(touch.kind === "touch" ? "touch" : touch.type, "watch only (warden view --watch)");
-				return;
-			}
-			if (touch.kind === "touch") await applyTouch(touch.ops);
-			else await applyOther(touch.type, frame);
+			if (touch.kind === "other") return applyFrame(touch.type, frame);
+			if (!deps.watch) return applyTouch(touch.ops);
+			if (!touch.ops.every((op) => op.op === "move")) refuse("touch", WATCH_ONLY);
 		},
 		async end() {
 			if (held.size === 0 || live === undefined) return;

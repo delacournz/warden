@@ -56,14 +56,19 @@ export function OpenUrlAction({ onOpenUrl, disabledReason }: OpenUrlActionProps)
 				</TooltipTrigger>
 				<TooltipContent side={side}>Open URL on device</TooltipContent>
 			</Tooltip>
-			<PopoverContent side={side} align="center" sideOffset={8}>
-				<form className="flex w-72 flex-col gap-2" onSubmit={submit}>
+			<PopoverContent side={side} align="start" sideOffset={8}>
+				<form className="flex w-[min(18rem,calc(100vw-3rem))] flex-col gap-2" onSubmit={submit}>
 					<label htmlFor="open-url" className="text-xs font-medium">
 						Open a URL on the device
 					</label>
 					<div className="flex gap-2">
 						<Input
 							id="open-url"
+							name="url"
+							type="text"
+							inputMode="url"
+							aria-label="URL to open on the device"
+							className="min-w-0 flex-1"
 							size="sm"
 							placeholder="example.com or app://path"
 							value={url}
