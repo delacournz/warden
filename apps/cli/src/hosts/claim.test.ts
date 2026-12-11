@@ -287,13 +287,15 @@ describe("forwarding", () => {
 		const ctx = context((remote) => {
 			if (remote[0] === "claim") return { stdout: claimed(2) };
 			if (down) return { exitCode: 255, stderr: "ssh: connect to host mac.tail: Connection refused" };
-			return { stdout: '{"released":["R1","R2"]}' };
+			return { stdout: '{"released":["R1","R2"],"shutdown":["UDID-1"],"notes":["kept UDID-2"]}' };
 		}, remotes);
 		const leases = await claimTwo(ctx);
 		expect(await releaseHostLeases(ctx, leases, { shutdown: true })).toEqual({
 			released: ["R1", "R2"],
 			notes: [],
 			failed: [],
+			shutdown: ["UDID-1"],
+			hostNotes: ["kept UDID-2"],
 		});
 		expect(remotes.at(-1)).toEqual(["release", "R1", "R2", "--json", "--shutdown"]);
 		down = true;
@@ -332,6 +334,25 @@ describe("releaseViewedLease (warden view closing a host lease)", () => {
 		expect(ctx.db.getLease(lease.id)).toBeUndefined();
 		// released here before the ssh call, which says what it is doing (a second Ctrl-C only leaves the host's copy)
 		expect(ctx.stderr.join("\n")).toContain(`released ${lease.id} here; releasing R1 on mac…`);
+	});
+
+	test("with shutdown: release --shutdown on the host, and the device it shut down is named", async () => {
+		const { releaseViewedLease } = await import("./view-run");
+		const remotes: string[][] = [];
+		const ctx = context(() => ({ stdout: '{"released":["R1"],"shutdown":["UDID-1"],"notes":[]}' }), remotes);
+		const lease = viewed(ctx);
+		const said = await releaseViewedLease(ctx, hostLeases([lease])[0] ?? assertNever(), { shutdown: true });
+		expect(remotes.at(-1)).toEqual(["release", "R1", "--json", "--shutdown"]);
+		expect(said).toBe(`released ${lease.id} here and R1 on mac; shut down warden-iphone-1`);
+	});
+
+	test("a device the host may not shut down (not created by warden, not booted by the claim) is left running, saying why", async () => {
+		const { releaseViewedLease } = await import("./view-run");
+		const why = "kept warden-iphone-1: booted by someone else";
+		const ctx = context(() => ({ stdout: JSON.stringify({ released: ["R1"], shutdown: [], notes: [why] }) }));
+		const lease = viewed(ctx);
+		const said = await releaseViewedLease(ctx, hostLeases([lease])[0] ?? assertNever(), { shutdown: true });
+		expect(said).toBe(`released ${lease.id} here and R1 on mac; warden-iphone-1 left running (${why})`);
 	});
 
 	test("the local lease is gone before the host is asked", async () => {

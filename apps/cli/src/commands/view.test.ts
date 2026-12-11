@@ -64,10 +64,12 @@ function harness(argv: string[], live: "connect" | "fallback" | "no-viewer" | "c
 	const pages: PageCall[] = [];
 	const runs: WardenSessionInput[] = [];
 	const released: string[] = [];
+	const shutdowns: boolean[] = [];
 	const cmd = createViewCommand({
 		config: async () => undefined,
-		release: async (c, l) => {
+		release: async (c, l, o) => {
 			released.push(l.id);
+			shutdowns.push(o?.shutdown === true);
 			c.store().deleteLeases([l.id]);
 			return `released ${l.id} here and ${l.resource.remoteLeaseId} on ${l.resource.host}`;
 		},
@@ -91,7 +93,7 @@ function harness(argv: string[], live: "connect" | "fallback" | "no-viewer" | "c
 			},
 		},
 	});
-	return { ctx, lease, pages, runs, released, cmd };
+	return { ctx, lease, pages, runs, released, shutdowns, cmd };
 }
 
 describe("warden view: live", () => {
@@ -128,10 +130,19 @@ describe("warden view: live", () => {
 		);
 	});
 
+	test("--no-shutdown releases the host lease but asks no shutdown, and says so", async () => {
+		const h = harness(["--no-shutdown"], "connect");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.released).toEqual([h.lease.id]);
+		expect(h.shutdowns).toEqual([false]);
+		expect(h.ctx.stdout.join("\n")).toContain("that releases the lease and leaves the device running; --keep keeps it");
+	});
+
 	test("--keep keeps the host lease, and says so", async () => {
 		const h = harness(["--keep"], "connect");
 		expect(await h.cmd.run(h.ctx)).toBe(0);
 		expect(h.released).toEqual([]);
+		expect(h.shutdowns).toEqual([]);
 		expect(h.ctx.db.getLease(h.lease.id)).toBeDefined();
 		expect(h.ctx.stdout.join("\n")).toContain("the lease is kept");
 		expect(h.ctx.stderr.join("\n")).toContain(`lease ${h.lease.id} is kept`);
@@ -140,7 +151,10 @@ describe("warden view: live", () => {
 	test("the hint says closing releases it; the screenshot page releases too (after a fallback or --browser)", async () => {
 		const live = harness([], "connect");
 		expect(await live.cmd.run(live.ctx)).toBe(0);
-		expect(live.ctx.stdout.join("\n")).toContain("that releases the lease; --keep keeps it");
+		expect(live.ctx.stdout.join("\n")).toContain(
+			"that releases the lease and shuts the device down on the host; --no-shutdown leaves it running, --keep keeps both"
+		);
+		expect(live.shutdowns).toEqual([true]);
 
 		const fallback = harness([], "fallback");
 		expect(await fallback.cmd.run(fallback.ctx)).toBe(0);

@@ -322,6 +322,10 @@ export type HostRelease = {
 	notes: string[];
 	/** each host that could not release, and why (also worded in `notes`) */
 	failed: Array<{ host: string; error: string }>;
+	/** with `shutdown`: the devices the hosts shut down (as their `release --json` lists them) */
+	shutdown: string[];
+	/** the hosts' own notes (e.g. why a device was left running) */
+	hostNotes: string[];
 };
 
 /** Release the host leases behind `leases` there: `warden release <ids> --json [--shutdown]` per host; never fatal. */
@@ -333,6 +337,8 @@ export async function releaseHostLeases(
 	const released: string[] = [];
 	const notes: string[] = [];
 	const failed: HostRelease["failed"] = [];
+	const shutdown: string[] = [];
+	const hostNotes: string[] = [];
 	for (const [name, group] of byHost(hostLeases(leases))) {
 		const ids = group.map((l) => l.resource.remoteLeaseId);
 		const host = lookupHost(ctx, name);
@@ -347,8 +353,10 @@ export async function releaseHostLeases(
 			continue;
 		}
 		released.push(...stringList(ran.data.json, "released"));
+		shutdown.push(...stringList(ran.data.json, "shutdown"));
+		hostNotes.push(...stringList(ran.data.json, "notes"));
 	}
-	return { released, notes, failed };
+	return { released, notes, failed, shutdown, hostNotes };
 }
 
 /** Drop host leases here that ended without a release, each with a `host_lost` event saying why. */

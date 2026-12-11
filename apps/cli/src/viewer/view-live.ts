@@ -24,6 +24,8 @@ export type ViewLiveOptions = {
 	signal?: AbortSignal;
 	/** closing releases the lease (`releasesOnClose`): the hints say so, and the caller releases it */
 	releaseOnClose?: boolean;
+	/** that release also shuts the device down on the host: the hints say so */
+	shutdownOnClose?: boolean;
 };
 
 export type ViewLiveDeps = {
@@ -93,7 +95,7 @@ export async function viewLive(
 			ctx,
 			opts.json,
 			{ leaseId: lease.id, ...(host ? { host } : {}), mode: "stream", watch: opts.watch, phases },
-			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window or Ctrl-C to stop viewing; ${closeHint(opts.releaseOnClose === true)})`
+			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window or Ctrl-C to stop viewing; ${closeHint(opts.releaseOnClose === true, opts.shutdownOnClose === true)})`
 		);
 	};
 	const result = await (deps.run ?? runWardenSession)(ctx, {
