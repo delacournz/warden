@@ -209,9 +209,15 @@ export function liveInput(deps: InputDeps): LiveInput {
 		const done = await call.run();
 		if (!done.success) refuse(type, done.error.message);
 	};
-	/** A non-touch frame: a screenshot always (it changes nothing), the rest unless watching. */
+	/**
+	 * A non-touch frame: a screenshot always (it changes nothing), the rest unless watching. The screenshot runs off
+	 * the caller's ordered input chain: a capture can take seconds, and touch and keys must not queue behind it.
+	 */
 	const applyFrame = async (type: string, frame: unknown) => {
-		if (type === "screenshot") return applyScreenshot(frame);
+		if (type === "screenshot") {
+			void applyScreenshot(frame).catch((error: unknown) => log(`input: screenshot threw: ${String(error)}`));
+			return;
+		}
 		if (deps.watch) return refuse(type, WATCH_ONLY);
 		return applyOther(type, frame);
 	};

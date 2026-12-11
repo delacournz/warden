@@ -193,6 +193,7 @@ describe("liveInput", () => {
 			reply: (line) => replies.push(line),
 		});
 		await input.apply('{"type":"screenshot","id":"s1"}');
+		await Bun.sleep(0);
 		expect(replies.length).toBe(2);
 		expect(replies.map((r) => ("seq" in r ? [r.id, r.seq, r.last] : r))).toEqual([
 			["s1", 0, false],
@@ -201,6 +202,30 @@ describe("liveInput", () => {
 		const data = replies.map((r) => ("data" in r ? r.data : "")).join("");
 		expect(new Uint8Array(Buffer.from(data, "base64"))).toEqual(png);
 		expect(t.calls).toEqual([]);
+	});
+
+	test("a slow screenshot never holds up the input after it", async () => {
+		const t = target();
+		const replies: ScreenshotLine[] = [];
+		let finish: () => void = () => undefined;
+		const input = liveInput({
+			driver: t.driver,
+			live: t.live,
+			screen: portrait,
+			log: () => undefined,
+			screenshot: () =>
+				new Promise((resolve) => {
+					finish = () => resolve({ success: true, data: new Uint8Array([1]) });
+				}),
+			reply: (line) => replies.push(line),
+		});
+		await input.apply('{"type":"screenshot","id":"s1"}');
+		await input.apply('{"type":"goHome"}');
+		expect(t.calls).toEqual(["button home"]);
+		expect(replies).toEqual([]);
+		finish();
+		await Bun.sleep(0);
+		expect(replies).toEqual([{ t: "screenshot", id: "s1", seq: 0, last: true, data: "AQ==" }]);
 	});
 
 	test("a failed screenshot replies with the error; no id or no source never reaches the driver", async () => {
@@ -218,6 +243,7 @@ describe("liveInput", () => {
 		});
 		await failing.apply('{"type":"screenshot","id":"s2"}');
 		await failing.apply('{"type":"screenshot","id":"no spaces allowed"}');
+		await Bun.sleep(0);
 		const sourceless = liveInput({
 			driver: t.driver,
 			live: t.live,
@@ -226,6 +252,7 @@ describe("liveInput", () => {
 			reply: (line) => replies.push(line),
 		});
 		await sourceless.apply('{"type":"screenshot","id":"s3"}');
+		await Bun.sleep(0);
 		expect(replies).toEqual([
 			{ t: "screenshot", id: "s2", error: "simctl failed" },
 			{ t: "screenshot", id: "s3", error: "this device can't take a screenshot here" },

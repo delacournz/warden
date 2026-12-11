@@ -98,7 +98,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 	const [liveReady, setLiveReady] = useState(false);
 	const [stats, setStats] = useState<PublisherStats | null>(null);
 	const [decoded, setDecoded] = useState<number | undefined>(undefined);
-	const screenshots = useRef(
+	const [screenshots] = useState(() =>
 		createScreenshotRequests({
 			send: async (id) => {
 				if (!live.peer?.sendFrame({ type: "screenshot", id })) {
@@ -106,7 +106,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 				}
 			},
 		})
-	).current;
+	);
 	const callbacks = useRef({ showNotice, setStats, setLiveReady, setDecoded, screenshots });
 	callbacks.current = { showNotice, setStats, setLiveReady, setDecoded, screenshots };
 
