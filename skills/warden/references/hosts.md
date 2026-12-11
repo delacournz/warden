@@ -36,7 +36,7 @@ Example GitHub Actions workflow (macOS runner, userspace tailscaled, `TS_AUTHKEY
 | lease | One local `host-device` lease per device, owned by the caller, `--ttl` as usual (default 30m). |
 | keepalive | A detached `warden __host-keepalive --host <name>` (one per host) renews the host leases every 30 s while the local ones live |
 
-`warden heartbeat` / `warden release [--shutdown]` on a host lease forward to the host (`heartbeat <remote ids> --json`, `release <remote ids> --json [--shutdown]`). An unreachable host on release is a note: the lease is gone here, and the host's expires within its TTL. `warden ls` shows a `HOST` column when there are host leases; `warden ls --hosts` lists only them. `warden check --udid <udid>` knows host leases. `warden host rm <name>` refuses while it backs leases.
+`warden heartbeat` / `warden release [--shutdown]` on a host lease forward to the host (`heartbeat <remote ids> --json`, `release <remote ids> --json [--shutdown]`). An unreachable host on release is a note: the lease is gone here, and the host's expires within its TTL. With `--shutdown`, what the host shut down is listed (`shut down on the host <udid>`, joined into `--json` `shutdown`) and its reasons for leaving a device running become notes (`on the host: kept …`). `warden ls` shows a `HOST` column when there are host leases; `warden ls --hosts` lists only them. `warden check --udid <udid>` knows host leases. `warden host rm <name>` refuses while it backs leases.
 
 `--host` can't go with `--physical`, `--serial` or `--udid` (exit 1).
 
