@@ -4,6 +4,7 @@ import * as core from "../../core/api/device.api.ts";
 import { createDeviceActions, type Orientation } from "../interaction/device-actions.ts";
 import type { Size } from "../interaction/geometry.ts";
 import { InteractionLayer } from "../interaction/interaction-layer.tsx";
+import { ActionBar } from "../toolbar/action-bar.tsx";
 import { actionAvailability } from "../toolbar/availability.ts";
 import { DeviceControls } from "../toolbar/device-controls.tsx";
 import { CHROME_HEIGHT, CHROME_WIDTH, screenPadding } from "../toolbar/layout.ts";
@@ -111,31 +112,16 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 	const ring = canDrive ? "ring-1 ring-primary/50" : "ring-1 ring-border";
 
 	return (
-		<div className="flex h-svh flex-col rounded-[14px] bg-background text-foreground">
+		<div className="group/window flex h-svh flex-col rounded-[14px] bg-background text-foreground">
 			<Titlebar
 				title={info.title}
-				scope={info.scope}
-				driving={driving}
-				onDrivingChange={setDriving}
 				status={status}
-				availability={availability}
 				pinned={pinned}
 				onPinnedChange={onPinnedChange}
 				lowBalance={session.lowBalance}
 				onTopUp={session.onTopUp}
-				onOpenUrl={(url) => void run(device.openUrl(url))}
-				onScreenshot={() => void run(device.screenshot())}
 				onMinimize={minimize}
 				onClose={close}
-				deviceControls={
-					<DeviceControls
-						actions={actions}
-						disabledReason={availability.reason}
-						canRotate={session.liveReady}
-						orientation={orientation}
-						onOrientationChange={setOrientation}
-					/>
-				}
 			/>
 			<div className="min-h-0 flex-1" style={{ padding: screenPadding() }}>
 				<InteractionLayer
@@ -175,6 +161,23 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 					)}
 				</InteractionLayer>
 			</div>
+			<ActionBar
+				scope={info.scope}
+				driving={driving}
+				onDrivingChange={setDriving}
+				availability={availability}
+				onOpenUrl={(url) => void run(device.openUrl(url))}
+				onScreenshot={() => void run(device.screenshot())}
+				deviceControls={
+					<DeviceControls
+						actions={actions}
+						disabledReason={availability.reason}
+						canRotate={session.liveReady}
+						orientation={orientation}
+						onOrientationChange={setOrientation}
+					/>
+				}
+			/>
 		</div>
 	);
 }
