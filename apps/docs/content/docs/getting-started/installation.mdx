@@ -10,7 +10,7 @@ Install `warden` with one command, then let `warden install` wire your coding ag
 npm i -g @delacour/warden && warden install
 ```
 
-macOS and Linux on arm64 and x64 are supported. Windows is not. iOS needs macOS with Xcode.
+macOS and Linux on arm64 and x64 are supported. Windows has no native build, but you can use [WSL2 with a remote Mac](#windows-via-wsl2-and-a-remote-mac). iOS needs macOS with Xcode.
 
 <Steps>
 <Step>
@@ -31,7 +31,7 @@ npx @delacour/warden install     # or: bunx @delacour/warden install
 
 This copies the binary to `~/.local/bin/warden` and wires the hooks. It only puts `warden` on your `PATH` if `~/.local/bin` is already on it, which macOS doesn't do by default. If `warden` isn't found afterwards, use the global install. To update a one-shot install, run `warden update`, which fetches it from npm, or re-run `npx @delacour/warden@latest install`.
 
-The package is a small node shim plus one prebuilt binary per platform (`@delacour/warden-{darwin,linux}-{arm64,x64}`, an optional dependency). macOS and Linux on arm64 and x64 are supported; Windows isn't.
+The package is a small node shim plus one prebuilt binary per platform (`@delacour/warden-{darwin,linux}-{arm64,x64}`, an optional dependency). macOS and Linux on arm64 and x64 are supported. On Windows, install the Linux build inside WSL2 (below).
 
 </Step>
 <Step>
@@ -77,6 +77,26 @@ No registry token is needed. The docs site's OpenTelemetry packages (`@delacourn
 `~/.local/bin` must be on `PATH`. Set `WARDEN_HOME` to override `~/.warden`. `warden update` rebuilds from the checkout.
 
 While working on warden itself, `bun run cli:link` points `~/.local/bin/warden` at the checkout's source, so every `warden` call (and every agent hook) runs your working tree with no rebuild. `bun run cli:unlink` puts back whatever was there before: the binary it moved aside, another checkout's link, or nothing.
+
+## Windows via WSL2 and a remote Mac
+
+warden has no native Windows build. From a Windows PC, you run the Linux build inside WSL2 and lease iOS simulators on a Mac you reach over ssh (same LAN or tailnet), and `warden view` opens the Windows desktop viewer.
+
+```bash
+# in WSL2 (Ubuntu), x64
+npm i -g @delacour/warden && warden install
+warden host add mac --ssh you@your-mac      # a Mac with Xcode, reachable by ssh
+warden host setup mac                       # installs this warden version on the Mac
+warden claim ios --host mac
+warden view                                 # the Windows viewer, live over WebRTC
+```
+
+- `warden host setup` downloads the Mac's binary on the PC. It uses `gh` when it is logged in, and otherwise the public GitHub release over HTTPS. Either way the binary is checked against the release's `checksums.txt`.
+- Under WSL on x64, `warden view` downloads `warden-viewer-win32-x64.tgz` once per version, checks it against `SHA256SUMS`, unpacks it to `%LOCALAPPDATA%\warden\viewer\<version>\` on the Windows drive and launches `warden-viewer.exe` through WSL interop. WSL is detected from `WSL_DISTRO_NAME` / `WSL_INTEROP` or a `microsoft` kernel. `WARDEN_VIEWER_PATH=/mnt/c/…/warden-viewer.exe` overrides the download.
+- The first launch after a download gets 15 s to find a direct path to the Mac, because Windows may scan the new `.exe` or ask about the firewall. After that the limit is 5 s. With no path, you get the screenshot page.
+- WSL on arm64 has no viewer build yet. `warden view --browser` shows the screenshot page.
+
+See [Remote hosts](/docs/sims/hosts) for the host commands.
 
 ## Agent skill only
 

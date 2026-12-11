@@ -3,8 +3,8 @@ import { Input } from "@delacournz/apogee/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@delacournz/apogee/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@delacournz/apogee/tooltip";
 import { Link } from "@phosphor-icons/react";
-import { type FormEvent, useState } from "react";
-import { IconButton } from "./icon-button.tsx";
+import { type FormEvent, useContext, useState } from "react";
+import { HintSideContext, IconButton } from "./icon-button.tsx";
 import { normalizeUrl } from "./url.ts";
 
 type OpenUrlActionProps = {
@@ -16,6 +16,7 @@ type OpenUrlActionProps = {
 export function OpenUrlAction({ onOpenUrl, disabledReason }: OpenUrlActionProps) {
 	const [url, setUrl] = useState("");
 	const [open, setOpen] = useState(false);
+	const side = useContext(HintSideContext);
 	const target = normalizeUrl(url);
 
 	if (disabledReason) {
@@ -53,9 +54,9 @@ export function OpenUrlAction({ onOpenUrl, disabledReason }: OpenUrlActionProps)
 				>
 					<Link />
 				</TooltipTrigger>
-				<TooltipContent side="bottom">Open URL on device</TooltipContent>
+				<TooltipContent side={side}>Open URL on device</TooltipContent>
 			</Tooltip>
-			<PopoverContent align="end" sideOffset={8}>
+			<PopoverContent side={side} align="center" sideOffset={8}>
 				<form className="flex w-72 flex-col gap-2" onSubmit={submit}>
 					<label htmlFor="open-url" className="text-xs font-medium">
 						Open a URL on the device

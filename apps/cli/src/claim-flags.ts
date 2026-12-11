@@ -9,8 +9,9 @@ import { DEFAULT_PROFILE, DEFAULT_TTL_MS } from "@delacour/warden-core/config.de
 import { parseDuration } from "@delacour/warden-core/duration";
 import { isGoldenName } from "@delacour/warden-core/golden/golden";
 import { processAlive } from "@delacour/warden-core/liveness";
-import { detectOwner, type OwnerContext, readGitInfo } from "@delacour/warden-core/owner";
+import { detectOwner, inPlaceShellOwner, type OwnerContext, readGitInfo } from "@delacour/warden-core/owner";
 import { limitFor, parseOwnerLimit } from "@delacour/warden-core/owner-limit";
+import { processStartedAt } from "@delacour/warden-core/process-start";
 import { listAvds } from "@delacour/warden-core/providers/android";
 import { PRIORITY, parsePriority } from "@delacour/warden-core/queue";
 import type { ReclaimMode } from "@delacour/warden-core/reclaim";
@@ -343,11 +344,19 @@ function withOptionalFlags(flags: ClaimFlags, values: ClaimFlagValues): ClaimFla
 
 /** Owner for this invocation: `--session`/hook id → CI → session env → the invoking shell (ppid). */
 export function resolveOwner(ctx: CommandContext, sessionId?: string): Owner {
-	const ownerCtx: OwnerContext = { env: ctx.env, pid: process.pid, ppid: process.ppid, cwd: ctx.cwd };
+	return resolveOwnerOf(ctx, { pid: process.pid, ppid: process.ppid }, sessionId);
+}
+
+/** `resolveOwner` for given pids (tests); a shell that ran this warden in place stays the owner (`inPlaceShellOwner`). */
+export function resolveOwnerOf(ctx: CommandContext, pids: { pid: number; ppid: number }, sessionId?: string): Owner {
+	const ownerCtx: OwnerContext = { env: ctx.env, pid: pids.pid, ppid: pids.ppid, cwd: ctx.cwd };
 	const git = readGitInfo(ctx.cwd, { cache: ctx.git });
 	if (git) ownerCtx.git = git;
 	if (sessionId) ownerCtx.sessionId = sessionId;
-	return detectOwner(ownerCtx);
+	return inPlaceShellOwner(detectOwner(ownerCtx), ownerCtx, {
+		leasesOf: (o) => ctx.store().listLeasesByOwner(o),
+		startedAt: (pid) => processStartedAt(pid, ctx.now()),
+	});
 }
 
 /** Lookup-only owner for `--session S` (owner_key only uses the session id). */

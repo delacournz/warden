@@ -1,7 +1,12 @@
 import { Button } from "@delacournz/apogee/button";
 import { Toggle } from "@delacournz/apogee/toggle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@delacournz/apogee/tooltip";
-import { cloneElement, type ReactElement, type ReactNode } from "react";
+import { cloneElement, createContext, type ReactElement, type ReactNode, useContext } from "react";
+
+export type HintSide = "top" | "bottom";
+
+/** Which side of a control its tooltip opens on: below in the titlebar, above in the bottom bar. */
+export const HintSideContext = createContext<HintSide>("bottom");
 
 const QUIET =
 	"text-muted-foreground hover:text-foreground focus-visible:text-foreground disabled:border-transparent! disabled:bg-transparent! disabled:opacity-40 disabled:shadow-none! disabled:before:hidden";
@@ -18,18 +23,19 @@ type HintProps = {
  * off a focusable wrapper and explains why; an enabled one shows its label.
  */
 function Hint({ label, disabledReason, control, children }: HintProps) {
+	const side = useContext(HintSideContext);
 	if (disabledReason) {
 		return (
 			<Tooltip>
 				<TooltipTrigger render={<span className="inline-flex" />}>{cloneElement(control, {}, children)}</TooltipTrigger>
-				<TooltipContent side="bottom">{disabledReason}</TooltipContent>
+				<TooltipContent side={side}>{disabledReason}</TooltipContent>
 			</Tooltip>
 		);
 	}
 	return (
 		<Tooltip>
 			<TooltipTrigger render={control}>{children}</TooltipTrigger>
-			<TooltipContent side="bottom">{label}</TooltipContent>
+			<TooltipContent side={side}>{label}</TooltipContent>
 		</Tooltip>
 	);
 }

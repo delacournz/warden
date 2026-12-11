@@ -2199,7 +2199,8 @@ Arguments:
 
 Options:
   --setup-identity <file>   ssh key that opens a normal shell on the host
-                            (default: --identity)
+                            (default: the one the last setup used, else
+                            --identity)
   --binary <file>           install this warden binary (a dev / local build)
                             instead of the release
   --install-dir <dir>       where warden goes on the host (default:
@@ -5449,6 +5450,11 @@ Options:
   --watch               read-only: no taps, swipes or typing
   --browser             the screenshot page in a browser tab instead of the live
                         viewer
+  --keep                keep a host lease when the view closes (default: release
+                        it, here and on the host)
+  --no-shutdown         on close, release the host lease but leave its device
+                        running (default: shut down one warden created or the
+                        claim booted)
   --ice <mode>          auto (LAN, tailnet + Cloudflare STUN, + warden cloud
                         TURN when logged in) | lan (no external call) | turn
                         (relay only, warden cloud TURN; needs warden login)

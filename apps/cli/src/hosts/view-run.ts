@@ -10,7 +10,8 @@ import { type HostView, serveHostView, type ViewDriver } from "./view";
 /**
  * `warden view`'s screenshot page: the device in a browser tab on this Mac. A host's device takes frames and input over
  * the same `__driver-serve` channel `warden ui` uses over ssh; a local lease over its own driver. The fallback when the
- * live stream can't connect, and `--browser`. Holds until Ctrl-C or the lease ends; the lease is left as it is.
+ * live stream can't connect, and `--browser`. Holds until Ctrl-C or the lease ends; `warden view` then releases the
+ * caller's own host lease unless `--keep` (`releasesOnClose`).
  */
 
 export type LocalLease = Lease & { resource: DeviceResource };
@@ -46,6 +47,59 @@ export function leaseAliveBeat(ctx: CommandContext, lease: ViewLease): boolean {
 	return true;
 }
 
+/**
+ * Whether closing the view (window, Ctrl-C) releases `lease`: only the caller's own host lease, and not with `--keep`.
+ * A lease on this Mac, or another terminal's lease viewed by id, is always kept.
+ */
+export function releasesOnClose(ctx: CommandContext, lease: ViewLease, keep: boolean): boolean {
+	if (keep || !isHostLease(lease)) return false;
+	const row = ctx.store().getLease(lease.id);
+	return row !== undefined && sameOwner(row.owner, resolveOwner(ctx));
+}
+
+/** What a view says it does with the lease (and its device on the host) when it is closed. */
+export function closeHint(releaseOnClose: boolean, shutdownOnClose = false): string {
+	if (!releaseOnClose) return "the lease is kept";
+	return shutdownOnClose
+		? "that releases the lease and shuts the device down on the host; --no-shutdown leaves it running, --keep keeps both"
+		: "that releases the lease and leaves the device running; --keep keeps it";
+}
+
+const REMOTE_TTL_NOTE =
+	"it ends there within its remote TTL (WARDEN_REMOTE_TTL, default 90 s) without this laptop's heartbeat";
+
+/**
+ * Release a viewed host lease the way `warden release` does, here first and then on the host (`release <remote id>`
+ * over ssh, up to 60 s): a second Ctrl-C during the ssh call (it reaches ssh too) leaves only the host's copy, which
+ * ends there within its remote TTL (`WARDEN_REMOTE_TTL`, 90 s) without this laptop's heartbeat. So does an
+ * unreachable host.
+ */
+export async function releaseViewedLease(
+	ctx: CommandContext,
+	lease: HostLease,
+	opts: { shutdown?: boolean } = {}
+): Promise<string> {
+	const { releaseHostLeases } = await import("./claim");
+	const { releaseDevices } = await import("../device-lease");
+	const { host, remoteLeaseId } = lease.resource;
+	await releaseDevices(ctx, [lease.id]);
+	note(
+		ctx,
+		`released ${lease.id} here; releasing ${remoteLeaseId} on ${host}… (Ctrl-C leaves it to the host: ${REMOTE_TTL_NOTE})`
+	);
+	const remote = await releaseHostLeases(ctx, [lease], { shutdown: opts.shutdown === true });
+	if (remote.released.includes(remoteLeaseId)) {
+		const released = `released ${lease.id} here and ${remoteLeaseId} on ${host}`;
+		if (opts.shutdown !== true) return released;
+		// the host's own `release --shutdown` decides (only a device warden created or this lease booted), and says why not
+		if (remote.shutdown.length > 0) return `${released}; shut down ${lease.resource.name}`;
+		const why = remote.hostNotes.length > 0 ? remote.hostNotes.join("; ") : "nothing to shut down";
+		return `${released}; ${lease.resource.name} left running (${why})`;
+	}
+	const why = remote.failed[0]?.error ?? `${host} did not release ${remoteLeaseId}`;
+	return `released ${lease.id} here; not on ${host} (${why}): ${REMOTE_TTL_NOTE}`;
+}
+
 const SCOPE = "view";
 const BEAT_MS = 30_000;
 
@@ -54,6 +108,10 @@ export type ViewHostOptions = {
 	json: boolean;
 	/** why the live stream is not used (the fallback), in the JSON document */
 	reason?: string;
+	/** closing releases the lease (`releasesOnClose`): the hints say so, and the caller releases it */
+	releaseOnClose?: boolean;
+	/** that release also shuts the device down on the host (not `--no-shutdown`): the hints say so */
+	shutdownOnClose?: boolean;
 };
 
 export type ViewHostDeps = {
@@ -157,7 +215,7 @@ export async function viewHost(
 				watch: opts.watch,
 				...(opts.reason ? { reason: opts.reason } : {}),
 			},
-			`${name} on ${where}: ${view.url}\n(Ctrl-C to stop viewing; the lease is kept)`
+			`${name} on ${where}: ${view.url}\n(Ctrl-C to stop viewing; ${closeHint(opts.releaseOnClose === true, opts.shutdownOnClose === true)})`
 		);
 		if (!opts.json) await (deps.open ?? openBrowser)(ctx, view.url);
 		const why = await hold(ctx, lease, deps);
@@ -165,7 +223,7 @@ export async function viewHost(
 			reportError(ctx, SCOPE, `lease ${lease.id} ended; the view closed`);
 			return 11;
 		}
-		if (!opts.json) note(ctx, `stopped viewing ${name}; lease ${lease.id} is kept`);
+		if (!opts.json && !opts.releaseOnClose) note(ctx, `stopped viewing ${name}; lease ${lease.id} is kept`);
 		return 0;
 	} finally {
 		view?.stop();

@@ -5,7 +5,7 @@
  * the screenshot page, so this module only reports why.
  */
 import type { CommandContext } from "../context";
-import { launchViewer } from "./launch";
+import { launchViewer, type ViewerEvent } from "./launch";
 
 /** `__device-stream` as a child process (`Bun.spawn` with piped stdio fits). */
 export type StreamProc = {
@@ -25,7 +25,12 @@ export type SpawnStream = (argv: string[], env: Record<string, string | undefine
 export type Phases = { ready?: number; offer?: number; answer?: number; connected?: number; firstFrame?: number };
 
 export type WardenSessionResult =
+	/** the user closed the window */
 	| { kind: "closed"; phases: Phases }
+	/** another `warden view` of the same device took the window over */
+	| { kind: "superseded"; phases: Phases }
+	/** the viewer exited without the user closing the window (a crash, an error, a host that went away) */
+	| { kind: "viewer_failed"; reason: string; phases: Phases }
 	| { kind: "stopped"; phases: Phases }
 	| { kind: "lease_gone"; phases: Phases }
 	/** the stream never connected, or died: show the screenshot page instead, saying `reason` */
@@ -58,9 +63,35 @@ export type WardenSessionInput = {
 };
 
 export const CONNECT_TIMEOUT_MS = 5_000;
+/** The connect budget for a viewer's first launch after its download (`view-live.ts`). */
+export const FIRST_CONNECT_TIMEOUT_MS = 15_000;
 export const START_TIMEOUT_MS = 60_000;
 /** A closed stream gets this long to exit before it is killed. */
 const STREAM_GRACE_MS = 3_000;
+
+/**
+ * What the viewer's exit means. Only `closed: window` is the user closing it: exit 0 also covers a view taken over by
+ * another one (`superseded`) and a host that died after the window opened (no `closed` at all).
+ */
+function viewerExit(code: number, events: readonly ViewerEvent[], phases: Phases): WardenSessionResult {
+	const error = events.find((e) => e.event === "error");
+	if (code !== 0 || error !== undefined) {
+		const why = error?.event === "error" && error.message ? `: ${error.message}` : "";
+		return { kind: "viewer_failed", reason: `the viewer exited with code ${code}${why}`, phases };
+	}
+	const closed = events.find((e) => e.event === "closed");
+	const reason = closed?.event === "closed" ? closed.reason : undefined;
+	if (reason === "window") return { kind: "closed", phases };
+	if (reason === "superseded") return { kind: "superseded", phases };
+	return {
+		kind: "viewer_failed",
+		reason:
+			reason === undefined
+				? "the viewer's window went away without being closed"
+				: `the viewer ended its session (${reason})`,
+		phases,
+	};
+}
 
 function tagged(line: string): Record<string, unknown> | undefined {
 	try {
@@ -185,10 +216,10 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 		if (!input.leaseAlive()) settle({ kind: "lease_gone", phases });
 	}, input.tickMs ?? 250);
 
-	void viewer.exited.then(() => {
+	void viewer.exited.then((code) => {
 		const error = viewer.events.find((e) => e.event === "error");
 		if (error?.event === "error" && !connected) fallback(`the viewer could not open: ${error.message}`);
-		settle({ kind: "closed", phases });
+		settle(viewerExit(code, viewer.events, phases));
 	});
 	// Whatever ends first wins: a window close or Ctrl-C settles before the stream we then close exits.
 	void stream.exited.then((code) => {

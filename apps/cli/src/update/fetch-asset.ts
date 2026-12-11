@@ -26,7 +26,17 @@ export function releaseBaseUrl(
 ): string {
 	const override = env[overrideKey];
 	if (override) return override.replace(/\/+$/, "");
+	return githubReleaseUrl(env, version);
+}
+
+/** The GitHub release `v<version>`'s download directory (no trailing slash). */
+export function githubReleaseUrl(env: Readonly<Record<string, string | undefined>>, version: string): string {
 	return `https://github.com/${releaseRepo(env)}/releases/download/v${version}`;
+}
+
+/** Hex sha256, as `SHA256SUMS` / `checksums.txt` list it. */
+export function sha256Hex(bytes: Uint8Array): string {
+	return createHash("sha256").update(bytes).digest("hex");
 }
 
 /** The latest GitHub release's download directory: a `fallbackBase` for a version with no release. */
@@ -34,9 +44,13 @@ export function latestReleaseBaseUrl(env: Readonly<Record<string, string | undef
 	return `https://github.com/${releaseRepo(env)}/releases/latest/download`;
 }
 
-type Got = { kind: "ok"; data: Uint8Array } | { kind: "not-found"; error: string } | { kind: "failed"; error: string };
+export type Got =
+	| { kind: "ok"; data: Uint8Array }
+	| { kind: "not-found"; error: string }
+	| { kind: "failed"; error: string };
 
-async function get(fetch: Fetch, url: string, asset: string): Promise<Got> {
+/** GET `url` as bytes; a 404 is `not-found` (the release lacks `asset`), anything else that fails is `failed`. */
+export async function getAsset(fetch: Fetch, url: string, asset: string): Promise<Got> {
 	try {
 		const response = await fetch(url);
 		if (response.status === 404) {
@@ -67,10 +81,10 @@ async function getSums(
 	input: FetchAssetInput
 ): AsyncResult<{ base: string; body: Uint8Array; release: FetchedAsset["release"] }> {
 	const { base, fallbackBase } = input;
-	const sums = await get(input.fetch, `${base}/${SUMS_ASSET}`, SUMS_ASSET);
+	const sums = await getAsset(input.fetch, `${base}/${SUMS_ASSET}`, SUMS_ASSET);
 	if (sums.kind === "ok") return ok({ base, body: sums.data, release: "version" });
 	if (sums.kind === "failed" || !fallbackBase) return err(sums.error);
-	const fallback = await get(input.fetch, `${fallbackBase}/${SUMS_ASSET}`, SUMS_ASSET);
+	const fallback = await getAsset(input.fetch, `${fallbackBase}/${SUMS_ASSET}`, SUMS_ASSET);
 	if (fallback.kind === "ok") return ok({ base: fallbackBase, body: fallback.data, release: "latest" });
 	return err(`${sums.error}; ${fallback.error}`);
 }
@@ -88,9 +102,9 @@ export async function fetchReleaseAsset(input: FetchAssetInput): AsyncResult<Fet
 	if (!expected) return err(`${base}/${SUMS_ASSET} has no entry for ${asset}`);
 
 	const url = `${base}/${asset}`;
-	const tgz = await get(input.fetch, url, asset);
+	const tgz = await getAsset(input.fetch, url, asset);
 	if (tgz.kind !== "ok") return err(tgz.error);
-	const actual = createHash("sha256").update(tgz.data).digest("hex");
+	const actual = sha256Hex(tgz.data);
 	if (actual !== expected) return err(`checksum mismatch for ${url}: expected ${expected}, got ${actual}`);
 
 	const extracted = await input.extract(tgz.data, input.dir);

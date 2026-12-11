@@ -3,17 +3,17 @@ import { afterEach, describe, test } from "../../index";
 import { setRunnerTiming } from "../attempt";
 import { fixtureLog as log } from "./fake-setup";
 
-// bun's own timeout is the test's + 1.5 s; the runner keeps 0.5 s of that for itself (a 1 s shared budget),
-// and allows 1.2 s per hook: 0.8 s of slack each, so a slow host never cuts a single hook short
-setRunnerTiming({ bunMarginMs: 1_500, reserveMs: 500, cleanupTimeoutMs: 1_200 });
+// bun's own timeout is the test's + 3 s; the runner keeps 0.5 s of that for itself, and allows 1.5 s per hook. The slack
+// (0.6 s per hook, ~1.5 s before the shared budget runs out under hook 1) absorbs a loaded CI runner's late timers.
+setRunnerTiming({ bunMarginMs: 3_000, reserveMs: 500, cleanupTimeoutMs: 1_500 });
 
 describe("slow", () => {
 	test.use({ timeout: 100, launch: "none" });
 
-	// four hooks of 0.4 s: each fits its own limit, together (1.6 s) they overrun the 1 s shared budget
+	// four hooks of 0.9 s: each fits its own limit, together (3.6 s) they overrun bun's 3 s margin
 	for (const n of [1, 2, 3, 4]) {
 		afterEach(async () => {
-			await sleep(400);
+			await sleep(900);
 			log(`afterEach ${n} done`);
 		});
 	}

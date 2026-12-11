@@ -317,7 +317,16 @@ export async function heartbeatHostLeases(ctx: CommandContext, leases: readonly 
 	return { notes, gone, failed };
 }
 
-export type HostRelease = { released: string[]; notes: string[] };
+export type HostRelease = {
+	released: string[];
+	notes: string[];
+	/** each host that could not release, and why (also worded in `notes`) */
+	failed: Array<{ host: string; error: string }>;
+	/** with `shutdown`: the devices the hosts shut down (as their `release --json` lists them) */
+	shutdown: string[];
+	/** the hosts' own notes (e.g. why a device was left running) */
+	hostNotes: string[];
+};
 
 /** Release the host leases behind `leases` there: `warden release <ids> --json [--shutdown]` per host; never fatal. */
 export async function releaseHostLeases(
@@ -327,6 +336,9 @@ export async function releaseHostLeases(
 ): Promise<HostRelease> {
 	const released: string[] = [];
 	const notes: string[] = [];
+	const failed: HostRelease["failed"] = [];
+	const shutdown: string[] = [];
+	const hostNotes: string[] = [];
 	for (const [name, group] of byHost(hostLeases(leases))) {
 		const ids = group.map((l) => l.resource.remoteLeaseId);
 		const host = lookupHost(ctx, name);
@@ -337,11 +349,14 @@ export async function releaseHostLeases(
 			: host;
 		if (!ran.success) {
 			notes.push(`${ran.error} (released here; the host lease expires there on its own)`);
+			failed.push({ host: name, error: ran.error });
 			continue;
 		}
 		released.push(...stringList(ran.data.json, "released"));
+		shutdown.push(...stringList(ran.data.json, "shutdown"));
+		hostNotes.push(...stringList(ran.data.json, "notes"));
 	}
-	return { released, notes };
+	return { released, notes, failed, shutdown, hostNotes };
 }
 
 /** Drop host leases here that ended without a release, each with a `host_lost` event saying why. */

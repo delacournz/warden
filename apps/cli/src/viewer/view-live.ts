@@ -4,17 +4,32 @@ import { VIEW_LEASE_ENV } from "../commands/driver-serve";
 import type { CommandContext } from "../context";
 import { lookupHost, wardenArgv } from "../hosts/remote";
 import { sshArgv } from "../hosts/ssh";
-import { isHostLease, leaseAliveBeat, type ViewLease } from "../hosts/view-run";
+import { closeHint, isHostLease, leaseAliveBeat, type ViewLease } from "../hosts/view-run";
 import { emit, note, reportError } from "../output";
 import { selfCommand } from "../self-command";
 import { type IceServer, iceServersFor, type ResolvedIce } from "../stream/ice";
-import { ensureViewer } from "./ensure";
-import { type Phases, runWardenSession, type WardenSessionInput, type WardenSessionResult } from "./warden-session";
+import { ensureViewer, type ViewerBinary } from "./ensure";
+import {
+	FIRST_CONNECT_TIMEOUT_MS,
+	type Phases,
+	runWardenSession,
+	type WardenSessionInput,
+	type WardenSessionResult,
+} from "./warden-session";
 
-export type ViewLiveOptions = { watch: boolean; json: boolean; ice: ResolvedIce; signal?: AbortSignal };
+export type ViewLiveOptions = {
+	watch: boolean;
+	json: boolean;
+	ice: ResolvedIce;
+	signal?: AbortSignal;
+	/** closing releases the lease (`releasesOnClose`): the hints say so, and the caller releases it */
+	releaseOnClose?: boolean;
+	/** that release also shuts the device down on the host: the hints say so */
+	shutdownOnClose?: boolean;
+};
 
 export type ViewLiveDeps = {
-	ensure?: (ctx: CommandContext) => AsyncResult<string>;
+	ensure?: (ctx: CommandContext) => AsyncResult<ViewerBinary>;
 	/** the argv prefix that runs this warden (default `selfCommand()`) */
 	self?: () => string[];
 	run?: (ctx: CommandContext, input: WardenSessionInput) => Promise<WardenSessionResult>;
@@ -23,7 +38,8 @@ export type ViewLiveDeps = {
 };
 
 /** `done`: the view ended with `code`. `fallback`: the stream never connected; show the page and say `reason`. */
-export type LiveOutcome = { kind: "done"; code: number } | { kind: "fallback"; reason: string };
+/** `kept`: the view ended without the user closing it (another view took the device over): never release on it. */
+export type LiveOutcome = { kind: "done"; code: number; kept?: true } | { kind: "fallback"; reason: string };
 
 /** What the ICE policy tried, for the fallback message. */
 export function triedPaths(ice: ResolvedIce): string {
@@ -79,11 +95,11 @@ export async function viewLive(
 			ctx,
 			opts.json,
 			{ leaseId: lease.id, ...(host ? { host } : {}), mode: "stream", watch: opts.watch, phases },
-			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window or Ctrl-C to stop viewing; the lease is kept)`
+			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window or Ctrl-C to stop viewing; ${closeHint(opts.releaseOnClose === true, opts.shutdownOnClose === true)})`
 		);
 	};
 	const result = await (deps.run ?? runWardenSession)(ctx, {
-		binary: binary.data,
+		binary: binary.data.path,
 		firstLine: firstLine(lease, opts, servers),
 		streamArgv: argv.data,
 		...(servers.length > 0 ? { configLine: JSON.stringify({ t: "config", iceServers: servers }) } : {}),
@@ -91,7 +107,13 @@ export async function viewLive(
 		...(isHostLease(lease) ? {} : { streamEnv: { [VIEW_LEASE_ENV]: lease.id } }),
 		leaseAlive: () => leaseAliveBeat(ctx, lease),
 		tickMs: deps.tickMs ?? 1000,
-		...(deps.connectTimeoutMs !== undefined ? { connectTimeoutMs: deps.connectTimeoutMs } : {}),
+		// A viewer downloaded just now gets longer: its first launch (Windows: a Defender scan, the firewall prompt,
+		// WebView2's first start) can hold up ICE after the answer is out.
+		...(deps.connectTimeoutMs !== undefined
+			? { connectTimeoutMs: deps.connectTimeoutMs }
+			: binary.data.fresh
+				? { connectTimeoutMs: FIRST_CONNECT_TIMEOUT_MS }
+				: {}),
 		...(opts.signal ? { signal: opts.signal } : {}),
 		onConnected,
 	});
@@ -120,10 +142,20 @@ function outcome(
 	result: WardenSessionResult
 ): LiveOutcome {
 	if (result.kind === "fallback") return { kind: "fallback", reason: result.reason };
+	if (result.kind === "viewer_failed") {
+		reportError(ctx, "view", `${result.reason}; lease ${lease.id} is kept`);
+		return { kind: "done", code: 1 };
+	}
+	if (result.kind === "superseded") {
+		if (!opts.json)
+			note(ctx, `another warden view opened ${lease.resource.name}; this one closed and lease ${lease.id} is kept`);
+		return { kind: "done", code: 0, kept: true };
+	}
 	if (result.kind === "lease_gone") {
 		reportError(ctx, "view", `lease ${lease.id} ended; the view closed`);
 		return { kind: "done", code: 11 };
 	}
-	if (!opts.json) note(ctx, `stopped viewing ${lease.resource.name}; lease ${lease.id} is kept`);
+	if (!opts.json && !opts.releaseOnClose)
+		note(ctx, `stopped viewing ${lease.resource.name}; lease ${lease.id} is kept`);
 	return { kind: "done", code: 0 };
 }

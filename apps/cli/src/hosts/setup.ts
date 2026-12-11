@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claimError } from "@delacour/warden-core/claim-errors";
@@ -9,6 +9,8 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { releaseTarget } from "../npm/platforms";
 import { currentBuild } from "../update/build-info";
+import { getAsset, githubReleaseUrl, sha256Hex } from "../update/fetch-asset";
+import type { Fetch } from "../update/npm-registry";
 import { CHECKSUMS_ASSET, downloadRelease, parseChecksums, releaseRepo } from "../update/release";
 import { keyComment } from "./keys";
 import { hostVersion, runOnHost, wardenJson } from "./remote";
@@ -62,7 +64,7 @@ export const spawnUpload: UploadFile = async (argv, file) => {
 };
 
 export type SetupOptions = {
-	/** the key that opens a normal shell on the host (default: the host's `--identity`) */
+	/** the key that opens a normal shell on the host (default: `setupShellIdentity`: the key kept from the last setup, else `--identity` unless it is the warden key, else ssh's own) */
 	setupIdentity?: string;
 	/** a warden binary to install instead of downloading this version's release (a dev / local build) */
 	binary?: string;
@@ -74,6 +76,8 @@ export type SetupOptions = {
 	/** skip `doctor --fetch-helper` (a host whose helper is managed another way, tests) */
 	noHelper?: boolean;
 	upload?: UploadFile;
+	/** the HTTPS download used when `gh` cannot fetch the release (tests) */
+	fetch?: Fetch;
 	log?: (line: string) => void;
 };
 
@@ -95,12 +99,59 @@ export function targetFromUname(uname: string): Result<string> {
 	return releaseTarget(platform, normalized);
 }
 
-function sha256(path: string): string {
-	return createHash("sha256").update(readFileSync(path)).digest("hex");
+/**
+ * `version`'s release binary for `target` in `dir`, checked against the release's `checksums.txt`: through `gh` when
+ * it works (private mirrors, rate limits), else a plain HTTPS download of the public release assets, so a fresh
+ * machine with no `gh` login can set a host up. The error names both attempts.
+ */
+export async function fetchReleaseBinary(
+	ctx: CommandContext,
+	input: { target: string; version: string; dir: string; fetch?: Fetch }
+): Promise<Result<string>> {
+	const asset = `warden-${input.target}`;
+	const path = join(input.dir, asset);
+	const verify = (sumsText: string, bytes: Uint8Array, from: string): Result<string> => {
+		const expected = parseChecksums(sumsText).get(asset);
+		if (expected === undefined) return err(`${from}: ${CHECKSUMS_ASSET} has no entry for ${asset}`);
+		return sha256Hex(bytes) === expected
+			? ok(path)
+			: err(`${asset}: checksum does not match ${CHECKSUMS_ASSET} (${from})`);
+	};
+
+	const tag = `v${input.version}`;
+	const release = { tag, version: input.version, assets: [] };
+	const viaGh = await downloadRelease(ctx.exec, releaseRepo(ctx.env), release, asset, input.dir);
+	if (viaGh.success) {
+		const sumsPath = join(input.dir, CHECKSUMS_ASSET);
+		if (existsSync(sumsPath) && existsSync(path)) {
+			return verify(readFileSync(sumsPath, "utf8"), readFileSync(path), `gh release download ${tag}`);
+		}
+	}
+
+	const base = githubReleaseUrl(ctx.env, input.version);
+	const fetchUrl = input.fetch ?? ((url: string) => fetch(url));
+	const ghWhy = viaGh.success ? "gh left no files" : viaGh.error.split("\n")[0];
+	const tried = (why: string) =>
+		err(
+			`could not download ${asset} ${tag}: gh (${ghWhy}); HTTPS (${why}). Pass --binary <path to a warden for ${input.target}>`
+		);
+	const sums = await getAsset(fetchUrl, `${base}/${CHECKSUMS_ASSET}`, CHECKSUMS_ASSET);
+	if (sums.kind !== "ok") return tried(sums.error);
+	const binary = await getAsset(fetchUrl, `${base}/${asset}`, asset);
+	if (binary.kind !== "ok") return tried(binary.error);
+	const checked = verify(new TextDecoder().decode(sums.data), binary.data, base);
+	if (!checked.success) return checked;
+	writeFileSync(path, binary.data, { mode: 0o755 });
+	return ok(path);
 }
 
-/** This version's release binary for `target`, downloaded with gh and checked against the release checksums. */
-async function releaseBinary(ctx: CommandContext, target: string, dir: string): Promise<Result<string>> {
+/** This build's release binary for `target`; a dev / local build has none to install. */
+async function releaseBinary(
+	ctx: CommandContext,
+	target: string,
+	dir: string,
+	fetchUrl?: Fetch
+): Promise<Result<string>> {
 	const build = currentBuild();
 	if (build.channel !== "release") {
 		return err(
@@ -110,20 +161,28 @@ async function releaseBinary(ctx: CommandContext, target: string, dir: string): 
 			)
 		);
 	}
-	const asset = `warden-${target}`;
-	const tag = `v${build.version}`;
-	const got = await downloadRelease(
-		ctx.exec,
-		releaseRepo(ctx.env),
-		{ tag, version: build.version, assets: [] },
-		asset,
-		dir
-	);
-	if (!got.success) return got;
-	const sums = parseChecksums(readFileSync(join(dir, CHECKSUMS_ASSET), "utf8"));
-	const path = join(dir, asset);
-	if (sums.get(asset) !== sha256(path)) return err(`${asset}: checksum does not match ${CHECKSUMS_ASSET}`);
-	return ok(path);
+	return fetchReleaseBinary(ctx, {
+		target,
+		version: build.version,
+		dir,
+		...(fetchUrl !== undefined ? { fetch: fetchUrl } : {}),
+	});
+}
+
+/**
+ * The key for `host setup`'s normal shell: `--setup-identity`, else the one kept from an earlier setup, else the
+ * record's `identity` unless that is already this laptop's warden key (a set-up host: that key only reaches the
+ * forced command), in which case ssh's own default keys / agent.
+ */
+export function setupShellIdentity(host: HostRecord, flag: string | undefined, wardenKey: string): string | undefined {
+	if (flag !== undefined) return flag;
+	if (host.setupIdentity !== undefined) return host.setupIdentity;
+	return host.identity === wardenKey ? undefined : host.identity;
+}
+
+/** stderr of a command `warden __host-serve` refused (the ssh key hit warden's forced command). */
+export function isForcedCommandRefusal(stderr: string): boolean {
+	return /__host-serve\b.*\brefused\b/.test(stderr);
 }
 
 /** POSIX sh that installs stdin as `<dir>/warden` atomically and prints its absolute path. */
@@ -151,14 +210,30 @@ export async function setupHost(
 	opts: SetupOptions
 ): Promise<Result<SetupOutcome>> {
 	const log = opts.log ?? (() => undefined);
-	const identity = opts.setupIdentity ?? host.identity;
-	const shell: HostRecord = { ...host, ...(identity !== undefined ? { identity } : {}) };
+	const identity = setupShellIdentity(host, opts.setupIdentity, laptopKeyPath(wardenHome(ctx.env)));
+	const { identity: _granted, ...rest } = host;
+	const shell: HostRecord = { ...rest, ...(identity !== undefined ? { identity } : {}) };
 	const key = await ensureLaptopKey(ctx);
 	if (!key.success) return key;
 
 	const uname = await runOnHost(ctx, shell, ["uname", "-sm"], { trustNew: host.hostKey === undefined });
-	if (!uname.success) return uname;
-	if (uname.data.exitCode !== 0) return err(`${host.name}: uname failed: ${uname.data.stderr.trim()}`);
+	if (!uname.success) {
+		// a key kept from the last setup that no longer logs in (rotated, deleted): say where it came from
+		const kept = opts.setupIdentity === undefined && identity !== undefined && identity === host.setupIdentity;
+		return kept
+			? err(
+					`${uname.error} (the setup key ${identity} was kept from the last \`warden host setup ${host.name}\`: if it changed, pass --setup-identity <key that logs in to ${host.name}>)`
+				)
+			: uname;
+	}
+	if (uname.data.exitCode !== 0) {
+		if (isForcedCommandRefusal(uname.data.stderr)) {
+			return err(
+				`${host.name}: the setup shell reached warden's forced command, not a normal shell (${identity ?? "ssh's default key"} is a warden grant there): pass --setup-identity <key that logs in to ${host.name}>`
+			);
+		}
+		return err(`${host.name}: uname failed: ${uname.data.stderr.trim()}`);
+	}
 	const target = targetFromUname(uname.data.stdout);
 	if (!target.success) return target;
 
@@ -167,7 +242,7 @@ export async function setupHost(
 		let binary = opts.binary;
 		if (binary === undefined) {
 			log(`downloading warden ${currentBuild().version} for ${target.data}…`);
-			const got = await releaseBinary(ctx, target.data, scratch);
+			const got = await releaseBinary(ctx, target.data, scratch, opts.fetch);
 			if (!got.success) return got;
 			binary = got.data;
 		}
@@ -228,7 +303,13 @@ export async function setupHost(
 			return err(`${host.name}: host grant failed: ${granted.data.stderr.trim()}`);
 		}
 
-		const final: HostRecord = { ...host, identity: key.data.path, wardenPath, version: version.data };
+		const final: HostRecord = {
+			...host,
+			identity: key.data.path,
+			...(identity !== undefined ? { setupIdentity: identity } : {}),
+			wardenPath,
+			version: version.data,
+		};
 		const through = await hostVersion(ctx, final);
 		if (!through.success) return through;
 		putHost(ctx.store(), final);

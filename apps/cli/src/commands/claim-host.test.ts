@@ -23,7 +23,11 @@ function context(argv: string[], remotes: string[][] = []): TestContext {
 			remotes.push(remote);
 			if (remote[0] === "claim") return { exitCode: 0, stdout: CLAIMED, stderr: "" };
 			if (remote[0] === "heartbeat") return { exitCode: 0, stdout: '{"heartbeat":["R1"],"unknown":[]}', stderr: "" };
-			return { exitCode: 0, stdout: '{"released":["R1"]}', stderr: "" };
+			return {
+				exitCode: 0,
+				stdout: '{"released":["R1"],"shutdown":["HOST-UDID"],"notes":["kept U2: booted by someone else"]}',
+				stderr: "",
+			};
 		},
 	});
 	ctx.env.WARDEN_SESSION_ID = "s1";
@@ -77,7 +81,10 @@ describe("warden claim --host", () => {
 		expect(JSON.parse(ctx.stdout.join("")).leases).toHaveLength(1);
 		expect(await releaseCommand.run(again(ctx, [id, "--shutdown", "--json"]))).toBe(0);
 		expect(remotes.at(-1)).toEqual(["release", "R1", "--json", "--shutdown"]);
-		expect(JSON.parse(ctx.stdout.join("")).hostReleased).toEqual(["R1"]);
+		const doc = JSON.parse(ctx.stdout.join(""));
+		expect(doc.hostReleased).toEqual(["R1"]);
+		expect(doc.shutdown).toEqual(["HOST-UDID"]);
+		expect(doc.notes).toContain("on the host: kept U2: booted by someone else");
 		expect(ctx.db.listLeases()).toHaveLength(0);
 	});
 });

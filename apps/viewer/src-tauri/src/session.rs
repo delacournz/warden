@@ -177,6 +177,12 @@ pub enum Event<'a> {
     Signal {
         data: &'a serde_json::Value,
     },
+    /// Why the window's session ended, just before exit 0 (`window` = the user closed it;
+    /// `superseded` = another `open` of the same device took the window). Not printed when the host
+    /// drops without saying, so a missing `closed` reads as a host that went away.
+    Closed {
+        reason: crate::ipc::CloseReason,
+    },
 }
 
 pub fn event_line(event: &Event) -> String {

@@ -22,6 +22,7 @@ import {
 	resolveAutoProfile,
 	resolveDefaultMax,
 	resolveOwner,
+	resolveOwnerOf,
 	resolvePriority,
 	UNCAPPED_POOL,
 	withNamedPhysical,
@@ -625,5 +626,50 @@ describe("resolveDefaultMax", () => {
 		expect(resolveDefaultMax(defaulted.request, capacity, defaulted).max).toBeGreaterThan(defaulted.request.max);
 		const explicit = flags("2");
 		expect(resolveDefaultMax(explicit.request, capacity, explicit).max).toBe(2);
+	});
+});
+
+describe('resolveOwnerOf: a shell that ran warden in place (bash -c "claim && view")', () => {
+	/** a real process (its start time is read), standing for the shell that became this warden */
+	const SHELL = process.pid;
+	const OUTER = 4000;
+	const portLease = (c: TestContext, pid: number) =>
+		c.db.insertLease(
+			{ resource: { kind: "port", port: 4100 }, owner: { kind: "user", pid, cwd: c.cwd }, ttlMs: 60_000 },
+			c.now()
+		);
+
+	test("the claim (forked: parent = the shell) owns as the shell", () => {
+		ctx = testContext([]);
+		expect(resolveOwnerOf(ctx, { pid: 5000, ppid: SHELL })).toMatchObject({ kind: "user", pid: SHELL });
+	});
+
+	test("the last command, exec'd by the shell (its pid, the shell's parent), owns the shell's leases", () => {
+		ctx = testContext([]);
+		portLease(ctx, SHELL);
+		expect(resolveOwnerOf(ctx, { pid: SHELL, ppid: OUTER })).toMatchObject({ kind: "user", pid: SHELL });
+	});
+
+	test("the same through the npm shim: the shim has the shell's pid", () => {
+		ctx = testContext([], {});
+		ctx.env.WARDEN_SHIM_PID = String(SHELL);
+		ctx.env.WARDEN_SHIM_PPID = String(OUTER);
+		portLease(ctx, SHELL);
+		expect(resolveOwnerOf(ctx, { pid: 6000, ppid: SHELL })).toMatchObject({ kind: "user", pid: SHELL });
+	});
+
+	test("no lease held by this process: the invoking shell, as before", () => {
+		ctx = testContext([]);
+		portLease(ctx, 777);
+		expect(resolveOwnerOf(ctx, { pid: SHELL, ppid: OUTER })).toMatchObject({ kind: "user", pid: OUTER });
+	});
+
+	test("a lease its pid held before this process started (pid reuse) is not adopted", () => {
+		ctx = testContext([]);
+		ctx.db.insertLease(
+			{ resource: { kind: "port", port: 4100 }, owner: { kind: "user", pid: SHELL, cwd: ctx.cwd }, ttlMs: 60_000 },
+			ctx.now() - 24 * 3_600_000
+		);
+		expect(resolveOwnerOf(ctx, { pid: SHELL, ppid: OUTER })).toMatchObject({ kind: "user", pid: OUTER });
 	});
 });

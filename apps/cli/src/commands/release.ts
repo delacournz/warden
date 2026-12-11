@@ -72,7 +72,7 @@ async function releaseElsewhere(ctx: CommandContext, leases: readonly Lease[], s
 		: { stopped: [], notes: [], stopReasons: {} };
 	const host = leases.some((l) => l.resource.kind === "host-device")
 		? await (await import("../hosts/claim")).releaseHostLeases(ctx, leases, { shutdown })
-		: { released: [], notes: [] };
+		: { released: [], notes: [], failed: [], shutdown: [], hostNotes: [] };
 	return { remote, host };
 }
 
@@ -100,7 +100,7 @@ async function release(ctx: CommandContext, ids: string[], opts: ReleaseOpts): P
 				})
 			: { shutdown: [], notes: [], kept: [], deleted: [] };
 	const { remote, host } = await releaseElsewhere(ctx, leases, opts.shutdown === true);
-	notes.push(...remote.notes, ...host.notes);
+	notes.push(...remote.notes, ...host.notes, ...host.hostNotes.map((n) => `on the host: ${n}`));
 	await releaseDevices(
 		ctx,
 		leases.map((l) => l.id),
@@ -116,6 +116,7 @@ async function release(ctx: CommandContext, ids: string[], opts: ReleaseOpts): P
 		...(shutdown.length > 0 ? [color.green(`shut down ${shutdown.join(" ")}`)] : []),
 		...(remote.stopped.length > 0 ? [color.green(`stopped remote ${remote.stopped.join(" ")}`)] : []),
 		...(host.released.length > 0 ? [color.green(`released on the host ${host.released.join(" ")}`)] : []),
+		...(host.shutdown.length > 0 ? [color.green(`shut down on the host ${host.shutdown.join(" ")}`)] : []),
 		...(deleted.length > 0
 			? [color.green(`deleted ${deleted.join(" ")} (ephemeral; the next claim clones fresh)`)]
 			: []),
@@ -127,7 +128,7 @@ async function release(ctx: CommandContext, ids: string[], opts: ReleaseOpts): P
 	const doc: ReleaseJson = {
 		schemaVersion: SCHEMA_VERSIONS["warden.release"],
 		released: leases.map((l) => l.id),
-		shutdown,
+		shutdown: [...shutdown, ...host.shutdown],
 		remoteStopped: remote.stopped,
 		remoteStopReasons: remote.stopReasons,
 		hostReleased: host.released,

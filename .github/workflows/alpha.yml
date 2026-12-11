@@ -1,0 +1,324 @@
+name: alpha
+
+# Every push to `develop` that carries a pending changeset publishes an alpha snapshot: each published
+# package at `x.y.z-alpha.<datetime>` (the version the next release would cut, plus a suffix that sorts
+# after every earlier snapshot), to npm under the `alpha` dist-tag, plus a GitHub prerelease `v<that>`.
+#
+#   feature PR ─▶ develop ─▶ this workflow ─▶ npm @alpha + GitHub prerelease
+#
+# `latest` is never touched: only release.yml, on a `v*` tag promote.yml pushes, moves it. The snapshot
+# bump is never committed; the runner's working tree is thrown away. A push with nothing pending (the
+# version PR's merge, a docs-only merge) publishes nothing and exits green.
+#
+# Why a GitHub prerelease and not just npm: @delacour/warden-e2e downloads the Android audit jar and the
+# passkeys provider APK from `releases/download/v<version>/`, and `warden doctor --fetch-helper` the
+# simulator helper, so every published version needs its release assets. A prerelease is never
+# `releases/latest` (what `warden update` and the helper fallback read), and release.yml ignores
+# `v*-*` tags, so the tag it creates starts no stable release.
+#
+# npm trusted publishing binds to this filename: each published package needs a trusted publisher for
+# `alpha.yml` on npmjs.com beside release.yml's. Rename the file and every publish is refused.
+on:
+  push:
+    branches: [develop]
+
+permissions: {}
+
+# Queue, never cancel: a cancelled run can leave some packages published and others not, and the next
+# run's snapshot is a different version.
+concurrency:
+  group: alpha
+  cancel-in-progress: false
+
+jobs:
+  # Cheap Linux gate so a push with nothing pending never waits for a macOS runner. Reads files only.
+  detect:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      pending: ${{ steps.pending.outputs.pending }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: pending
+        run: |
+          count=$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md | wc -l | tr -d ' ')
+          echo "$count pending changeset(s)"
+          if [ "$count" = "0" ]; then echo "nothing pending: no alpha to publish" >> "$GITHUB_STEP_SUMMARY"; fi
+          echo "pending=$([ "$count" != "0" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  # Same build as release.yml (xcode-27 for warden-simd, read-only token, no publish credentials), on a
+  # snapshot version. Lint/typecheck/tests are not re-run: develop only moves through signed-off PRs.
+  build:
+    needs: detect
+    if: needs.detect.outputs.pending == 'true'
+    runs-on: xcode-27
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      # The changesets CLI bin runs on node and needs Node 22+; the runner image may ship older.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Select newest Xcode
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app /Applications/Xcode-*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+          swift --version
+
+      # `@delacournz/cli-telemetry` (GitHub Packages, private) is a hard dependency of apps/cli; the job
+      # token reads it. No caches, like release.yml: a publish never installs from a cache a dispatched
+      # ci.yml run (which may run reviewed fork code) wrote.
+      - run: bun install --frozen-lockfile
+        env:
+          NPM_TOKEN: ${{ github.token }}
+
+      # `.changeset/config.json` `snapshot` gives `x.y.z-alpha.<datetime>`; the fixed group keeps
+      # @delacour/warden and @delacour/warden-e2e on one version. Writing changelog entries makes
+      # `@changesets/changelog-github` ask the API who wrote each commit, so it needs a token.
+      - name: Version as an alpha snapshot
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bunx changeset version --snapshot alpha
+
+      - id: version
+        run: |
+          version=$(jq -r .version apps/cli/package.json)
+          case "$version" in
+            *-alpha.*) ;;
+            *) echo "apps/cli version $version is not an alpha snapshot: refusing to publish" >&2; exit 1 ;;
+          esac
+          echo "alpha snapshot: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build warden-simd
+        run: |
+          if [ "$(uname -m)" != arm64 ]; then echo "runner is $(uname -m): warden-simd ships as darwin-arm64" >&2; exit 1; fi
+          bun run --cwd packages/e2e native:deps
+          bun run --cwd packages/e2e native:build
+
+      # warden-stream: `build:npm --require-helper` fails without it (same as release.yml).
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # v1 (stable toolchain)
+        with:
+          toolchain: stable
+
+      - name: Build warden-stream
+        run: bun run --cwd packages/e2e native:stream
+
+      - name: Build release binaries
+        run: bun run --cwd apps/cli build:release
+
+      - name: Pack warden-simd release asset
+        run: bun run --cwd apps/cli build:helper-asset
+
+      - name: Stage npm packages
+        env:
+          WARDEN_NPM_REPO_LINKS: ${{ github.event.repository.private == false && '1' || '0' }}
+        run: bun run --cwd apps/cli build:npm --require-helper
+
+      - run: tar -czf dist.tgz -C apps/cli dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alpha-dist
+          path: dist.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  # The desktop viewer `warden view` downloads for this version (release.yml's `viewer` job, unsigned): without it a
+  # prerelease's `warden view` falls back to the browser page. Beside `build`; publish needs both.
+  #
+  # Unsigned on purpose: the Apple / Windows signing secrets live in the `release` environment, which only `v*` tags
+  # may deploy to. `warden view` downloads the tarball itself (no quarantine attribute) and the arm64 linker signs
+  # ad hoc, so an unsigned build opens; a browser download of it would be Gatekeeper-blocked.
+  # No rust-cache: like `build`, a publish never builds from a cache a dispatched ci.yml run could have written.
+  viewer:
+    name: viewer (${{ matrix.target }})
+    needs: detect
+    if: needs.detect.outputs.pending == 'true'
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: darwin-arm64
+            triple: aarch64-apple-darwin
+            runner: namespace-profile-mac-small
+          # Cross-compiled on the arm64 runner.
+          - target: darwin-x64
+            triple: x86_64-apple-darwin
+            runner: namespace-profile-mac-small
+          - target: win32-x64
+            triple: x86_64-pc-windows-msvc
+            runner: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: namespacelabs/nscloud-checkout-action@66f2dc6f6c42a8ac6c4e53473c4840006822831e # v9.0.1
+        if: runner.os == 'macOS'
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: runner.os == 'Windows'
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # v1 (stable toolchain)
+        with:
+          toolchain: stable
+          targets: ${{ matrix.triple }}
+
+      # apps/viewer depends on `@delacournz/apogee` (GitHub Packages): NPM_READ_TOKEN when set, else the job
+      # token (`packages: read`; the package grants this repo Actions read access).
+      - run: bun install --frozen-lockfile --filter @delacour/warden-viewer
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || github.token }}
+
+      - name: Build (macOS, unsigned)
+        if: runner.os == 'macOS'
+        run: bun run --cwd apps/viewer tauri:build -- --target ${{ matrix.triple }} --bundles app
+
+      # A bare exe: no installer bundle.
+      - name: Build (Windows, unsigned)
+        if: runner.os == 'Windows'
+        run: bun run --cwd apps/viewer tauri:build -- --target ${{ matrix.triple }} --no-bundle
+
+      - name: Pack release asset
+        run: bun run --cwd apps/viewer pack:asset ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: viewer-${{ matrix.target }}
+          path: apps/viewer/dist-assets/warden-viewer-${{ matrix.target }}.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  # Holds the publish credentials, never installs or runs repo code (no checkout).
+  publish:
+    needs: [build, viewer]
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write # npm trusted publishing + provenance
+    steps:
+      # The `release tags` ruleset lets only the release App (and admins) create `v*` tags, so the
+      # prerelease (which creates its tag) is made with the App token.
+      - id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: alpha-dist
+
+      - run: tar -xzf dist.tgz
+
+      # The viewer tarballs, each from its own matrix leg. Not npm packages: they only ride the prerelease.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: viewer-*
+          path: viewer-assets
+          merge-multiple: true
+
+      # Merge, never overwrite: dist/SHA256SUMS already lists the warden-simd helper, and `warden view` checks the
+      # tarball against it. A rerun replaces a viewer line.
+      - name: List viewer assets in SHA256SUMS
+        run: |
+          for target in darwin-arm64 darwin-x64 win32-x64; do
+            asset="warden-viewer-$target.tgz"
+            [ -f "viewer-assets/$asset" ] || { echo "missing $asset" >&2; exit 1; }
+            grep -v "  $asset\$" dist/SHA256SUMS > dist/SHA256SUMS.tmp || true
+            (cd viewer-assets && sha256sum "$asset") >> dist/SHA256SUMS.tmp
+            mv dist/SHA256SUMS.tmp dist/SHA256SUMS
+          done
+          cat dist/SHA256SUMS
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # Assets first: the npm version asks for them by `v<version>` the moment it is installable. A rerun
+      # finds the prerelease already made and replaces its assets instead of failing on create.
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          assets=(dist/warden-* dist/checksums.txt dist/SHA256SUMS viewer-assets/warden-viewer-*.tgz)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "prerelease $tag already exists, replacing assets"
+            gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "$tag" \
+              --notes "Alpha snapshot of develop at $GITHUB_SHA. Install: \`npm i -g @delacour/warden@alpha\`."
+          fi
+
+      # Same order and skip-if-published as release.yml, under `alpha`. OIDC only, never NPM_TOKEN.
+      - name: Publish to npm under alpha
+        env:
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          provenance=""
+          if [ "$REPO_PRIVATE" = "false" ]; then provenance="--provenance"; fi
+          for dir in dist/npm/warden-darwin-*/ dist/npm/warden-linux-*/ dist/npm/warden/ dist/npm/warden-e2e/; do
+            name=$(node -p "require('./$dir/package.json').name")
+            version=$(node -p "require('./$dir/package.json').version")
+            if npm view "$name@$version" version > /dev/null 2>&1; then
+              echo "$name@$version already published, skipping"
+              continue
+            fi
+            npm publish "./$dir" --access public --ignore-scripts --tag alpha $provenance
+          done
+
+      - name: Wait until npm serves every package
+        timeout-minutes: 45
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          start=$(date +%s)
+          for dir in dist/npm/warden-darwin-*/ dist/npm/warden-linux-*/ dist/npm/warden/ dist/npm/warden-e2e/; do
+            name=$(node -p "require('./$dir/package.json').name")
+            until npm view "$name@$VERSION" version --prefer-online > /dev/null 2>&1; do
+              echo "$name@$VERSION not served yet ($(( $(date +%s) - start ))s)"
+              sleep 30
+            done
+            echo "$name@$VERSION live after $(( $(date +%s) - start ))s"
+          done
+          {
+            echo "## Published \`$VERSION\` under \`alpha\`"
+            echo
+            echo '```bash'
+            echo "npm i -g @delacour/warden@alpha"
+            echo "bun add -d @delacour/warden-e2e@alpha"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

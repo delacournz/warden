@@ -23,12 +23,29 @@ function isViewerTarget(value: string): value is ViewerTarget {
 	return VIEWER_TARGETS.some((target) => target === value);
 }
 
-/** `process.platform` + `process.arch` → viewer target, or the reason there is none. */
-export function viewerTarget(platform: string, arch: string): Result<ViewerTarget> {
+/**
+ * WSL (1 or 2): Linux userland on a Windows PC, which can run a Windows `.exe` through interop. `WSL_DISTRO_NAME` /
+ * `WSL_INTEROP` are set in a WSL shell; `osrelease` (`/proc/sys/kernel/osrelease`, read by the caller) names
+ * `microsoft` on its kernel even when the env was scrubbed (`sudo`, `env -i`).
+ */
+export function isWsl(platform: string, env: Readonly<Record<string, string | undefined>>, osrelease = ""): boolean {
+	if (platform !== "linux") return false;
+	if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) return true;
+	return osrelease.toLowerCase().includes("microsoft");
+}
+
+/**
+ * `process.platform` + `process.arch` → viewer target, or the reason there is none. Under WSL on x64 the Windows
+ * viewer is the target: warden launches `warden-viewer.exe` through interop.
+ */
+export function viewerTarget(platform: string, arch: string, wsl = false): Result<ViewerTarget> {
+	if (wsl && platform === "linux" && arch === "x64") return ok("win32-x64");
 	const target = `${platform}-${arch}`;
-	return isViewerTarget(target)
-		? ok(target)
-		: err(
-				`warden view isn't available on ${platform}${platform === "linux" ? "" : `-${arch}`} yet (viewer builds: ${VIEWER_TARGETS.join(", ")})`
-			);
+	if (isViewerTarget(target)) return ok(target);
+	if (platform === "linux") {
+		return err(
+			`warden view isn't available on linux yet (viewer builds: ${VIEWER_TARGETS.join(", ")}; under WSL2 on x64 warden uses the Windows viewer)`
+		);
+	}
+	return err(`warden view isn't available on ${platform}-${arch} yet (viewer builds: ${VIEWER_TARGETS.join(", ")})`);
 }

@@ -1,9 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { CHROME_HEIGHT, CHROME_WIDTH, SCREEN_PADDING, screenPadding, TITLEBAR_HEIGHT } from "./layout.ts";
+import {
+	ACTIONBAR_HEIGHT,
+	CHROME_HEIGHT,
+	CHROME_WIDTH,
+	SCREEN_PADDING,
+	screenPadding,
+	TITLEBAR_HEIGHT,
+} from "./layout.ts";
 
 describe("window chrome", () => {
-	test("vertical chrome is the bar plus the screen padding the markup applies", () => {
-		expect(CHROME_HEIGHT).toBe(TITLEBAR_HEIGHT + SCREEN_PADDING.top + SCREEN_PADDING.bottom);
+	test("vertical chrome is the titlebar, the action bar and the screen padding the markup applies", () => {
+		expect(CHROME_HEIGHT).toBe(TITLEBAR_HEIGHT + ACTIONBAR_HEIGHT + SCREEN_PADDING.top + SCREEN_PADDING.bottom);
 	});
 
 	test("horizontal chrome is the side padding on both sides", () => {

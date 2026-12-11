@@ -524,7 +524,10 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.command("setup")
 				.description("install this warden on the host (no sudo), fetch its helper, grant this laptop's key")
 				.argument("<name>", "host name")
-				.option("--setup-identity <file>", "ssh key that opens a normal shell on the host (default: --identity)")
+				.option(
+					"--setup-identity <file>",
+					"ssh key that opens a normal shell on the host (default: the one the last setup used, else --identity)"
+				)
 				.option("--binary <file>", "install this warden binary (a dev / local build) instead of the release")
 				.option("--install-dir <dir>", "where warden goes on the host (default: ~/.local/bin)")
 				.option("--authorized-keys <file>", "the host's authorized_keys (default: ~/.ssh/authorized_keys)")
