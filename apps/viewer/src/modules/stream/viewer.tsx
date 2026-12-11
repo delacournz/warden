@@ -41,7 +41,8 @@ function message(e: unknown): string {
 }
 
 /**
- * The whole window: a rounded surface holding one slim bar and the device screen. The first frame
+ * The whole window: a rounded surface holding the titlebar, the device screen and the action bar
+ * under it. The first frame
  * resizes the window to the device aspect (again on rotation; Rust then holds that ratio through
  * user resizes) and tells the CLI the stream is up. With a view-scope
  * session, or the toggle on watch, the screen is inert; in drive mode it gets a ring, a pointer
