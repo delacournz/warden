@@ -4,7 +4,15 @@ import { note, reportError, warn } from "../output";
 import type { IceMode } from "../stream/ice";
 import type { ViewLiveDeps } from "../viewer/view-live";
 
-type ViewOpts = { watch?: true; json?: true; browser?: true; keep?: true; ice?: string; iceServers?: string };
+type ViewOpts = {
+	watch?: true;
+	json?: true;
+	browser?: true;
+	keep?: true;
+	shutdown?: boolean;
+	ice?: string;
+	iceServers?: string;
+};
 
 export type ViewDeps = {
 	live?: ViewLiveDeps;
@@ -64,15 +72,18 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 	const watch = opts.watch === true;
 	const json = opts.json === true;
 	const releaseOnClose = releasesOnClose(ctx, lease, opts.keep === true);
+	// `--no-shutdown` keeps the host's device running for a quick re-claim; the host decides which it may shut down
+	const shutdownOnClose = releaseOnClose && opts.shutdown !== false;
 	// set when the view ended without the user closing it (another view took the device): nothing to release
 	let kept = false;
 	const shown = async (): Promise<number> => {
-		if (opts.browser) return await page(ctx, lease, { watch, json, releaseOnClose }, { signal: stop.signal });
+		if (opts.browser)
+			return await page(ctx, lease, { watch, json, releaseOnClose, shutdownOnClose }, { signal: stop.signal });
 		const { triedPaths, viewLive } = await import("../viewer/view-live");
 		const live = await viewLive(
 			ctx,
 			lease,
-			{ watch, json, ice: ice.data, signal: stop.signal, releaseOnClose },
+			{ watch, json, ice: ice.data, signal: stop.signal, releaseOnClose, shutdownOnClose },
 			deps.live
 		);
 		if (live.kind === "done") {
@@ -81,13 +92,18 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 		}
 		if (stop.signal.aborted) return 0;
 		warn(ctx, `${live.reason} (tried: ${triedPaths(ice.data)}); showing screenshots instead`);
-		return await page(ctx, lease, { watch, json, reason: live.reason, releaseOnClose }, { signal: stop.signal });
+		return await page(
+			ctx,
+			lease,
+			{ watch, json, reason: live.reason, releaseOnClose, shutdownOnClose },
+			{ signal: stop.signal }
+		);
 	};
 	try {
 		const code = await shown();
 		// 0 = the window closed or Ctrl-C (11 = the lease already ended; anything else is a failure to show it)
 		if (code === 0 && !kept && releaseOnClose && isHostLease(lease)) {
-			note(ctx, await (deps.release ?? releaseViewedLease)(ctx, lease));
+			note(ctx, await (deps.release ?? releaseViewedLease)(ctx, lease, { shutdown: shutdownOnClose }));
 		}
 		return code;
 	} finally {
@@ -107,6 +123,10 @@ export function createViewCommand(deps: ViewDeps = {}) {
 				.option("--watch", "read-only: no taps, swipes or typing")
 				.option("--browser", "the screenshot page in a browser tab instead of the live viewer")
 				.option("--keep", "keep a host lease when the view closes (default: release it, here and on the host)")
+				.option(
+					"--no-shutdown",
+					"on close, release the host lease but leave its device running (default: shut down one warden created or the claim booted)"
+				)
 				.option("--ice <mode>", "auto (LAN, tailnet + Cloudflare STUN) | lan (no external call)")
 				.option("--ice-servers <json>", "BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS")
 				.option("--json", "machine-readable output")

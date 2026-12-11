@@ -69,7 +69,7 @@ async function pickLeases(ctx: CommandContext, opts: ReleaseOpts): Promise<Picke
 async function releaseElsewhere(ctx: CommandContext, leases: readonly Lease[], shutdown: boolean) {
 	const host = leases.some((l) => l.resource.kind === "host-device")
 		? await (await import("../hosts/claim")).releaseHostLeases(ctx, leases, { shutdown })
-		: { released: [], notes: [], failed: [] };
+		: { released: [], notes: [], failed: [], shutdown: [], hostNotes: [] };
 	return { host };
 }
 

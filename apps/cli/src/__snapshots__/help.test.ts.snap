@@ -5399,6 +5399,9 @@ Options:
                         viewer
   --keep                keep a host lease when the view closes (default: release
                         it, here and on the host)
+  --no-shutdown         on close, release the host lease but leave its device
+                        running (default: shut down one warden created or the
+                        claim booted)
   --ice <mode>          auto (LAN, tailnet + Cloudflare STUN) | lan (no external
                         call)
   --ice-servers <json>  BYO iceServers (TURN); prefer WARDEN_STREAM_ICE_SERVERS
