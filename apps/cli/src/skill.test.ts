@@ -33,6 +33,7 @@ describe("embedded skill folder", () => {
 			"references/specs.md",
 			"references/authoring.md",
 			"references/suites.md",
+			"references/cloud.md",
 			"references/hosts.md",
 			"references/troubleshooting.md",
 		]);

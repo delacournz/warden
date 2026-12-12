@@ -157,7 +157,8 @@ describe("cpu-guard check", () => {
 		const slow = await runGuard({ WARDEN_BENCH_RUN_DIR: candidate(12) });
 		expect(slow.code).toBe(1);
 		expect(slow.out).toContain("regression: warden cpu-s/rep 2.66 → 12.00 (+351.1 %) exceeds 10 %");
-	});
+		// two real guard runs, each a bun child: seconds of process start-up on a loaded host
+	}, 30_000);
 });
 
 describe("applyFilters", () => {

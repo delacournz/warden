@@ -22,6 +22,10 @@ async function heartbeat(ctx: CommandContext, leaseIds: string[], opts: Heartbea
 	const { leases, unknown } = selectLeases(ctx, selector);
 	const ids = leases.map((l) => l.id);
 	ctx.store().heartbeat(ids, ctx.now());
+	if (leases.some((l) => l.resource.kind === "remote-device")) {
+		const { heartbeatRemoteLeases } = await import("../remote/claim");
+		for (const n of await heartbeatRemoteLeases(ctx, leases)) warn(ctx, n);
+	}
 	if (leases.some((l) => l.resource.kind === "host-device")) {
 		const { heartbeatHostLeases } = await import("../hosts/claim");
 		const beat = await heartbeatHostLeases(ctx, leases);

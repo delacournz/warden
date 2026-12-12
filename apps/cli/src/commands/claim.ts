@@ -21,15 +21,20 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import type { ClaimJson } from "../contracts/claim.schema";
 import { SCHEMA_VERSIONS } from "../contracts/versions";
-import { emit, heading, reportError, table, warn } from "../output";
+import { emit, heading, note, reportError, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import { canPrompt, pickPhysical, reportPick } from "../physical-pick";
 import { withSpinner } from "../spinner-context";
+
+/** how long `--remote` waits for the hosted device to boot when `--wait` / `--no-wait` don't say */
+const REMOTE_BOOT_WAIT_MS = 5 * 60_000;
 
 type ClaimOpts = ClaimFlagValues & {
 	serial?: string[];
 	udid?: string[];
 	json?: true;
+	remote?: true;
+	view?: true;
 	host?: string;
 	idempotencyKey?: string;
 };
@@ -56,11 +61,12 @@ function idempotencyKeyOf(ctx: CommandContext, opts: ClaimOpts): string | undefi
 	return key === "" ? undefined : key;
 }
 
-/** Flags that can't go together: `--host` is its own kind of claim. */
+/** Flags that can't go together: `--host` is its own kind of claim, and only hosted devices have a viewer. */
 function conflictingFlags(opts: ClaimOpts): string | undefined {
-	if (opts.host !== undefined && (opts.physical || opts.serial || opts.udid)) {
-		return "--host claims on a warden host; it can't be combined with --physical, --serial or --udid";
+	if (opts.host !== undefined && (opts.remote || opts.view || opts.physical || opts.serial || opts.udid)) {
+		return "--host claims on a warden host; it can't be combined with --remote, --view, --physical, --serial or --udid";
 	}
+	if (opts.view && !opts.remote) return "--view needs --remote (only hosted devices have a viewer)";
 	return undefined;
 }
 
@@ -84,6 +90,7 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 		reportError(ctx, "claim", flags.error);
 		return 1;
 	}
+	if (opts.remote) return claimRemoteCommand(ctx, platform.data, flags.data, owner, opts, shortLived);
 	if (opts.host !== undefined) return claimHostCommand(ctx, opts.host, platform.data, flags.data, owner, opts);
 	// before the spinner and any lease: several usable phones are asked about, or refused (ambiguous_device, exit 2)
 	const picked = await pickPhysical(ctx, owner, [flags.data], { prompt: canPrompt(ctx, { json: opts.json }) });
@@ -133,6 +140,117 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 		)
 	);
 	return 0;
+}
+
+/** Why a remote claim bills the org it does, for the note: the link's path / remote, `WARDEN_ORG`, or the default. */
+function billingVia(billedTo: { orgVia: string; link?: string }): string {
+	switch (billedTo.orgVia) {
+		case "link":
+			return billedTo.link ?? "link";
+		case "env":
+			return "WARDEN_ORG";
+		case "account":
+			return "default";
+		default:
+			return billedTo.orgVia;
+	}
+}
+
+function noteBilling(
+	ctx: CommandContext,
+	billedTo: { organization?: string; account?: string; orgVia: string; link?: string }
+): void {
+	if (!billedTo.organization) return;
+	note(
+		ctx,
+		`billing ${billedTo.organization} (${billedTo.account ? `${billedTo.account}, ` : ""}via ${billingVia(billedTo)})`
+	);
+}
+
+function billingJson(billedTo: { organization?: string; account?: string; orgVia: string }): Record<string, string> {
+	return {
+		...(billedTo.account ? { account: billedTo.account } : {}),
+		...(billedTo.organization ? { organization: billedTo.organization } : {}),
+		via: billedTo.orgVia,
+	};
+}
+
+/**
+ * `claim --remote`: one hosted device through warden cloud instead of a local sim/emulator. Local capacity,
+ * allocation and windows don't apply; `--profile` / `--runtime` pick the device model / OS version.
+ */
+async function claimRemoteCommand(
+	ctx: CommandContext,
+	platform: Platform,
+	flags: ClaimFlags,
+	owner: Owner,
+	opts: ClaimOpts,
+	shortLived: boolean
+): Promise<number> {
+	const { color } = ctx.ui;
+	if (flags.request.physical) {
+		reportError(
+			ctx,
+			"claim",
+			"--remote leases a hosted device; it can't be combined with --physical, --serial or --udid"
+		);
+		return 1;
+	}
+	if (flags.request.count !== 1) {
+		reportError(ctx, "claim", "--remote claims one device at a time (drop --count)");
+		return 1;
+	}
+	if (!opts.json) heading(ctx, "claim", `${platform} · remote`);
+	const { claimRemote } = await import("../remote/claim");
+	const outcome = await withSpinner(ctx, `starting a remote ${platform} device…`, async (_sctx, spinner) => {
+		const result = await claimRemote(ctx, {
+			platform,
+			...(opts.profile ? { profile: opts.profile } : {}),
+			...(opts.runtime ? { runtime: opts.runtime } : {}),
+			ttlMs: flags.ttlMs,
+			waitMs: flags.waitMs > 0 ? flags.waitMs : REMOTE_BOOT_WAIT_MS,
+			owner,
+			...(flags.label ? { label: flags.label } : {}),
+			...(leasePidFor(owner) !== undefined ? { pid: leasePidFor(owner) } : {}),
+		});
+		if (result.success) spinner.succeed(`remote ${result.data.device.id} ready`);
+		else spinner.fail("remote claim failed");
+		return result;
+	});
+	if (!outcome.success) {
+		const { message, code, billingUrl } = outcome.error;
+		reportError(ctx, "claim", message, code ? { code, ...(billingUrl ? { billingUrl } : {}) } : undefined);
+		return 1;
+	}
+	if (shortLived) {
+		warn(ctx, `lease expires in ${formatDuration(flags.ttlMs)}; hold it with: warden heartbeat`);
+	}
+	const { lease, device, billedTo } = outcome.data;
+	if (!opts.json) noteBilling(ctx, billedTo);
+	const leases = [
+		{
+			leaseId: lease.id,
+			remote: true,
+			remoteId: device.id,
+			platform: device.platform,
+			name: device.deviceModel ?? `${device.platform}-remote`,
+			...(device.osVersion ? { osVersion: device.osVersion } : {}),
+			action: "remote",
+		},
+	];
+	emit(
+		ctx,
+		opts.json === true,
+		{ leases, remoteIds: [device.id], ...billingJson(billedTo) },
+		table(
+			ctx,
+			["LEASE", "REMOTE", "NAME", "ACTION"],
+			leases.map((l) => [l.leaseId, color.bold(l.remoteId), l.name, color.dim(l.action)])
+		)
+	);
+	if (!opts.view) return 0;
+	const { attachViewer } = await import("./view");
+	return attachViewer(ctx, "claim", lease, { scope: "drive", detach: false, json: opts.json === true, report: false });
 }
 
 /**
@@ -204,6 +322,8 @@ export const claimCommand = defineCommand({
 		withPhysicalOptions(
 			withClaimOptions(cmd.argument("[platform]", "ios | android (asked for when omitted in a terminal)"))
 		)
+			.option("--remote", "lease a hosted device from warden cloud (warden login first)")
+			.option("--view", "with --remote: open the device in the warden viewer and stay until it closes")
 			.option("--host <name>", "claim on a warden host (warden host add) over ssh; the host allocates and boots")
 			.option(
 				"--idempotency-key <key>",

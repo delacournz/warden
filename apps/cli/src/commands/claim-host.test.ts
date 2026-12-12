@@ -55,8 +55,8 @@ describe("warden claim --host", () => {
 		expect(ctx.db.listLeases()[0]?.resource.kind).toBe("host-device");
 	});
 
-	test("--host with --physical, --serial or --udid is a usage error", async () => {
-		for (const extra of [["--physical"], ["--serial", "R5"], ["--udid", "U1"]]) {
+	test("--host with --remote, --physical or --view is a usage error", async () => {
+		for (const extra of [["--remote"], ["--physical"], ["--view"]]) {
 			const ctx = context(["ios", "--host", "mac", ...extra]);
 			expect(await claimCommand.run(ctx)).toBe(1);
 			expect(ctx.stderr.join("\n")).toContain("--host");

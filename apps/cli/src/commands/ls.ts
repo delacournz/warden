@@ -1,9 +1,10 @@
 import { formatDuration } from "@delacour/warden-core/duration";
 import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
-import { describeOwner, ownerLocation, type Resource } from "@delacour/warden-core/types";
+import { describeOwner, type Lease, ownerLocation, type Resource } from "@delacour/warden-core/types";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { emit, plural, table } from "../output";
+import type { StopReason } from "../remote/api.types";
 
 export function describeResource(resource: Resource): string {
 	switch (resource.kind) {
@@ -13,9 +14,17 @@ export function describeResource(resource: Resource): string {
 			return `port ${resource.port}`;
 		case "build":
 			return `build ${resource.key}`;
+		case "remote-device":
+			return `remote ${resource.platform} ${resource.name} (${resource.id})`;
 		case "host-device":
 			return `${resource.platform} ${resource.name} (${resource.id}) on ${resource.host}`;
 	}
+}
+
+/** Remote leases only: why warden cloud stopped their devices (the module loads only when there are some). */
+async function stopReasons(ctx: CommandContext, leases: readonly Lease[]): Promise<Record<string, StopReason>> {
+	if (!leases.some((l) => l.resource.kind === "remote-device")) return {};
+	return (await import("../remote/claim")).remoteStopReasons(ctx, leases);
 }
 
 /** The host a lease's device is on: a warden host's name, else this machine (empty). */
@@ -23,7 +32,7 @@ function hostOf(resource: Resource): string {
 	return resource.kind === "host-device" ? resource.host : "";
 }
 
-function list(ctx: CommandContext, json: boolean, hostsOnly: boolean): number {
+async function list(ctx: CommandContext, json: boolean, hostsOnly: boolean): Promise<number> {
 	const { color } = ctx.ui;
 	const now = ctx.now();
 	const stored = ctx
@@ -31,15 +40,24 @@ function list(ctx: CommandContext, json: boolean, hostsOnly: boolean): number {
 		.listLeases()
 		.filter((l) => !hostsOnly || l.resource.kind === "host-device");
 	const showHost = stored.some((l) => l.resource.kind === "host-device");
-	const leases = stored.map((lease) => ({
-		...lease,
-		state: isLeaseAlive(lease, now, processAlive) ? "alive" : "stale",
-	}));
+	const reasons = await stopReasons(ctx, stored);
+	const leases = stored.map((lease) => {
+		const stopReason = lease.resource.kind === "remote-device" ? reasons[lease.resource.id] : undefined;
+		return {
+			...lease,
+			state: isLeaseAlive(lease, now, processAlive) ? "alive" : "stale",
+			...(stopReason ? { stopReason } : {}),
+		};
+	});
 	const rows = leases.map((l) => [
 		l.id,
 		...(showHost ? [hostOf(l.resource)] : []),
 		describeResource(l.resource),
-		l.state === "alive" ? color.green(l.state) : color.yellow(l.state),
+		l.stopReason
+			? color.yellow(`stop_reason: ${l.stopReason}`)
+			: l.state === "alive"
+				? color.green(l.state)
+				: color.yellow(l.state),
 		describeOwner(l.owner),
 		ownerLocation(l.owner) ?? "",
 		l.label ?? "",
@@ -79,6 +97,6 @@ export const lsCommand = defineCommand({
 		cmd
 			.option("--hosts", "only leases on warden hosts (claim --host)")
 			.option("--json", "machine-readable output")
-			.action((opts) => done(list(ctx, opts.json === true, opts.hosts === true)));
+			.action(async (opts) => done(await list(ctx, opts.json === true, opts.hosts === true)));
 	},
 });

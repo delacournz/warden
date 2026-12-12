@@ -6,7 +6,8 @@
  *
  * `link --viewer` first builds `apps/viewer` (macOS app bundle, debug unless `--release`), then
  * links with `WARDEN_VIEWER_PATH` defaulted in the shim to that build, so the CLI opens it with no
- * release download.
+ * release download. `--login <api-url>` then runs `warden login --account <name>` (default `local`)
+ * against that warden-api.
  *
  * `link` is `warden install --shim`'s binary step with a memory (see `./link/state.ts`): it leaves
  * the hooks, skill and agent config alone, and no build is needed, since the shim runs the source.
@@ -29,7 +30,7 @@ const DESCRIPTION: Record<Snapshot["kind"], string> = {
 	moved: "the binary that was there",
 };
 
-const USAGE = "Usage: bun scripts/link.ts link [--viewer [--release]] | unlink";
+const USAGE = "Usage: bun scripts/link.ts link [--viewer [--release]] [--login <api-url> [--account <name>]] | unlink";
 
 const { values, positionals } = parseArgs({
 	args: process.argv.slice(2),
@@ -37,6 +38,8 @@ const { values, positionals } = parseArgs({
 	options: {
 		viewer: { type: "boolean", default: false },
 		release: { type: "boolean", default: false },
+		login: { type: "string" },
+		account: { type: "string", default: "local" },
 	},
 });
 
@@ -73,6 +76,7 @@ if (command === "link") {
 	writeShim(paths, cliPath, env);
 	console.log(`linked ${paths.bin} → ${cliPath}\n\`bun run cli:unlink\` restores what was there before.`);
 	if (env.WARDEN_VIEWER_PATH) console.log(`viewer: ${env.WARDEN_VIEWER_PATH} (WARDEN_VIEWER_PATH in your env wins)`);
+	if (values.login) run([paths.bin, "login", "--account", values.account, "--api-url", values.login], repoRoot);
 } else if (command === "unlink") {
 	const outcome = restoreLink(paths, cliPath);
 	if (outcome.kind === "restored") console.log(`restored ${paths.bin} to ${DESCRIPTION[outcome.was]}.`);
