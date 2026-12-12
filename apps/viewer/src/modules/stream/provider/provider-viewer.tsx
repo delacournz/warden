@@ -94,6 +94,7 @@ export function useProviderSession({ info, showNotice }: SessionArgs<api.Provide
 		lowBalance: billing.lowBalance && info.hasBillingUrl,
 		onTopUp: topUp,
 		requestClose,
+		statusDetail: null,
 		overlays,
 	};
 }
