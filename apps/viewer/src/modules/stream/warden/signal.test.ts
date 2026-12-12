@@ -29,6 +29,23 @@ describe("parseInbound", () => {
 		});
 	});
 
+	test("screenshot pieces and screenshot errors are read whole; a piece without its fields is dropped", () => {
+		expect(parseInbound({ t: "screenshot", id: "s1", seq: 0, last: true, data: "AQID" })).toEqual({
+			t: "screenshot",
+			id: "s1",
+			seq: 0,
+			last: true,
+			data: "AQID",
+		});
+		expect(parseInbound({ t: "screenshot", id: "s1", error: "nope" })).toEqual({
+			t: "screenshot",
+			id: "s1",
+			error: "nope",
+		});
+		expect(parseInbound({ t: "screenshot", id: "s1", seq: 0, data: "AQID" })).toBeUndefined();
+		expect(parseInbound({ t: "screenshot", seq: 0, last: true, data: "AQID" })).toBeUndefined();
+	});
+
 	test("stats keep the fields the HUD shows", () => {
 		expect(
 			parseInbound({ t: "stats", fps: 59.5, bitrate: 3e6, rttMs: 0.4, path: "host", network: "lan", x: 1 })
