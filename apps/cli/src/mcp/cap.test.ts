@@ -89,6 +89,22 @@ describe("capValue", () => {
 		expect(out.lines.every((line) => line.args.length === 2)).toBe(true);
 	});
 
+	test("a small excess drops the oldest row, never one row's own list", () => {
+		const lines = Array.from({ length: 30 }, (_, i) => ({
+			ts: i,
+			text: `line ${i}`,
+			args: i === 5 ? ["x".repeat(3_000), "y"] : ["a", "b"],
+		}));
+		const maxChars = JSON.stringify({ lines }).length - 500;
+		const capped = capValue({ lines }, { keep: "last", maxChars });
+		const out = capped.value as { lines: { ts: number; args: string[] }[] };
+		expect(capped.fits).toBe(true);
+		expect(out.lines.length).toBeLessThan(30);
+		expect(out.lines.at(-1)?.ts).toBe(29);
+		expect(out.lines.every((line) => line.args.length === 2)).toBe(true);
+		expect(capped.notes).toEqual([`lines: the last ${out.lines.length} of 30 kept`]);
+	});
+
 	test("nothing left to drop and still too large → does not fit", () => {
 		const value: Record<string, string> = {};
 		for (let i = 0; i < 400; i++) value[`key${i}`] = "u".repeat(500);
