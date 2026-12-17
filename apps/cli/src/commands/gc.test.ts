@@ -51,6 +51,17 @@ function setup(argv: string[], calls: string[][]): TestContext {
 }
 
 describe("warden gc", () => {
+	test("forgets the idempotency key of a claim that holds nothing any more", async () => {
+		const calls: string[][] = [];
+		const c = setup(["--json"], calls);
+		const key = { ownerKey: "host:m1", claimId: "q_gone", platform: "ios", profile: "p", count: 1 };
+		c.db.setClaimKey({ ...key, key: "k-old" }, c.now() - 10 * 60_000);
+		c.db.setClaimKey({ ...key, key: "k-young", claimId: "q_new" }, c.now());
+		expect(await gcCommand.run(c)).toBe(0);
+		expect(c.db.getClaimKey("host:m1", "k-old")).toBeUndefined();
+		expect(c.db.getClaimKey("host:m1", "k-young")).toBeDefined();
+	});
+
 	test("reclaims stale leases, shuts down idle unleased warden devices only", async () => {
 		const calls: string[][] = [];
 		const c = setup(["--json"], calls);

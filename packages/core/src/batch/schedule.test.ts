@@ -135,13 +135,16 @@ describe("runBatch", () => {
 
 	test("uneven job lengths: a fast worker drains the queue", async () => {
 		const order: string[] = [];
+		const { promise: fastDone, resolve: finishSlow } = Promise.withResolvers<void>();
 		const summary = await runBatch({
 			workers: WORKERS,
 			jobs: ["slow", "f1", "f2", "f3"],
 			retry: 0,
 			run: async (w, job) => {
-				await Bun.sleep(job === "slow" ? 30 : 1);
+				if (job === "slow") await fastDone;
+				else await Bun.sleep(1);
 				order.push(`${w.worker}:${job}`);
+				if (job === "f3") finishSlow();
 				return 0;
 			},
 			now: () => 0,

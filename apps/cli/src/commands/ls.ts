@@ -13,18 +13,31 @@ export function describeResource(resource: Resource): string {
 			return `port ${resource.port}`;
 		case "build":
 			return `build ${resource.key}`;
+		case "host-device":
+			return `${resource.platform} ${resource.name} (${resource.id}) on ${resource.host}`;
 	}
 }
 
-function list(ctx: CommandContext, json: boolean): number {
+/** The host a lease's device is on: a warden host's name, else this machine (empty). */
+function hostOf(resource: Resource): string {
+	return resource.kind === "host-device" ? resource.host : "";
+}
+
+function list(ctx: CommandContext, json: boolean, hostsOnly: boolean): number {
 	const { color } = ctx.ui;
 	const now = ctx.now();
-	const leases = ctx
+	const stored = ctx
 		.store()
 		.listLeases()
-		.map((lease) => ({ ...lease, state: isLeaseAlive(lease, now, processAlive) ? "alive" : "stale" }));
+		.filter((l) => !hostsOnly || l.resource.kind === "host-device");
+	const showHost = stored.some((l) => l.resource.kind === "host-device");
+	const leases = stored.map((lease) => ({
+		...lease,
+		state: isLeaseAlive(lease, now, processAlive) ? "alive" : "stale",
+	}));
 	const rows = leases.map((l) => [
 		l.id,
+		...(showHost ? [hostOf(l.resource)] : []),
 		describeResource(l.resource),
 		l.state === "alive" ? color.green(l.state) : color.yellow(l.state),
 		describeOwner(l.owner),
@@ -36,10 +49,22 @@ function list(ctx: CommandContext, json: boolean): number {
 	const text =
 		leases.length === 0
 			? color.dim("no leases")
-			: table(ctx, ["LEASE", "RESOURCE", "STATE", "OWNER", "REPO/WORKTREE", "LABEL", "AGE", "HEARTBEAT"], rows, {
-					column: 4,
-					keep: "end",
-				});
+			: table(
+					ctx,
+					[
+						"LEASE",
+						...(showHost ? ["HOST"] : []),
+						"RESOURCE",
+						"STATE",
+						"OWNER",
+						"REPO/WORKTREE",
+						"LABEL",
+						"AGE",
+						"HEARTBEAT",
+					],
+					rows,
+					{ column: showHost ? 5 : 4, keep: "end" }
+				);
 	const stale = leases.filter((l) => l.state === "stale").length;
 	const detail = `${plural(leases.length, "lease")}${stale > 0 ? ` · ${stale} stale` : ""}`;
 	emit(ctx, json, { leases }, text, { scope: "ls", detail });
@@ -51,6 +76,9 @@ export const lsCommand = defineCommand({
 	group: "Lease",
 	summary: "list leases (resource, state, owner, repo/worktree, age, heartbeat)",
 	register: (cmd, ctx, done) => {
-		cmd.option("--json", "machine-readable output").action((opts) => done(list(ctx, opts.json === true)));
+		cmd
+			.option("--hosts", "only leases on warden hosts (claim --host)")
+			.option("--json", "machine-readable output")
+			.action((opts) => done(list(ctx, opts.json === true, opts.hosts === true)));
 	},
 });

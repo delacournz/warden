@@ -162,6 +162,13 @@ export const COMMANDS: readonly CommandEntry[] = [
 		load: async () => (await import("./repack")).repackCommand,
 	},
 	{
+		name: "host",
+		group: "Devices",
+		summary:
+			"drive another Mac's sims / emulators over ssh: add, setup, doctor, run, fetch, ls, rm (host side: grant, revoke)",
+		load: async () => (await import("./host")).hostCommand,
+	},
+	{
 		name: "ci",
 		group: "Builds",
 		summary: "CI helpers: cache prints the cache keys and paths a CI job saves between runs",
@@ -183,6 +190,48 @@ export const COMMANDS: readonly CommandEntry[] = [
 		summary: "resident Android driver host behind `warden ui` (internal)",
 		hidden: true,
 		load: async () => (await import("./android-host")).androidHostCommand,
+	},
+	{
+		name: "__driver-serve",
+		summary: "serve a leased device's driver on stdin/stdout for a remote warden (internal)",
+		hidden: true,
+		load: async () => (await import("./driver-serve")).driverServeCommand,
+	},
+	{
+		name: "__device-stream",
+		summary: "stream a leased device live over WebRTC, signalling on stdin/stdout (internal)",
+		hidden: true,
+		load: async () => (await import("./device-stream")).deviceStreamCommand,
+	},
+	{
+		name: "__host-keepalive",
+		summary: "renew a host's leases while the local ones live; end them when the host can't back them (internal)",
+		hidden: true,
+		load: async () => (await import("./host-keepalive")).hostKeepaliveCommand,
+	},
+	{
+		name: "__host-recv",
+		summary: "receive an app build from a laptop into the host's uploads, checked against its hash (internal)",
+		hidden: true,
+		load: async () => (await import("./host-recv")).hostRecvCommand,
+	},
+	{
+		name: "__host-send",
+		summary: "send a perf session's files to the laptop that holds its device, as a tar on stdout (internal)",
+		hidden: true,
+		load: async () => (await import("./host-send")).hostSendCommand,
+	},
+	{
+		name: "__host-serve",
+		summary: "the forced command a warden host grant installs: runs one allowed warden command for a laptop (internal)",
+		hidden: true,
+		load: async () => (await import("./host-serve")).hostServeCommand,
+	},
+	{
+		name: "__host-tunnel",
+		summary: "hold a laptop's Metro forward open on this host while its ssh lives (internal)",
+		hidden: true,
+		load: async () => (await import("./host-tunnel")).hostTunnelCommand,
 	},
 	{
 		name: "__ios-runner-host",
@@ -304,5 +353,11 @@ export const COMMANDS: readonly CommandEntry[] = [
 		group: "Setup",
 		summary: "MCP server on stdio: Metro logs, app console, network, eval, tree, logpoints, profiles of `warden dev`",
 		load: async () => (await import("./mcp")).mcpCommand,
+	},
+	{
+		name: "view",
+		group: "Devices",
+		summary: "watch and drive a leased device live in the desktop viewer",
+		load: async () => (await import("./view")).viewCommand,
 	},
 ];

@@ -18,6 +18,12 @@
 				"type": "string"
 			}
 		},
+		"hostReleased": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			}
+		},
 		"deleted": {
 			"type": "array",
 			"items": {

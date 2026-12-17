@@ -217,6 +217,7 @@ function reserve(
 	const { store, request } = input;
 	const now = input.now();
 	reclaimed.push(...store.reclaimStale(now, input.pidAlive));
+	store.sweepClaimKeys(now, input.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
 	const leases = store.listLeases();
 	const withPending = withPendingDevices(rawInventory, leases, request.platform);
 	const inventory = markWardenDevices(

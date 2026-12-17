@@ -1692,6 +1692,47 @@ describe("claimDevices idempotency key", () => {
 		expect(b.data.claimed[0]?.device.id).not.toBe(a.data.claimed[0]?.device.id);
 	});
 
+	test("a released claim's key is swept by the next claim once it is older than the ready timeout", async () => {
+		const provider = fakeProvider([sim("1", { state: "booted" }), sim("2", { state: "booted" })]);
+		const keys = () => store.db.query<{ key: string }, []>("SELECT key FROM claim_keys ORDER BY key").all();
+		const first = await claimDevices(keyed(provider, "k1"));
+		if (!first.success) throw new Error(first.error);
+		store.deleteLeases(first.data.claimed.map((c) => c.lease.id));
+		// a claim right after still leaves it (the retry window of a claim being set up)
+		const second = await claimDevices(keyed(provider, "k2", { ttlMs: 60 * 60_000 }));
+		if (!second.success) throw new Error(second.error);
+		expect(keys().map((r) => r.key)).toEqual(["k1", "k2"]);
+		// past the ready timeout it goes; k2's claim still holds its lease, so k2 stays and still repeats
+		const later = NOW + 6 * 60_000;
+		const third = await claimDevices(keyed(provider, "k2", { now: () => later, ttlMs: 60 * 60_000 }));
+		if (!third.success) throw new Error(third.error);
+		expect(third.data.claimed.map((c) => c.lease.id)).toEqual(second.data.claimed.map((c) => c.lease.id));
+		expect(keys().map((r) => r.key)).toEqual(["k2"]);
+	});
+
+	test("sweepClaimKeys keeps a key whose claim is queued, and a young one", () => {
+		const set = (key: string, claimId: string, at: number) =>
+			store.setClaimKey({ ownerKey: "agent:a", key, claimId, platform: "ios", profile: "p", count: 1 }, at);
+		set("old", "c-old", NOW - 10 * 60_000);
+		set("young", "c-young", NOW - 60_000);
+		set("queued", "c-queued", NOW - 10 * 60_000);
+		store.enqueue({
+			id: "q1",
+			platform: "ios",
+			profile: "p",
+			units: 1,
+			priority: 0,
+			enqueuedAt: NOW - 10 * 60_000,
+			heartbeatAt: NOW,
+			owner: other,
+			claimId: "c-queued",
+		});
+		expect(store.sweepClaimKeys(NOW, 5 * 60_000)).toBe(1);
+		expect(store.getClaimKey("agent:a", "old")).toBeUndefined();
+		expect(store.getClaimKey("agent:a", "young")).toBeDefined();
+		expect(store.getClaimKey("agent:a", "queued")).toBeDefined();
+	});
+
 	test("the key is free again once the lease is released", async () => {
 		const provider = fakeProvider([sim("1", { state: "booted" }), sim("2", { state: "booted" })]);
 		const first = await claimDevices(keyed(provider, "k"));
