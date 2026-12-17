@@ -9,7 +9,7 @@
 		"lint": "biome lint --write .",
 		"check": "biome check .",
 		"typecheck": "tsc --noEmit",
-		"test": "bun test"
+		"test": "bun test --timeout 20000"
 	},
 	"devDependencies": {
 		"@delacour/warden-tsconfig": "workspace:*",

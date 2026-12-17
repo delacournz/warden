@@ -130,12 +130,29 @@ describe("the privacy policy's claims", () => {
 
 	test("names the hosts the CLI updates itself from", () => {
 		const registry = readFileSync(join(REPO, "apps", "cli", "src", "update", "npm-registry.ts"), "utf-8");
-		const helper = readFileSync(join(REPO, "apps", "cli", "src", "update", "fetch-helper.ts"), "utf-8");
+		const assets = readFileSync(join(REPO, "apps", "cli", "src", "update", "fetch-asset.ts"), "utf-8");
 
 		expect(registry).toContain("https://registry.npmjs.org");
-		expect(helper).toContain("/releases/download/");
+		expect(assets).toContain("/releases/download/");
 		expect(EVERYTHING).toContain("registry.npmjs.org");
 		expect(EVERYTHING).toContain("github.com/delacournz/warden/releases");
+	});
+
+	test("names the public STUN server a live view asks for its address", () => {
+		const ice = readFileSync(join(REPO, "apps", "cli", "src", "stream", "ice.ts"), "utf-8");
+		const stun = /stun:([a-z0-9.-]+):\d+/.exec(ice)?.[1];
+
+		expect(stun).toBe("stun.cloudflare.com");
+		expect(EVERYTHING).toContain(`Cloudflare's public STUN server, ${stun}`);
+		expect(EVERYTHING).toContain("--ice lan");
+	});
+
+	test("names the desktop viewer download, fetched from the same releases", () => {
+		const viewer = readFileSync(join(REPO, "apps", "cli", "src", "viewer", "locate.ts"), "utf-8");
+
+		expect(viewer).toContain("fetchReleaseAsset");
+		expect(viewer).toContain("releaseBaseUrl");
+		expect(EVERYTHING).toContain("device viewer");
 	});
 
 	/**
