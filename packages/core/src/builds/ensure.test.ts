@@ -191,6 +191,41 @@ describe("ensureKindBuild for a device target", () => {
 	});
 });
 
+describe("ensureApp off macOS", () => {
+	const NEEDS_MAC = "local iOS build needs macOS: get the build from EAS, or build it on a Mac";
+
+	test("iOS on linux: no local build runs, and the miss says why", async () => {
+		const calls: string[] = [];
+		const res = await ensureApp(input(fake([], calls), { build: true, deviceId: undefined, os: "linux" }));
+		expect(res).toEqual({ success: false, error: `no build for fingerprint H: EAS skipped; ${NEEDS_MAC}` });
+		expect(calls).toEqual([]);
+	});
+
+	test("iOS on linux with a cached build: still served from the cache", async () => {
+		const path = await seedCache();
+		const res = await ensureApp(input(fake([], []), { build: true, deviceId: undefined, os: "linux" }));
+		expect(res).toEqual({ success: true, data: { appPath: path, hash: "H", source: "cache", installed: false } });
+	});
+
+	test("Android on linux: the local build still runs", async () => {
+		const calls: string[] = [];
+		const res = await ensureApp(
+			input(fake([], calls), { platform: "android", build: true, deviceId: undefined, os: "linux" })
+		);
+		expect(res.success).toBe(false);
+		if (!res.success) expect(res.error).not.toContain("needs macOS");
+		expect(calls.length).toBeGreaterThan(0);
+	});
+
+	test("--no-build on linux keeps the --no-build text", async () => {
+		const res = await ensureApp(input(fake([], []), { build: false, deviceId: undefined, os: "linux" }));
+		expect(res).toEqual({
+			success: false,
+			error: "no build for fingerprint H: EAS skipped; local build skipped (--no-build)",
+		});
+	});
+});
+
 describe("ensureApp", () => {
 	test("cache → install + record; second call → installed (no reinstall)", async () => {
 		const path = await seedCache();
