@@ -206,7 +206,8 @@ describe("post-deadline budget", () => {
 			["next", "passed"],
 		]);
 		const slow = byTitle(run, "slow cleanup");
-		expect(slow.durationMs).toBeLessThan(1_600);
+		// inside bun's own timeout for the test (its 100 ms + the fixture's 3 s margin)
+		expect(slow.durationMs).toBeLessThan(3_100);
 		expect(run.log[0]).toBe("afterEach 1 done");
 		expect(run.log).toContain("next body");
 		expect(run.stderr).not.toContain("this test timed out after");

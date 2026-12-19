@@ -81,6 +81,8 @@ export type ResolveSteps = {
 	eas?: () => AsyncResult<EasStepOutcome>;
 	/** local build into the cache (or the build another warden just made in this checkout) */
 	build?: () => AsyncResult<BuildStepOutcome>;
+	/** why `build` is absent when it is not `--no-build` (e.g. an iOS build off macOS); the miss names it */
+	buildSkipped?: string;
 	log: (line: string) => void;
 	/** progress: where this resolve is (see `AppPhase`) */
 	onPhase?: (phase: AppPhase) => void;
@@ -107,7 +109,7 @@ async function fetchOrBuild(steps: ResolveSteps): AsyncResult<Found> {
 		if (!built.success) return built;
 		return ok({ path: built.data.path, source: built.data.kind === "built" ? "build" : "cache" });
 	}
-	misses.push("local build skipped (--no-build)");
+	misses.push(steps.buildSkipped ?? "local build skipped (--no-build)");
 	return err(`no build for fingerprint ${steps.hash}: ${misses.join("; ")}`);
 }
 

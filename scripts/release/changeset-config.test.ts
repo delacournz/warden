@@ -12,6 +12,7 @@ type ChangesetConfig = {
 	ignore: string[];
 	privatePackages: { version: boolean; tag: boolean };
 	commit: boolean;
+	snapshot?: { useCalculatedVersion?: boolean; prereleaseTemplate?: string };
 };
 
 type Manifest = { name: string; workspaces?: string[]; version?: string };
@@ -60,6 +61,10 @@ describe(".changeset/config.json", () => {
 		expect(stale).toEqual([]);
 		const both = config.ignore.filter((name) => published.includes(name));
 		expect(both).toEqual([]);
+	});
+
+	test("alpha snapshots are the next release's version plus a sortable suffix (x.y.z-alpha.<datetime>), never 0.0.0-*", () => {
+		expect(config.snapshot).toEqual({ useCalculatedVersion: true, prereleaseTemplate: "{tag}.{datetime}" });
 	});
 
 	test("the published manifests share one version", () => {

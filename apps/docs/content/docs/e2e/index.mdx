@@ -37,6 +37,7 @@ No bun install is needed for the specs: `warden e2e` runs them with the bun buil
 Paste this into your coding agent. It sets up warden e2e, writes a real spec for one flow and runs it in parallel.
 
 <CopyBlock
+  id="e2e-first-spec"
   label="prompt"
   text={`Set up warden e2e tests for this Expo app and write the first real spec.
 1. If warden is missing: install it with bunx @delacour/warden install if bun is installed (check with command -v bun), otherwise npx @delacour/warden install. Show me the diff before you approve it. If warden is not found afterwards, add ~/.local/bin to PATH. Then run warden doctor and fix what it reports.

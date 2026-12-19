@@ -2,7 +2,7 @@ import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_MAX_CACHE_SIZE } from "@delacour/warden-core/builds/builds.defaults";
 import { cacheCap, formatSize, GC_PRUNE_GRACE_MS, isAlias, pruneBuilds } from "@delacour/warden-core/builds/prune";
-import { DEFAULT_IDLE_MS } from "@delacour/warden-core/config.defaults";
+import { DEFAULT_IDLE_MS, DEFAULT_READY_TIMEOUT_MS } from "@delacour/warden-core/config.defaults";
 import { formatDuration, parseDuration } from "@delacour/warden-core/duration";
 import { DEFAULT_EVENTS_DAYS, eventsRetentionMs } from "@delacour/warden-core/lease-events";
 import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
@@ -397,6 +397,8 @@ async function gc(ctx: CommandContext, opts: GcOpts): Promise<number> {
 				after: stopHelperAfter(sctx),
 			})
 		).map((l) => l.id);
+		// idempotency keys of claims that hold nothing any more (released, reclaimed just now)
+		store.sweepClaimKeys(now, DEFAULT_READY_TIMEOUT_MS);
 		// resident helpers (a live pid on a live socket) are not residue: only records whose process is gone are swept
 		await sweepDeadHelpersLazily(sctx);
 		const leased = new Set(

@@ -35,6 +35,8 @@ export type PlatformManifest = RepoLinks & {
 
 export type MainManifest = RepoLinks & {
 	name: string;
+	/** the MCP Registry entry this package proves ownership of (`warden mcp`) */
+	mcpName: typeof MCP_SERVER_NAME;
 	version: string;
 	description: string;
 	license: string;
@@ -85,6 +87,59 @@ export const BIN_DIR = "bin";
 export const BINARY_PATH = `${BIN_DIR}/warden`;
 /** Copied from the repo root into every package. */
 export const LICENSE_FILE = "LICENSE";
+
+/** `warden mcp`'s name in the MCP Registry; the published `@delacour/warden` carries it as `mcpName`. */
+export const MCP_SERVER_NAME = "io.github.delacournz/warden";
+
+const MCP_SERVER_SCHEMA = "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json";
+
+export type McpServerJson = {
+	$schema: string;
+	name: typeof MCP_SERVER_NAME;
+	title: string;
+	description: string;
+	version: string;
+	websiteUrl?: string;
+	repository?: { url: string; source: "github" };
+	packages: {
+		registryType: "npm";
+		registryBaseUrl: string;
+		identifier: string;
+		version: string;
+		runtimeHint: "npx";
+		transport: { type: "stdio" };
+		packageArguments: { type: "positional"; value: string }[];
+	}[];
+};
+
+/**
+ * The MCP Registry's `server.json` for `warden mcp` (`npx @delacour/warden mcp`, stdio) at this release's version.
+ * `mcp-publisher publish` reads it after the package carrying `mcpName` is on npm. Description: ≤ 100 characters.
+ */
+export function mcpServerJson(meta: PackageMeta): McpServerJson {
+	return {
+		$schema: MCP_SERVER_SCHEMA,
+		name: MCP_SERVER_NAME,
+		title: "warden",
+		description: "Drive iOS simulators and Android emulators from agents: one leased device each, plus RN debugging.",
+		version: meta.version,
+		...(meta.homepage !== undefined ? { websiteUrl: meta.homepage } : {}),
+		...(meta.repository !== undefined
+			? { repository: { url: `https://github.com/${meta.repository}`, source: "github" as const } }
+			: {}),
+		packages: [
+			{
+				registryType: "npm",
+				registryBaseUrl: "https://registry.npmjs.org",
+				identifier: NPM_PACKAGE,
+				version: meta.version,
+				runtimeHint: "npx",
+				transport: { type: "stdio" },
+				packageArguments: [{ type: "positional", value: "mcp" }],
+			},
+		],
+	};
+}
 
 /** npm search terms for `@delacour/warden`: the queries a developer types to find it. */
 export const CLI_KEYWORDS = [
@@ -161,7 +216,11 @@ export function platformManifest(target: ReleaseTarget, meta: PackageMeta, helpe
 		...repoLinks(meta),
 		os: [os],
 		cpu: [cpu],
-		files: [BINARY_PATH, ...(shipped ? helperFiles(BIN_DIR, shipped.frameworks, shipped.inject) : []), LICENSE_FILE],
+		files: [
+			BINARY_PATH,
+			...(shipped ? helperFiles(BIN_DIR, shipped.frameworks, shipped.inject, shipped.emud, shipped.stream) : []),
+			LICENSE_FILE,
+		],
 		...(shipped
 			? {
 					bin: { [HELPER_BINARY]: `${BIN_DIR}/${HELPER_BINARY}` },
@@ -180,6 +239,7 @@ export function platformManifest(target: ReleaseTarget, meta: PackageMeta, helpe
 export function mainManifest(meta: PackageMeta): MainManifest {
 	return {
 		name: NPM_PACKAGE,
+		mcpName: MCP_SERVER_NAME,
 		version: meta.version,
 		description: meta.description,
 		license: meta.license,

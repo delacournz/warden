@@ -31,7 +31,7 @@ import {
 	repackDir,
 	touchBuild,
 } from "./cache";
-import { type EnsureKindInput, ensureKindBuild, LOCAL_PROFILE } from "./ensure";
+import { canBuildLocally, type EnsureKindInput, ensureKindBuild, LOCAL_PROFILE } from "./ensure";
 import { type GitContext, gitContext, readRepackMeta, writeRepackMeta } from "./js-key";
 import { computeKindKey, type KindKeys } from "./kind-key";
 import { type BuildLockDeps, buildLockKey, withBuildLock } from "./lock";
@@ -318,6 +318,9 @@ async function staleReason(
 	return (await keeps(platform, basePath, repackPath)) ? undefined : "signer-changed";
 }
 
+/** The fallback reason of an iOS repack off macOS. */
+export const IOS_REPACK_NEEDS_MAC = "iOS repack needs macOS (plutil, codesign)";
+
 /**
  * The repack of the current worktree's JS over the simulator base, no device involved: reuse the cached one, or ensure
  * the base (`ensureKindBuild`), bundle, Hermes-compile, let the platform's `ApplyRepack` write the artifact, and
@@ -327,6 +330,9 @@ async function staleReason(
  */
 export async function repackApp(input: RepackInput): AsyncResult<RepackResult> {
 	const { store, exec, platform, project, projectKey } = input;
+	// the iOS splice re-signs with `plutil` / `codesign`, and its base is a local Xcode build: off macOS, fall back to
+	// the release kind (which EAS can serve) before bundling or building anything
+	if (!canBuildLocally(platform, input.os)) return ok({ kind: "fallback", reason: IOS_REPACK_NEEDS_MAC });
 	const entry = resolveEntryFile(project.root);
 	if (!entry) return err(`repack: no entry file in ${project.root} (package.json "main" or index.js/ts)`);
 	const flags = bundlerFlags(platform, project.framework, relative(project.root, entry));

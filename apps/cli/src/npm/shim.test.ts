@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { locateBinary, type ShimDeps } from "./shim";
+import { locateBinary, type ShimDeps, versionSkewWarning } from "./shim";
 
 function deps(overrides: Partial<ShimDeps> = {}): ShimDeps {
 	return {
@@ -68,5 +68,19 @@ describe("locateBinary", () => {
 			success: true,
 			data: "/cache/warden-cli/lib/node_modules/@delacour/warden/node_modules/@delacour/warden-darwin-arm64/bin/warden",
 		});
+	});
+});
+
+describe("versionSkewWarning", () => {
+	test("a new shim over an old platform binary says which runs and how to fix it", () => {
+		expect(versionSkewWarning("0.22.0", "@delacour/warden-linux-x64", "0.21.0")).toBe(
+			"@delacour/warden: this is @delacour/warden@0.22.0 but @delacour/warden-linux-x64 is 0.21.0, so warden 0.21.0 runs; reinstall to match: npm i -g @delacour/warden@0.22.0 (or bun add -g @delacour/warden@0.22.0)"
+		);
+	});
+
+	test("matching or unknown versions say nothing", () => {
+		expect(versionSkewWarning("0.22.0", "@delacour/warden-linux-x64", "0.22.0")).toBeUndefined();
+		expect(versionSkewWarning(undefined, "@delacour/warden-linux-x64", "0.21.0")).toBeUndefined();
+		expect(versionSkewWarning("0.22.0", "@delacour/warden-linux-x64", undefined)).toBeUndefined();
 	});
 });

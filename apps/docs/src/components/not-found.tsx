@@ -1,15 +1,18 @@
 import { Link, useLocation } from "@tanstack/react-router";
 import { HomeLayout } from "fumadocs-ui/layouts/home";
-import type { ReactElement } from "react";
+import { type ReactElement, useEffect } from "react";
+import { track } from "@/lib/analytics/track";
 import { baseOptions } from "@/lib/layout.shared";
 
 /**
  * The missing page in the display voice: a giant 404 in the heaviest, widest
  * setting with the accent on the final glyph, a mono readout under a hairline
  * naming the path that missed, then one headline, one lede and the pill pair.
+ * Each miss is tracked as `not-found` by path, so broken inbound links show up.
  */
 export function NotFound(): ReactElement {
 	const { pathname } = useLocation();
+	useEffect(() => track({ name: "not-found", path: pathname }), [pathname]);
 	return (
 		<HomeLayout {...baseOptions()} className="bg-ground">
 			<main className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center gap-8 px-4 py-16 sm:px-6 sm:py-24">

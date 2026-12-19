@@ -78,6 +78,10 @@ export const ENV_NAMES = {
 	cameraFeeds: "WARDEN_CAMERA_FEEDS",
 	/** JSON of the suite's `hosts` as written (`{port}` / `$WARDEN_PORT_<i>` unresolved): the spec side fills in the leased ports */
 	hosts: "WARDEN_HOSTS",
+	/** the warden host the device is on (`warden claim --host`); names it in errors */
+	host: "WARDEN_HOST",
+	/** JSON argv whose stdio serves the device's driver (`ssh … warden __driver-serve --lease <id>`); set with `WARDEN_HOST` */
+	hostDriver: "WARDEN_HOST_DRIVER",
 } as const;
 
 export const DEFAULT_TIMEOUT_MS = 120_000;
@@ -179,6 +183,8 @@ const schema = z.object({
 	a11yAudit: a11yAudit.optional(),
 	cameraFeeds: cameraFeeds.optional(),
 	hosts: hosts.optional(),
+	host: z.string().min(1).optional(),
+	hostDriver: launchArgs.pipe(z.array(z.string()).min(1)).optional(),
 });
 
 export type E2eEnv = {
@@ -225,6 +231,10 @@ export type E2eEnv = {
 	leaseId?: string;
 	/** `WARDEN_NETPROXY_COMMAND`: argv that starts the shaping proxy; absent from source (`bun netproxy.main.ts`) */
 	netproxyCommand?: string[];
+	/** `WARDEN_HOST`: the warden host the device is on */
+	host?: string;
+	/** `WARDEN_HOST_DRIVER`: argv that serves the host device's driver on its stdio */
+	hostDriver?: string[];
 	/** `WARDEN_BIOMETRICS`: this is a biometrics device (profile `<p>+bio`); iOS enrollment does not survive a reboot or a spec's `unenroll` */
 	biometrics?: boolean;
 	/** `WARDEN_KEYCHAIN_ACL`: switch the Keychain ACL shim on (`true`) or off (`false`) before the first launch; unset leaves the lease's switch */
@@ -284,6 +294,8 @@ function toEnv(v: Parsed, now: () => Date, hosts: HostRemap | undefined): E2eEnv
 		...(v.conditions === undefined ? {} : { conditions: v.conditions }),
 		...(v.leaseId === undefined ? {} : { leaseId: v.leaseId }),
 		...(v.netproxyCommand === undefined ? {} : { netproxyCommand: v.netproxyCommand }),
+		...(v.host === undefined ? {} : { host: v.host }),
+		...(v.hostDriver === undefined ? {} : { hostDriver: v.hostDriver }),
 		...(v.biometrics === true ? { biometrics: true } : {}),
 		...(v.keychainAcl === undefined ? {} : { keychainAcl: v.keychainAcl }),
 		...(v.a11yAudit === undefined ? {} : { a11yAudit: v.a11yAudit }),

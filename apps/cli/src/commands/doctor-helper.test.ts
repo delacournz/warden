@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { fakeExec, type TestContext, testContext } from "../testing";
-import { type HelperDeps, helperChecks, helperInfo, importDirFor } from "./doctor-helper";
+import type { DoctorCheck } from "./doctor";
+import { type HelperDeps, helperChecks, helperInfo, importDirFor, streamPublisherChecks } from "./doctor-helper";
 
 let ctx: TestContext | undefined;
 afterEach(() => ctx?.cleanup());
@@ -278,5 +279,41 @@ describe("importDirFor", () => {
 		);
 		expect(importDirFor({ channel: "local", version: "1" })).toBe("/");
 		expect(importDirFor({ channel: "release", version: "1" })).toBe("/");
+	});
+});
+
+describe("streamPublisherChecks", () => {
+	const row = (status: DoctorCheck["status"], detail: string): DoctorCheck[] => [
+		{ name: "stream-publisher", level: "optional", status, detail },
+	];
+
+	test("found beside the helper", () => {
+		const c = setup();
+		const rows = streamPublisherChecks(c, deps({ [HELPER]: "", "/opt/warden/bin/warden-stream": "" }));
+		expect(rows).toEqual(row("ok", "/opt/warden/bin/warden-stream (helper)"));
+	});
+
+	test("WARDEN_STREAM_PATH wins, and a missing one warns with the fix", () => {
+		const c = setup();
+		c.env.WARDEN_STREAM_PATH = "/src/warden-stream";
+		expect(streamPublisherChecks(c, deps({ "/src/warden-stream": "" }))).toEqual(
+			row("ok", "/src/warden-stream (WARDEN_STREAM_PATH)")
+		);
+		const [missing] = streamPublisherChecks(c, deps({}));
+		expect(missing?.status).toBe("warn");
+		expect(missing?.detail).toContain("WARDEN_STREAM_PATH=/src/warden-stream does not exist");
+	});
+
+	test("no publisher beside the helper warns: live view needs it", () => {
+		const c = setup();
+		const [missing] = streamPublisherChecks(c, deps({ [HELPER]: "" }));
+		expect(missing?.status).toBe("warn");
+		expect(missing?.detail).toContain("warden doctor --fetch-helper");
+	});
+
+	test("no rows off darwin-arm64 (nothing ships there)", () => {
+		const c = setup();
+		expect(streamPublisherChecks(c, deps({}, { platform: "linux" }))).toEqual([]);
+		expect(streamPublisherChecks(c, deps({}, { arch: "x64" }))).toEqual([]);
 	});
 });

@@ -6,6 +6,7 @@
 	"pages": [
 		"index",
 		"---Agent control---",
+		"ai-agents",
 		"agent-loop",
 		"ui",
 		"dev",
@@ -15,6 +16,7 @@
 		"leases",
 		"conditions",
 		"physical-devices",
+		"hosts",
 		"perf",
 		"---Parallel & capacity---",
 		"scripts",

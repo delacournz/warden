@@ -45,7 +45,7 @@ const MAIL = `[${CONTACT}](mailto:${CONTACT})`;
 const HISTORY = `https://github.com/${gitConfig.user}/${gitConfig.repo}/commits/${gitConfig.branch}/apps/docs/src/lib/privacy.ts`;
 
 export const PRIVACY = {
-	updated: "2026-11-17",
+	updated: "2026-12-02",
 	controller: "Delacour Limited",
 	contact: CONTACT,
 	title: "Privacy policy",
@@ -84,12 +84,12 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "To serve the page and keep the site running. Railway keeps these request logs for a limited period set by its plan.",
 			},
 			{
-				what: "What you type into search, once you stop typing, and how many pages it found",
+				what: "What you type into search, once you stop typing, how many pages it found, and which result you pick",
 				to: "Our own server to answer it, and PostHog to count it",
 				why: "Answered from an index held in memory, which does not log it. The query and its result count go to PostHog so we can see what people look for and what the docs are missing. Do not type anything personal into it.",
 			},
 			{
-				what: "The pages you visit and what you do on them: where you click and move the mouse and how far you scroll, links you follow to other sites, files you open such as `llms.txt`, and when you copy a command, a prompt or a code sample; the page you came from, your browser, operating system, device type, screen size and language, and your IP address",
+				what: "The pages you visit and what you do on them: where you click and move the mouse and how far you scroll, links you follow on this site and to other sites, files you open such as `llms.txt`, tabs you pick, questions you open, clips you expand, addresses that found no page, and when you copy a command, a prompt or a code sample, by button or by hand (which block, never the text you selected); the page you came from, your browser, operating system, device type, screen size and language, and your IP address",
 				to: "PostHog, through our reverse proxy at `i.delacour.co.nz`",
 				why: "To count visits, see how people use the docs and draw heatmaps of where they click. PostHog uses your IP address to work out an approximate location and, until you accept, to count you with a hash that changes every day instead of a cookie. If you accept, it also stores a random identifier in a cookie and in local storage (`ph_…`) that recognises your browser on a later visit; decline later and it deletes them.",
 				source: { package: "posthog-js" },
@@ -138,9 +138,14 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "`warden update` asks the registry for the latest version and downloads it. The check runs only when you run the command.",
 			},
 			{
-				what: "A download of the simulator helper: your IP address and the release asset requested",
+				what: "A download of the simulator helper or the device viewer: your IP address and the release asset requested",
 				to: "GitHub, `github.com/delacournz/warden/releases`",
-				why: "`warden update` and `warden doctor --fetch-helper` fetch the native helper that drives iOS simulators, and check it against the release's published checksum.",
+				why: "`warden update` and `warden doctor --fetch-helper` fetch the native helper that drives iOS simulators, and the first `warden view` that opens the desktop viewer fetches the window that shows the device. Each is checked against the release's published checksum.",
+			},
+			{
+				what: "During a live `warden view`: a request for your public IP address and port, and nothing about the device or what it shows",
+				to: "Cloudflare's public STUN server, `stun.cloudflare.com`",
+				why: 'So the desktop viewer can reach a device on another network. The picture and your input go directly between your machines, never through Cloudflare. `warden view --ice lan` (or `stream: { ice: "lan" }` in `warden.config.ts`) makes no such request.',
 			},
 			{
 				what: "Simulator, emulator and app traffic",
@@ -162,7 +167,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 		title: "Who else handles it",
 		body: [
 			"The companies above process this information for us under their own terms. They are based in the United States, so it is processed there:",
-			"[Railway](https://railway.com/legal/privacy) for hosting the website and the telemetry server, [PostHog](https://posthog.com/privacy) for the website's visit counts and recordings and the CLI's usage data, [npm](https://docs.npmjs.com/policies/privacy) for the CLI's updates, and [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) for the helper download.",
+			"[Railway](https://railway.com/legal/privacy) for hosting the website and the telemetry server, [PostHog](https://posthog.com/privacy) for the website's visit counts and recordings and the CLI's usage data, [npm](https://docs.npmjs.com/policies/privacy) for the CLI's updates, [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) for the helper and viewer downloads, and [Cloudflare](https://www.cloudflare.com/privacypolicy/) for the live view's STUN request.",
 			"We do not sell or rent anything to anyone, and we do not share it with anyone else unless the law requires us to.",
 		],
 	},
@@ -178,7 +183,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 		id: "how-long",
 		title: "How long it is kept",
 		body: [
-			"What stays on your device is there until you clear it. The CLI's usage events are kept on our server for 180 days, after which only daily totals remain, with no machine or project IDs in them. Railway, PostHog, npm and GitHub keep what they receive for the periods their own policies set, linked above.",
+			"What stays on your device is there until you clear it. The CLI's usage events are kept on our server for 180 days, after which only daily totals remain, with no machine or project IDs in them. Railway, PostHog, npm, GitHub and Cloudflare keep what they receive for the periods their own policies set, linked above.",
 		],
 	},
 	{

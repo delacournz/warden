@@ -1,5 +1,6 @@
 import { type ReactElement, type RefObject, useRef, useState } from "react";
 import { QuietVideo } from "@/components/quiet-video";
+import { track } from "@/lib/analytics/track";
 
 /** iOS Safari's video-only fullscreen, which `requestFullscreen` does not cover on iPhone. */
 interface WebkitFullscreenVideo extends HTMLVideoElement {
@@ -58,6 +59,7 @@ export function ExpandClip({
 	const dialog = useRef<HTMLDialogElement>(null);
 
 	const expand = async () => {
+		track({ name: "media", action: "expand", clip: src });
 		if (prefersNativeFullscreen() && (await enterNativeFullscreen(container.current))) return;
 		setOpen(true);
 		dialog.current?.showModal();

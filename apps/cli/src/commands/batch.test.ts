@@ -1101,6 +1101,7 @@ describe("warden batch", () => {
 
 		test("app: Release build, native+js key (custom fingerprint command) and clean install all reach the real ensure path", async () => {
 			const c = setup(["p"]);
+			c.os = "darwin";
 			const root = join(c.cwd, "app");
 			mkdirSync(join(root, "src"), { recursive: true });
 			writeFileSync(join(root, "src", "a.ts"), "export {}");
@@ -1133,6 +1134,7 @@ describe("warden batch", () => {
 
 		test("app on several devices: the project is fingerprinted once, then installed on each", async () => {
 			const c = setup(["p"]);
+			c.os = "darwin";
 			const root = join(c.cwd, "app");
 			mkdirSync(join(root, "src"), { recursive: true });
 			writeFileSync(join(root, "src", "a.ts"), "export {}");

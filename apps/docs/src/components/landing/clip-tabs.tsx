@@ -3,6 +3,7 @@ import { type KeyboardEvent, type ReactElement, useId, useRef, useState } from "
 import { ExpandClip } from "@/components/landing/expand-clip";
 import { QuietVideo } from "@/components/quiet-video";
 import { RichText } from "@/components/rich-text";
+import { placementOfTarget, track } from "@/lib/analytics/track";
 import { cn } from "@/lib/cn";
 import type { Clip } from "@/lib/landing.data";
 import { useAutoplay, useReducedMotion } from "./demo-video";
@@ -13,7 +14,7 @@ import { useAutoplay, useReducedMotion } from "./demo-video";
  * its poster (the end state) with controls. A tab change remounts the video so it starts from the beginning. `readMore`
  * off drops the link, for a docs page that is itself the clip's Read more. `controls` off (docs) drops the browser's
  * player chrome for a {@link QuietVideo}, paused and resumed by a click. Each clip has an expand button
- * ({@link ExpandClip}).
+ * ({@link ExpandClip}). A tab change is tracked here, keys included, so the tablist is marked `data-tracked`.
  */
 export function ClipTabs({
 	clips,
@@ -34,12 +35,19 @@ export function ClipTabs({
 
 	useAutoplay(video, reduced, clip?.id);
 
+	const select = (next: number, target: EventTarget) => {
+		const picked = clips[next];
+		if (next === selected || !picked) return;
+		setSelected(next);
+		track({ name: "tab", group: "clip", value: picked.id, placement: placementOfTarget(target) });
+	};
+
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
 		if (step === 0) return;
 		event.preventDefault();
 		const next = (selected + step + clips.length) % clips.length;
-		setSelected(next);
+		select(next, event.currentTarget);
 		tabs.current[next]?.focus();
 	};
 
@@ -50,6 +58,7 @@ export function ClipTabs({
 			<div
 				aria-label="Device condition"
 				className="flex flex-wrap justify-center gap-1"
+				data-tracked=""
 				onKeyDown={onKeyDown}
 				role="tablist"
 			>
@@ -63,7 +72,7 @@ export function ClipTabs({
 						)}
 						id={`${id}-${c.id}`}
 						key={c.id}
-						onClick={() => setSelected(i)}
+						onClick={(event) => select(i, event.currentTarget)}
 						ref={(el) => {
 							tabs.current[i] = el;
 						}}
