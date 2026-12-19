@@ -465,6 +465,9 @@ describe("live touch over the wire", () => {
 	test("not offered when the served driver lacks it", async () => {
 		const remote = (await connect(await serve(fakeDriver({ screens: [screen], platform: "android" })))).driver();
 		expect(canLiveTouch(remote)).toBe(false);
+	});
+});
+
 describe("serveDriver socket permissions", () => {
 	test("under the warden home the socket is 0600 in a directory made 0700", async () => {
 		const home = dirname(socketPath());
