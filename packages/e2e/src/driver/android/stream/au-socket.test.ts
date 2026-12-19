@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,5 +95,25 @@ describe("openAuSocket", () => {
 		const socket = await openAuSocket({ path, onNeedKeyframe: () => undefined });
 		socket.close();
 		expect(() => statSync(path)).toThrow();
+	});
+
+	test("the socket is 0600 the moment it is bound, even under a permissive umask", async () => {
+		const path = join(dir, "s.sock");
+		const listen = Bun.listen;
+		let modeAtBind: number | undefined;
+		const spy = spyOn(Bun, "listen").mockImplementation(((options: Parameters<typeof Bun.listen>[0]) => {
+			const listener = listen(options);
+			modeAtBind = statSync(path).mode & 0o777;
+			return listener;
+		}) as typeof Bun.listen);
+		const previous = process.umask(0o022);
+		try {
+			const socket = await openAuSocket({ path, onNeedKeyframe: () => undefined });
+			socket.close();
+		} finally {
+			process.umask(previous);
+			spy.mockRestore();
+		}
+		expect(modeAtBind).toBe(0o600);
 	});
 });
