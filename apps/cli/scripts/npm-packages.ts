@@ -10,6 +10,7 @@
  * a missing helper an error.
  *   dist/npm/warden-e2e/       → @delacour/warden-e2e: package.json + index.mjs/preload.mjs (+ chunk) + index.d.ts/preload.d.ts
  *                                + types/ (the spec API for `warden e2e`, bundled from packages/e2e; lock-step with warden)
+ *   dist/npm/server.json       → the MCP Registry entry for `warden mcp` at this version (`mcp-publisher publish`)
  *   dist/warden-atf-<sha8>.jar → release asset: the Android audit jar, downloaded by @delacour/warden-e2e on first use
  *   dist/warden-passkeys-<sha8>.apk → release asset: the Android virtual authenticator's provider app, same way
  *                                (kept out of the npm bundle: an inlined base64 zip held each release in npm's review)
@@ -37,6 +38,7 @@ import {
 	BINARY_PATH,
 	LICENSE_FILE,
 	mainManifest,
+	mcpServerJson,
 	type PackageMeta,
 	platformManifest,
 	SHIM_PATH,
@@ -92,6 +94,8 @@ for (const target of RELEASE_TARGETS) {
 
 const main = join(out, "warden");
 writeJson(join(main, "package.json"), mainManifest(meta));
+// The MCP Registry entry for this version; published with `mcp-publisher publish` once the package is on npm.
+writeJson(join(out, "server.json"), mcpServerJson(meta));
 const shim = await Bun.build({
 	entrypoints: [join(cliRoot, "src", "npm", "shim-main.ts")],
 	target: "node",
