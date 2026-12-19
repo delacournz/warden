@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { ANDROID_NATIVE_PREPARE, defaultBuildCommand, IOS_NATIVE_PREPARE } from "./builds.defaults";
+import { ANDROID_ABI_CHECK, ANDROID_ABI_SHELL } from "./android-abi";
+import {
+	ANDROID_NATIVE_PREPARE,
+	androidGradleCommand,
+	defaultBuildCommand,
+	IOS_NATIVE_PREPARE,
+} from "./builds.defaults";
 
 describe("defaultBuildCommand", () => {
 	test("ios: generates the native project and installs pods only when they are missing or stale, then builds", () => {
@@ -16,13 +22,23 @@ describe("defaultBuildCommand", () => {
 	});
 
 	test("android: prebuilds when android/ is missing, then runs gradle alone (expo run:android would install on whatever device is booted)", () => {
-		const abi = '-PreactNativeArchitectures="$([ "$(uname -m)" = arm64 ] && echo arm64-v8a || echo x86_64)"';
+		const abi = `-PreactNativeArchitectures=${ANDROID_ABI_SHELL}`;
 		expect(defaultBuildCommand("android", "Debug")).toBe(
-			`${ANDROID_NATIVE_PREPARE} && cd android && ./gradlew app:assembleDebug ${abi}`
+			`${ANDROID_ABI_CHECK} && ${ANDROID_NATIVE_PREPARE} && cd android && ./gradlew app:assembleDebug ${abi}`
 		);
 		expect(defaultBuildCommand("android", "Release")).toBe(
-			`${ANDROID_NATIVE_PREPARE} && cd android && ./gradlew app:assembleRelease ${abi}`
+			`${ANDROID_ABI_CHECK} && ${ANDROID_NATIVE_PREPARE} && cd android && ./gradlew app:assembleRelease ${abi}`
 		);
 		expect(defaultBuildCommand("android", "Release")).not.toContain("expo run:android");
+	});
+
+	test("android: one ABI per build, WARDEN_ANDROID_ABI first (checked before Gradle runs), else the machine's own", () => {
+		for (const framework of ["expo", "react-native"] as const) {
+			const command = androidGradleCommand("Release", framework);
+			expect(command.startsWith(`${ANDROID_ABI_CHECK} && `)).toBe(true);
+			expect(command).toContain(`-PreactNativeArchitectures=${ANDROID_ABI_SHELL}`);
+		}
+		expect(ANDROID_ABI_SHELL).toContain("${WARDEN_ANDROID_ABI:-");
+		expect(ANDROID_ABI_SHELL).toContain("aarch64");
 	});
 });

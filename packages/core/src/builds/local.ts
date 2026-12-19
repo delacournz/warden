@@ -18,6 +18,7 @@ import { wardenHome as resolveWardenHome } from "../store";
 import type { Platform } from "../types";
 import { readXcode } from "../xcode";
 import { formatBuildIssues, readBuildIssues } from "../xcresult";
+import { WARDEN_ANDROID_ABI_ENV } from "./android-abi";
 import type { BuildConfiguration } from "./builds.defaults";
 import {
 	IOS_BUILD_RESULT_BUNDLE,
@@ -28,7 +29,7 @@ import {
 import { compilerCacheEnv } from "./compiler-cache";
 import type { Project } from "./config";
 import { formatBuildFailure, parseBuildDiagnostics } from "./diagnostics";
-import { type CacheKey, computeCacheKey } from "./fingerprint";
+import { type CacheKey, cacheKeySalter, computeCacheKey } from "./fingerprint";
 import { combineKey, readFileOrUndefined } from "./js-inputs";
 import type { BuildTarget } from "./kinds";
 import { planPrebuiltRn } from "./prebuilt-rn";
@@ -384,7 +385,10 @@ async function probeRaw(deps: LocalBuildDeps, argv: string[], cwd: string): Prom
 async function prebuildMovedKey(deps: LocalBuildDeps, before: BeforeBuild, after: CacheKey): Promise<boolean> {
 	if (before.nativeDirExisted || !existsSync(before.nativeDir)) return false;
 	if (deps.project.jsInputs !== undefined) {
-		return deps.native !== undefined && after.js !== undefined && combineKey(deps.native, after.js) === deps.hash;
+		if (deps.native === undefined || after.js === undefined) return false;
+		// `deps.hash` carries the same salts as `after.key` (prebuilt RN, `abi:<abi>`): rebuild it with them
+		const salted = await cacheKeySalter(deps.project, deps.platform, deps.env);
+		return salted.success && salted.data(combineKey(deps.native, after.js)) === deps.hash;
 	}
 	if (before.status === undefined) return false;
 	const now = await probeRaw(deps, statusArgv(deps.platform), deps.project.root);
@@ -597,6 +601,15 @@ function androidSigning(deps: LocalBuildDeps): SigningKeystore | undefined {
  * under the old hash). The one accepted move: a fresh checkout's prebuild created the native dir
  * (`postKey`, see `prebuildMovedKey`).
  */
+/**
+ * `WARDEN_ANDROID_ABI` from the caller's env for an Android build: the exec merges only `process.env`, and a host's
+ * ABI (`app ensure --lease`, `dev --host`) is set on the caller's env, not on warden's own.
+ */
+function abiEnv(deps: Pick<LocalBuildDeps, "platform" | "env">): Record<string, string> {
+	const abi = deps.env[WARDEN_ANDROID_ABI_ENV];
+	return deps.platform === "android" && abi !== undefined && abi !== "" ? { [WARDEN_ANDROID_ABI_ENV]: abi } : {};
+}
+
 export async function runLocalBuild(deps: LocalBuildDeps): AsyncResult<LocalBuild> {
 	const { project, platform } = deps;
 	const command = project.build[platform];
@@ -615,7 +628,7 @@ export async function runLocalBuild(deps: LocalBuildDeps): AsyncResult<LocalBuil
 	try {
 		res = await deps.exec(argv, {
 			cwd: project.root,
-			env: { ...caching, ...project.buildEnv, EXPO_NO_TELEMETRY: "1" },
+			env: { ...caching, ...abiEnv(deps), ...project.buildEnv, EXPO_NO_TELEMETRY: "1" },
 			timeoutMs: deps.timeoutMs ?? LOCAL_BUILD_TIMEOUT_MS,
 			onLine: progress.onLine,
 		});

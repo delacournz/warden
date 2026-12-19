@@ -16,6 +16,7 @@ import { err, ok } from "@delacour/warden-types/result";
 import type { Exec, ExecResult } from "../exec";
 import { createGitFactsCache } from "../git-facts";
 import type { PodsInstallOptions } from "../pods/pods.types";
+import { machineAbi } from "./android-abi";
 import { IOS_BUILD_RESULT_BUNDLE } from "./builds.defaults";
 import { fakeApp, testProject } from "./builds.testing";
 import { releaseKey } from "./fingerprint";
@@ -304,6 +305,29 @@ describe("runLocalBuild", () => {
 		const res = await runLocalBuild({ ...base, exec: s.exec, project: s.project, platform: "android", hash: "h1" });
 		expect(res).toEqual({ success: true, data: { artifact: join(s.out, "app-debug.apk") } });
 		expect(s.calls).toContain(`${s.root} sh -c gradle-build`);
+	});
+
+	test("WARDEN_ANDROID_ABI from the caller's env reaches the Gradle command (a host's ABI, not only process.env)", async () => {
+		const s = setup(["h1", "h1"]);
+		const envs: Array<Record<string, string | undefined> | undefined> = [];
+		const exec: Exec = async (cmd, opts) => {
+			if (cmd[2] === "gradle-build") envs.push(opts?.env);
+			return s.exec(cmd, opts);
+		};
+		const abi = machineAbi(process.arch);
+		const run = (env: Record<string, string>) =>
+			runLocalBuild({
+				...base,
+				env: { ...base.env, ...env },
+				exec,
+				project: s.project,
+				platform: "android",
+				hash: "h1",
+			});
+		expect((await run({ WARDEN_ANDROID_ABI: abi })).success).toBe(true);
+		expect((await run({})).success).toBe(true);
+		expect(envs[0]?.WARDEN_ANDROID_ABI).toBe(abi);
+		expect(envs[1] && "WARDEN_ANDROID_ABI" in envs[1]).toBe(false);
 	});
 
 	test("the build command's output lines go to `output`; probes stay quiet", async () => {
@@ -870,6 +894,26 @@ describe("runLocalBuild: a fresh checkout's prebuild moves the fingerprint (17-1
 				data: { artifact: join(apkDir(s.root), "app-debug.apk"), postKey: combineKey("n2", js) },
 			});
 			expect(s.calls.some((c) => c.startsWith("git status"))).toBe(false);
+		});
+
+		test("a build for another ABI (salted key) whose prebuild moved the native half → ok, salted post-build key", async () => {
+			const js = await jsOf(blob("a"));
+			const abi = machineAbi(process.arch) === "arm64-v8a" ? "x86_64" : "arm64-v8a";
+			const salt = `abi:${abi}`;
+			const s = jsHost(["n2"], [blob("a")]);
+			const res = await runLocalBuild({
+				...base,
+				env: { ...base.env, WARDEN_ANDROID_ABI: abi },
+				exec: s.exec,
+				project: s.project,
+				platform: "android",
+				hash: combineKey(combineKey("n1", js), salt),
+				native: "n1",
+			});
+			expect(res).toEqual({
+				success: true,
+				data: { artifact: join(apkDir(s.root), "app-debug.apk"), postKey: combineKey(combineKey("n2", js), salt) },
+			});
 		});
 
 		test("JS half changed during the build → error", async () => {

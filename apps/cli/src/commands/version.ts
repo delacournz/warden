@@ -9,7 +9,13 @@ export const versionCommand = defineCommand({
 	register: (cmd, ctx, done) => {
 		cmd.option("--json", "machine-readable output").action((opts) => {
 			const build = currentBuild();
-			emit(ctx, opts.json === true, build, `warden ${ctx.ui.color.bold(describeBuild(build))}`);
+			// `arch`: what a laptop builds Android for when this machine is its host (`hostArch`)
+			emit(
+				ctx,
+				opts.json === true,
+				{ ...build, arch: process.arch },
+				`warden ${ctx.ui.color.bold(describeBuild(build))}`
+			);
 			done(0);
 		});
 	},

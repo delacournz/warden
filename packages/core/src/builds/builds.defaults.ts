@@ -1,4 +1,5 @@
 import type { Platform } from "../types";
+import { ANDROID_ABI_CHECK, ANDROID_ABI_SHELL } from "./android-abi";
 import type { AppFramework } from "./native-ids";
 
 /** EAS build profile searched when the project config names none. */
@@ -47,11 +48,14 @@ export function defaultBuildCommand(
 /**
  * Android build: prebuild a CNG checkout that has no `android/`, then Gradle alone. Never `expo run:android`: it has no
  * build-only mode (its `--no-install` skips dependency install, not the app's) and installs the APK on whichever
- * emulator is booted, warden's or not. warden installs the cached build itself.
+ * emulator is booted, warden's or not. warden installs the cached build itself. One ABI (`reactNativeArchitectures`), not
+ * four: `WARDEN_ANDROID_ABI` (a host's emulator) when set, else this machine's (`android-abi.ts`).
  */
 export function androidGradleCommand(configuration: BuildConfiguration, framework: AppFramework = "expo"): string {
-	const gradle = `cd android && ./gradlew app:assemble${configuration} -PreactNativeArchitectures=${ANDROID_HOST_ABI}`;
-	return framework === "react-native" ? gradle : `${ANDROID_NATIVE_PREPARE} && ${gradle}`;
+	const gradle = `cd android && ./gradlew app:assemble${configuration} -PreactNativeArchitectures=${ANDROID_ABI_SHELL}`;
+	return framework === "react-native"
+		? `${ANDROID_ABI_CHECK} && ${gradle}`
+		: `${ANDROID_ABI_CHECK} && ${ANDROID_NATIVE_PREPARE} && ${gradle}`;
 }
 
 /** What an iOS device build is signed with: the team (always) and, when set, the bundle id that replaces the project's. */
@@ -120,9 +124,6 @@ export function iosDeviceBuildCommand(
 /** Android twin of `IOS_NATIVE_PREPARE`: generate `android/` when a CNG checkout has none. */
 export const ANDROID_NATIVE_PREPARE =
 	"{ [ -f android/gradlew ] || bunx expo prebuild --platform android --no-install; }";
-
-/** Gradle's `reactNativeArchitectures` for the host's emulators: arm64 on Apple silicon, else x86_64 (one ABI, not four). */
-const ANDROID_HOST_ABI = '"$([ "$(uname -m)" = arm64 ] && echo arm64-v8a || echo x86_64)"';
 
 /**
  * Local build command of the `simulator` kind: the Release configuration for a simulator / emulator; a repack swaps the
