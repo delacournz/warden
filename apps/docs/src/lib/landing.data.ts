@@ -477,6 +477,11 @@ export const FAQ = {
 			proof: { source: "apps/cli/src/commands/ui.ts" },
 		},
 		{
+			q: "How do I let Claude Code control an iOS simulator or Android emulator?",
+			a: "Run `npm i -g @delacour/warden && warden install`. The agent then claims its own simulator or emulator and drives the app from the shell: `warden ui snapshot -i` reads the screen as elements with refs, `press`, `fill`, `scroll` and `wait` act and verify. For MCP, `claude mcp add warden -- warden mcp` serves the same verbs as `ui_snapshot`, `ui_press`, `ui_fill`, `ui_scroll` and `ui_wait`. The same works in Codex, Cursor and other agents.",
+			proof: { source: "apps/cli/src/mcp/ui-tools.ts" },
+		},
+		{
 			q: "Does warden sandbox my agents?",
 			a: "No. It is advisory: the skill tells agents to use only devices a lease hands them, and raw `simctl` or `adb` are not intercepted. What it enforces is its own reach: `warden ui` refuses a device leased to someone else, and warden only shuts down, erases or deletes devices it created.",
 			proof: { source: "apps/cli/src/device-lease.ts" },
