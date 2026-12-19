@@ -116,4 +116,16 @@ describe("capValue", () => {
 		expect(capValue({ lines: ["aaaaaaaaaa"] }, { keep: "last", maxChars: 30 }).notes).toEqual([]);
 		expect(capped.value).toEqual({ lines: ["cccccccccc"] });
 	});
+
+	test("the record holding a cut list says so: truncated, and its shown / omitted counts match what is left", () => {
+		const elements = Array.from({ length: 300 }, (_, i) => ({ ref: `@e${i + 1}`, name: "n".repeat(200) }));
+		const envelope = { ok: true, result: { truncated: false, elements, total: 320, shown: 300, omitted: 0 } };
+		const capped = capValue(envelope, { keep: "first" });
+		const result = (capped.value as typeof envelope).result;
+		expect(result.elements.length).toBeLessThan(300);
+		expect(result.truncated).toBe(true);
+		expect(result.shown).toBe(result.elements.length);
+		expect(result.omitted).toBe(300 - result.elements.length);
+		expect(result.total).toBe(320);
+	});
 });

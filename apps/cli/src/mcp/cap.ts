@@ -107,6 +107,7 @@ function shorten(ref: ListRef, excess: number, keep: Keep, lengths: Map<unknown[
 	lengths.delete(ref.list);
 	lengths.set(kept, original);
 	(ref.holder as Record<string | number, unknown>)[ref.key] = kept;
+	recount(ref.holder, ref.list.length - kept.length);
 	const note = `${ref.name}: the ${keep} ${kept.length} of ${original} kept`;
 	const stale = notes.findIndex((n) => n.startsWith(`${ref.name}: `) && n.endsWith(` of ${original} kept`));
 	if (stale >= 0) notes[stale] = note;
@@ -118,6 +119,20 @@ function markTruncated(value: unknown): void {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return;
 	const record = value as Record<string, unknown>;
 	if (record.truncated === false) record.truncated = true;
+}
+
+/**
+ * The record that holds a list just cut by `dropped` elements keeps its own counts true: `truncated` turns true, and
+ * `shown` / `omitted` (a `ui snapshot` result) move by `dropped`, so an agent reading the envelope alone is not told
+ * it saw the whole screen.
+ */
+function recount(holder: Holder, dropped: number): void {
+	if (Array.isArray(holder) || dropped <= 0) return;
+	markTruncated(holder);
+	if (typeof holder.shown === "number" && typeof holder.omitted === "number" && holder.shown >= dropped) {
+		holder.shown -= dropped;
+		holder.omitted += dropped;
+	}
 }
 
 /**
