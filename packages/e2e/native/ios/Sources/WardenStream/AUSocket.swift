@@ -34,14 +34,15 @@ package final class AUSocket: @unchecked Sendable {
     }
     withUnsafeMutableBytes(of: &addr.sun_path) { raw in raw.copyBytes(from: bytes) }
     let bound = withUnsafePointer(to: &addr) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        OwnerOnlySocket.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+      }
     }
-    guard bound == 0, listen(listener, 2) == 0 else {
-      let code = errno
+    guard bound.result == 0, listen(listener, 2) == 0 else {
+      let code = bound.result == 0 ? errno : bound.error
       Darwin.close(listener)
       throw StreamError(.io, "could not listen on \(path): errno \(code)")
     }
-    chmod(path, 0o600)
     Thread.detachNewThread { [weak self] in self?.acceptLoop() }
     Thread.detachNewThread { [weak self] in self?.writeLoop() }
   }
