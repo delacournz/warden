@@ -39,37 +39,52 @@ const jsonLength = (value: unknown): number => JSON.stringify(value)?.length ?? 
 type Holder = Record<string, unknown> | unknown[];
 
 /** One list inside the value: where it hangs, so it can be swapped for a shorter one. */
-type ListRef = { name: string; holder: Holder; key: string | number; list: unknown[]; depth: number; size: number };
+type ListRef = {
+	name: string;
+	holder: Holder;
+	key: string | number;
+	list: unknown[];
+	/** The lists that enclose this one, outermost first. */
+	within: readonly unknown[][];
+	size: number;
+};
 
-/** Where a value hangs: the name its list gets in a note, what holds it, and how many lists enclose it. */
-type Place = { name: string; holder: Holder; key: string | number; depth: number };
+/** Where a value hangs: the name its list gets in a note, what holds it, and the lists that enclose it. */
+type Place = { name: string; holder: Holder; key: string | number; within: readonly unknown[][] };
 
 function collectLists(value: unknown, place: Place, into: ListRef[]): void {
 	if (Array.isArray(value)) {
 		if (value.length > 0) into.push({ ...place, list: value, size: jsonLength(value) });
+		const within = [...place.within, value];
 		value.forEach((item, index) => {
-			collectLists(item, { name: place.name, holder: value, key: index, depth: place.depth + 1 }, into);
+			collectLists(item, { name: place.name, holder: value, key: index, within }, into);
 		});
 		return;
 	}
 	if (value !== null && typeof value === "object") {
 		const record = value as Record<string, unknown>;
 		for (const [key, item] of Object.entries(record)) {
-			collectLists(item, { name: key, holder: record, key, depth: place.depth }, into);
+			collectLists(item, { name: key, holder: record, key, within: place.within }, into);
 		}
 	}
 }
 
 /**
- * The list to shorten next. A list encloses the lists inside it, so the largest is always the outermost: cutting it
- * can drop a whole element for the sake of one long list inside. So of the lists able to shed `excess` alone, the
- * innermost is cut (the largest, between equals); when none can, the largest overall.
+ * The list to shorten next. Start at the largest (always an outermost one) and cut it, unless shedding `excess` would
+ * empty it: only then go into the largest list inside it that can shed `excess` alone, and ask the same there. So a
+ * flat list of rows loses rows, whatever the excess, and a one-element list keeps its element while the long list
+ * inside it is shortened.
  */
-function pickList(lists: readonly ListRef[], excess: number): ListRef | undefined {
+function pickList(lists: readonly ListRef[], excess: number, keep: Keep): ListRef | undefined {
 	const bySize = (a: ListRef, b: ListRef): number => b.size - a.size;
-	const enough = lists.filter((ref) => ref.size >= excess);
-	if (enough.length === 0) return [...lists].sort(bySize)[0];
-	return enough.sort((a, b) => b.depth - a.depth || bySize(a, b))[0];
+	let current = [...lists].sort(bySize)[0];
+	while (current !== undefined && dropCount(current.list, excess, keep) === current.list.length) {
+		const outer = current.list;
+		const inner = lists.filter((ref) => ref.within.includes(outer) && ref.size >= excess).sort(bySize)[0];
+		if (inner === undefined) break;
+		current = inner;
+	}
+	return current;
 }
 
 /** How many elements to drop from the `keep`-opposite end of `list` to shed `excess` characters (all, if it must). */
@@ -124,8 +139,8 @@ export function capValue(value: unknown, options: CapOptions): Capped {
 		const excess = jsonLength(root.value) - maxChars;
 		if (excess <= 0) break;
 		const lists: ListRef[] = [];
-		collectLists(root.value, { name: ROOT, holder: root as Record<string, unknown>, key: "value", depth: 0 }, lists);
-		const next = pickList(lists, excess);
+		collectLists(root.value, { name: ROOT, holder: root as Record<string, unknown>, key: "value", within: [] }, lists);
+		const next = pickList(lists, excess, options.keep);
 		if (next === undefined) return { fits: false, value: root.value, notes };
 		shorten(next, excess, options.keep, lengths, notes);
 	}
