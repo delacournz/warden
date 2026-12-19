@@ -20,12 +20,26 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      # bun install pulls @delacournz/* from GitHub Packages with the job token.
+      packages: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      # Pullfrog strips *_TOKEN vars from the agent's shell, so a `bun install` the agent runs
+      # 401s on `@delacournz/*` (GitHub Packages). Install here, outside the agent, so node_modules
+      # (incl. `@delacournz/apogee` and happy-dom) is ready and the token never reaches the agent.
+      # NPM_READ_TOKEN (classic PAT, read:packages) covers the design systems; the job token
+      # covers only packages that grant this repo Actions access. Same as ci.yml.
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || github.token }}
       - name: Run agent
         uses: pullfrog/pullfrog@44b58efe7fe431053c58aafa05e51e190f969685 # v0.1.130
         with:
