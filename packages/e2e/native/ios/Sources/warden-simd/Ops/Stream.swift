@@ -94,6 +94,9 @@ final class StreamSlot<Value>: @unchecked Sendable {
 
   var current: Value? { lock.withLock { value } }
 
+  /// Starts that have begun and not yet kept, stopped or failed (tests order overlapping starts by it).
+  var startsInFlight: Int { lock.withLock { starting } }
+
   func start(_ open: () async throws -> Value) async throws -> Value {
     let (turns, myTurn) = AsyncStream<Void>.makeStream()
     let turnOver = Task { for await _ in turns {} }

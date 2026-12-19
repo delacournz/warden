@@ -343,6 +343,8 @@ final class StreamSlotTests: XCTestCase {
     let a = Task { try await slot.start(opener(1)) }
     await waitFor(gate, 1)
     let b = Task { try await slot.start(opener(2)) }
+    // c must start after b, or b supersedes c instead.
+    while slot.startsInFlight < 2 { await Task.yield() }
     let c = Task { try await slot.start(opener(3)) }
     for _ in 0..<50 { await Task.yield() }
     let waiting = await gate.pending()
