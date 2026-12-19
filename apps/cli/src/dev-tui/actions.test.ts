@@ -167,6 +167,14 @@ describe("show, open, screenshot", () => {
 		expect(android.row("action:show")?.status).toBe("ok");
 	});
 
+	test("show is n/a on a physical iPhone: no viewer is opened", async () => {
+		const phone = setup({ ...IOS, deviceId: "00008110-001A2B3C4D5E801E" });
+		await phone.actions.run("show");
+		expect(phone.calls).toEqual([]);
+		expect(phone.row("action:show")?.log.join(" ")).toContain("n/a");
+		expect(phone.row("action:show")?.status).toBe("ok");
+	});
+
 	test("open reopens the dev client", async () => {
 		const t = setup();
 		await t.actions.run("open");
