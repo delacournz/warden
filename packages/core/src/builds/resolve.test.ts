@@ -288,6 +288,14 @@ describe("resolveApp decision table", () => {
 		if (!res.success)
 			expect(res.error).toBe("no build for fingerprint H: EAS skipped; local build skipped (--no-build)");
 	});
+
+	test("a skip reason replaces the --no-build text", async () => {
+		const { s } = steps({ eas: "skip", build: "skip" });
+		s.buildSkipped = "local iOS build needs macOS";
+		const res = await resolveApp(s);
+		expect(res.success).toBe(false);
+		if (!res.success) expect(res.error).toBe("no build for fingerprint H: EAS skipped; local iOS build needs macOS");
+	});
 });
 
 describe("resolveApp phases", () => {

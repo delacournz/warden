@@ -163,6 +163,7 @@ describe("git facts of one command", () => {
 	test("a local build takes its ccache base dir from the same cache", async () => {
 		const calls: string[][] = [];
 		const c = setup(["ensure", "ios", "--no-install", "--no-eas", "--json"], [], calls);
+		c.os = "darwin";
 		writeFileSync(
 			join(c.cwd, "warden.config.json"),
 			JSON.stringify({
@@ -342,6 +343,32 @@ describe("warden app ensure", () => {
 		expect(c.stderr.join("\n")).toContain(`no build for fingerprint ${HASH}`);
 		expect(calls.some((cmdline) => cmdline.includes("eas-cli"))).toBe(false);
 	});
+
+	test("iOS on linux, nothing cached → exit 1 naming macOS, no local build run", async () => {
+		const calls: string[][] = [];
+		const c = setup(["ensure", "ios", "--no-install", "--no-eas"], [], calls);
+		c.os = "linux";
+		expect(await createAppCommand(deps).run(c)).toBe(1);
+		expect(c.stderr.join("\n")).toContain("local iOS build needs macOS");
+		expect(calls.some((cmdline) => cmdline.join(" ").includes("run:ios"))).toBe(false);
+	});
+
+	for (const kind of ["simulator", "release", "dev"]) {
+		test(`iOS --kind ${kind} on linux → exit 1 naming macOS, nothing built or bundled`, async () => {
+			const calls: string[][] = [];
+			const gitLsFiles: Array<[string, Partial<ExecResult>]> = [
+				["git ls-files -z -m", { stdout: "" }],
+				["git ls-files", { stdout: "? index.js\0" }],
+			];
+			const c = setup(["ensure", "ios", "--no-install", "--no-eas", "--kind", kind], gitLsFiles, calls);
+			writeFileSync(join(c.cwd, "app", "index.js"), "");
+			c.os = "linux";
+			expect(await createAppCommand(deps).run(c)).toBe(1);
+			expect(c.stderr.join("\n")).toContain("local iOS build needs macOS");
+			const ran = calls.map((cmdline) => cmdline.join(" "));
+			expect(ran.filter((line) => /run:ios|xcodebuild|hermesc|expo export|bundle/.test(line))).toEqual([]);
+		});
+	}
 
 	test("unknown subcommand / bad platform / unknown option → exit 1", async () => {
 		const c = setup(["nope"]);

@@ -209,6 +209,7 @@ export function kindAppInput(
 		platform,
 		eas: opts.eas,
 		build: opts.build,
+		os: osOf(ctx),
 		...(opts.installMode !== undefined ? { installMode: opts.installMode } : {}),
 		...(opts.resetKeychain ? { resetKeychain: true } : {}),
 		...(opts.physical ? { physical: true } : {}),
@@ -220,6 +221,9 @@ export function kindAppInput(
 		repackers: deps.repackers ?? projectRepackers(project.project.root),
 	};
 }
+
+/** The OS builds run on: an iOS build or repack is only tried on darwin. */
+const osOf = (ctx: CommandContext): NodeJS.Platform => ctx.os ?? process.platform;
 
 /** Load the project and fingerprint it for `platform` (the slow, device-independent half of an ensure). */
 export async function prepareApp(
@@ -311,6 +315,7 @@ export async function ensurePreparedApp(
 		...(hash.native !== hash.key ? { native: hash.native } : {}),
 		eas: opts.eas,
 		build: opts.build,
+		os: osOf(ctx),
 		...(opts.installMode !== undefined ? { installMode: opts.installMode } : {}),
 		...(opts.resetKeychain ? { resetKeychain: true } : {}),
 		...(opts.physical ? { physical: true } : {}),
