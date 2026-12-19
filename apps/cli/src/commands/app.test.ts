@@ -2,13 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { machineAbi } from "@delacour/warden-core/builds/android-abi";
 import { fakeApp, testProject } from "@delacour/warden-core/builds/builds.testing";
 import { getInstall, recordInstall, storeArtifact } from "@delacour/warden-core/builds/cache";
+import { combineKey } from "@delacour/warden-core/builds/js-inputs";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { expectContract } from "../contracts/contracts.testing";
 import { OWNER_ENV } from "../simctl.testing";
 import { fakeExec, scriptedUi, type TestContext, testContext } from "../testing";
-import { type AppDeps, createAppCommand, kindAppInput } from "./app";
+import { type AppDeps, createAppCommand, ensureAppFor, kindAppInput } from "./app";
 
 let ctx: TestContext | undefined;
 let deviceDir: string | undefined;
@@ -512,5 +514,32 @@ describe("kindAppInput bundle env", () => {
 
 	test("dev ignores it: Metro bundles with its own env", () => {
 		expect(input("dev")).toEqual({ HOME: "/h", EXPO_PUBLIC_API: "http://real" });
+	});
+});
+
+describe("Android for a host's ABI (WDN-RHB)", () => {
+	test("ensureAppFor with WARDEN_ANDROID_ABI on the ctx env: the key is salted and Gradle gets the ABI", async () => {
+		const c = setup([]);
+		const other = machineAbi(process.arch) === "arm64-v8a" ? "x86_64" : "arm64-v8a";
+		const root = join(c.cwd, "app");
+		const inner = c.exec;
+		const gradleEnv: Array<string | undefined> = [];
+		c.exec = async (cmd, opts) => {
+			if (cmd[0] === "sh" && cmd[2]?.includes("gradlew")) {
+				gradleEnv.push(opts?.env?.WARDEN_ANDROID_ABI);
+				const out = join(root, "android", "app", "build", "outputs", "apk", "debug");
+				mkdirSync(out, { recursive: true });
+				writeFileSync(join(out, "app-debug.apk"), "apk");
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
+			return inner(cmd, opts);
+		};
+		const hostCtx = { ...c, env: { ...c.env, WARDEN_ANDROID_ABI: other } };
+		const owner = { kind: "agent", sessionId: "me", cwd: c.cwd } as const;
+		const r = await ensureAppFor(hostCtx, deps, owner, "android", undefined, { eas: false, build: true });
+		if (!r.success) throw new Error(r.error);
+		expect(r.data.hash).toBe(`${combineKey(`${HASH}ff`, `abi:${other}`)}:dev`);
+		expect(gradleEnv).toEqual([other]);
+		expect(c.env.WARDEN_ANDROID_ABI).toBeUndefined();
 	});
 });

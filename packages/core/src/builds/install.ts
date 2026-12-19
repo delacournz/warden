@@ -240,6 +240,9 @@ export function apkAbis(entries: string): string[] {
 	return [...abis];
 }
 
+/** Each of the ABI check's two reads; a slower one lets the install go on. */
+const ABI_CHECK_TIMEOUT_MS = 30_000;
+
 /** What `abiMismatch` reads: an APK, and the device it would go on through `adb`. */
 export type AbiCheck = { exec: Exec; adb: string; serial: string; apk: string; physical?: boolean };
 
@@ -251,9 +254,11 @@ export type AbiCheck = { exec: Exec; adb: string; serial: string; apk: string; p
  * lets the install go on.
  */
 export async function abiMismatch(check: AbiCheck): Promise<string | undefined> {
+	const run = (argv: string[]) =>
+		check.exec(argv, { timeoutMs: ABI_CHECK_TIMEOUT_MS }).catch(() => ({ exitCode: 1, stdout: "", stderr: "" }));
 	const [listing, props] = await Promise.all([
-		check.exec(["unzip", "-Z1", check.apk]),
-		check.exec([check.adb, "-s", check.serial, "shell", "getprop", "ro.product.cpu.abilist"]),
+		run(["unzip", "-Z1", check.apk]),
+		run([check.adb, "-s", check.serial, "shell", "getprop", "ro.product.cpu.abilist"]),
 	]);
 	if (listing.exitCode !== 0 || props.exitCode !== 0) return undefined;
 	const wanted = apkAbis(listing.stdout);

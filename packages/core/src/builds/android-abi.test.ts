@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -79,7 +79,7 @@ describe("the shell form agrees with androidAbi", () => {
 	afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 	/** Runs the check + the ABI expression with a fake `uname` that prints `machine`. */
-	function shell(machine: string, override?: string): { code: number; out: string; err: string } {
+	function shell(machine: string, override?: string, sh = "sh"): { code: number; out: string; err: string } {
 		const bin = join(dir, machine);
 		rmSync(bin, { recursive: true, force: true });
 		Bun.spawnSync(["mkdir", "-p", bin]);
@@ -87,7 +87,7 @@ describe("the shell form agrees with androidAbi", () => {
 		chmodSync(join(bin, "uname"), 0o755);
 		const env: Record<string, string> = { PATH: `${bin}:/usr/bin:/bin` };
 		if (override !== undefined) env[WARDEN_ANDROID_ABI_ENV] = override;
-		const res = Bun.spawnSync(["sh", "-c", `${ANDROID_ABI_CHECK} && echo ${ANDROID_ABI_SHELL}`], { env });
+		const res = Bun.spawnSync([sh, "-c", `${ANDROID_ABI_CHECK} && echo ${ANDROID_ABI_SHELL}`], { env });
 		return { code: res.exitCode, out: res.stdout.toString().trim(), err: res.stderr.toString().trim() };
 	}
 
@@ -101,6 +101,23 @@ describe("the shell form agrees with androidAbi", () => {
 		const expected = androidAbi(machine, override);
 		if (!expected.success) throw new Error(expected.error);
 		expect(shell(machine, override)).toEqual({ code: 0, out: expected.data, err: "" });
+	});
+
+	/** Linux / WSL `sh` is dash, not bash: both must read the same ABI. */
+	const shells = ["sh", "/bin/dash", "/bin/bash"].filter((sh) => sh === "sh" || existsSync(sh));
+
+	test.each(shells)("%s agrees on every machine and override", (sh) => {
+		for (const [machine, override] of [
+			["aarch64", undefined],
+			["arm64", undefined],
+			["x86_64", undefined],
+			["x86_64", "arm64-v8a"],
+		] as const) {
+			const expected = androidAbi(machine, override);
+			if (!expected.success) throw new Error(expected.error);
+			expect(shell(machine, override, sh)).toEqual({ code: 0, out: expected.data, err: "" });
+		}
+		expect(shell("arm64", "mips", sh).code).not.toBe(0);
 	});
 
 	test("a bad override fails the command before Gradle runs", () => {
