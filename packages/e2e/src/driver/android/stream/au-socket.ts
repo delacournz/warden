@@ -1,4 +1,5 @@
-import { chmodSync, unlinkSync } from "node:fs";
+import { unlinkSync } from "node:fs";
+import { listenOwnerOnly, restrictSocket } from "@delacour/warden-core/private-fs";
 import type { Socket } from "bun";
 import { type AccessUnit, AuFlag, frameUnit } from "./au-framing";
 
@@ -58,33 +59,35 @@ export async function openAuSocket(options: AuSocketOptions): Promise<AuSocket> 
 		}
 	};
 
-	const listener = Bun.listen<undefined>({
-		unix: options.path,
-		socket: {
-			open(socket) {
-				const previous = client;
-				client = socket;
-				queue = [];
-				partial = undefined;
-				waitKey = false;
-				previous?.end();
-				options.onNeedKeyframe();
-			},
-			data() {},
-			drain: () => flush(),
-			close(socket) {
-				if (client === socket) {
-					client = undefined;
+	const listener = listenOwnerOnly(() =>
+		Bun.listen<undefined>({
+			unix: options.path,
+			socket: {
+				open(socket) {
+					const previous = client;
+					client = socket;
 					queue = [];
 					partial = undefined;
-				}
+					waitKey = false;
+					previous?.end();
+					options.onNeedKeyframe();
+				},
+				data() {},
+				drain: () => flush(),
+				close(socket) {
+					if (client === socket) {
+						client = undefined;
+						queue = [];
+						partial = undefined;
+					}
+				},
+				error(socket) {
+					if (client === socket) client = undefined;
+				},
 			},
-			error(socket) {
-				if (client === socket) client = undefined;
-			},
-		},
-	});
-	chmodSync(options.path, 0o600);
+		})
+	);
+	restrictSocket(options.path);
 
 	return {
 		path: options.path,
