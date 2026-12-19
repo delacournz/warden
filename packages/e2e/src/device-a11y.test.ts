@@ -84,7 +84,16 @@ describe("device.a11yAudit", () => {
 		const result = await device.a11yAudit();
 		expect(result.issues.map((i) => i.rule)).toContain("missing-name");
 		expect(result.sources).toEqual(["warden"]);
+		expect(result.ran).toEqual(["warden"]);
 		expect(result.skipped).toEqual([{ source: "xcuitest", reason: expect.stringContaining("no native") }]);
+	});
+
+	test("ran names every engine that ran, also when it found nothing", async () => {
+		const clean = await setup({ driver: { auditNatively: () => ({ issues: [] }) } }).device.a11yAudit();
+		expect(clean.sources).toEqual(["warden"]);
+		expect(clean.ran).toEqual(["warden", "xcuitest"]);
+		const off = await setup({ driver: { auditNatively: () => ({ issues: [] }) } }).device.a11yAudit({ native: false });
+		expect(off.ran).toEqual(["warden"]);
 	});
 
 	test("merges the platform's own findings and its skip reason", async () => {
@@ -106,6 +115,7 @@ describe("device.a11yAudit", () => {
 			driver: { auditNatively: () => ({ issues: [], skipped: { source: "xcuitest", reason: "runner missing" } }) },
 		}).device.a11yAudit();
 		expect(skipped.skipped).toEqual([{ source: "xcuitest", reason: "runner missing" }]);
+		expect(skipped.ran).toEqual(["warden"]);
 	});
 
 	test("{ native: false } and a rules list without native leave the engine alone", async () => {
@@ -313,6 +323,70 @@ describe("expect(device)", () => {
 	test("an unknown option is rejected", async () => {
 		const error = await failure(expectOf(setup().device).toHaveAnnounced("x", { nope: 1 } as never));
 		expect(error.code).toBe("INVALID_ARGUMENT");
+	});
+
+	test("toHaveAnnounced takes kind and politeness", async () => {
+		const events: A11yEvent[] = [
+			{ kind: "announcement", text: "Saved", at: 1, source: "inject", politeness: "polite" },
+			{ kind: "live-region", text: "Error", at: 2, source: "uiad", politeness: "assertive" },
+		];
+		const { device } = setup({ driver: { a11yEvents: () => ({ events, cursor: 2 }) } });
+		await expectOf(device).toHaveAnnounced("Saved", { kind: "announcement", politeness: "polite", timeoutMs: 30 });
+		await expectOf(device).toHaveAnnounced("Error", { kind: "live-region", politeness: "assertive", timeoutMs: 30 });
+		const error = await failure(expectOf(device).toHaveAnnounced("Saved", { politeness: "assertive", timeoutMs: 30 }));
+		expect(error.message).toContain("assertive");
+		expect(error.message).toContain('announcement  polite  "Saved"');
+		const bad = await failure(expectOf(device).toHaveAnnounced("x", { kind: "screen-changed" } as never));
+		expect(bad.code).toBe("INVALID_ARGUMENT");
+	});
+
+	test("toHaveAnnouncedTimes counts after since and waits out the quiet window", async () => {
+		const events: A11yEvent[] = [
+			{ kind: "announcement", text: "Count: 1", at: 10, source: "inject", politeness: "assertive" },
+			{ kind: "announcement", text: "Count: 2", at: 20, source: "inject", politeness: "assertive" },
+			{ kind: "announcement", text: "Done", at: 30, source: "inject", politeness: "polite" },
+		];
+		const sinces: (number | undefined)[] = [];
+		const { device } = setup({
+			driver: {
+				a11yEvents: (since?: number) => {
+					sinces.push(since);
+					return since === 3 ? { events: [], cursor: 3 } : { events, cursor: 3 };
+				},
+			},
+		});
+		await expectOf(device).toHaveAnnouncedTimes(/^Count/, 2, { since: 0, windowMs: 20 });
+		expect(sinces[0]).toBe(0);
+		await expectOf(device).toHaveAnnouncedOnce("Done", { windowMs: 20 });
+		await expectOf(device).not.toHaveAnnouncedTimes(/^Count/, 3, { windowMs: 20 });
+		const error = await failure(expectOf(device).toHaveAnnouncedTimes(/^Count/, 1, { windowMs: 20 }));
+		expect(error.code).toBe("ASSERTION");
+		expect(error.message).toContain("toHaveAnnouncedTimes(/^Count/, 1)");
+		expect(error.message).toContain("Expected: 1 announcement matching /^Count/");
+		expect(error.message).toContain("Received: 2");
+		expect(error.message).toContain('announcement  assertive  "Count: 1"  at 10');
+		expect(error.message).toContain('announcement  polite  "Done"  at 30');
+		const once = await failure(expectOf(device).toHaveAnnouncedOnce(/^Count/, { windowMs: 20 }));
+		expect(once.message).toContain("toHaveAnnouncedOnce(/^Count/)");
+	});
+
+	test("toHaveAnnouncedTimes fails when the ring lost events, and checks its arguments", async () => {
+		const { device } = setup({
+			driver: {
+				a11yEvents: () => ({
+					events: [{ kind: "announcement", text: "a", at: 1, source: "uiad" }],
+					cursor: 300,
+					lost: true,
+				}),
+			},
+		});
+		const lost = await failure(expectOf(device).toHaveAnnouncedTimes("a", 1, { windowMs: 10 }));
+		expect(lost.message).toContain("lost");
+		expect((await failure(expectOf(device).toHaveAnnouncedTimes("a", -1))).code).toBe("INVALID_ARGUMENT");
+		expect((await failure(expectOf(device).toHaveAnnouncedTimes("a", 1.5))).code).toBe("INVALID_ARGUMENT");
+		expect((await failure(expectOf(device).toHaveAnnouncedTimes("a", 1, { nope: 1 } as never))).code).toBe(
+			"INVALID_ARGUMENT"
+		);
 	});
 
 	test("expect.soft keeps the failure instead of throwing", async () => {

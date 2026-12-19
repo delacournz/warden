@@ -88,6 +88,7 @@ describe("failing + minSeverity", () => {
 	const res: A11yAuditResult = {
 		checked: 2,
 		sources: ["warden"],
+		ran: ["warden"],
 		skipped: [],
 		issues: [
 			{ rule: "missing-name", severity: "error", source: "warden", message: "e" },
@@ -110,7 +111,7 @@ describe("mergeIssues", () => {
 		elementId: "0.1",
 		message: "small",
 	};
-	const base: A11yAuditResult = { issues: [warden], checked: 3, sources: ["warden"], skipped: [] };
+	const base: A11yAuditResult = { issues: [warden], checked: 3, sources: ["warden"], ran: ["warden"], skipped: [] };
 	test("same element + wcag across sources keeps warden's and notes the other", () => {
 		const native: A11yIssue = {
 			rule: "native",
@@ -125,6 +126,8 @@ describe("mergeIssues", () => {
 		expect(merged.issues[0]?.source).toBe("warden");
 		expect(merged.issues[0]?.message).toContain("also reported by xcuitest");
 		expect(merged.sources).toEqual(["warden", "xcuitest"]);
+		expect(merged.ran).toEqual(["warden"]);
+		expect(mergeIssues(base, [], [], ["xcuitest"]).ran).toEqual(["warden", "xcuitest"]);
 	});
 	test("different element or wcag is added; skipped is recorded", () => {
 		const a: A11yIssue = {
@@ -174,9 +177,11 @@ describe("formatIssues", () => {
 			issues: [],
 			checked: 1,
 			sources: ["warden"],
+			ran: ["warden"],
 			skipped: [{ source: "atf", reason: "no dex" }],
 		});
 		expect(clean).toContain("0 issues");
+		expect(clean.split("\n")[0]).toContain("ran: warden");
 		expect(clean).toContain("skipped atf: no dex");
 	});
 });

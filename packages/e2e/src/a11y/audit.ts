@@ -101,7 +101,7 @@ export function runAudit(snapshot: Snapshot, platform: Platform, opts: RunAuditO
 	const at = (i: A11yIssue): number =>
 		i.elementId === undefined ? Number.MAX_SAFE_INTEGER : (pos.get(i.elementId) ?? 0);
 	const issues = unique.sort((a, b) => at(a) - at(b) || ruleRank(a.rule) - ruleRank(b.rule));
-	return { issues, checked: reachable.length, sources: ["warden"], skipped: [] };
+	return { issues, checked: reachable.length, sources: ["warden"], ran: ["warden"], skipped: [] };
 }
 
 /** Issues at or above `minSeverity` (default `error`): what fails `toPassA11yAudit` / `warden ui a11y audit`. */
@@ -116,12 +116,13 @@ function elementKey(i: A11yIssue): string | undefined {
 /**
  * Adds another source's findings to a result. A finding on the same element and WCAG criterion as one already there
  * is dropped, and the kept issue notes the other source; findings without a WCAG ref only dedupe on an identical
- * element + message. `skipped` records engines that could not run (never fails the audit).
+ * element + message. `skipped` records engines that could not run (never fails the audit); `ran` adds the engines that did.
  */
 export function mergeIssues(
 	base: A11yAuditResult,
 	extra: readonly A11yIssue[],
-	skipped: A11yAuditResult["skipped"] = []
+	skipped: A11yAuditResult["skipped"] = [],
+	ran: A11yAuditResult["ran"] = []
 ): A11yAuditResult {
 	const issues = [...base.issues];
 	const added: A11yIssue[] = [];
@@ -145,6 +146,7 @@ export function mergeIssues(
 		issues: [...issues, ...added],
 		checked: base.checked,
 		sources,
+		ran: [...new Set([...base.ran, ...ran])],
 		skipped: [...base.skipped, ...skipped],
 	};
 }
@@ -152,7 +154,7 @@ export function mergeIssues(
 /** Compact table for test failure output and the CLI: severity, rule, WCAG, element, message. */
 export function formatIssues(result: A11yAuditResult, minSeverity: A11ySeverity = "warning"): string {
 	const shown = failing(result, minSeverity);
-	const head = `a11y audit: ${shown.length} issue${shown.length === 1 ? "" : "s"} in ${result.checked} elements (${result.sources.join(", ")})`;
+	const head = `a11y audit: ${shown.length} issue${shown.length === 1 ? "" : "s"} in ${result.checked} elements (ran: ${result.ran.join(", ")})`;
 	const skipped = result.skipped.map((s) => `skipped ${s.source}: ${s.reason}`);
 	if (shown.length === 0) return [head, ...skipped].join("\n");
 	const rows = shown.map((i) => [i.severity, i.rule, i.wcag ?? "-", i.identifier ?? i.elementId ?? "-", i.message]);

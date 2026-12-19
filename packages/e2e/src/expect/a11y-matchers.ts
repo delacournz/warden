@@ -1,5 +1,6 @@
-import type { A11yAuditOptions, A11yIssue } from "../a11y/a11y.types";
+import type { A11yAuditOptions, A11yEvent, A11yIssue } from "../a11y/a11y.types";
 import type { A11yTarget } from "../a11y/a11y-target";
+import { ANNOUNCEMENT_WINDOW_MS, type AnnouncementCount, type AnnouncementFilter } from "../a11y/announcements";
 import { failing, formatIssues } from "../a11y/audit";
 import type { DeviceA11yAuditOptions } from "../device-a11y";
 import { toE2eError } from "../driver/unwrap";
@@ -14,7 +15,57 @@ export type AnnouncedOptions = {
 	timeout?: number;
 	/** cursor from `device.announcements()`: only what came after it counts (default: everything the device kept) */
 	since?: number;
+	/** only this kind matches: `announcement` (iOS announcements, Android `TYPE_ANNOUNCEMENT`) or `live-region` */
+	kind?: AnnouncementFilter["kind"];
+	/** only this politeness matches (iOS announcements, Android live regions; others carry none and never match one) */
+	politeness?: AnnouncementFilter["politeness"];
 };
+
+export type AnnouncedTimesOptions = AnnouncedOptions & {
+	/** quiet wait after the last match before the count is final (default 1500 ms) */
+	windowMs?: number;
+};
+
+const ANNOUNCED_KEYS = ["timeoutMs", "timeout", "since", "kind", "politeness"] as const;
+const TIMES_KEYS = [...ANNOUNCED_KEYS, "windowMs"] as const;
+const KINDS: ReadonlySet<unknown> = new Set(["announcement", "live-region"]);
+const POLITENESS: ReadonlySet<unknown> = new Set(["polite", "assertive"]);
+
+function checkAnnouncedOptions(matcher: string, options: AnnouncedTimesOptions, keys: readonly string[]): void {
+	for (const key of Object.keys(options)) {
+		if (!keys.includes(key)) {
+			throw new E2eError("INVALID_ARGUMENT", `${matcher} does not take "${key}"; it takes ${keys.join(", ")}`);
+		}
+	}
+	checkMillis(matcher, "timeoutMs", options.timeoutMs);
+	checkMillis(matcher, "timeout", options.timeout);
+	checkMillis(matcher, "windowMs", options.windowMs);
+	if (options.kind !== undefined && !KINDS.has(options.kind)) {
+		throw new E2eError("INVALID_ARGUMENT", `${matcher}: "kind" must be "announcement" or "live-region"`);
+	}
+	if (options.politeness !== undefined && !POLITENESS.has(options.politeness)) {
+		throw new E2eError("INVALID_ARGUMENT", `${matcher}: "politeness" must be "polite" or "assertive"`);
+	}
+}
+
+const filterOf = (options: AnnouncedOptions): AnnouncementFilter => ({
+	...(options.kind === undefined ? {} : { kind: options.kind }),
+	...(options.politeness === undefined ? {} : { politeness: options.politeness }),
+});
+
+/** `matching "Saved" (live-region, polite)`: the match plus the filter, for a failure's Expected line. */
+function describeMatch(expected: TextMatch, options: AnnouncedOptions): string {
+	const filter = [options.kind, options.politeness].filter((v) => v !== undefined);
+	return `matching ${show(expected)}${filter.length === 0 ? "" : ` (${filter.join(", ")})`}`;
+}
+
+/** One line per event seen: kind, politeness (`-` when none), text and device time. */
+export function formatAnnouncementEvents(events: readonly A11yEvent[]): string {
+	if (events.length === 0) return "  (no announcements)";
+	return events
+		.map((e) => `  ${e.kind}  ${e.politeness ?? "-"}  ${JSON.stringify(e.text ?? "")}  at ${e.at}`)
+		.join("\n");
+}
 
 const KEYBOARD_POLL_MS = 100;
 
@@ -30,8 +81,57 @@ function checkMillis(matcher: string, key: string, value: unknown): void {
 	}
 }
 
+/** The failure of `toHaveAnnounced` when nothing matched: the texts and every announcing event seen. */
+function timedOut(
+	call: string,
+	expected: TextMatch,
+	options: AnnouncedOptions,
+	timeoutMs: number,
+	raw: unknown
+): string[] {
+	const detail = raw as { seen?: string[]; events?: A11yEvent[] } | undefined;
+	const seen = detail?.seen ?? [];
+	return [
+		`expect(device).${call}`,
+		`Expected: an announcement ${describeMatch(expected, options)} within ${timeoutMs} ms`,
+		`Received: ${seen.length === 0 ? "(no announcements)" : seen.map((text) => JSON.stringify(text)).join(", ")}`,
+		"Seen:",
+		formatAnnouncementEvents(detail?.events ?? []),
+	];
+}
+
+type CountAsked = {
+	call: string;
+	expected: TextMatch;
+	times: number;
+	options: AnnouncedOptions;
+	negate: boolean;
+	timeoutMs: number;
+	windowMs: number;
+};
+
+/** The failure of `toHaveAnnouncedTimes` / `Once`: the count, why it may not be final, and every event seen. */
+function miscounted(asked: CountAsked, counted: AnnouncementCount): string[] {
+	const { call, expected, times, options, negate, timeoutMs, windowMs } = asked;
+	const plural = times === 1 ? "announcement" : "announcements";
+	const caveats = [
+		...(counted.lost === true
+			? ["the Android event ring lost events this read never saw: the count may be short"]
+			: []),
+		...(counted.settled ? [] : [`matches were still arriving after ${timeoutMs + windowMs} ms: the count may grow`]),
+	];
+	return [
+		`expect(device)${negate ? ".not" : ""}.${call}`,
+		`Expected: ${negate ? "not " : ""}${times} ${plural} ${describeMatch(expected, options)} (quiet window ${windowMs} ms)`,
+		`Received: ${counted.count}${caveats.length === 0 ? "" : ` (${caveats.join("; ")})`}`,
+		"Seen:",
+		formatAnnouncementEvents(counted.events),
+	];
+}
+
 /**
- * The matchers of `expect(device)` / `expect(screen)`: `toPassA11yAudit` and `toHaveAnnounced`. A failure carries the
+ * The matchers of `expect(device)` / `expect(screen)`: `toPassA11yAudit`, `toHaveAnnounced`, `toHaveAnnouncedTimes` /
+ * `toHaveAnnouncedOnce` and `toHaveKeyboard`. A failure carries the
  * issue table or the announcements seen, and the screen as text with the `--a11y` columns (`screen-at-failure.txt`).
  */
 export class DeviceAssertions {
@@ -67,20 +167,18 @@ export class DeviceAssertions {
 		});
 	}
 
-	/** An announcement or live-region change whose text contains the string or matches the RegExp arrived (`.not`: none did within the timeout). */
+	/**
+	 * An announcement or live-region change whose text contains the string or matches the RegExp (and is of `kind` /
+	 * `politeness` when given) arrived (`.not`: none did within the timeout).
+	 */
 	async toHaveAnnounced(expected: TextMatch, options: AnnouncedOptions = {}): Promise<void> {
-		for (const key of Object.keys(options)) {
-			if (key !== "timeoutMs" && key !== "timeout" && key !== "since") {
-				throw new E2eError("INVALID_ARGUMENT", `toHaveAnnounced does not take "${key}"; it takes timeoutMs, since`);
-			}
-		}
-		checkMillis("toHaveAnnounced", "timeoutMs", options.timeoutMs);
-		checkMillis("toHaveAnnounced", "timeout", options.timeout);
+		checkAnnouncedOptions("toHaveAnnounced", options, ANNOUNCED_KEYS);
 		const timeoutMs = options.timeoutMs ?? options.timeout ?? this.target.assertionTimeout();
 		const call = `toHaveAnnounced(${show(expected)})`;
 		return this.run(call, async () => {
 			const waited = await this.target.waitForAnnouncement(expected, {
 				timeoutMs,
+				...filterOf(options),
 				...(options.since === undefined ? {} : { since: options.since }),
 			});
 			const { negate } = this.context;
@@ -88,18 +186,61 @@ export class DeviceAssertions {
 				if (!negate) return;
 				throw await this.failure([
 					`expect(device).not.${call}`,
-					`Expected: no announcement matching ${show(expected)}`,
+					`Expected: no announcement ${describeMatch(expected, options)}`,
 					`Received: ${JSON.stringify(waited.data.event.text ?? "")}`,
+					formatAnnouncementEvents([waited.data.event]),
 				]);
 			}
 			if (waited.error.code !== "E_TIMEOUT") throw toE2eError(waited.error, "read announcements");
 			if (negate) return;
-			const seen = (waited.error.detail as { seen?: string[] } | undefined)?.seen ?? [];
-			throw await this.failure([
-				`expect(device).${call}`,
-				`Expected: an announcement matching ${show(expected)} within ${timeoutMs} ms`,
-				`Received: ${seen.length === 0 ? "(no announcements)" : seen.map((text) => JSON.stringify(text)).join(", ")}`,
-			]);
+			throw await this.failure(timedOut(call, expected, options, timeoutMs, waited.error.detail));
+		});
+	}
+
+	/**
+	 * Exactly `times` announcements / live-region changes matching the text (and `kind` / `politeness`) arrived after
+	 * `since`. Waits up to the timeout for that many, then `windowMs` (default 1500) with no new match, so the count is
+	 * final. `.not`: any other count. A failure lists every event seen with kind, politeness and time.
+	 */
+	async toHaveAnnouncedTimes(expected: TextMatch, times: number, options: AnnouncedTimesOptions = {}): Promise<void> {
+		return this.announcedTimes(`toHaveAnnouncedTimes(${show(expected)}, ${times})`, expected, times, options);
+	}
+
+	/** `toHaveAnnouncedTimes(match, 1, options)`: announced once, never twice. */
+	async toHaveAnnouncedOnce(expected: TextMatch, options: AnnouncedTimesOptions = {}): Promise<void> {
+		return this.announcedTimes(`toHaveAnnouncedOnce(${show(expected)})`, expected, 1, options);
+	}
+
+	private async announcedTimes(
+		call: string,
+		expected: TextMatch,
+		times: number,
+		options: AnnouncedTimesOptions
+	): Promise<void> {
+		const name = call.slice(0, call.indexOf("("));
+		if (!Number.isInteger(times) || times < 0) {
+			throw new E2eError("INVALID_ARGUMENT", `${name}: the count must be a whole number >= 0, got ${times}`);
+		}
+		checkAnnouncedOptions(name, options, TIMES_KEYS);
+		const timeoutMs = options.timeoutMs ?? options.timeout ?? this.target.assertionTimeout();
+		const windowMs = options.windowMs ?? ANNOUNCEMENT_WINDOW_MS;
+		return this.run(call, async () => {
+			const counted = await this.target.countAnnouncements(expected, {
+				timeoutMs,
+				windowMs,
+				expected: times,
+				...filterOf(options),
+				...(options.since === undefined ? {} : { since: options.since }),
+			});
+			if (!counted.success) throw toE2eError(counted.error, "read announcements");
+			const { count, lost, settled } = counted.data;
+			const { negate } = this.context;
+			// a lost read proves neither way, so it fails `.not` too
+			const holds = count === times && settled;
+			if (lost !== true && holds !== negate) return;
+			throw await this.failure(
+				miscounted({ call, expected, times, options, negate, timeoutMs, windowMs }, counted.data)
+			);
 		});
 	}
 
