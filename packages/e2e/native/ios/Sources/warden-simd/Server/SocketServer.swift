@@ -73,7 +73,6 @@ enum UnixSocket {
       close(fd)
       throw Failure(message: "bind(\(path)): \(String(cString: strerror(bound.error)))")
     }
-    chmod(path, 0o600)
     guard Darwin.listen(fd, backlog) == 0 else {
       let message = String(cString: strerror(errno))
       close(fd)
