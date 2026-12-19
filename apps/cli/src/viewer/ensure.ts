@@ -3,12 +3,11 @@ import { join } from "node:path";
 import { wardenHome } from "@delacour/warden-core/store";
 import type { AsyncResult } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
-import { isWsl, VIEWER_BINARY, viewerAsset } from "../npm/viewer";
+import { isWsl } from "../npm/viewer";
 import { withSpinner } from "../spinner-context";
 import { currentBuild } from "../update/build-info";
-import { tarExtract } from "../update/fetch-asset";
 import type { Fetch } from "../update/npm-registry";
-import { fetchViewer, locateViewer } from "./locate";
+import { fetchViewer, locateViewer, tarExtractViewer } from "./locate";
 
 export type EnsureViewerDeps = {
 	fetch?: Fetch;
@@ -71,7 +70,7 @@ export async function ensureViewer(ctx: CommandContext, deps: EnsureViewerDeps =
 		const fetched = await fetchViewer({
 			...input,
 			fetch: deps.fetch ?? ((url) => fetch(url)),
-			extract: (target) => tarExtract(sctx.exec, viewerAsset(target), VIEWER_BINARY[target]),
+			extract: (target) => tarExtractViewer(sctx.exec, target),
 		});
 		if (fetched.success) spinner.succeed(`downloaded the warden viewer (${fetched.data.url})`);
 		else spinner.fail("viewer download failed");
