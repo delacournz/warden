@@ -1,5 +1,33 @@
 # @delacour/warden
 
+## 0.22.0
+
+### Minor Changes
+
+- [#358](https://github.com/delacournz/warden/pull/358) [`e69b50e`](https://github.com/delacournz/warden/commit/e69b50edb5c01dde9541fe22f5b928f6288dc738) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden app ensure --lease <host lease>` and `warden dev --host` build Android for the host's CPU, not the laptop's: an x64 Linux or WSL laptop now builds `arm64-v8a` for an Apple-silicon host's emulator instead of an APK that installs and then crashes at launch.
+  - New `WARDEN_ANDROID_ABI=arm64-v8a|x86_64` env var picks the ABI of warden's own Android builds; any other value fails the build before Gradle runs. A build for another ABI than this machine's is cached apart, so existing cached builds keep hitting.
+  - arm64 Linux (`aarch64`) now builds `arm64-v8a` instead of `x86_64`.
+  - An Android install on an emulator (here or on a host) is refused with `abi_mismatch` when the APK has no native code for the emulator's ABI, naming the `WARDEN_ANDROID_ABI` value to rebuild with.
+  - `warden version --json` reports `arch` (the machine's CPU).
+
+- [#347](https://github.com/delacournz/warden/pull/347) [`f322f5f`](https://github.com/delacournz/warden/commit/f322f5fb20f9585d9a53e2b1c6e221e44f7a7d36) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden mcp` drives the screen: new `ui_snapshot`, `ui_find`, `ui_open`, `ui_press`, `ui_fill`, `ui_scroll`, `ui_wait` and `ui_close` tools run the matching `warden ui` verb with `--json` and return its envelope, with the same lease rules, refs and error codes. `claim: true` claims a device when the agent holds none; `ui_close` with `release: true` frees it.
+  - The published `@delacour/warden` package carries `mcpName` (`io.github.delacournz/warden`) for the MCP Registry.
+
+### Patch Changes
+
+- [#314](https://github.com/delacournz/warden/pull/314) [`ededcd9`](https://github.com/delacournz/warden/commit/ededcd9c1448be311cf29202e56683a3d8e090cd) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - The `warden` binary no longer reads `bunfig.toml` or `.env` from the directory it is run in. Before, a checkout's `bunfig.toml` `preload` ran inside warden and its `.env` could set any variable warden or the native build it runs reads, for any command run there: `WARDEN_*` (`WARDEN_HOME`, `WARDEN_SIMD`, `WARDEN_HELPER_URL`, `WARDEN_IOS_TEAM_ID`, …) and the Podfile's (`USE_FRAMEWORKS`, `RCT_*`, `projects[].ios.pods.env` names) for `pod install` and the pods cache key. warden's environment is now only what its caller passes: `export` such a variable you kept in a `.env`, or set it on the job. Spec runs and the bundler load the project's `.env*` files as before.
+  - The repack `jsKey` covers the project's `.env*` files, git-ignored ones included, so a changed `EXPO_PUBLIC_*` value in a `.env` still makes a new repack. A project without `.env*` files keeps its keys; one with them repacks once.
+
+- [#354](https://github.com/delacournz/warden/pull/354) [`ad4fb64`](https://github.com/delacournz/warden/commit/ad4fb640987c21ca068535a786f9a41bc38384fb) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden app ensure ios` (incl. `--lease <host lease>` from a Linux or WSL laptop) no longer tries a local iOS build off macOS: a miss ends at once with `local iOS build needs macOS: get the build from EAS, or build it on a Mac`, instead of a slow `local build failed`.
+  - `--kind simulator` off macOS falls back to the release kind (`iOS repack needs macOS (plutil, codesign)`) before bundling or building a base, so EAS can serve it.
+
+- [#344](https://github.com/delacournz/warden/pull/344) [`7eac631`](https://github.com/delacournz/warden/commit/7eac6315fa7e3f5a711f8bf8bbf61ffadd040f9e) Thanks [@UrbanChrisy](https://github.com/UrbanChrisy)! - - `warden view`: Save screenshot now saves the device's screen at native resolution (taken on the device's machine and sent over the stream, so it works for a host lease too), named `<device>-<YYYYMMDD-HHMMSS>.png` so a second save never overwrites the first. If that fails, the stream's frame is saved and the notice says why.
+  - The viewer's stats (fps, round trip, bitrate, path) move off the picture into a tooltip on the status in the title bar, so they no longer cover the device's status bar.
+  - The picture keeps the device's shape at any window size, including maximised, snapped or resized windows: the spare room shows the window's background instead of black bars.
+  - The open-URL box fits narrow windows and labels its input for assistive tech; the title bar drops the trailing `· warden`.
+- Updated dependencies []:
+  - @delacour/warden-e2e@0.22.0
+
 ## 0.21.0
 
 ### Minor Changes
