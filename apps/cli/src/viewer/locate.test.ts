@@ -302,6 +302,21 @@ describe("tarExtractViewer", () => {
 		expect(readdirSync(join(top, "viewer"))).toEqual(["0.4.0"]);
 	});
 
+	test("a filesystem error while unpacking is returned, not thrown", async () => {
+		const top = root();
+		const dest = join(top, "viewer", "0.4.0");
+		const failing: Exec = async () => {
+			throw new Error("EPERM: operation not permitted, chmod");
+		};
+		const tgz = makeTgz([{ name: "warden-viewer.exe", content: "exe" }]);
+		const result = await tarExtractViewer(failing, "win32-x64")(tgz, dest);
+		expect(result).toEqual({
+			success: false,
+			error: "warden-viewer-win32-x64.tgz: EPERM: operation not permitted, chmod",
+		});
+		expect(readdirSync(join(top, "viewer"))).toEqual([]);
+	});
+
 	test("a tarball without the viewer executable leaves the old copy alone", async () => {
 		const top = root();
 		const dest = join(top, "viewer", "0.4.0");

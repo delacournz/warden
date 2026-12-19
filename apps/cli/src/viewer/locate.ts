@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Exec } from "@delacour/warden-core/exec";
-import { type AsyncResult, ok } from "@delacour/warden-types/result";
+import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import { VIEWER_BINARY, type ViewerTarget, viewerAsset, viewerTarget } from "../npm/viewer";
 import { checkedTarExtract } from "../update/checked-extract";
 import { checkDownloadUrl } from "../update/download-url";
@@ -67,14 +67,17 @@ export async function fetchViewer(input: FetchViewerInput): AsyncResult<FetchedA
 /**
  * Unpack a viewer tarball (`checkedTarExtract`): read through before `tar` runs, walked after, then moved into place.
  * Modes are kept as packed (less setuid / setgid / sticky and group / other write), so a signed `.app` keeps the
- * execute bits it was signed with.
+ * execute bits it was signed with. A filesystem error (a Windows drive under WSL refusing a `chmod`) is returned, not
+ * thrown, so `warden view` falls back to the screenshot page.
  */
 export function tarExtractViewer(exec: Exec, target: ViewerTarget): ExtractAsset {
-	return checkedTarExtract({
-		exec,
-		asset: viewerAsset(target),
-		required: VIEWER_BINARY[target],
-		label: "viewer",
-		modes: "keep",
-	});
+	const asset = viewerAsset(target);
+	const extract = checkedTarExtract({ exec, asset, required: VIEWER_BINARY[target], label: "viewer", modes: "keep" });
+	return async (tgz, destDir) => {
+		try {
+			return await extract(tgz, destDir);
+		} catch (error) {
+			return err(`${asset}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	};
 }
