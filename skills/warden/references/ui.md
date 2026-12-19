@@ -352,7 +352,7 @@ Debug loop: `warden dev logs --kind bundle_failed,error` (does it build?) → `u
 | `ui_wait` | `ui wait …` | `for`: `visible` \| `absent` \| `text` \| `stable`, `value` |
 | `ui_close` | `ui close` | `release`, `app` |
 
-Every tool also takes `udid`, `platform`, `claim` (= `--claim`: claim a device when you hold none), `timeoutMs`. Success = the whole `--json` envelope above; failure = an MCP error whose text is `{ "error": { code, message, hint? } }`. Done with a device you claimed: `ui_close` with `release: true` (otherwise the lease lapses on its own once heartbeats stop).
+Every tool also takes `udid`, `platform`, `claim` (= `--claim`: claim a device when you hold none), `timeoutMs`. Success = the whole `--json` envelope above; failure = an MCP error whose text is `{ "error": { code, message, hint? } }`. The lease belongs to the agent's session, like a shell `warden ui --claim` (shell and MCP calls share it); the server does not release it on exit. Done with a device you claimed: `ui_close` with `release: true` (otherwise the SessionEnd hook releases it, or it lapses 30 min after the last call).
 
 ## Android differences
 

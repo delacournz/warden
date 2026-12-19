@@ -43,7 +43,7 @@ claude mcp add warden -- warden mcp
 | `ui_wait` | Wait until an element is visible or gone, text is on screen, or the screen is stable |
 | `ui_close` | Stop the device's helper; `release: true` frees the lease |
 
-Pass `claim: true` on the first call to lease a device when the agent holds none. Each tool runs the matching `warden ui` command with `--json` and returns its result, so refs, selectors, lease rules and error codes are the same as the CLI's. The same server also serves the debugging tools of a [`warden dev`](/docs/sims/debug) session: Metro output, the app's console, exceptions, network, eval, logpoints and profiles.
+Pass `claim: true` on the first call to lease a device when the agent holds none; later calls find it without a `udid`. The lease belongs to the agent's session, so shell and MCP calls share it. Free it with `ui_close` and `release: true`. Each tool runs the matching `warden ui` command with `--json` and returns its result, so refs, selectors, lease rules and error codes are the same as the CLI's. The same server also serves the debugging tools of a [`warden dev`](/docs/sims/debug) session: Metro output, the app's console, exceptions, network, eval, logpoints and profiles.
 
 ## Why a lease per agent
 
@@ -57,13 +57,13 @@ What an agent checks by hand can become a test that runs again in CI: TypeScript
 
 Other projects also let agents drive simulators. From each project's own docs, checked December 2026:
 
-| | warden | mobile-mcp | Maestro MCP | agent-device | XcodeBuildMCP |
+| | warden | mobile-mcp | Maestro MCP | agent-device | MobileBuildMCP (was XcodeBuildMCP) |
 |---|---|---|---|---|---|
 | Platforms | iOS simulators, Android emulators, Android phones and iPhones ([physical devices](/docs/sims/physical-devices)) | iOS and Android, simulators, emulators and real devices | Android, iOS simulators, web (no physical iOS) | iOS, Android, HarmonyOS and more | iOS and macOS (Xcode projects) |
 | Interface | CLI and MCP | MCP | CLI, MCP, desktop app | CLI, MCP, Node.js API | MCP and CLI |
-| Screen read from | Accessibility tree | Accessibility tree, screenshots when needed | View hierarchy, screenshots | Accessibility snapshots, screenshots as fallback | Not stated |
+| Screen read from | Accessibility tree | Accessibility tree, screenshots when needed | View hierarchy, screenshots | Accessibility snapshots, screenshots as fallback | Not stated in its README |
 | One device per parallel agent | Machine-wide leases of devices, ports and builds | Not stated (cloud devices can be reserved) | Not stated | Device claims scoped to the git worktree | Not stated |
 | Saved tests | TypeScript specs (`warden e2e`) | Not stated | YAML flows | `.ad` scripts, Maestro YAML export | Xcode test builds |
 | License | MIT | Apache-2.0 | Apache-2.0 | MIT | MIT |
 
-Pick by what you need: warden for React Native and Expo apps with several agents working at once, XcodeBuildMCP for building native Xcode projects, Maestro if you already write YAML flows.
+Pick by what you need: warden for React Native and Expo apps with several agents working at once, MobileBuildMCP (formerly XcodeBuildMCP) for building native Xcode projects, Maestro if you already write YAML flows.
