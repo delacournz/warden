@@ -177,6 +177,7 @@ Removed: `warmRunners` (use `warmDrivers`).
 - `pods ls` (key, mode `cng|committed`, project, size, last used, created; `--json`) · `pods rm <key…>` (prefix of at least 6 characters; a key being installed is refused) · `pods prune [--max-size 10G] [--older-than 30d] [--dry-run]` (unused-too-long first, then LRU; installs in progress stay). Sizes are apparent: worktrees cloned from an entry share its blocks. `warden gc` also prunes entries unused for 30 days.
 - It installs with the env warden's own iOS builds use (`USE_CCACHE=1` + `CCACHE_*`, the prebuilt React Native `RCT_*` vars; no compiler-cache vars with `build.cache: false`), so `warden pods install` then `warden dev` / `app ensure` / `e2e` is `up-to-date` or a hit, not a second install. A plain `pod install` keys differently: the next warden build re-runs it once.
 - `WARDEN_PODS_CACHE=0` makes warden's own iOS builds (`warden dev`, `app ensure`, `e2e`) run a plain `pod install` instead of the cache.
+- `WARDEN_ANDROID_ABI=arm64-v8a|x86_64` makes warden's own Android builds target that ABI (one per build) instead of this machine's (`uname -m`: `arm64` / `aarch64` → `arm64-v8a`, else `x86_64`); any other value fails the build before Gradle runs. A build for another ABI than the machine's is cached apart. `app ensure --lease` / `dev --host` set it from the host.
 
 
 ## CI: reuse a prebuilt base and the golden

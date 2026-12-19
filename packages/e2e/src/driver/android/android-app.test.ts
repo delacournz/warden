@@ -354,11 +354,46 @@ describe("app commands", () => {
 			host: [{ match: "adb -s s1 install", reply: "Performing Streamed Install\nSuccess\n" }],
 		});
 		expect((await app.install("/tmp/app.apk")).success).toBe(true);
-		expect(host.host).toEqual([["adb", "-s", "s1", "install", "-r", "/tmp/app.apk"]]);
+		expect(host.host.at(-1)).toEqual(["adb", "-s", "s1", "install", "-r", "/tmp/app.apk"]);
+		expect(host.host.filter((argv) => argv.includes("install"))).toHaveLength(1);
 		expect(host.shell).toEqual([]);
 		host.hostRules.unshift({ match: "adb -s s1 install", reply: { exitCode: 1, stderr: "INSTALL_FAILED_OLDER_SDK" } });
 		const bad = await app.install("/tmp/app.apk");
 		expect(!bad.success && bad.error.code).toBe("E_IO");
+		await session.close();
+	});
+
+	test("install refuses an APK built for another ABI than the device's (a host's emulator), before adb install", async () => {
+		const { host, session, app } = setup({
+			host: [
+				{ match: "unzip -Z1 /tmp/app.apk", reply: "lib/x86_64/libfoo.so\n" },
+				{ match: "adb -s s1 shell getprop ro.product.cpu.abilist", reply: "arm64-v8a\n" },
+				{ match: "adb -s s1 install", reply: "Success\n" },
+			],
+		});
+		const res = await app.install("/tmp/app.apk");
+		expect(!res.success && res.error.code).toBe("E_REFUSED");
+		expect(!res.success && res.error.message).toContain(
+			"abi_mismatch: /tmp/app.apk has native code for x86_64 but the emulator s1 runs arm64-v8a"
+		);
+		expect(!res.success && res.error.message).toContain("WARDEN_ANDROID_ABI=arm64-v8a");
+		expect(host.host.some((argv) => argv.includes("install"))).toBe(false);
+		host.hostRules.unshift({ match: "unzip -Z1 /tmp/app.apk", reply: "lib/arm64-v8a/libfoo.so\n" });
+		expect((await app.install("/tmp/app.apk")).success).toBe(true);
+		await session.close();
+	});
+
+	test("install on a phone keeps the phone wording", async () => {
+		const host = fakeAndroidHost({
+			host: [
+				{ match: "unzip -Z1 /tmp/app.apk", reply: "lib/x86_64/libfoo.so\n" },
+				{ match: "adb -s s1 shell getprop ro.product.cpu.abilist", reply: "arm64-v8a\n" },
+			],
+		});
+		const session = openAdbSession({ adb: "adb", serial: "s1", spawn: host.spawn });
+		const app = createAppCommands({ session, exec: host.exec, adb: "adb", serial: "s1", physical: true });
+		const res = await app.install("/tmp/app.apk");
+		expect(!res.success && res.error.message).toContain("use the `dev` or `release` build kind");
 		await session.close();
 	});
 

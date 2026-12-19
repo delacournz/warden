@@ -471,8 +471,8 @@ async function ensureHostCmd(
 	const { ensureOnHost } = await import("../hosts/app");
 	const res = await withSpinner(ctx, `ensuring the ${platform} app for ${host}…`, async (sctx, spinner) => {
 		const result = await ensureOnHost(sctx, lease, {
-			resolve: async () => {
-				const r = await ensureAppFor(sctx, deps, owner, platform, undefined, {
+			resolve: async (buildCtx) => {
+				const r = await ensureAppFor(buildCtx, deps, owner, platform, undefined, {
 					...projectOptions(opts),
 					...(kind?.success ? { kind: kind.data } : {}),
 					eas: opts.eas,
