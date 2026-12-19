@@ -3,7 +3,9 @@
 # runtime-resolved package, `@delacournz/otel-start`, is vendored as a single bundle (below).
 #
 # Build context: repo root (the service's `dockerfilePath` in delacour-monorepo's
-# apps/warden/infra/railway.ts, trimmed by the root .dockerignore).
+# apps/warden/infra/railway.ts, trimmed by the root .dockerignore). That service's `watchPatterns`
+# decide which pushes rebuild it: a new workspace dependency of apps/docs goes there too, or pushes
+# that touch only it are skipped.
 FROM oven/bun:1.4.3 AS build
 WORKDIR /repo
 COPY . .

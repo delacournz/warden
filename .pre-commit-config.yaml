@@ -18,6 +18,6 @@ repos:
       - id: changeset-check
         name: changeset check
         language: system
-        entry: bun run changeset:check
+        entry: bun scripts/signoff/changeset-guard.ts --committed
         pass_filenames: false
         stages: [pre-push]

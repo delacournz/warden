@@ -8,7 +8,7 @@ git add -A >/dev/null 2>&1
 CHANGED=$(git diff --cached --name-only --diff-filter=AM "$BASE" | grep -E '\.(ts|tsx|json|jsonc)$' | grep -v node_modules || true)
 if [ "$TASK" = t1 ]; then PKG=packages/e2e; PROBE=$PKG/src/expect/zz-probe.test.ts; EXIST="src/expect/matchers.test.ts src/screen"; SKILLRE='toBeSelected'; SKILLF=skills/warden/references/specs.md
 else PKG=apps/cli; PROBE=$PKG/src/commands/zz-probe.test.ts; EXIST="src/commands/events.test.ts src/skill-coverage.test.ts src/help.test.ts src/registry.test.ts"; SKILLRE='--type'; SKILLF=skills/warden; fi
-cp "$HERE/probes/$TASK.probe.test.ts" "$PROBE"
+cp "$HERE/probes/$TASK.probe.ts" "$PROBE"
 probe_out=$(cd $PKG && bun test "$(basename $(dirname $PROBE))/zz-probe.test.ts" 2>&1); rm -f "$PROBE"
 probe_pass=$(echo "$probe_out" | grep -oE '^ *[0-9]+ pass' | grep -oE '[0-9]+' || echo 0); probe_pass=${probe_pass:-0}
 exist_out=$(cd $PKG && bun test $EXIST 2>&1); exist_ok=$([ $? -eq 0 ] && echo 1 || echo 0)

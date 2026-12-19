@@ -120,6 +120,20 @@ describe("checkChangesets", () => {
 		expect(result.ok).toBe(true);
 	});
 
+	test("deleting a changeset without a version bump is not the version PR: the guard still runs", () => {
+		const result = checkChangesets(
+			input({
+				changed: [
+					{ path: ".changeset/a.md", status: "D" },
+					{ path: "apps/cli/CHANGELOG.md", status: "M" },
+					{ path: "apps/cli/src/cli.ts", status: "M" },
+				],
+			})
+		);
+		expect(result.ok).toBe(false);
+		expect(problems(result).join("\n")).toContain("CHANGELOG.md edited by hand");
+	});
+
 	test("a changeset-release/ branch is the version PR", () => {
 		const result = checkChangesets(
 			input({
