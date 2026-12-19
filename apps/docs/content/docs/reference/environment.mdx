@@ -42,6 +42,7 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 | `WARDEN_ANDROID_SETTEXT=1` | Android: `fill` over a field that already holds text replaces it with one `warden-uiad` `setText` call instead of select-all and typing (specs, `warden ui fill`); off by default until the server re-reads focus before setting ([Android driver](/docs/reference/e2e-driver#android-driver)) |
 | `WARDEN_BACKGROUND=0` | turn off every detached worker (auto-gc, SessionEnd shutdown) |
 | `WARDEN_RELEASE_REPO` | GitHub repo `warden update` downloads releases from (default `delacournz/warden`) |
+| `WARDEN_VIEWER_PATH`, `WARDEN_VIEWER_URL` | the desktop viewer for `warden view`: the executable to run instead of the download, or the directory URL to download `warden-viewer-<target>.tgz` and `SHA256SUMS` from (`https:`, `http://localhost` / `127.0.0.1`, or `file:`) ([installation](/docs/getting-started/installation)) |
 | `WARDEN_SIMD`, `WARDEN_HELPER_DIR`, `WARDEN_SIMD_SOCKET`, `WARDEN_HELPER_URL` | the iOS driver helper: binary, directory, running socket, download URL ([iOS driver helper](/docs/reference/e2e-driver)) |
 | `WARDEN_SIMD_GUEST_MAX_AGE_S` | read by the `warden-simd` helper: seconds after which it replaces its iOS accessibility guests before they wedge (default 12; `0` never; a non-positive or non-numeric value keeps the default) |
 | `WARDEN_SIMD_BRIDGE_DEADLINE_MS` | read by the `warden-simd` helper: how long one read through the in-sim accessibility bridge may take before it counts as stalled and the read moves to the host `ax` reader (default 4000; `0` no deadline) |
@@ -55,7 +56,7 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 | `DELACOUR_TELEMETRY_DEBUG=1` | print the telemetry request body to stderr instead of sending it |
 | `CODEX_HOME` | Codex config directory (default `~/.codex`) |
 | `WARDEN_BINARY` | npm package only: run this binary instead of the platform package's |
-| `WARDEN_NPM_REGISTRY` | npm registry `warden update` uses for npm installs (default `https://registry.npmjs.org`) |
+| `WARDEN_NPM_REGISTRY` | npm registry `warden update` uses for npm installs (default `https://registry.npmjs.org`). `https:`, or `http://localhost` / `127.0.0.1`; the tarball it lists must be on the same host |
 
 ## Set by `warden run`
 

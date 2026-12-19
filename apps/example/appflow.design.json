@@ -1,0 +1,23 @@
+{
+  "sources": [
+    {
+      "kind": "tailwind-css",
+      "paths": ["src/styles/tokens.css", "src/styles/theme.css", "src/styles/app.css"],
+      "modes": ["light"]
+    },
+    {
+      "kind": "tailwind-variants",
+      "components": {
+        "Button": { "ref": "src/components/ui/button/button.variants.ts#buttonVariants", "axes": ["variant", "size"] },
+        "Badge": { "ref": "src/components/ui/badge/badge.variants.ts#badgeVariants", "axes": ["variant", "color"] },
+        "Chip": { "ref": "src/components/ui/chip/chip.variants.ts#chipVariants", "axes": ["color"] },
+        "Alert": { "ref": "src/components/ui/alert/alert.variants.ts#alertVariants", "axes": ["status"] },
+        "Step indicator": { "ref": "src/components/ui/steps/steps.variants.ts#stepsVariants", "axes": ["status"] },
+        "Avatar": { "ref": "src/components/ui/avatar/avatar.variants.ts#avatarVariants", "axes": [] },
+        "Card": { "ref": "src/components/ui/card/card.variants.ts#cardVariants", "axes": [] }
+      }
+    }
+  ],
+  "rename": { "tokens": {}, "textStyles": {}, "components": {} },
+  "ignore": { "tokens": [], "textStyles": [], "components": [] }
+}
