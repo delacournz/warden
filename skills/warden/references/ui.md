@@ -337,6 +337,23 @@ Debug loop: `warden dev logs --kind bundle_failed,error` (does it build?) → `u
 ```
 `generation` only when a snapshot was taken; `warnings` only when present; failures may omit `device`. Without `--json`: results on stdout, errors and warnings on stderr.
 
+## Over MCP (`warden mcp`)
+
+`claude mcp add warden -- warden mcp`. Each `ui_*` tool runs the verb below with `--json` in the server's process: same device resolution, lease rules, refs and codes as the CLI.
+
+| Tool | Runs | Input |
+|---|---|---|
+| `ui_snapshot` | `ui snapshot -i` | `interactive` (default true; false = whole tree), `all` |
+| `ui_find` | `ui find <selector>` | `selector` |
+| `ui_open` | `ui open <target>` | `target`, `relaunch`, `metro` |
+| `ui_press` | `ui press <target>` | `target` (`@eN` \| selector \| `x y`) |
+| `ui_fill` | `ui fill <target> <text>` | `target`, `text`, `secure` |
+| `ui_scroll` | `ui scroll <direction>` | `direction`, `until`, `in`, `max` |
+| `ui_wait` | `ui wait …` | `for`: `visible` \| `absent` \| `text` \| `stable`, `value` |
+| `ui_close` | `ui close` | `release`, `app` |
+
+Every tool also takes `udid`, `platform`, `claim` (= `--claim`: claim a device when you hold none), `timeoutMs`. Success = the whole `--json` envelope above; failure = an MCP error whose text is `{ "error": { code, message, hint? } }`. Done with a device you claimed: `ui_close` with `release: true` (otherwise the lease lapses on its own once heartbeats stop).
+
 ## Android differences
 
 - Snapshots come from `warden-uiad`, a small UiAutomation server the emulator's resident host (`warden __android-host`) keeps running between calls (about 0.1 s to start, then 10-40 ms per snapshot, taps and typing in tens of ms, non-ASCII text works). Without it (`WARDEN_ANDROID_UIAD=0`, Android < 8, a device it cannot run on) snapshots are `uiautomator dump`: 0.8-2.4 s, the first call probes three dump routes. An empty tree is retried 3 times, 400 ms apart, then `E_AX_UNAVAILABLE` (exit 3). Only one UiAutomation client can be on a device: when Maestro, an `am instrument` run or a `uiautomator` command holds it, snapshot and settle fail naming it (see troubleshooting 23).
