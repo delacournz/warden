@@ -28,8 +28,11 @@
 //
 // Accessibility events (A11Y-8): `UIAccessibilityPostNotification` is interposed (the original is always called) and
 // announcements (argument NSString or NSAttributedString), screen-changed and layout-changed are appended as JSON lines
-// {"kind":"announcement"|"screen-changed"|"layout-changed","text"?:s,"at":epoch ms} to `<file>.events` (append-only;
+// {"kind":"announcement"|"screen-changed"|"layout-changed","text"?:s,"politeness"?:"polite"|"assertive","at":epoch ms} to `<file>.events` (append-only;
 // the host's cursor is a byte offset, and a line is only complete once it ends in a newline). Needs WARDEN_INJECT_STATE.
+// `politeness` is on announcements only: "polite" when the NSAttributedString carries a truthy
+// UIAccessibilitySpeechAttributeQueueAnnouncement at index 0 (React Native `announceForAccessibilityWithOptions(msg, {queue:true})`),
+// else "assertive" (plain NSString, or no attribute).
 //
 // Keyboard (KBD-2): HID typing makes iOS treat a hardware keyboard as attached and minimise the on-screen keyboard. In
 // `software` mode `-[UIKeyboardImpl isMinimized]` answers NO, so the keyboard stays up while warden types; `hardware`
@@ -409,35 +412,71 @@ static void write_a11y(long long seq) {
   [data writeToFile:[g_state_path stringByAppendingString:@".a11y"] atomically:YES];
 }
 
-#if TARGET_OS_IOS
 #pragma mark - accessibility events
 
-static void append_a11y_event(NSString *kind, NSString *text) {
-  if (!g_state_path) return;
-  struct timespec now = real_now();
-  long long at = (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+/** The attribute React Native's `announceForAccessibilityWithOptions(msg, {queue:true})` sets on the announcement:
+ *  UIKit's own constant on iOS; on the macOS test build (no UIKit) its value, which is its own name. */
+#if TARGET_OS_IOS
+#define kA11yQueueAnnouncementKey UIAccessibilitySpeechAttributeQueueAnnouncement
+#else
+static NSString *const kA11yQueueAnnouncementKey = @"UIAccessibilitySpeechAttributeQueueAnnouncement";
+#endif
+
+/** "polite" when an attributed announcement carries a truthy queue attribute (it waits for the current speech), else
+ *  "assertive" (a plain string, or an attributed one without it: VoiceOver interrupts). */
+static NSString *a11y_announcement_politeness(id argument) {
+  if ([argument isKindOfClass:[NSAttributedString class]] && [(NSAttributedString *)argument length] > 0) {
+    id value = [(NSAttributedString *)argument attribute:kA11yQueueAnnouncementKey atIndex:0 effectiveRange:NULL];
+    if ([value respondsToSelector:@selector(boolValue)] && [value boolValue]) return @"polite";
+  }
+  return @"assertive";
+}
+
+/** One events-file line (JSON + "\n"); `text` / `politeness` are left out when nil or empty. */
+static NSData *a11y_event_line(NSString *kind, NSString *text, NSString *politeness, long long at) {
   NSMutableDictionary *line = [NSMutableDictionary dictionaryWithObjectsAndKeys:kind, @"kind", @(at), @"at", nil];
   if (text.length) line[@"text"] = text;
+  if (politeness.length) line[@"politeness"] = politeness;
   NSData *json = [NSJSONSerialization dataWithJSONObject:line options:0 error:nil];
-  if (!json) return;
+  if (!json) return nil;
   NSMutableData *out = [json mutableCopy];
   [out appendBytes:"\n" length:1];
+  return out;
+}
+
+/** The announcement line for a `UIAccessibilityAnnouncementNotification` argument (NSString or NSAttributedString). */
+static NSData *a11y_announcement_line(id argument, long long at) {
+  NSString *text = [argument isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)argument string]
+                 : [argument isKindOfClass:[NSString class]] ? argument : nil;
+  return a11y_event_line(@"announcement", text, a11y_announcement_politeness(argument), at);
+}
+
+#if TARGET_OS_IOS
+static void append_a11y_line(NSData *out) {
+  if (!g_state_path || !out) return;
   int fd = open([g_state_path stringByAppendingString:@".events"].fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT, 0644);
   if (fd < 0) return;
   (void)write(fd, out.bytes, out.length);  // one write on an O_APPEND fd: lines never interleave
   close(fd);
 }
 
+static long long a11y_now_ms(void) {
+  struct timespec now = real_now();
+  return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static void append_a11y_event(NSString *kind, NSString *text, NSString *politeness) {
+  append_a11y_line(a11y_event_line(kind, text, politeness, a11y_now_ms()));
+}
+
 static void rep_post_notification(UIAccessibilityNotifications n, id argument) {
   @try {
     if (n == UIAccessibilityAnnouncementNotification) {
-      NSString *text = [argument isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)argument string]
-                     : [argument isKindOfClass:[NSString class]] ? argument : nil;
-      append_a11y_event(@"announcement", text);
+      append_a11y_line(a11y_announcement_line(argument, a11y_now_ms()));
     } else if (n == UIAccessibilityScreenChangedNotification) {
-      append_a11y_event(@"screen-changed", nil);
+      append_a11y_event(@"screen-changed", nil, nil);
     } else if (n == UIAccessibilityLayoutChangedNotification) {
-      append_a11y_event(@"layout-changed", nil);
+      append_a11y_event(@"layout-changed", nil, nil);
     }
   } @catch (NSException *e) {
     DLOG("a11y event skipped: %s", e.reason.UTF8String);
@@ -2963,6 +3002,12 @@ static void kacl_apply(id value) {
 }
 
 #ifdef WARDEN_INJECT_TEST_HOOKS
+/** The events-file line (no newline) the iOS build writes for an announcement with `argument`, at `at` ms. */
+__attribute__((visibility("default"))) NSString *warden_inject_a11y_announcement_line(id argument, long long at) {
+  NSData *line = a11y_announcement_line(argument, at);
+  return line ? [[NSString alloc] initWithBytes:line.bytes length:line.length - 1 encoding:NSUTF8StringEncoding] : @"";
+}
+
 // Host (macOS) build only: the harness swaps the Keychain and the policy evaluation for fakes (a Mac cannot hold an
 // access-controlled item without entitlements, and a test must never show a real dialog). NULL keeps the real one.
 __attribute__((visibility("default"))) void warden_inject_kacl_test_hooks(KaclCopyFn copy, KaclAddFn add, KaclEvalFn eval, KaclCanEvalFn can) {

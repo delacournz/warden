@@ -65,6 +65,8 @@ export type HarnessOptions = {
 	ensureApp?: UiDeps["ensureApp"];
 	/** the condition verbs' side effects (`net` / `location`): the port, spawners, proxy reads */
 	conditions?: UiDeps["conditions"];
+	/** stands in for Ctrl-C (`a11y announcements --follow`) */
+	interrupt?: UiDeps["interrupt"];
 	/** the leased device's platform (default ios) */
 	platform?: "ios" | "android";
 	/** more fake-driver options (optional capabilities: `readA11y`, `a11yEvents`, `auditNatively`, `screenReader`) */
@@ -76,6 +78,16 @@ const live: TestContext[] = [];
 /** Call from `afterEach`: removes every temp `WARDEN_HOME` the harnesses made. */
 export function cleanupHarnesses(): void {
 	for (const c of live.splice(0)) c.cleanup();
+}
+
+/** The deps a test may swap in, each only when given. */
+function optionalDeps(options: HarnessOptions): Partial<UiDeps> {
+	return {
+		...(options.pidAlive ? { pidAlive: options.pidAlive } : {}),
+		...(options.ensureApp ? { ensureApp: options.ensureApp } : {}),
+		...(options.conditions ? { conditions: options.conditions } : {}),
+		...(options.interrupt ? { interrupt: options.interrupt } : {}),
+	};
 }
 
 /** A leased device, a fake clock that `sleep` advances, a fake driver over `screens`, and a recording sink. */
@@ -108,9 +120,7 @@ export function harness(screens: Snapshot[] | (() => Snapshot), options: Harness
 			},
 		},
 		...(options.video ? { video: options.video } : {}),
-		...(options.pidAlive ? { pidAlive: options.pidAlive } : {}),
-		...(options.ensureApp ? { ensureApp: options.ensureApp } : {}),
-		...(options.conditions ? { conditions: options.conditions } : {}),
+		...optionalDeps(options),
 	};
 	const c = testContext([], { now: () => clock.t });
 	live.push(c);

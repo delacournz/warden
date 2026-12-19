@@ -7,12 +7,18 @@ import type {
 	A11yEventSource,
 	A11yIgnore,
 	A11yIssue,
+	A11yPoliteness,
 	Announcement,
 	ScreenReaderState,
 	SpokenLine,
 } from "./a11y/a11y.types";
 import type { A11yTarget } from "./a11y/a11y-target";
-import { type AnnouncementMatch, waitForAnnouncement } from "./a11y/announcements";
+import {
+	type AnnouncementCount,
+	type AnnouncementMatch,
+	countAnnouncements,
+	waitForAnnouncement,
+} from "./a11y/announcements";
 import { mergeIssues, runAudit } from "./a11y/audit";
 import { readingOrder } from "./a11y/order";
 import { announce } from "./a11y/speech";
@@ -41,6 +47,8 @@ export type A11yAnnouncement = {
 	/** epoch ms on the device */
 	at: number;
 	source: A11yEventSource;
+	/** iOS announcements and Android live regions: polite (queued) or assertive (interrupts); absent when the platform has none */
+	politeness?: A11yPoliteness;
 };
 
 export type A11yAnnouncementsOptions = {
@@ -161,7 +169,8 @@ export async function auditSnapshot(
 	return mergeIssues(
 		own,
 		native.issues.filter((issue) => !ignored(issue, ignore)),
-		native.skipped === undefined ? [] : [native.skipped]
+		native.skipped === undefined ? [] : [native.skipped],
+		native.skipped === undefined ? [source] : []
 	);
 }
 
@@ -204,7 +213,13 @@ export function createDeviceA11y(deps: DeviceA11yDeps): DeviceA11y & { target: A
 				(e.kind === "announcement" || e.kind === "live-region") && e.text !== undefined
 		);
 		return {
-			announcements: announced.map((e) => ({ kind: e.kind, text: e.text, at: e.at, source: e.source })),
+			announcements: announced.map((e) => ({
+				kind: e.kind,
+				text: e.text,
+				at: e.at,
+				source: e.source,
+				...(e.politeness === undefined ? {} : { politeness: e.politeness }),
+			})),
 			cursor: read.cursor,
 			...(read.lost === true ? { lost: true } : {}),
 		};
@@ -255,10 +270,10 @@ export function createDeviceA11y(deps: DeviceA11yDeps): DeviceA11y & { target: A
 	const target: A11yTarget = {
 		audit: (options) => audit(options),
 		waitForAnnouncement(match, options): Promise<Result<AnnouncementMatch, DriverError>> {
-			return waitForAnnouncement(driver, match, {
-				timeoutMs: options.timeoutMs,
-				...(options.since === undefined ? {} : { since: options.since }),
-			});
+			return waitForAnnouncement(driver, match, options);
+		},
+		countAnnouncements(match, options): Promise<Result<AnnouncementCount, DriverError>> {
+			return countAnnouncements(driver, match, options);
 		},
 		async a11yScreen() {
 			const taken = await settled(() => driver.snapshot(), "snapshot", signal());

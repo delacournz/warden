@@ -1,6 +1,7 @@
 package nz.co.delacour.warden.uiad;
 
 import android.os.Build;
+import android.view.View;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayDeque;
@@ -22,12 +23,15 @@ final class A11yEvents {
 		final String kind;
 		final String text;
 		final long at;
+		/** "polite" | "assertive" for a live-region change, null otherwise */
+		final String politeness;
 
-		Entry(long seq, String kind, String text, long at) {
+		Entry(long seq, String kind, String text, long at, String politeness) {
 			this.seq = seq;
 			this.kind = kind;
 			this.text = text;
 			this.at = at;
+			this.politeness = politeness;
 		}
 	}
 
@@ -73,7 +77,7 @@ final class A11yEvents {
 
 	synchronized void addFocus(String nodeJson) {
 		focusCursor++;
-		focusBuffer.addLast(new Entry(focusCursor, "focus", nodeJson, System.currentTimeMillis()));
+		focusBuffer.addLast(new Entry(focusCursor, "focus", nodeJson, System.currentTimeMillis(), null));
 		while (focusBuffer.size() > CAPACITY) focusBuffer.removeFirst();
 	}
 
@@ -102,8 +106,10 @@ final class A11yEvents {
 		if (source == null) return;
 		AccessibilityNodeInfo node = source;
 		boolean live = false;
+		int mode = 0;
 		for (int depth = 0; node != null && depth < LIVE_REGION_DEPTH; depth++) {
-			if (node.getLiveRegion() != 0) {
+			mode = node.getLiveRegion();
+			if (mode != 0) {
 				live = true;
 				break;
 			}
@@ -113,7 +119,14 @@ final class A11yEvents {
 		String text = firstNonEmpty(source.getText(), source.getContentDescription());
 		if (text.isEmpty()) text = join(event.getText());
 		if (text.isEmpty() && node != null) text = firstNonEmpty(node.getText(), node.getContentDescription());
-		add("live-region", text);
+		add("live-region", text, politenessOf(mode));
+	}
+
+	/** `ACCESSIBILITY_LIVE_REGION_POLITE` (1) / `ASSERTIVE` (2); any other mode has no politeness */
+	private static String politenessOf(int liveRegion) {
+		if (liveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE) return "polite";
+		if (liveRegion == View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE) return "assertive";
+		return null;
 	}
 
 	private static String firstNonEmpty(CharSequence a, CharSequence b) {
@@ -134,15 +147,19 @@ final class A11yEvents {
 	}
 
 	synchronized void add(String kind, String text) {
+		add(kind, text, null);
+	}
+
+	synchronized void add(String kind, String text, String politeness) {
 		if (text == null || text.isEmpty()) return;
 		cursor++;
-		buffer.addLast(new Entry(cursor, kind, text, System.currentTimeMillis()));
+		buffer.addLast(new Entry(cursor, kind, text, System.currentTimeMillis(), politeness));
 		while (buffer.size() > CAPACITY) buffer.removeFirst();
 	}
 
 	/**
-	 * `{events:[{kind,text,at}], cursor, lost?}`: events after `since` (0 = from the start); `cursor` is the value to
-	 * pass next time; `lost` is true when the ring overwrote events the caller never saw.
+	 * `{events:[{kind,text,politeness?,at}], cursor, lost?}`: events after `since` (0 = from the start); `cursor` is the value to
+	 * pass next time; `politeness` ("polite" | "assertive") is only on a live-region event whose region has one; `lost` is true when the ring overwrote events the caller never saw.
 	 */
 	synchronized String json(long since) {
 		StringBuilder sb = new StringBuilder("{\"events\":[");
@@ -156,6 +173,10 @@ final class A11yEvents {
 			Json.str(sb, e.kind);
 			sb.append(",\"text\":");
 			Json.str(sb, e.text);
+			if (e.politeness != null) {
+				sb.append(",\"politeness\":");
+				Json.str(sb, e.politeness);
+			}
 			sb.append(",\"at\":").append(e.at).append('}');
 		}
 		sb.append("],\"cursor\":").append(cursor);

@@ -33,6 +33,8 @@ export type UiDeps = {
 	pidAlive?: PidAlive;
 	/** `open --kind`: install a build kind on the device (default: `ensureAppFor`) */
 	ensureApp?: RunEnsureApp;
+	/** calls `abort` on Ctrl-C (`a11y announcements --follow`); returns the unsubscribe (default: SIGINT / SIGTERM) */
+	interrupt?: (abort: () => void) => () => void;
 };
 
 const ENGINE_CODES: ReadonlySet<DriverError["code"]> = new Set<DriverError["code"]>([

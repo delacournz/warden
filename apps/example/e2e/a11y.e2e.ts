@@ -22,7 +22,13 @@ const READING_ORDER = [
 	"Count: 0",
 	"Increment",
 	"Announce",
+	"Burst",
+	"Assertive",
+	"Status: ok",
 ] as const;
+
+/** The reading order holds only what is on screen: the list down to "Announce" is above the fold on both platforms. */
+const ON_FIRST_SCREEN = READING_ORDER.indexOf("Announce") + 1;
 
 /** The rules a `?bad=1` screen breaks, with the element each one is found on. */
 const BAD_ISSUES = [
@@ -72,9 +78,10 @@ describe.serial("good screen", () => {
 		const spoken = await settledOrder(device);
 		const body = spoken.filter((t) => t !== "warden-example" && !t.startsWith("Back"));
 
-		expect(body.length).toBe(READING_ORDER.length);
-		READING_ORDER.forEach((prefix, index) => {
-			expect(body[index]).toContain(prefix);
+		expect(body.length).toBeGreaterThanOrEqual(ON_FIRST_SCREEN);
+		expect(body.length).toBeLessThanOrEqual(READING_ORDER.length);
+		body.forEach((text, index) => {
+			expect(text).toContain(READING_ORDER[index] ?? "");
 		});
 		expect(spoken.some((t) => t.startsWith("Welcome"))).toBe(false);
 	});
@@ -121,6 +128,46 @@ describe.serial("good screen", () => {
 
 	test("the settings a test changed are back off once it ended", async ({ screen }) => {
 		await expectText(screen.getByTestId(ids.a11y.screenReader), "Screen reader: off");
+	});
+
+	/**
+	 * Last in the block: it scrolls to the bottom of the screen, and Android's tree then drops the readouts at the top.
+	 * Politeness is per platform: iOS sets it on announcements (queued = polite, plain = assertive), Android on live
+	 * regions (`accessibilityLiveRegion`); Android's `announceForAccessibility` carries none. Each count is final: it
+	 * waits out a quiet window after the last match.
+	 */
+	test("politeness, a counted burst and an assertive status", async ({ device, screen, platform }) => {
+		await screen.getByTestId(ids.a11y.status).scrollTo();
+		const start = await device.announcements();
+		await screen.getByTestId(ids.a11y.increment).tap();
+		await expect(device).toHaveAnnounced("Count: 2", {
+			since: start.cursor,
+			...(platform === "ios"
+				? { kind: "announcement", politeness: "assertive" }
+				: { kind: "live-region", politeness: "polite" }),
+		});
+
+		const saved = await device.announcements();
+		await screen.getByTestId(ids.a11y.announce).tap();
+		await expect(device).toHaveAnnouncedOnce("Saved", {
+			since: saved.cursor,
+			kind: "announcement",
+			...(platform === "ios" ? { politeness: "polite" as const } : {}),
+		});
+
+		const burst = await device.announcements();
+		await screen.getByTestId(ids.a11y.burst).tap();
+		await expect(device).toHaveAnnouncedTimes(/^Burst \d$/, 3, { since: burst.cursor, kind: "announcement" });
+		await expect(device).not.toHaveAnnouncedTimes(/^Burst \d$/, 2, { since: burst.cursor, windowMs: 300 });
+
+		const alert = await device.announcements();
+		await screen.getByTestId(ids.a11y.assertive).tap();
+		await expect(device).toHaveAnnouncedOnce("Error: name required", {
+			since: alert.cursor,
+			kind: platform === "ios" ? "announcement" : "live-region",
+			politeness: "assertive",
+		});
+		await expect(screen.getByTestId(ids.a11y.status)).toHaveText("Error: name required");
 	});
 });
 

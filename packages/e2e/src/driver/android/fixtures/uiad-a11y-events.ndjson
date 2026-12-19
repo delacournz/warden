@@ -1,0 +1,2 @@
+{"id":"p1","op":"a11yEvents"}
+{"id":"p1","ok":true,"data":{"events":[{"kind":"announcement","text":"Saved","at":1793379232361},{"kind":"live-region","text":"count 1","politeness":"polite","at":1793379232443},{"kind":"live-region","text":"Error: name required","politeness":"assertive","at":1793379232960}],"cursor":3}}

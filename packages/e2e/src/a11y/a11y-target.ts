@@ -1,7 +1,7 @@
 import type { Result } from "@delacour/warden-types/result";
 import type { DriverError } from "../driver/driver.types";
 import type { A11yAuditOptions, A11yAuditResult } from "./a11y.types";
-import type { AnnouncementMatch } from "./announcements";
+import type { AnnouncementCount, AnnouncementFilter, AnnouncementMatch } from "./announcements";
 
 /** What `toPassA11yAudit` / `toHaveAnnounced` need of a `device` (or the `screen` beside it), reached through {@link a11yTargetOf}. */
 export type A11yTarget = {
@@ -10,8 +10,13 @@ export type A11yTarget = {
 	/** polls announcements and live-region changes until one matches `match` or `timeoutMs` passes (`E_TIMEOUT`) */
 	waitForAnnouncement(
 		match: string | RegExp,
-		options: { timeoutMs: number; since?: number }
+		options: AnnouncementFilter & { timeoutMs: number; since?: number }
 	): Promise<Result<AnnouncementMatch, DriverError>>;
+	/** counts the matching announcements until `windowMs` of quiet (see `countAnnouncements`) */
+	countAnnouncements(
+		match: string | RegExp,
+		options: AnnouncementFilter & { timeoutMs: number; windowMs: number; expected: number; since?: number }
+	): Promise<Result<AnnouncementCount, DriverError>>;
 	/** the current screen as text with the `--a11y` columns (failure evidence); undefined when it cannot be read */
 	a11yScreen(): Promise<string | undefined>;
 	/** whether the on-screen keyboard is up right now (one fresh read) */

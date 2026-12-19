@@ -12,6 +12,9 @@ function target(visible: () => boolean, timeoutMs = 200): A11yTarget & { polls: 
 		waitForAnnouncement: async () => {
 			throw new Error("unused");
 		},
+		countAnnouncements: async () => {
+			throw new Error("unused");
+		},
 		a11yScreen: async () => "SCREEN",
 		assertionTimeout: () => timeoutMs,
 		step: <T>(_label: string, fn: () => Promise<T>) => fn(),

@@ -420,11 +420,11 @@ describe("a11yEvents", () => {
 		const read = driver as Driver & ReadsA11yEvents;
 		expect(canReadA11yEvents(driver)).toBe(true);
 		const all = await value(read.a11yEvents());
-		expect(all.events.map((e) => [e.kind, e.text, e.source])).toEqual([
-			["announcement", "announced 1", "uiad"],
-			["live-region", "count 1", "uiad"],
-			["announcement", "announced 2", "uiad"],
-			["live-region", "count 2", "uiad"],
+		expect(all.events.map((e) => [e.kind, e.text, e.source, e.politeness])).toEqual([
+			["announcement", "announced 1", "uiad", undefined],
+			["live-region", "count 1", "uiad", "polite"],
+			["announcement", "announced 2", "uiad", undefined],
+			["live-region", "count 2", "uiad", "polite"],
 		]);
 		expect(all.cursor).toBe(4);
 		await value(read.a11yEvents(all.cursor));
