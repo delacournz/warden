@@ -45,6 +45,59 @@ describe("workflow triggers", () => {
 	});
 });
 
+type Step = { name?: string; run?: string; uses?: string };
+type Job = {
+	needs?: string | string[];
+	environment?: string;
+	permissions?: Record<string, string>;
+	env?: Record<string, string>;
+	steps: Step[];
+};
+
+describe("release.yml mcp-registry job", () => {
+	async function job(): Promise<Job> {
+		const { text } = await load("release.yml");
+		const jobs = (Bun.YAML.parse(text) as { jobs: Record<string, Job> }).jobs;
+		const found = jobs["mcp-registry"];
+		if (!found) throw new Error("release.yml has no mcp-registry job");
+		return found;
+	}
+	const script = (j: Job) => j.steps.map((step) => step.run ?? "").join("\n");
+
+	test("runs after npm publish, on its own, with only an OIDC token and read access", async () => {
+		const j = await job();
+		expect(j.needs).toEqual(["publish"]);
+		expect(j.permissions).toEqual({ contents: "read", "id-token": "write" });
+		expect(j.environment).toBeUndefined();
+	});
+
+	test("installs a pinned mcp-publisher whose Sigstore bundle verifies, never releases/latest", async () => {
+		const j = await job();
+		expect(j.env?.MCP_PUBLISHER_VERSION).toMatch(/^v\d+\.\d+\.\d+$/);
+		const run = script(j);
+		expect(run).toContain("cosign verify-blob");
+		expect(run).toContain(
+			"https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}"
+		);
+		expect(run).not.toContain("releases/latest");
+	});
+
+	test("publishes the staged server.json over OIDC after checking npm carries its mcpName", async () => {
+		const run = script(await job());
+		expect(run).toContain("dist/npm/server.json");
+		expect(run).toContain("mcpName");
+		expect(run).toContain("login github-oidc");
+		expect(run).toContain("publish");
+		expect(run.indexOf("login github-oidc")).toBeLessThan(run.lastIndexOf("mcp-publisher publish"));
+	});
+
+	test("never checks out or installs the repo: it only reads the build artifact", async () => {
+		const j = await job();
+		expect(j.steps.some((step) => step.uses?.startsWith("actions/checkout"))).toBe(false);
+		expect(script(j)).not.toMatch(/\bbun install\b|\bnpm (ci|install)\b/);
+	});
+});
+
 describe("action pins", () => {
 	const files = readdirSync(WORKFLOWS).filter((file) => /\.ya?ml$/.test(file));
 

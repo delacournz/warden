@@ -403,3 +403,70 @@ jobs:
             echo "$line"
             echo "- $line" >> "$GITHUB_STEP_SUMMARY"
           done
+
+  # `warden mcp` in the official MCP Registry (registry.modelcontextprotocol.io), from the server.json `build:npm`
+  # staged for this version. Its own job, after `publish`: a registry outage never fails or holds up the npm release,
+  # and a rerun of only this job finishes the listing. The registry checks the npm package's `mcpName` against the
+  # entry's name, so it publishes only once npm serves this version (`publish` waits for that). Org namespace
+  # `io.github.delacournz` is granted through GitHub OIDC (the interactive login cannot prove an org role), so no
+  # secret and no environment. Nothing from the repo runs here: only the build artifact and a pinned, Sigstore-
+  # verified mcp-publisher. `--skip-existing` makes a rerun a no-op once the version is listed.
+  mcp-registry:
+    needs: [publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # MCP Registry login (github-oidc)
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.39
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+
+      - run: tar -xzf dist.tgz
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Pinned on purpose: bump MCP_PUBLISHER_VERSION deliberately, never `releases/latest`.
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar -xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      # The registry refuses an entry whose npm package lacks a matching mcpName; say which side is wrong here.
+      - name: Check npm carries the entry's mcpName
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./dist/npm/server.json').name")
+          package=$(node -p "require('./dist/npm/server.json').packages[0].identifier")
+          version=$(node -p "require('./dist/npm/server.json').packages[0].version")
+          published=$(npm view "$package@$version" mcpName --prefer-online)
+          if [ "$published" != "$name" ]; then
+            echo "::error::$package@$version on npm has mcpName '$published', server.json name is '$name'"
+            exit 1
+          fi
+          echo "$package@$version mcpName = $name"
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate dist/npm/server.json
+
+      - name: Log in to the MCP Registry (GitHub OIDC)
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish to the MCP Registry
+        run: |
+          ./mcp-publisher publish --skip-existing dist/npm/server.json
+          name=$(node -p "require('./dist/npm/server.json').name")
+          version=$(node -p "require('./dist/npm/server.json').version")
+          echo "- MCP Registry: $name@$version" >> "$GITHUB_STEP_SUMMARY"
