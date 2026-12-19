@@ -1,3 +1,4 @@
+import { isPhysicalIosId } from "@delacour/warden-core/types";
 import type { Result } from "@delacour/warden-types/result";
 import { err, ok } from "@delacour/warden-types/result";
 import type { DevReady } from "../commands/dev-ui";
@@ -408,9 +409,11 @@ export function createActions(deps: ActionDeps) {
 		},
 		show: () =>
 			task("show", "show simulator", (info) =>
-				info.platform === "ios"
-					? plain(fx.reveal(info))
-					: Promise.resolve(ok("n/a: Android emulators have no Simulator window"))
+				info.platform !== "ios"
+					? Promise.resolve(ok("n/a: Android emulators have no Simulator window"))
+					: isPhysicalIosId(info.deviceId)
+						? Promise.resolve(ok("n/a: a physical device has no Simulator window"))
+						: plain(fx.reveal(info))
 			).then(() => undefined),
 		open: () => task("open", "open dev client", (_info, log) => plain(fx.openClient(log))).then(() => undefined),
 		screenshot: () => task("screenshot", "screenshot", (info) => fx.screenshot(info)).then(() => undefined),

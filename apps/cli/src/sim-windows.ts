@@ -3,6 +3,7 @@ import { probeIosWarm, realTimer, type Timer } from "@delacour/warden-core/provi
 import { IOS_TIMEOUTS } from "@delacour/warden-core/providers/ios";
 import { parseAllSims } from "@delacour/warden-core/sims/list";
 import type { Store } from "@delacour/warden-core/store";
+import { isPhysicalIosId } from "@delacour/warden-core/types";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 
 /** A Simulator.app device window: title `<device name> – <runtime>`, size in points. */
@@ -358,6 +359,8 @@ const OPEN_TIMEOUT_MS = 10_000;
  */
 export async function revealSimWindow(deps: Pick<AutoArrangeDeps, "exec" | "os">, udid: string): AsyncResult<Revealed> {
 	if ((deps.os ?? process.platform) !== "darwin") return err("showing a simulator window needs macOS");
+	// `open -a Simulator` with a phone's UDID still launches Simulator.app (and boots its default sim)
+	if (isPhysicalIosId(udid)) return err(`${udid} is a physical device: it has no simulator window`);
 	const opts = { timeoutMs: OPEN_TIMEOUT_MS };
 	const hub = () => deps.exec(["open", deviceHubUrl(udid)], opts);
 	const simulator = () => deps.exec(["open", "-a", "Simulator", "--args", "-CurrentDeviceUDID", udid], opts);

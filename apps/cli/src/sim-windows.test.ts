@@ -1309,6 +1309,16 @@ describe("revealSimWindow", () => {
 		expect(r.success).toBe(false);
 		expect(calls).toEqual([]);
 	});
+
+	test("a physical iPhone's UDID → refused, Simulator.app is never launched", async () => {
+		for (const udid of ["00008110-001A2B3C4D5E801E", "a".repeat(40)]) {
+			const calls: string[][] = [];
+			const r = await revealSimWindow({ exec: viewerExec("none", calls), os: "darwin" }, udid);
+			expect(r.success).toBe(false);
+			if (!r.success) expect(r.error).toContain("physical device");
+			expect(calls).toEqual([]);
+		}
+	});
 });
 
 describe("closeSimWindows", () => {
