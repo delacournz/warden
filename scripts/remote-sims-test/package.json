@@ -1,0 +1,22 @@
+{
+	"name": "@delacour/warden-remote-sims-test",
+	"version": "0.1.0",
+	"description": "Interactive menu for testing remote sims by hand: warden cloud (Revyl) + viewer, loopback hosts, streams",
+	"type": "module",
+	"private": true,
+	"scripts": {
+		"start": "bun remote-sims-test.ts",
+		"fmt": "biome format --write .",
+		"lint": "biome lint --write .",
+		"check": "biome check .",
+		"typecheck": "tsc --noEmit",
+		"test": "bun test"
+	},
+	"dependencies": {
+		"@clack/prompts": "^1.8.1"
+	},
+	"devDependencies": {
+		"@delacour/warden-tsconfig": "workspace:*",
+		"typescript": "^5.9.3"
+	}
+}
