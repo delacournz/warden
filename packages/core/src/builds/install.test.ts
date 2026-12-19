@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Exec, ExecResult } from "../exec";
 import {
+	abiMismatch,
 	appMatchesArtifact,
 	type FileDigest,
 	type FileSize,
@@ -135,19 +136,6 @@ describe("installApp on a physical phone (PHY-2.5)", () => {
 	test("an APK or ABI list that cannot be read does not block the install", async () => {
 		const e = exec({ ...installed });
 		expect((await installApp({ exec: e, env }, phone, "/c/app.apk", "com.x")).success).toBe(true);
-	});
-
-	test("an emulator install makes no ABI check", async () => {
-		const calls: string[] = [];
-		const e = exec(
-			{
-				"adb -s emulator-5554 install -r /c/app.apk": { stdout: "Success" },
-				"adb -s emulator-5554 shell pm path": { stdout: "package:/x" },
-			},
-			calls
-		);
-		await installApp({ exec: e, env }, android, "/c/app.apk", "com.x");
-		expect(calls.some((c) => c.startsWith("unzip") || c.includes("abilist"))).toBe(false);
 	});
 
 	test("INSTALL_FAILED_UPDATE_INCOMPATIBLE says to uninstall it yourself and never uninstalls", async () => {
@@ -487,5 +475,75 @@ describe("resetAppData", () => {
 		const res = await resetAppData({ exec: e, env, fs: fakeFs({}, []) }, android, "com.x");
 		expect(res.success).toBe(false);
 		if (!res.success) expect(res.error).toContain("pm clear failed");
+	});
+});
+
+describe("installApp on an emulator: the ABI check (a host's emulator, WDN-RHB)", () => {
+	const emu = { platform: "android" as const, deviceId: "emulator-5554" };
+	const installed = {
+		"adb -s emulator-5554 install -r /c/app.apk": { stdout: "Success" },
+		"adb -s emulator-5554 shell pm path": { stdout: "package:/x" },
+	};
+	const abis = (list: string) => ({
+		"adb -s emulator-5554 shell getprop ro.product.cpu.abilist": { stdout: `${list}\n` },
+	});
+	const apk = (entries: string) => ({ "unzip -Z1 /c/app.apk": { stdout: entries } });
+
+	test("an x86_64 APK on an arm64 emulator is refused with the emulator wording, never installed", async () => {
+		const calls: string[] = [];
+		const e = exec({ ...installed, ...abis("arm64-v8a"), ...apk("lib/x86_64/libfoo.so\n") }, calls);
+		const res = await installApp({ exec: e, env }, emu, "/c/app.apk", "com.x");
+		expect(res).toEqual({
+			success: false,
+			error:
+				"abi_mismatch: /c/app.apk has native code for x86_64 but the emulator emulator-5554 runs arm64-v8a. " +
+				"Rebuild it for the emulator: WARDEN_ANDROID_ABI=arm64-v8a (app ensure --lease and dev --host set it from the host)",
+		});
+		expect(calls.some((c) => c.includes(" install "))).toBe(false);
+	});
+
+	test("a matching ABI installs", async () => {
+		const e = exec({ ...installed, ...abis("x86_64,arm64-v8a"), ...apk("lib/arm64-v8a/libfoo.so\n") });
+		expect((await installApp({ exec: e, env }, emu, "/c/app.apk", "com.x")).success).toBe(true);
+	});
+
+	test("an unreadable APK (no unzip) or ABI list lets the install go on", async () => {
+		const noUnzip = exec({ ...installed, ...abis("arm64-v8a"), "unzip -Z1": { exitCode: 127, stderr: "not found" } });
+		expect((await installApp({ exec: noUnzip, env }, emu, "/c/app.apk", "com.x")).success).toBe(true);
+		const noProps = exec({ ...installed, ...apk("lib/x86_64/libfoo.so\n") });
+		expect((await installApp({ exec: noProps, env }, emu, "/c/app.apk", "com.x")).success).toBe(true);
+	});
+
+	test("iOS makes no ABI check", async () => {
+		const calls: string[] = [];
+		const e = exec({ "xcrun simctl install": {}, "xcrun simctl get_app_container": { stdout: "/p" } }, calls);
+		await installApp({ exec: e, env }, ios, "/c/App.app", "com.x");
+		expect(calls.some((c) => c.startsWith("unzip") || c.includes("abilist"))).toBe(false);
+	});
+});
+
+describe("abiMismatch", () => {
+	test("takes adb and the serial directly (the e2e driver's install reuses it)", async () => {
+		const calls: string[] = [];
+		const e = exec(
+			{
+				"/sdk/adb -s emulator-5556 shell getprop ro.product.cpu.abilist": { stdout: "x86_64\n" },
+				"unzip -Z1 /h/app.apk": { stdout: "lib/arm64-v8a/libfoo.so\n" },
+			},
+			calls
+		);
+		const msg = await abiMismatch({ exec: e, adb: "/sdk/adb", serial: "emulator-5556", apk: "/h/app.apk" });
+		expect(msg).toContain(
+			"abi_mismatch: /h/app.apk has native code for arm64-v8a but the emulator emulator-5556 runs x86_64"
+		);
+		expect(msg).toContain("WARDEN_ANDROID_ABI=x86_64");
+		const phone = await abiMismatch({
+			exec: e,
+			adb: "/sdk/adb",
+			serial: "emulator-5556",
+			apk: "/h/app.apk",
+			physical: true,
+		});
+		expect(phone).toContain("use the `dev` or `release` build kind");
 	});
 });

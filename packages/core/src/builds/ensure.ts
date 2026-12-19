@@ -169,6 +169,8 @@ export type EnsureInput = ProjectContext & {
 	eas: boolean;
 	/** false = `--no-build` */
 	build: boolean;
+	/** the OS this runs on (`ctx.os ?? process.platform` from the CLI); absent = no OS gating. iOS builds only on darwin */
+	os?: NodeJS.Platform;
 	/** `--install-mode`: reset the installed app first (`clean`: fresh data, `reinstall`: uninstall + install) */
 	installMode?: InstallMode;
 	/** `--reset-keychain`: also reset the iOS sim keychain (needs `installMode`) */
@@ -416,6 +418,14 @@ async function buildHere(
 	return ok({ kind: "built", path: stored.data.path });
 }
 
+/** The miss reason when an iOS build is asked for off macOS: what works instead. */
+export const IOS_BUILD_NEEDS_MAC = "local iOS build needs macOS: get the build from EAS, or build it on a Mac";
+
+/** Xcode, CocoaPods, `plutil` and `codesign` are macOS-only: an iOS build (or repack) can run only on darwin. */
+export function canBuildLocally(platform: Platform, os: NodeJS.Platform | undefined): boolean {
+	return platform !== "ios" || os === undefined || os === "darwin";
+}
+
 /**
  * The local build step, cached under the requested key: every fresh checkout (and this session's other
  * devices) computes it. A prebuild re-key (17-1) also aliases the post-build key and reports it. One build per
@@ -526,7 +536,9 @@ export async function ensureApp(input: EnsureInput): AsyncResult<EnsureResult> {
 	// nor a build signed for a phone (EAS builds are signed by EAS)
 	const easApplies = input.kind?.key.kind !== "simulator-base" && !deviceOf(input.kind?.key);
 	if (input.eas && easSettings && easApplies) steps.eas = easStep(input, easSettings, cache);
-	if (input.build) {
+	if (input.build && !canBuildLocally(platform, input.os)) {
+		steps.buildSkipped = IOS_BUILD_NEEDS_MAC;
+	} else if (input.build) {
 		steps.build = buildStep(input, cache, (postKey) => {
 			installKey = postKey;
 		});
