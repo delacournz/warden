@@ -22,6 +22,9 @@ const READING_ORDER = [
 	"Count: 0",
 	"Increment",
 	"Announce",
+	"Burst",
+	"Assertive",
+	"Status: ok",
 ] as const;
 
 /** The rules a `?bad=1` screen breaks, with the element each one is found on. */
@@ -42,7 +45,7 @@ async function settledOrder(device: Pick<Device, "screenReader">): Promise<strin
 	let texts: string[] = [];
 	for (let attempt = 0; attempt < 20; attempt++) {
 		texts = (await device.screenReader.order()).map((a) => a.text);
-		if (texts.some((t) => t.startsWith("Announce")) && !texts.some((t) => t.startsWith("Welcome"))) return texts;
+		if (texts.some((t) => t.startsWith("Status:")) && !texts.some((t) => t.startsWith("Welcome"))) return texts;
 		await new Promise((resolve) => setTimeout(resolve, 500));
 	}
 	return texts;
@@ -107,6 +110,45 @@ describe.serial("good screen", () => {
 		await screen.getByTestId(ids.a11y.increment).tap();
 		await expect(device).toHaveAnnounced("Count: 1", { since: before.cursor });
 		await expect(screen.getByTestId(ids.a11y.counter)).toHaveText("Count: 1");
+	});
+
+	/**
+	 * Politeness is per platform: iOS sets it on announcements (queued = polite, plain = assertive), Android on live
+	 * regions (`accessibilityLiveRegion`); Android's `announceForAccessibility` carries none. Each count is final: it
+	 * waits out a quiet window after the last match.
+	 */
+	test("politeness, a counted burst and an assertive status", async ({ device, screen, platform }) => {
+		await screen.getByTestId(ids.a11y.status).scrollTo();
+		const start = await device.announcements();
+		await screen.getByTestId(ids.a11y.increment).tap();
+		await expect(device).toHaveAnnounced("Count: 2", {
+			since: start.cursor,
+			...(platform === "ios"
+				? { kind: "announcement", politeness: "assertive" }
+				: { kind: "live-region", politeness: "polite" }),
+		});
+
+		const saved = await device.announcements();
+		await screen.getByTestId(ids.a11y.announce).tap();
+		await expect(device).toHaveAnnouncedOnce("Saved", {
+			since: saved.cursor,
+			kind: "announcement",
+			...(platform === "ios" ? { politeness: "polite" as const } : {}),
+		});
+
+		const burst = await device.announcements();
+		await screen.getByTestId(ids.a11y.burst).tap();
+		await expect(device).toHaveAnnouncedTimes(/^Burst \d$/, 3, { since: burst.cursor, kind: "announcement" });
+		await expect(device).not.toHaveAnnouncedTimes(/^Burst \d$/, 2, { since: burst.cursor, windowMs: 300 });
+
+		const alert = await device.announcements();
+		await screen.getByTestId(ids.a11y.assertive).tap();
+		await expect(device).toHaveAnnouncedOnce("Error: name required", {
+			since: alert.cursor,
+			kind: platform === "ios" ? "announcement" : "live-region",
+			politeness: "assertive",
+		});
+		await expect(screen.getByTestId(ids.a11y.status)).toHaveText("Error: name required");
 	});
 
 	test("screen reader and reduce motion flow into the app", async ({ device, screen }) => {
