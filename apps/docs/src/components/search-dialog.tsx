@@ -60,7 +60,10 @@ export function TrackedSearchDialog(props: SharedProps): ReactElement {
 			query: search.trim(),
 			url: item.url,
 			kind: item.type,
-			position: (data?.items.findIndex((r) => r.id === item.id || (r.type === "table" && r.rows.some((row) => row.id === item.id))) ?? -1) + 1,
+			position:
+				(data?.items.findIndex(
+					(r) => r.id === item.id || (r.type === "table" && r.rows.some((row) => row.id === item.id))
+				) ?? -1) + 1,
 		});
 	};
 
