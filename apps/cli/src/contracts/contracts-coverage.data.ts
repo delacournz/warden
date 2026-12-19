@@ -4,10 +4,14 @@
  * what stays is a true omission with its reason. Never add an entry just to go green: write the schema.
  */
 export const CONTRACT_OMISSIONS: Readonly<Record<string, string>> = {
+	"account default": "pending (AXL-2b)",
+	"account list": "pending (AXL-2b)",
+	"account rm": "pending (AXL-2b)",
 	affected: "pending (AXL-2b)",
 	"app fingerprint": "pending (AXL-2b)",
 	arrange: "pending (AXL-2b)",
 	batch: "pending (AXL-2b)",
+	billing: "pending (AXL-2b)",
 	"builds import": "pending (AXL-2b)",
 	"builds path":
 		"read by the Expo build-cache provider; lands with the rest of builds (AXL-2b), pinned meanwhile by the provider tests",
@@ -47,7 +51,15 @@ export const CONTRACT_OMISSIONS: Readonly<Record<string, string>> = {
 	"host setup": "pending (AXL-2b)",
 	init: "pending (AXL-2b)",
 	install: "pending (AXL-2b)",
+	login: "pending (AXL-2b)",
+	logout: "pending (AXL-2b)",
 	ls: "pending (AXL-2b)",
+	"org create": "pending (AXL-2c)",
+	"org link": "pending (AXL-2c)",
+	"org links": "pending (AXL-2c)",
+	"org list": "pending (AXL-2c)",
+	"org unlink": "pending (AXL-2c)",
+	"org use": "pending (AXL-2c)",
 	"pods ls": "pending (AXL-2b)",
 	"pods prune": "pending (AXL-2b)",
 	"pods rm": "pending (AXL-2b)",
@@ -159,4 +171,5 @@ export const CONTRACT_OMISSIONS: Readonly<Record<string, string>> = {
 	update: "pending (AXL-2c)",
 	version: "pending (AXL-2c)",
 	view: "pending (AXL-2c)",
+	whoami: "pending (AXL-2c)",
 };

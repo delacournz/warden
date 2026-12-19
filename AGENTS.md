@@ -16,7 +16,7 @@
 apps/
   cli/                # @delacour/warden — the `warden` binary (commands, Claude hook)
   docs/               # @delacour/warden-docs — Fumadocs + TanStack Start docs site (content/docs/*.mdx), :3210
-  viewer/             # @delacour/warden-viewer — Tauri v2 desktop window, one per device, for `warden view`; see apps/viewer/AGENTS.md
+  viewer/             # @delacour/warden-viewer — Tauri v2 desktop window, one per device, for `warden view` (self-hosted, or hosted: Rust holds the scoped token); see apps/viewer/AGENTS.md
   example/            # @delacour/warden-example — Expo + Delacour UI demo app; `@delacour/warden-e2e` specs run via `warden e2e example`
 packages/
   core/               # @delacour/warden-core — lease store, allocation, device providers, build cache
@@ -26,7 +26,7 @@ packages/
   tsconfig/           # shared tsconfig (tsconfig.base.json, tsconfig.react.json)
   types/              # shared utility types (Result, AsyncResult, ok, err)
 crates/
-  warden-rtc/         # Rust: H.264 RTP packetize/depacketize, reorder buffer, codec params; used by the stream publisher (WDN-STRM)
+  warden-rtc/         # Rust: H.264 RTP packetize/depacketize, reorder buffer, codec params; shared by apps/viewer and the stream publisher (WDN-STRM)
   warden-stream/      # Rust bin: the device stream publisher (helper AU socket → H.264 over WebRTC, NDJSON signalling on stdio); see crates/warden-stream/AGENTS.md
 scripts/              # repo scripts (pre-commit biome, signoff/ = local CI gate)
 ```

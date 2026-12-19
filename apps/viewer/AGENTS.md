@@ -1,10 +1,10 @@
 # Warden viewer
 
-> `@delacour/warden-viewer`: Tauri v2 desktop app that shows and drives iOS/Android devices, one window per device in one app (one dock icon). `warden view` (apps/cli `src/viewer/view-live.ts`) spawns it for a `warden` session. Private and non-shipping from npm; the CLI downloads the built binary (`apps/cli/src/viewer/`). Targets: macOS (arm64, x64) and Windows. Linux is not supported (WebKitGTK WebRTC is off): the app prints an error event and exits 1.
+> `@delacour/warden-viewer`: Tauri v2 desktop app that shows and drives iOS/Android devices, one window per device in one app (one dock icon). `warden view` (apps/cli `src/viewer/view-live.ts`) spawns it for a `warden` session, and for a hosted device (`claim --remote`) a `provider` session (`src/remote/viewer.ts`). Private and non-shipping from npm; the CLI downloads the built binary (`apps/cli/src/viewer/`). Targets: macOS (arm64, x64) and Windows. Linux is not supported (WebKitGTK WebRTC is off): the app prints an error event and exits 1.
 
 ## Stack
 
-Tauri v2, Vite, React 19, TanStack Router (file routes, `__root` + `index`), Tailwind v4, `@delacournz/apogee` (optionalDependency, needs `NPM_TOKEN`; without it typecheck and build fail here only), Phosphor icons, Rust (`tokio` local sockets, `tauri-plugin-dialog`, `tauri-plugin-log`). Tests: `bun test` (TS), `cargo test` (Rust).
+Tauri v2, Vite, React 19, TanStack Router (file routes, `__root` + `index`), Tailwind v4, `@delacournz/apogee` (optionalDependency, needs `NPM_TOKEN`; without it typecheck and build fail here only), Phosphor icons, Rust (`tokio` local sockets, `tauri-plugin-dialog`, `tauri-plugin-log`; the `provider` kind adds `reqwest` with rustls, `tauri-plugin-opener` and `webrtc`/`rtc` 0.21 for its native stream). Tests: `bun test` (TS), `cargo test` (Rust).
 
 ## Process contract (the CLI implements the other side; keep it exact)
 
@@ -12,7 +12,7 @@ Each CLI spawn is one device's session. The spawned process is a headless **rela
 
 - Launch: the binary with no args. Nothing secret on argv or env.
 - stdin, JSON lines:
-  - First line names its session `kind`: `"warden"` (a self-hosted device streamed by warden, below) or `"provider"` (the default when `kind` is missing). This build carries `warden`; `provider` is parsed and refused (`{"event":"error","message":"provider sessions are not supported in this build"}`, exit 1). Any other value, or a line that is not a JSON object, is a bad first line (`invalid session JSON: …`, exit 1).
+  - First line names its session `kind`: `"warden"` (a self-hosted device streamed by warden, below) or `"provider"` (the default when `kind` is missing). This build carries both; a build without a kind refuses it (`{"event":"error","message":"<kind> sessions are not supported in this build"}`, exit 1). The `provider` contract (token, refresh, polling, billing, close-stops-device) is in `src-tauri/src/provider/AGENTS.md`. Any other value, or a line that is not a JSON object, is a bad first line (`invalid session JSON: …`, exit 1).
   - Later lines go to the session's kind (`Session::apply_line`).
   - EOF with `detached:false`: the parent died; close the window, exit 0.
   - EOF with `detached:true`: keep the window; the kind decides when the session ends.
@@ -52,7 +52,7 @@ The core (window registry, relay/host IPC, aspect lock, `viewer_info` / `viewer_
 | core | `lib.rs`, `session.rs`, `registry.rs`, `host.rs`, `relay.rs`, `ipc.rs`, `commands.rs`, `aspect*.rs` | `_routes/`, `core/api/device.api.ts`, `modules/interaction/`, `modules/toolbar/`, `modules/stream/*` |
 | wiring | `lib.rs`: the kind's `mod`, its `install(builder)` and its `route(invoke, &core)` (core alone: `.invoke_handler(core)`); `session.rs`: the kind's arm in `parse_start` | `_routes/index.tsx`: the kind's line in `windowFor` |
 
-This build wires the `warden` kind. A kind's section below says what it adds.
+This build wires the `warden` kind (section below) and the `provider` kind (`src-tauri/src/provider/` + `src/modules/stream/provider/`, see `src-tauri/src/provider/AGENTS.md`).
 
 - `src-tauri/src/session.rs`: `Kind`, `parse_start` (reads `kind`, hands the line to that kind's parser, refuses a kind this build does not carry with `StartError::Unsupported`), the `Session` trait every kind implements (device id, title, scope, platform, detached, `info_extra`, `apply_line` for later stdin lines, `superseded` after a takeover, `started` when its window is up, `into_any` for the kind's own commands), `ViewerInfo` (core fields + `kind`, the kind's extras flattened), contract events. `testing::FakeSession` (`"kind":"test"`, tests only) keeps the core's tests kind-free.
 - `src-tauri/src/registry.rs`: `Registry` of `Viewer`s keyed by window label (`dev-<deviceId>`): the current `Arc<dyn Session>` (a takeover swaps it), `streaming` latch, `EventSink` (the relay), and a generation that takeover and close bump so stale watchers stop.
@@ -93,7 +93,7 @@ bun run test:rust      # cargo test (the viewer, then crates/warden-rtc)
 bun run typecheck && bun run check
 ```
 
-Smoke: `echo '{"kind":"provider","deviceId":"d1","title":"t","platform":"ios","scope":"drive","detached":false}' | "<bundle>/Contents/MacOS/warden-viewer"` prints `{"event":"error","message":"provider sessions are not supported in this build"}` and exits 1; a live `warden` session is `WARDEN_VIEWER_PATH=<bundle>/Contents/MacOS/warden-viewer warden view <leaseId>`. Host logs: `$TMPDIR/warden-viewer/<key>.log`. `bun run cli:link:viewer` (repo root) builds the debug bundle and points the linked `warden` at it (`WARDEN_VIEWER_PATH`).
+Smoke: a live `warden` session is `WARDEN_VIEWER_PATH=<bundle>/Contents/MacOS/warden-viewer warden view <leaseId>`. Host logs: `$TMPDIR/warden-viewer/<key>.log`. Provider smoke: `src-tauri/src/provider/AGENTS.md`. `bun run cli:link:viewer` (repo root) builds the debug bundle and points the linked `warden` at it (`WARDEN_VIEWER_PATH`).
 
 ## Release
 
@@ -113,7 +113,7 @@ Secrets (repo, or the `release` environment the job runs in). All signing ones a
 | `WINDOWS_CERTIFICATE` | optional, base64 of an Authenticode `.pfx` |
 | `WINDOWS_CERTIFICATE_PASSWORD` | optional, the `.pfx` password |
 
-All six `APPLE_*` must be set for macOS signing; otherwise none is used. Signed builds use the hardened runtime and are notarized and stapled by Tauri. There is no entitlements file on purpose: the viewer only receives WebRTC video (in the webview: WKWebView on macOS, WebView2 on Windows), needs no camera or microphone, and is not sandboxed. Do not enable the App Sandbox. Windows builds a bare exe (`--no-bundle`); the `windows_subsystem = "windows"` GUI process still reads the parent's piped stdin/stdout.
+All six `APPLE_*` must be set for macOS signing; otherwise none is used. Signed builds use the hardened runtime and are notarized and stapled by Tauri. There is no entitlements file on purpose: the viewer only receives WebRTC video (in the webview: WKWebView on macOS, WebView2 on Windows; the `provider` kind's native path receives UDP in Rust on macOS), needs no camera or microphone, and is not sandboxed. Do not enable the App Sandbox. Windows builds a bare exe (`--no-bundle`); the `windows_subsystem = "windows"` GUI process still reads the parent's piped stdin/stdout.
 
 Local pack: `bun run tauri:build -- --bundles app && bun run pack:asset darwin-arm64` (add `--profile debug` after a debug build).
 
