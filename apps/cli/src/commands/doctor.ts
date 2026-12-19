@@ -318,10 +318,9 @@ async function fetchHelperFor(
 	});
 	if (!result.success) return result;
 	if (result.data.checksum === "published") {
-		ctx.err(
-			ctx.ui.color.yellow(
-				"warden doctor: --fetch-helper: this build carries no warden-simd checksum: the download was checked against the SHA256SUMS served with it"
-			)
+		warn(
+			ctx,
+			"warden doctor: --fetch-helper: this build carries no warden-simd checksum: the download was checked against the SHA256SUMS served with it"
 		);
 	}
 	if (result.data.release === "latest") {
