@@ -160,6 +160,33 @@ describe("warden mcp", () => {
 		expect(MCP_INSTRUCTIONS).toContain("screen");
 	});
 
+	test("an over-limit ui_snapshot keeps its envelope and its top elements, and names how to narrow", async () => {
+		const elements = Array.from({ length: 600 }, (_, i) => ({
+			ref: `@e${i + 1}`,
+			role: "text",
+			name: "n".repeat(200),
+			frame: { x: 0, y: i, width: 10, height: 10 },
+		}));
+		const envelope = {
+			ok: true,
+			schemaVersion: 1,
+			command: "snapshot",
+			device: { udid: "SIM-1", platform: "ios", name: "sim" },
+			durationMs: 0,
+			result: { backend: "axbridge", truncated: false, elements, total: 600, shown: 600, omitted: 0 },
+		};
+		const tools = wardenTools({ now: () => 0, ui: async () => ({ exitCode: 0, stdout: JSON.stringify(envelope) }) });
+		const client = await connect(home(), tools);
+		const result = await client.callTool({ name: "ui_snapshot", arguments: {} });
+		const data = text(result) as { ok: boolean; command: string; result: { elements: { ref: string }[] } };
+		expect(data.ok).toBe(true);
+		expect(data.command).toBe("snapshot");
+		expect(data.result.elements.length).toBeLessThan(600);
+		expect(data.result.elements[0]?.ref).toBe("@e1");
+		const blocks = result.content as { text: string }[];
+		expect(blocks[1]?.text).toContain("Narrow with interactive");
+	});
+
 	test("lists every warden tool with its input schema", async () => {
 		const client = await connect(home(), wardenTools());
 		const { tools } = await client.listTools();
