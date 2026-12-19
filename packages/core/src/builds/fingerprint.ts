@@ -6,6 +6,7 @@ import { type Exec, execError } from "../exec";
 import { findNodeBin } from "../node-bin";
 import type { Store } from "../store";
 import type { Platform } from "../types";
+import { androidAbiSalt } from "./android-abi";
 import { FINGERPRINT_TIMEOUT_MS, PROBE_TIMEOUT_MS } from "./builds.defaults";
 import type { Project } from "./config";
 import { combineKey, jsInputsHash, type ReadFile, readFileOrUndefined } from "./js-inputs";
@@ -500,13 +501,46 @@ async function prebuiltRnSalt(
 	return plan.salt;
 }
 
+async function saltsOf(
+	project: Project,
+	platform: Platform,
+	env: Record<string, string | undefined>,
+	readFile: ReadFile | undefined,
+	abiSalt: string | undefined
+): Promise<(key: string) => string> {
+	const salt = await prebuiltRnSalt(project, platform, env, readFile ?? readFileOrUndefined);
+	return (key) => {
+		const prebuilt = salt ? combineKey(key, salt) : key;
+		return abiSalt ? combineKey(prebuilt, abiSalt) : prebuilt;
+	};
+}
+
+/**
+ * The salts `computeCacheKey` puts on an unsalted key (`native`, or `combineKey(native, js)`) for this project, platform
+ * and env: iOS's prebuilt-RN salt, Android's `abi:<abi>`. Lets a caller rebuild a key from its halves
+ * (`prebuildMovedKey`) and compare it with a salted one.
+ */
+export async function cacheKeySalter(
+	project: Project,
+	platform: Platform,
+	env: Record<string, string | undefined> = {},
+	readFile?: ReadFile,
+	arch: string = process.arch
+): AsyncResult<(key: string) => string> {
+	const abiSalt = platform === "android" ? androidAbiSalt(env, arch) : ok(undefined);
+	if (!abiSalt.success) return abiSalt;
+	return ok(await saltsOf(project, platform, env, readFile, abiSalt.data));
+}
+
 /**
  * The cache / install key of `project`. Native projects: the native fingerprint (salted for Release). JS-aware projects
  * (`fingerprint.include: "native+js"`): sha256 of the native fingerprint + a content hash of the
  * `jsInputs` files, so a JS-only change is a new build (a Release binary embeds its bundle). The two
  * halves are independent, so they are computed side by side: the JS hash (a couple of `git ls-files`)
  * hides inside the native fingerprint's runtime. With `memo` the native hash is reused while the tree's
- * signature is unchanged (`treeSignature`); without it (the post-build recompute) it always runs.
+ * signature is unchanged (`treeSignature`); without it (the post-build recompute) it always runs. An Android build for
+ * another ABI than this machine's (`WARDEN_ANDROID_ABI`, `arch` = `process.arch`) is salted `abi:<abi>`; an unknown one
+ * is an error.
  */
 export async function computeCacheKey(
 	exec: Exec,
@@ -514,8 +548,11 @@ export async function computeCacheKey(
 	platform: Platform,
 	readFile?: ReadFile,
 	memo?: FingerprintMemo,
-	env: Record<string, string | undefined> = {}
+	env: Record<string, string | undefined> = {},
+	arch: string = process.arch
 ): AsyncResult<CacheKey> {
+	const abiSalt = platform === "android" ? androidAbiSalt(env, arch) : ok(undefined);
+	if (!abiSalt.success) return abiSalt;
 	const [native, js] = await Promise.all([
 		memo ? memoisedFingerprint(exec, project, platform, memo) : computeFingerprint(exec, project, platform),
 		project.jsInputs === undefined
@@ -528,8 +565,7 @@ export async function computeCacheKey(
 				}),
 	]);
 	if (!native.success) return native;
-	const salt = await prebuiltRnSalt(project, platform, env, readFile ?? readFileOrUndefined);
-	const salted = (key: string): string => (salt ? combineKey(key, salt) : key);
+	const salted = await saltsOf(project, platform, env, readFile, abiSalt.data);
 	if (js === undefined) {
 		const key = project.buildConfiguration === "Release" ? releaseKey(native.data) : native.data;
 		return ok({ key: salted(key), native: native.data });
