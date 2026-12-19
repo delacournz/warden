@@ -1,8 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { type Exec, execError } from "@delacour/warden-core/exec";
-import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
+import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import type { Fetch } from "./npm-registry";
 import { parseChecksums, releaseRepo } from "./release";
 
@@ -110,30 +107,4 @@ export async function fetchReleaseAsset(input: FetchAssetInput): AsyncResult<Fet
 	const extracted = await input.extract(tgz.data, input.dir);
 	if (!extracted.success) return extracted;
 	return ok({ dir: input.dir, url, sha256: actual, release });
-}
-
-/**
- * `tar -xzf` into a sibling temp dir, check `required` (a path inside the archive) is there, then swap it in for
- * `destDir`, so a failed or partial extract never leaves a half install behind.
- */
-export function tarExtract(exec: Exec, asset: string, required: string): ExtractAsset {
-	return async (tgz, destDir): Promise<Result<void>> => {
-		mkdirSync(dirname(destDir), { recursive: true });
-		const staging = mkdtempSync(join(dirname(destDir), ".extract-"));
-		try {
-			const archive = join(staging, "asset.tgz");
-			const files = join(staging, "files");
-			mkdirSync(files);
-			writeFileSync(archive, tgz);
-			const cmd = ["tar", "-xzf", archive, "-C", files];
-			const result = await exec(cmd);
-			if (result.exitCode !== 0) return err(execError(cmd, result));
-			if (!existsSync(join(files, required))) return err(`${asset} has no ${required}`);
-			rmSync(destDir, { recursive: true, force: true });
-			renameSync(files, destDir);
-			return ok(undefined);
-		} finally {
-			rmSync(staging, { recursive: true, force: true });
-		}
-	};
 }
