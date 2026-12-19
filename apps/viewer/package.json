@@ -11,7 +11,7 @@
 		"tauri:build": "tauri build",
 		"pack:asset": "bun scripts/pack-asset.ts",
 		"icons": "bun scripts/icons.ts",
-		"typecheck": "tsc --noEmit",
+		"typecheck": "bun check --no-script",
 		"fmt": "biome format --write ./src ./scripts",
 		"lint": "biome lint --write ./src ./scripts",
 		"check": "biome check ./src ./scripts",
