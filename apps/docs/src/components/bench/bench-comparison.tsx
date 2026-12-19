@@ -1,5 +1,6 @@
 import { bytes, ms, pct, ratio } from "@delacour/warden-e2e-bench/src/report/format";
 import { createContext, type ReactElement, type ReactNode, use, useState } from "react";
+import { track } from "@/lib/analytics/track";
 import { cn } from "@/lib/cn";
 import { gitConfig, githubUrl } from "@/lib/shared";
 import { Legend, ResourceCharts, StepChart, SuiteChart } from "./bench-chart";
@@ -42,7 +43,10 @@ function Pill({
 	);
 }
 
-/** Picks the platform and run date when more than one summary is committed; always shows which run is on screen. */
+/**
+ * Picks the platform and run date when more than one summary is committed; always shows which run is on screen.
+ * Each pick is tracked as a `bench-filter` event.
+ */
 export function BenchProvider({ children }: { children: ReactNode }): ReactElement {
 	const [index, setIndex] = useState(0);
 	const summary = SUMMARIES[index];
@@ -59,7 +63,10 @@ export function BenchProvider({ children }: { children: ReactNode }): ReactEleme
 								<Pill
 									active={p === summary.platform}
 									key={p}
-									onClick={() => setIndex(SUMMARIES.findIndex((s) => s.platform === p))}
+									onClick={() => {
+										setIndex(SUMMARIES.findIndex((s) => s.platform === p));
+										track({ name: "bench-filter", filter: "platform", value: p });
+									}}
 								>
 									{PLATFORM_LABEL[p] ?? p}
 								</Pill>
@@ -69,7 +76,14 @@ export function BenchProvider({ children }: { children: ReactNode }): ReactEleme
 					{dates.length > 1 ? (
 						<fieldset aria-label="Run date" className="m-0 flex gap-2 border-0 p-0">
 							{dates.map(({ s, i }) => (
-								<Pill active={i === index} key={s.runId} onClick={() => setIndex(i)}>
+								<Pill
+									active={i === index}
+									key={s.runId}
+									onClick={() => {
+										setIndex(i);
+										track({ name: "bench-filter", filter: "run", value: s.runId });
+									}}
+								>
 									{runLabel(s, SUMMARIES)}
 								</Pill>
 							))}

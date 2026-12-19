@@ -9,6 +9,7 @@ icon: Smartphone
 Paste this into your coding agent. It installs warden if needed, then claims a simulator, drives your app, verifies a screen and hands the device back.
 
 <CopyBlock
+  id="sims-verify-screen"
   label="prompt"
   text={`Use warden to drive this app on an iOS simulator and verify a screen.
 1. If warden is missing: install it with bunx @delacour/warden install if bun is installed (check with command -v bun), otherwise npx @delacour/warden install. Show me the diff before you approve it. If warden is not found afterwards, add ~/.local/bin to PATH. Then run warden doctor and fix what it reports.

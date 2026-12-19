@@ -1,16 +1,20 @@
 import { Check, Copy } from "lucide-react";
-import { type ReactElement, useState } from "react";
-import { track } from "@/lib/analytics/track";
+import { type MouseEvent, type ReactElement, useState } from "react";
+import { placementOfTarget, track } from "@/lib/analytics/track";
 
-/** A shell command on one line with a copy button; the command is the label, so it is never truncated away. */
-export function CopyCommand({ command }: { command: string }): ReactElement {
+/**
+ * A shell command on one line with a copy button; the command is the label, so it is never truncated away.
+ * A copy is tracked with the command, the package manager tab it came from and where on the page it sits.
+ */
+export function CopyCommand({ command, manager }: { command: string; manager: string }): ReactElement {
 	const [copied, setCopied] = useState(false);
 
-	const copy = async () => {
+	const copy = async (event: MouseEvent<HTMLButtonElement>) => {
+		const placement = placementOfTarget(event.currentTarget);
 		try {
 			await navigator.clipboard.writeText(command);
 			setCopied(true);
-			track({ name: "copy", what: "command" });
+			track({ name: "copy", what: "command", command, manager, placement });
 			window.setTimeout(() => setCopied(false), 1600);
 		} catch {
 			setCopied(false);

@@ -84,12 +84,12 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "To serve the page and keep the site running. Railway keeps these request logs for a limited period set by its plan.",
 			},
 			{
-				what: "What you type into search, once you stop typing, and how many pages it found",
+				what: "What you type into search, once you stop typing, how many pages it found, and which result you pick",
 				to: "Our own server to answer it, and PostHog to count it",
 				why: "Answered from an index held in memory, which does not log it. The query and its result count go to PostHog so we can see what people look for and what the docs are missing. Do not type anything personal into it.",
 			},
 			{
-				what: "The pages you visit and what you do on them: where you click and move the mouse and how far you scroll, links you follow to other sites, files you open such as `llms.txt`, and when you copy a command, a prompt or a code sample; the page you came from, your browser, operating system, device type, screen size and language, and your IP address",
+				what: "The pages you visit and what you do on them: where you click and move the mouse and how far you scroll, links you follow on this site and to other sites, files you open such as `llms.txt`, tabs you pick, questions you open, clips you expand, addresses that found no page, and when you copy a command, a prompt or a code sample, by button or by hand (which block, never the text you selected); the page you came from, your browser, operating system, device type, screen size and language, and your IP address",
 				to: "PostHog, through our reverse proxy at `i.delacour.co.nz`",
 				why: "To count visits, see how people use the docs and draw heatmaps of where they click. PostHog uses your IP address to work out an approximate location and, until you accept, to count you with a hash that changes every day instead of a cookie. If you accept, it also stores a random identifier in a cookie and in local storage (`ph_…`) that recognises your browser on a later visit; decline later and it deletes them.",
 				source: { package: "posthog-js" },

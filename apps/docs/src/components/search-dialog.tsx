@@ -11,8 +11,11 @@ import {
 	SearchDialogOverlay,
 	type SharedProps,
 } from "fumadocs-ui/components/dialog/search";
-import { type ReactElement, useEffect, useMemo, useRef } from "react";
+import { type ComponentProps, type ReactElement, useEffect, useMemo, useRef } from "react";
 import { track } from "@/lib/analytics/track";
+
+/** Fumadocs does not export its list item type; it is what `onSelect` receives. */
+type SelectHandler = NonNullable<ComponentProps<typeof SearchDialog>["onSelect"]>;
 
 /** How long the reader stops typing before a query counts as one search. */
 const SETTLE_MS = 800;
@@ -28,6 +31,10 @@ const MIN_QUERY = 2;
  * dialog already queries as they type, and "c", "cl", "cla" are not three
  * searches. It carries the query text and how many pages matched, so a query
  * that finds nothing is the one worth reading.
+ *
+ * Picking a result (click or Enter) sends `search-select` with the query, the
+ * result's URL, its kind (page, heading, text) and its position in the list,
+ * so a query whose answer sits at position 6 shows up.
  */
 export function TrackedSearchDialog(props: SharedProps): ReactElement {
 	const client = useMemo(() => fetchClient(), []);
@@ -47,8 +54,20 @@ export function TrackedSearchDialog(props: SharedProps): ReactElement {
 		return () => clearTimeout(timer);
 	}, [search, query.isLoading, query.data]);
 
+	const items = query.data !== "empty" ? query.data : null;
+	const onSelect: SelectHandler = (item) => {
+		if (!("url" in item) || typeof item.url !== "string") return;
+		track({
+			name: "search-select",
+			query: search.trim(),
+			url: item.url,
+			kind: item.type,
+			position: (items?.findIndex((r) => r.id === item.id) ?? -1) + 1,
+		});
+	};
+
 	return (
-		<SearchDialog isLoading={query.isLoading} onSearchChange={setSearch} search={search} {...props}>
+		<SearchDialog isLoading={query.isLoading} onSearchChange={setSearch} onSelect={onSelect} search={search} {...props}>
 			<SearchDialogOverlay />
 			<SearchDialogContent>
 				<SearchDialogHeader>
@@ -56,7 +75,7 @@ export function TrackedSearchDialog(props: SharedProps): ReactElement {
 					<SearchDialogInput />
 					<SearchDialogClose />
 				</SearchDialogHeader>
-				<SearchDialogList items={query.data !== "empty" ? query.data : null} />
+				<SearchDialogList items={items} />
 			</SearchDialogContent>
 		</SearchDialog>
 	);
