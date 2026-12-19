@@ -65,6 +65,14 @@ async function pickLeases(ctx: CommandContext, opts: ReleaseOpts): Promise<Picke
 	return { kind: "ids", ids: answer };
 }
 
+/** Release the host leases (warden hosts) behind `leases`. */
+async function releaseElsewhere(ctx: CommandContext, leases: readonly Lease[], shutdown: boolean) {
+	const host = leases.some((l) => l.resource.kind === "host-device")
+		? await (await import("../hosts/claim")).releaseHostLeases(ctx, leases, { shutdown })
+		: { released: [], notes: [], failed: [], shutdown: [], hostNotes: [] };
+	return { host };
+}
+
 /**
  * Release the selected leases; with `--shutdown`, first shut down the devices warden may shut down and stop every
  * released device's `warden-simd`. Without it the helper stays resident for the next run (idle timeout reaps it).
@@ -88,6 +96,8 @@ async function release(ctx: CommandContext, ids: string[], opts: ReleaseOpts): P
 					return outcome;
 				})
 			: { shutdown: [], notes: [], kept: [], deleted: [] };
+	const { host } = await releaseElsewhere(ctx, leases, opts.shutdown === true);
+	notes.push(...host.notes, ...host.hostNotes.map((n) => `on the host: ${n}`));
 	await releaseDevices(
 		ctx,
 		leases.map((l) => l.id),
@@ -101,6 +111,8 @@ async function release(ctx: CommandContext, ids: string[], opts: ReleaseOpts): P
 			? color.yellow("nothing released")
 			: color.green(`released ${leases.map((l) => l.id).join(" ")}`),
 		...(shutdown.length > 0 ? [color.green(`shut down ${shutdown.join(" ")}`)] : []),
+		...(host.released.length > 0 ? [color.green(`released on the host ${host.released.join(" ")}`)] : []),
+		...(host.shutdown.length > 0 ? [color.green(`shut down on the host ${host.shutdown.join(" ")}`)] : []),
 		...(deleted.length > 0
 			? [color.green(`deleted ${deleted.join(" ")} (ephemeral; the next claim clones fresh)`)]
 			: []),
@@ -112,7 +124,8 @@ async function release(ctx: CommandContext, ids: string[], opts: ReleaseOpts): P
 	const doc: ReleaseJson = {
 		schemaVersion: SCHEMA_VERSIONS["warden.release"],
 		released: leases.map((l) => l.id),
-		shutdown,
+		shutdown: [...shutdown, ...host.shutdown],
+		hostReleased: host.released,
 		deleted,
 		quarantined: bad.quarantined,
 		unknown,

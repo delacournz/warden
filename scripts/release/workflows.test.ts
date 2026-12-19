@@ -23,7 +23,7 @@ async function load(file: string): Promise<{ text: string; workflow: Workflow }>
 }
 
 describe("workflow triggers", () => {
-	for (const file of ["version.yml", "promote.yml"]) {
+	for (const file of ["version.yml", "promote.yml", "alpha.yml"]) {
 		test(`${file} runs on pushes to develop only`, async () => {
 			const { workflow } = await load(file);
 			expect(Object.keys(workflow.on)).toEqual(["push"]);
@@ -32,10 +32,10 @@ describe("workflow triggers", () => {
 		});
 	}
 
-	test("release.yml runs on v* tags only", async () => {
+	test("release.yml runs on v* tags only, never an alpha prerelease tag (v*-*)", async () => {
 		const { workflow } = await load("release.yml");
 		expect(Object.keys(workflow.on)).toEqual(["push"]);
-		expect(workflow.on.push?.tags).toEqual(["v*"]);
+		expect(workflow.on.push?.tags).toEqual(["v*", "!v*-*"]);
 		expect(workflow.on.push?.branches).toBeUndefined();
 	});
 
@@ -111,5 +111,148 @@ describe("release.yml publish order", () => {
 		const wait = (await publishSteps()).find((step) => step.name === "Wait until npm serves every package");
 		expect(wait?.run).toContain("--prefer-online");
 		expect(wait?.run).toContain("dist/npm/warden-e2e/");
+	});
+});
+
+describe("alpha.yml", () => {
+	type Step = { name?: string; run?: string; uses?: string; if?: string };
+	type Job = { needs?: string | string[]; permissions?: Record<string, string>; steps: Step[] };
+	async function jobs(): Promise<Record<string, Job>> {
+		const text = await Bun.file(join(WORKFLOWS, "alpha.yml")).text();
+		return (Bun.YAML.parse(text) as { jobs: Record<string, Job> }).jobs;
+	}
+
+	test("queues, never cancels: a cancelled run can leave some packages published and others not", async () => {
+		const { workflow } = await load("alpha.yml");
+		expect(workflow.concurrency).toEqual({ group: "alpha", "cancel-in-progress": false });
+	});
+
+	test("versions as an uncommitted alpha snapshot before building", async () => {
+		const build = (await jobs()).build;
+		const runs = (build?.steps ?? []).map((step) => step.run ?? "");
+		const snapshot = runs.findIndex((run) => run.includes("changeset version --snapshot alpha"));
+		const binaries = runs.findIndex((run) => run.includes("build:release"));
+		expect(snapshot).toBeGreaterThanOrEqual(0);
+		expect(binaries).toBeGreaterThan(snapshot);
+		expect(runs.join("\n")).not.toContain("git push");
+		expect(runs.join("\n")).not.toContain("git commit");
+	});
+
+	test("the build job holds no publish credentials", async () => {
+		const build = (await jobs()).build;
+		expect(build?.permissions?.["id-token"]).toBeUndefined();
+		expect(build?.permissions?.contents).toBe("read");
+	});
+
+	test("the publish job installs and runs no repo code", async () => {
+		const publish = (await jobs()).publish;
+		const runs = (publish?.steps ?? []).map((step) => step.run ?? "").join("\n");
+		expect(runs).not.toContain("bun install");
+		expect(runs).not.toContain("bun run");
+		expect(publish?.steps.some((step) => step.uses?.startsWith("actions/checkout"))).toBe(false);
+	});
+
+	test("every npm publish goes under the alpha dist-tag, never latest", async () => {
+		const { text } = await load("alpha.yml");
+		const publishes = text.split("\n").filter((line) => /\bnpm publish\b/.test(line) && !line.trim().startsWith("#"));
+		expect(publishes.length).toBeGreaterThan(0);
+		for (const line of publishes) expect(line).toContain("--tag alpha");
+	});
+
+	test("the GitHub release is a prerelease that never becomes latest, made before npm publishes", async () => {
+		const publish = (await jobs()).publish;
+		const names = (publish?.steps ?? []).map((step) => step.name ?? "");
+		const release = publish?.steps.find((step) => step.name === "Publish GitHub prerelease");
+		expect(release?.run).toContain("--prerelease");
+		expect(release?.run).toContain("--latest=false");
+		expect(names.indexOf("Publish to npm under alpha")).toBeGreaterThan(names.indexOf("Publish GitHub prerelease"));
+	});
+});
+
+describe("alpha.yml build matches release.yml build", () => {
+	type Step = { run?: string; uses?: string };
+	async function buildSteps(file: string): Promise<Step[]> {
+		const text = await Bun.file(join(WORKFLOWS, file)).text();
+		return (Bun.YAML.parse(text) as { jobs: { build: { steps: Step[] } } }).jobs.build.steps;
+	}
+	/** Commands that produce what gets published: `bun run --cwd <workspace> <script> [args]`. */
+	function artifactCommands(steps: Step[]): string[] {
+		return steps.flatMap((step) =>
+			(step.run ?? "")
+				.split("\n")
+				.map((line) => line.trim())
+				.filter((line) => line.startsWith("bun run --cwd "))
+		);
+	}
+	function actions(steps: Step[]): string[] {
+		return steps.flatMap((step) => (step.uses ? [step.uses.replace(/@.*/, "")] : []));
+	}
+
+	test("every artifact-producing command in the release build also runs in the alpha build", async () => {
+		const release = artifactCommands(await buildSteps("release.yml"));
+		const alpha = artifactCommands(await buildSteps("alpha.yml"));
+		expect(release.length).toBeGreaterThan(0);
+		expect(release.filter((command) => !alpha.includes(command))).toEqual([]);
+	});
+
+	test("every toolchain action the release build sets up is set up in the alpha build", async () => {
+		const ignored = new Set(["actions/upload-artifact"]);
+		const release = actions(await buildSteps("release.yml")).filter((action) => !ignored.has(action));
+		const alpha = actions(await buildSteps("alpha.yml"));
+		expect(release.filter((action) => !alpha.includes(action))).toEqual([]);
+	});
+});
+
+describe("alpha.yml viewer", () => {
+	type Step = { name?: string; run?: string; uses?: string; if?: string; with?: Record<string, string> };
+	type Job = {
+		needs?: string | string[];
+		environment?: string;
+		permissions?: Record<string, string>;
+		strategy?: { matrix: { include: { target: string }[] } };
+		steps: Step[];
+	};
+	async function jobsOf(file: string): Promise<Record<string, Job>> {
+		const text = await Bun.file(join(WORKFLOWS, file)).text();
+		return (Bun.YAML.parse(text) as { jobs: Record<string, Job> }).jobs;
+	}
+	const needs = (job: Job | undefined) => [job?.needs ?? []].flat();
+	const runs = (job: Job | undefined) => (job?.steps ?? []).map((step) => step.run ?? "").join("\n");
+
+	test("builds the same viewer targets as release.yml, beside the CLI build", async () => {
+		const alpha = (await jobsOf("alpha.yml")).viewer;
+		const release = (await jobsOf("release.yml")).viewer;
+		const targets = (job: Job | undefined) => (job?.strategy?.matrix.include ?? []).map((leg) => leg.target).sort();
+		expect(targets(alpha)).toEqual(targets(release));
+		expect(needs(alpha)).toEqual(["detect"]);
+		expect(runs(alpha)).toContain("bun run --cwd apps/viewer pack:asset");
+	});
+
+	test("unsigned, with no publish credentials: the signing secrets stay in the release environment", async () => {
+		const { text } = await load("alpha.yml");
+		const viewer = (await jobsOf("alpha.yml")).viewer;
+		expect(viewer?.environment).toBeUndefined();
+		expect(viewer?.permissions?.["id-token"]).toBeUndefined();
+		expect(viewer?.permissions?.contents).toBe("read");
+		expect(text).not.toContain("secrets.APPLE_");
+		expect(text).not.toContain("secrets.WINDOWS_");
+	});
+
+	test("never builds from a cache another workflow could write", async () => {
+		const viewer = (await jobsOf("alpha.yml")).viewer;
+		expect(viewer?.steps.some((step) => step.uses?.startsWith("Swatinem/rust-cache"))).toBe(false);
+		expect(viewer?.steps.some((step) => step.uses?.startsWith("actions/cache"))).toBe(false);
+	});
+
+	test("publish waits for the viewer, lists its tarballs in SHA256SUMS and attaches them to the prerelease", async () => {
+		const publish = (await jobsOf("alpha.yml")).publish;
+		expect(needs(publish).sort()).toEqual(["build", "viewer"]);
+		const names = (publish?.steps ?? []).map((step) => step.name ?? "");
+		const sums = names.indexOf("List viewer assets in SHA256SUMS");
+		expect(sums).toBeGreaterThanOrEqual(0);
+		expect(names.indexOf("Publish GitHub prerelease")).toBeGreaterThan(sums);
+		const release = publish?.steps.find((step) => step.name === "Publish GitHub prerelease");
+		expect(release?.run).toContain("viewer-assets/warden-viewer-*.tgz");
+		expect(runs(publish)).toContain("for target in darwin-arm64 darwin-x64 win32-x64");
 	});
 });

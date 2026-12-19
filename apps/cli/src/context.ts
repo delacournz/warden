@@ -8,6 +8,7 @@ import { certainlyOff } from "./telemetry/opt-out";
 import { createTracker, type Tracker } from "./telemetry/tracker";
 import { terminalUi, type Ui } from "./ui";
 import { currentBuild } from "./update/build-info";
+import type { SpawnViewer } from "./viewer/launch";
 
 /** Everything a command touches from the outside world — injectable for tests. */
 export type CommandContext = {
@@ -32,6 +33,10 @@ export type CommandContext = {
 	hostFacts?: () => Promise<HostFacts>;
 	/** where `reportError` records a failure, for the `--json` error envelope `runProgram` prints */
 	failure?: FailureSink;
+	/** wall-clock wait (polling loops); unset = `Bun.sleep` */
+	sleep?: (ms: number) => Promise<void>;
+	/** starts the desktop viewer; unset = `Bun.spawn` (tests inject a fake) */
+	spawn?: SpawnViewer;
 	/** anonymous usage telemetry for this invocation; unset in tests, so nothing is ever recorded there */
 	tracker?: Tracker;
 };
