@@ -27,6 +27,9 @@ const READING_ORDER = [
 	"Status: ok",
 ] as const;
 
+/** The reading order holds only what is on screen: the list down to "Announce" is above the fold on both platforms. */
+const ON_FIRST_SCREEN = READING_ORDER.indexOf("Announce") + 1;
+
 /** The rules a `?bad=1` screen breaks, with the element each one is found on. */
 const BAD_ISSUES = [
 	["missing-name", "a11y-bad-unlabeled"],
@@ -45,7 +48,7 @@ async function settledOrder(device: Pick<Device, "screenReader">): Promise<strin
 	let texts: string[] = [];
 	for (let attempt = 0; attempt < 20; attempt++) {
 		texts = (await device.screenReader.order()).map((a) => a.text);
-		if (texts.some((t) => t.startsWith("Status:")) && !texts.some((t) => t.startsWith("Welcome"))) return texts;
+		if (texts.some((t) => t.startsWith("Announce")) && !texts.some((t) => t.startsWith("Welcome"))) return texts;
 		await new Promise((resolve) => setTimeout(resolve, 500));
 	}
 	return texts;
@@ -75,9 +78,10 @@ describe.serial("good screen", () => {
 		const spoken = await settledOrder(device);
 		const body = spoken.filter((t) => t !== "warden-example" && !t.startsWith("Back"));
 
-		expect(body.length).toBe(READING_ORDER.length);
-		READING_ORDER.forEach((prefix, index) => {
-			expect(body[index]).toContain(prefix);
+		expect(body.length).toBeGreaterThanOrEqual(ON_FIRST_SCREEN);
+		expect(body.length).toBeLessThanOrEqual(READING_ORDER.length);
+		body.forEach((text, index) => {
+			expect(text).toContain(READING_ORDER[index] ?? "");
 		});
 		expect(spoken.some((t) => t.startsWith("Welcome"))).toBe(false);
 	});
@@ -112,7 +116,22 @@ describe.serial("good screen", () => {
 		await expect(screen.getByTestId(ids.a11y.counter)).toHaveText("Count: 1");
 	});
 
+	test("screen reader and reduce motion flow into the app", async ({ device, screen }) => {
+		await expect(screen.getByTestId(ids.a11y.screenReader)).toHaveText("Screen reader: off");
+
+		await device.a11y({ screenReader: true });
+		await expectText(screen.getByTestId(ids.a11y.screenReader), "Screen reader: on");
+
+		await device.a11y({ reduceMotion: true });
+		await expectText(screen.getByTestId(ids.a11y.reduceMotion), "Reduce motion: on");
+	});
+
+	test("the settings a test changed are back off once it ended", async ({ screen }) => {
+		await expectText(screen.getByTestId(ids.a11y.screenReader), "Screen reader: off");
+	});
+
 	/**
+	 * Last in the block: it scrolls to the bottom of the screen, and Android's tree then drops the readouts at the top.
 	 * Politeness is per platform: iOS sets it on announcements (queued = polite, plain = assertive), Android on live
 	 * regions (`accessibilityLiveRegion`); Android's `announceForAccessibility` carries none. Each count is final: it
 	 * waits out a quiet window after the last match.
@@ -149,20 +168,6 @@ describe.serial("good screen", () => {
 			politeness: "assertive",
 		});
 		await expect(screen.getByTestId(ids.a11y.status)).toHaveText("Error: name required");
-	});
-
-	test("screen reader and reduce motion flow into the app", async ({ device, screen }) => {
-		await expect(screen.getByTestId(ids.a11y.screenReader)).toHaveText("Screen reader: off");
-
-		await device.a11y({ screenReader: true });
-		await expectText(screen.getByTestId(ids.a11y.screenReader), "Screen reader: on");
-
-		await device.a11y({ reduceMotion: true });
-		await expectText(screen.getByTestId(ids.a11y.reduceMotion), "Reduce motion: on");
-	});
-
-	test("the settings a test changed are back off once it ended", async ({ screen }) => {
-		await expectText(screen.getByTestId(ids.a11y.screenReader), "Screen reader: off");
 	});
 });
 
