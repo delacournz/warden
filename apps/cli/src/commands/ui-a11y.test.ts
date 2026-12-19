@@ -376,6 +376,18 @@ describe("a11y announcements: politeness, kinds, --wait, --follow", () => {
 		expect(doc(kind.c).result).toMatchObject({ matched: false, count: 0 });
 	});
 
+	test("--wait --times on a lost ring exits 1 and points a bare call at --since", async () => {
+		const lostRing = (since?: number) => ({ ...once(POLITE)(since), lost: true });
+		const bare = ios({ driverOptions: { a11yEvents: lostRing } });
+		expect(await bare.run("a11y", "announcements", "--wait", "Count", "--times", "2")).toBe(1);
+		expect(bare.c.stderr.join("\n")).toContain("pass --since <cursor>");
+		const since = ios({ driverOptions: { a11yEvents: lostRing } });
+		expect(await since.run("a11y", "announcements", "--wait", "Count", "--times", "2", "--since", "0")).toBe(1);
+		const out = since.c.stderr.join("\n");
+		expect(out).toContain("overwrote events");
+		expect(out).not.toContain("pass --since");
+	});
+
 	test("--wait flag errors are usage errors", async () => {
 		const h = ios({ driverOptions: { a11yEvents: once(POLITE) } });
 		expect(await h.run("a11y", "announcements", "--times", "2", "--json")).toBe(1);
