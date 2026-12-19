@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { consentReplay, isAutomatedBrowser, posthogOptions, SUPER_PROPERTIES } from "./posthog";
+import {
+	consentReplay,
+	holdPending,
+	isAutomatedBrowser,
+	MAX_PENDING,
+	posthogOptions,
+	SUPER_PROPERTIES,
+	willLoad,
+} from "./posthog";
 
 const posthog = { kind: "on", token: "phc_test", host: "https://i.delacour.co.nz" } as const;
 
@@ -82,5 +90,27 @@ describe("isAutomatedBrowser", () => {
 	test("is false for a person's browser, and where there is no navigator", () => {
 		expect(isAutomatedBrowser({ webdriver: false })).toBe(false);
 		expect(isAutomatedBrowser(undefined)).toBe(false);
+	});
+});
+
+describe("holdPending", () => {
+	test("queues while the SDK loads, up to the cap", () => {
+		const queue: Array<[string, Record<string, string | number>]> = [];
+		for (let i = 0; i < MAX_PENDING + 5; i++) holdPending(queue, true, ["not-found", { path: `/${i}` }]);
+		expect(queue).toHaveLength(MAX_PENDING);
+		expect(queue[0]).toEqual(["not-found", { path: "/0" }]);
+	});
+
+	test("PostHog will load only for an on build, a counted host and a person", () => {
+		expect(willLoad(posthog, "warden.co.nz", { webdriver: false })).toBe(true);
+		expect(willLoad({ kind: "off" }, "warden.co.nz", { webdriver: false })).toBe(false);
+		expect(willLoad(posthog, "localhost:3210", { webdriver: false })).toBe(false);
+		expect(willLoad(posthog, "warden.co.nz", { webdriver: true })).toBe(false);
+	});
+
+	test("queues nothing when PostHog will not load", () => {
+		const queue: Array<[string, Record<string, string | number>]> = [];
+		expect(holdPending(queue, false, ["copy", { what: "markdown" }])).toBe(false);
+		expect(queue).toHaveLength(0);
 	});
 });

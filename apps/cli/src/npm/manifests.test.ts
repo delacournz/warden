@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { CLI_KEYWORDS, E2E_KEYWORDS, e2eManifest, mainManifest, type PackageMeta, platformManifest } from "./manifests";
+import {
+	CLI_KEYWORDS,
+	E2E_KEYWORDS,
+	e2eManifest,
+	MCP_SERVER_NAME,
+	mainManifest,
+	mcpServerJson,
+	type PackageMeta,
+	platformManifest,
+} from "./manifests";
 import { RELEASE_TARGETS } from "./platforms";
 
 const meta: PackageMeta = { version: "0.3.0", description: "warden CLI", license: "MIT" };
@@ -96,6 +105,10 @@ describe("mainManifest", () => {
 		);
 		expect(new Set(Object.values(manifest.optionalDependencies))).toEqual(new Set(["0.3.0"]));
 		expect("dependencies" in manifest).toBe(false);
+	});
+
+	test("mcpName ties the package to its MCP Registry entry", () => {
+		expect(mainManifest(meta).mcpName).toBe("io.github.delacournz/warden");
 	});
 
 	test("homepage = the website when given, even without a repository; wins over the GitHub readme", () => {
@@ -195,5 +208,33 @@ describe("npm keywords", () => {
 
 	test("the main package carries them", () => {
 		expect(mainManifest(meta).keywords).toEqual(CLI_KEYWORDS);
+	});
+});
+
+describe("mcpServerJson", () => {
+	test("the MCP Registry entry: `npx @delacour/warden mcp` over stdio, at the package's version", () => {
+		const server = mcpServerJson({ ...withRepo, homepage: "https://warden.co.nz" });
+		expect(server).toEqual({
+			$schema: "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+			name: MCP_SERVER_NAME,
+			title: "warden",
+			description: expect.any(String),
+			version: "0.3.0",
+			websiteUrl: "https://warden.co.nz",
+			repository: { url: "https://github.com/delacournz/warden", source: "github" },
+			packages: [
+				{
+					registryType: "npm",
+					registryBaseUrl: "https://registry.npmjs.org",
+					identifier: "@delacour/warden",
+					version: "0.3.0",
+					runtimeHint: "npx",
+					transport: { type: "stdio" },
+					packageArguments: [{ type: "positional", value: "mcp" }],
+				},
+			],
+		});
+		expect(server.description.length).toBeLessThanOrEqual(100);
+		expect(server.name).toBe(mainManifest(meta).mcpName);
 	});
 });

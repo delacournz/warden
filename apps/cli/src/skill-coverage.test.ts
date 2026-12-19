@@ -92,7 +92,7 @@ describe("the warden skill covers the CLI", () => {
 	});
 
 	test("every `warden mcp` tool is named in the skill", () => {
-		const missing = wardenTools()
+		const missing = wardenTools({ now: () => 0, ui: async () => ({ exitCode: 0, stdout: "" }) })
 			.map((t) => t.name)
 			.filter((name) => {
 				const family = name.replace(/_[a-z]+$/, "_*");

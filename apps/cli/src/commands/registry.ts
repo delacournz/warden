@@ -351,7 +351,8 @@ export const COMMANDS: readonly CommandEntry[] = [
 	{
 		name: "mcp",
 		group: "Setup",
-		summary: "MCP server on stdio: Metro logs, app console, network, eval, tree, logpoints, profiles of `warden dev`",
+		summary:
+			"MCP server on stdio: drive a leased simulator / emulator (snapshot, press, fill, scroll, wait) and debug `warden dev` (Metro logs, console, network, eval, logpoints, profiles)",
 		load: async () => (await import("./mcp")).mcpCommand,
 	},
 	{

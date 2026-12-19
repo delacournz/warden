@@ -1,16 +1,20 @@
 import { Check, Copy } from "lucide-react";
-import { type ReactElement, useState } from "react";
-import { track } from "@/lib/analytics/track";
+import { type MouseEvent, type ReactElement, useState } from "react";
+import { placementOfTarget, track } from "@/lib/analytics/track";
 
-/** A multi-line block to paste somewhere else (an agent prompt), on a flat sheet with a copy button in its tab. */
-export function CopyBlock({ text, label }: { text: string; label: string }): ReactElement {
+/**
+ * A multi-line block to paste somewhere else (an agent prompt), on a flat sheet with a copy button in its tab.
+ * `id` names the prompt in analytics (every block's label is "prompt"), so each one is counted apart.
+ */
+export function CopyBlock({ text, label, id }: { text: string; label: string; id: string }): ReactElement {
 	const [copied, setCopied] = useState(false);
 
-	const copy = async () => {
+	const copy = async (event: MouseEvent<HTMLButtonElement>) => {
+		const placement = placementOfTarget(event.currentTarget);
 		try {
 			await navigator.clipboard.writeText(text);
 			setCopied(true);
-			track({ name: "copy", what: "agent-prompt" });
+			track({ name: "copy", what: "agent-prompt", prompt: id, placement });
 			window.setTimeout(() => setCopied(false), 1600);
 		} catch {
 			setCopied(false);

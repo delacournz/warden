@@ -91,10 +91,31 @@ function loadRecorder(): Promise<unknown> {
 
 let client: PostHog | null = null;
 
+/**
+ * Events sent before the SDK has loaded. A page's first effects (a 404) run
+ * before the root's `startPosthog` effect, let alone the dynamic import, so
+ * the queue is gated on whether PostHog *will* load here ({@link willLoad}),
+ * not on whether it has started. A build or visitor without PostHog never
+ * queues, and the cap stops a load that never finishes from growing it.
+ */
+export const MAX_PENDING = 20;
+const pending: Array<[string, EventData]> = [];
+
+/** Whether `startPosthog` loads PostHog for this build, host and browser. */
+export function willLoad(posthog: PosthogConfig, host: string, nav: Pick<Navigator, "webdriver"> | undefined): boolean {
+	return posthog.kind === "on" && isCountedHost(host) && !isAutomatedBrowser(nav);
+}
+
+/** Queue `event` if PostHog will load and the queue has room; whether it was kept. */
+export function holdPending(queue: Array<[string, EventData]>, loads: boolean, event: [string, EventData]): boolean {
+	if (!loads || queue.length >= MAX_PENDING) return false;
+	queue.push(event);
+	return true;
+}
+
 /** Load and start PostHog, once, if this build and this host have it, for a person. */
 export function startPosthog(posthog: PosthogConfig = ANALYTICS.posthog): void {
-	if (posthog.kind === "off" || client || !isCountedHost(window.location.host)) return;
-	if (isAutomatedBrowser(window.navigator)) return;
+	if (posthog.kind === "off" || client || !willLoad(posthog, window.location.host, window.navigator)) return;
 
 	const stored = readConsent();
 	const recorder = stored === "granted" ? loadRecorder() : Promise.resolve();
@@ -108,12 +129,15 @@ export function startPosthog(posthog: PosthogConfig = ANALYTICS.posthog): void {
 		const replay = consentReplay(stored, instance.get_explicit_consent_status());
 		if (replay === "opt_in") instance.opt_in_capturing();
 		if (replay === "opt_out") instance.opt_out_capturing();
+
+		for (const [name, data] of pending.splice(0)) instance.capture(name, data);
 	});
 }
 
-/** Send one event, if PostHog has loaded. */
+/** Send one event, now if PostHog has loaded, or once it has if it will. */
 export function posthogCapture(name: string, data: EventData): void {
-	client?.capture(name, data);
+	if (client) client.capture(name, data);
+	else holdPending(pending, willLoad(ANALYTICS.posthog, window.location.host, window.navigator), [name, data]);
 }
 
 /** Tell PostHog the banner's answer: cookies, storage and replay on Accept, cookieless on Decline. */

@@ -17,6 +17,7 @@ import { profileStatus, startProfile, stopProfile } from "../dev-broker/profile-
 import { listDevSessions } from "../dev-session";
 import { METRO_LOG_KINDS } from "../dev-tui/metro-log";
 import { parseMetroLogKinds, readMetroLogs } from "../metro-logs";
+import { type UiRun, uiTools } from "./ui-tools";
 
 type Env = Record<string, string | undefined>;
 
@@ -64,7 +65,8 @@ function since(value: string | undefined, now: number): Result<number | undefine
 	return { success: false, error: { code: "invalid_query", message: parsed.message.replace("--since", "since") } };
 }
 
-export type ToolDeps = { now: () => number };
+/** `ui`: how the `ui_*` tools run `warden ui` (unset = no UI tools; `warden mcp` passes the in-process runner). */
+export type ToolDeps = { now: () => number; ui?: UiRun };
 
 /** Every tool `warden mcp` serves. */
 export function wardenTools(deps: ToolDeps = { now: () => Date.now() }): ToolDef[] {
@@ -256,5 +258,6 @@ export function wardenTools(deps: ToolDeps = { now: () => Date.now() }): ToolDef
 			input: { udid },
 			run: async (env, { udid: id }) => profileStatus(env, defined({ udid: id })),
 		}),
+		...(deps.ui === undefined ? [] : uiTools(deps.ui)),
 	];
 }
