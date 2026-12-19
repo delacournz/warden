@@ -164,6 +164,17 @@ describe("a11y audit", () => {
 		const out = doc(h.c);
 		expect(out.result.passed).toBe(true);
 		expect(out.warnings[0]).toContain("xcuitest audit skipped");
+		expect(out.result.ran).toEqual(["warden"]);
+	});
+
+	test("ran names the native engine when it ran clean, so clean and never-ran differ", async () => {
+		const h = ios({ driverOptions: { auditNatively: () => ({ issues: [] }) } });
+		await h.run("a11y", "audit", "--rule", "native", "--json");
+		const out = doc(h.c);
+		expect(out.result.sources).toEqual(["warden"]);
+		expect(out.result.ran).toEqual(["warden", "xcuitest"]);
+		await h.run("a11y", "audit", "--rule", "native");
+		expect(h.c.stdout.join("\n")).toContain("ran: warden, xcuitest");
 	});
 
 	test("--no-native never calls the platform audit", async () => {
@@ -284,6 +295,125 @@ describe("a11y announcements and spoken", () => {
 		expect(await h.run("a11y", "spoken")).toBe(0);
 		expect(h.c.stdout.join("\n")).toContain("Wi-Fi, switch, on  (simulated)");
 		expect(h.c.stdout.join("\n")).toContain("cursor 7");
+	});
+});
+
+const POLITE: A11yEvent[] = [
+	{ kind: "announcement", text: "Saved", at: 1, source: "inject", politeness: "polite" },
+	{ kind: "layout-changed", at: 2, source: "inject" },
+	{ kind: "announcement", text: "Count: 1", at: 3, source: "inject", politeness: "assertive" },
+	{ kind: "announcement", text: "Count: 2", at: 4, source: "inject", politeness: "assertive" },
+	{ kind: "screen-changed", at: 5, source: "inject" },
+];
+
+/** Every event once, then nothing new at the same cursor. */
+const once = (events: A11yEvent[]) => (since?: number) =>
+	(since ?? 0) >= events.length ? { events: [], cursor: events.length } : { events, cursor: events.length };
+
+describe("a11y announcements: politeness, kinds, --wait, --follow", () => {
+	test("prints politeness; --all and --kind show the text-less screen/layout changes", async () => {
+		const h = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		expect(await h.run("a11y", "announcements", "--json")).toBe(0);
+		const out = doc(h.c);
+		expect(out.result.announcements).toEqual([
+			{ kind: "announcement", text: "Saved", at: 1, source: "inject", politeness: "polite" },
+			{ kind: "announcement", text: "Count: 1", at: 3, source: "inject", politeness: "assertive" },
+			{ kind: "announcement", text: "Count: 2", at: 4, source: "inject", politeness: "assertive" },
+		]);
+		const text = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		await text.run("a11y", "announcements");
+		expect(text.c.stdout.join("\n")).toContain('announcement  polite  "Saved"');
+		const all = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		await all.run("a11y", "announcements", "--all", "--json");
+		expect(doc(all.c).result.announcements.map((a: { kind: string }) => a.kind)).toEqual([
+			"announcement",
+			"layout-changed",
+			"announcement",
+			"announcement",
+			"screen-changed",
+		]);
+		const kinds = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		await kinds.run("a11y", "announcements", "--kind", "screen-changed,layout-changed", "--json");
+		expect(doc(kinds.c).result.announcements).toEqual([
+			{ kind: "layout-changed", at: 2, source: "inject" },
+			{ kind: "screen-changed", at: 5, source: "inject" },
+		]);
+		const bad = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		expect(await bad.run("a11y", "announcements", "--kind", "focus", "--json")).toBe(1);
+		expect(doc(bad.c).error.code).toBe("usage");
+	});
+
+	test("--wait matches text or /re/ and exits 0 with matched and the events", async () => {
+		const h = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		expect(await h.run("a11y", "announcements", "--wait", "/count: \\d/i", "--json")).toBe(0);
+		const out = doc(h.c);
+		expect(out.result.matched).toBe(true);
+		expect(out.result.events.map((e: { text: string }) => e.text)).toEqual(["Count: 1"]);
+		expect(out.result.cursor).toBe(5);
+	});
+
+	test("--wait with no match exits 1 after --within and still prints the events seen", async () => {
+		const h = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		expect(await h.run("a11y", "announcements", "--wait", "Nope", "--within", "300", "--json")).toBe(1);
+		const out = doc(h.c);
+		expect(out.ok).toBe(true);
+		expect(out.result.matched).toBe(false);
+		expect(out.result.events).toEqual([]);
+		expect(out.result.seen.map((e: { text: string }) => e.text)).toEqual(["Saved", "Count: 1", "Count: 2"]);
+	});
+
+	test("--wait --times counts after a quiet window; a count mismatch exits 1", async () => {
+		const two = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		expect(await two.run("a11y", "announcements", "--wait", "Count", "--times", "2", "--json")).toBe(0);
+		expect(doc(two.c).result).toMatchObject({ matched: true, count: 2, times: 2 });
+		const one = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		expect(await one.run("a11y", "announcements", "--wait", "Count", "--times", "1")).toBe(1);
+		expect(one.c.stdout.join("\n")).toContain("2 matched, expected 1");
+		const kind = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		expect(
+			await kind.run("a11y", "announcements", "--wait", "Saved", "--times", "1", "--kind", "live-region", "--json")
+		).toBe(1);
+		expect(doc(kind.c).result).toMatchObject({ matched: false, count: 0 });
+	});
+
+	test("--wait flag errors are usage errors", async () => {
+		const h = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		expect(await h.run("a11y", "announcements", "--times", "2", "--json")).toBe(1);
+		expect(doc(h.c).error.code).toBe("usage");
+		const k = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		expect(await k.run("a11y", "announcements", "--wait", "x", "--kind", "screen-changed", "--json")).toBe(1);
+		expect(doc(k.c).error.code).toBe("usage");
+		const n = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		expect(await n.run("a11y", "announcements", "--wait", "x", "--times", "-1", "--json")).toBe(1);
+		const f = ios({ driverOptions: { a11yEvents: once(POLITE) } });
+		expect(await f.run("a11y", "announcements", "--wait", "x", "--follow", "--json")).toBe(1);
+		expect(doc(f.c).error.code).toBe("usage");
+	});
+
+	test("--follow prints each new event as it arrives until interrupted", async () => {
+		let reads = 0;
+		let stop: (() => void) | undefined;
+		const h = ios({
+			driverOptions: {
+				a11yEvents: (since) => {
+					reads += 1;
+					if (reads === 3) stop?.();
+					if ((since ?? 0) === 0) return { events: POLITE.slice(0, 2), cursor: 2 };
+					if (since === 2) return { events: POLITE.slice(2, 3), cursor: 3 };
+					return { events: [], cursor: since ?? 0 };
+				},
+			},
+			interrupt: (abort) => {
+				stop = abort;
+				return () => undefined;
+			},
+		});
+		expect(await h.run("a11y", "announcements", "--follow")).toBe(0);
+		const out = h.c.stdout.join("\n");
+		expect(out).toContain('announcement  polite  "Saved"');
+		expect(out).toContain('announcement  assertive  "Count: 1"');
+		expect(out).not.toContain("layout-changed");
+		expect(out).toContain("cursor 3");
 	});
 });
 

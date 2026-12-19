@@ -4321,6 +4321,21 @@ Options:
                                     ATF
   --since <cursor>                  announcements, spoken: only what came after
                                     this cursor
+  --wait <text|/re/>                announcements: wait for one matching
+                                    announcement / live-region change; exit 1
+                                    when none comes
+  --times <n>                       announcements --wait: exactly n matches
+                                    after a 1500 ms quiet window, else exit 1
+  --within <ms>                     announcements --wait: how long to wait for
+                                    the match(es) (default 5000)
+  --kind <kinds>                    announcements: kinds to list,
+                                    comma-separated (announcement, live-region,
+                                    screen-changed, layout-changed); with --wait
+                                    one of announcement | live-region
+  --all                             announcements: every kind, also the
+                                    text-less screen-changed / layout-changed
+  --follow                          announcements: keep printing new events
+                                    until interrupted
   --udid <udid>                     device udid (iOS) / serial (Android)
   --serial <serial>                 Android serial
   --lease <id>                      use the device behind this lease id

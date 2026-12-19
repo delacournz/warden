@@ -100,6 +100,18 @@ export function registerSettingsCommands(
 			.option("--min-severity <severity>", "audit: lowest severity that fails, error (default) | warning")
 			.option("--no-native", "audit: warden's rules only, no XCUITest / ATF")
 			.option("--since <cursor>", "announcements, spoken: only what came after this cursor")
+			.option(
+				"--wait <text|/re/>",
+				"announcements: wait for one matching announcement / live-region change; exit 1 when none comes"
+			)
+			.option("--times <n>", "announcements --wait: exactly n matches after a 1500 ms quiet window, else exit 1")
+			.option("--within <ms>", "announcements --wait: how long to wait for the match(es) (default 5000)")
+			.option(
+				"--kind <kinds>",
+				"announcements: kinds to list, comma-separated (announcement, live-region, screen-changed, layout-changed); with --wait one of announcement | live-region"
+			)
+			.option("--all", "announcements: every kind, also the text-less screen-changed / layout-changed")
+			.option("--follow", "announcements: keep printing new events until interrupted")
 	).action(async (action, args, opts) => {
 		const { uiA11y } = await import("./settings");
 		done(await uiA11y(ctx, deps, action, args, opts));
