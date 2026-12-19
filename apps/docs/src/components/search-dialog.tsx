@@ -55,15 +55,14 @@ export function TrackedSearchDialog(props: SharedProps): ReactElement {
 
 	const onSelect: SelectHandler = (item) => {
 		if (!("url" in item) || typeof item.url !== "string") return;
+		// The list the dialog renders and arrow-keys through: each table row is its own entry.
+		const rows = data?.items.flatMap((r) => (r.type === "table" ? r.rows : [r]));
 		track({
 			name: "search-select",
 			query: search.trim(),
 			url: item.url,
 			kind: item.type,
-			position:
-				(data?.items.findIndex(
-					(r) => r.id === item.id || (r.type === "table" && r.rows.some((row) => row.id === item.id))
-				) ?? -1) + 1,
+			position: (rows?.findIndex((r) => r.id === item.id) ?? -1) + 1,
 		});
 	};
 
