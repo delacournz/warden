@@ -4334,8 +4334,9 @@ Options:
                                     one of announcement | live-region
   --all                             announcements: every kind, also the
                                     text-less screen-changed / layout-changed
-  --follow                          announcements: keep printing new events
-                                    until interrupted
+  --follow                          announcements: print the kept events (from
+                                    --since when given), then new ones until
+                                    interrupted
   --udid <udid>                     device udid (iOS) / serial (Android)
   --serial <serial>                 Android serial
   --lease <id>                      use the device behind this lease id
