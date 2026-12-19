@@ -896,6 +896,26 @@ describe("runLocalBuild: a fresh checkout's prebuild moves the fingerprint (17-1
 			expect(s.calls.some((c) => c.startsWith("git status"))).toBe(false);
 		});
 
+		test("a build for another ABI (salted key) whose prebuild moved the native half → ok, salted post-build key", async () => {
+			const js = await jsOf(blob("a"));
+			const abi = machineAbi(process.arch) === "arm64-v8a" ? "x86_64" : "arm64-v8a";
+			const salt = `abi:${abi}`;
+			const s = jsHost(["n2"], [blob("a")]);
+			const res = await runLocalBuild({
+				...base,
+				env: { ...base.env, WARDEN_ANDROID_ABI: abi },
+				exec: s.exec,
+				project: s.project,
+				platform: "android",
+				hash: combineKey(combineKey("n1", js), salt),
+				native: "n1",
+			});
+			expect(res).toEqual({
+				success: true,
+				data: { artifact: join(apkDir(s.root), "app-debug.apk"), postKey: combineKey(combineKey("n2", js), salt) },
+			});
+		});
+
 		test("JS half changed during the build → error", async () => {
 			const js = await jsOf(blob("a"));
 			const s = jsHost(["n2"], [blob("b")]);

@@ -501,6 +501,37 @@ async function prebuiltRnSalt(
 	return plan.salt;
 }
 
+async function saltsOf(
+	project: Project,
+	platform: Platform,
+	env: Record<string, string | undefined>,
+	readFile: ReadFile | undefined,
+	abiSalt: string | undefined
+): Promise<(key: string) => string> {
+	const salt = await prebuiltRnSalt(project, platform, env, readFile ?? readFileOrUndefined);
+	return (key) => {
+		const prebuilt = salt ? combineKey(key, salt) : key;
+		return abiSalt ? combineKey(prebuilt, abiSalt) : prebuilt;
+	};
+}
+
+/**
+ * The salts `computeCacheKey` puts on an unsalted key (`native`, or `combineKey(native, js)`) for this project, platform
+ * and env: iOS's prebuilt-RN salt, Android's `abi:<abi>`. Lets a caller rebuild a key from its halves
+ * (`prebuildMovedKey`) and compare it with a salted one.
+ */
+export async function cacheKeySalter(
+	project: Project,
+	platform: Platform,
+	env: Record<string, string | undefined> = {},
+	readFile?: ReadFile,
+	arch: string = process.arch
+): AsyncResult<(key: string) => string> {
+	const abiSalt = platform === "android" ? androidAbiSalt(env, arch) : ok(undefined);
+	if (!abiSalt.success) return abiSalt;
+	return ok(await saltsOf(project, platform, env, readFile, abiSalt.data));
+}
+
 /**
  * The cache / install key of `project`. Native projects: the native fingerprint (salted for Release). JS-aware projects
  * (`fingerprint.include: "native+js"`): sha256 of the native fingerprint + a content hash of the
@@ -534,11 +565,7 @@ export async function computeCacheKey(
 				}),
 	]);
 	if (!native.success) return native;
-	const salt = await prebuiltRnSalt(project, platform, env, readFile ?? readFileOrUndefined);
-	const salted = (key: string): string => {
-		const prebuilt = salt ? combineKey(key, salt) : key;
-		return abiSalt.data ? combineKey(prebuilt, abiSalt.data) : prebuilt;
-	};
+	const salted = await saltsOf(project, platform, env, readFile, abiSalt.data);
 	if (js === undefined) {
 		const key = project.buildConfiguration === "Release" ? releaseKey(native.data) : native.data;
 		return ok({ key: salted(key), native: native.data });

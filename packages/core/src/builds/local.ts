@@ -29,7 +29,7 @@ import {
 import { compilerCacheEnv } from "./compiler-cache";
 import type { Project } from "./config";
 import { formatBuildFailure, parseBuildDiagnostics } from "./diagnostics";
-import { type CacheKey, computeCacheKey } from "./fingerprint";
+import { type CacheKey, cacheKeySalter, computeCacheKey } from "./fingerprint";
 import { combineKey, readFileOrUndefined } from "./js-inputs";
 import type { BuildTarget } from "./kinds";
 import { planPrebuiltRn } from "./prebuilt-rn";
@@ -385,7 +385,10 @@ async function probeRaw(deps: LocalBuildDeps, argv: string[], cwd: string): Prom
 async function prebuildMovedKey(deps: LocalBuildDeps, before: BeforeBuild, after: CacheKey): Promise<boolean> {
 	if (before.nativeDirExisted || !existsSync(before.nativeDir)) return false;
 	if (deps.project.jsInputs !== undefined) {
-		return deps.native !== undefined && after.js !== undefined && combineKey(deps.native, after.js) === deps.hash;
+		if (deps.native === undefined || after.js === undefined) return false;
+		// `deps.hash` carries the same salts as `after.key` (prebuilt RN, `abi:<abi>`): rebuild it with them
+		const salted = await cacheKeySalter(deps.project, deps.platform, deps.env);
+		return salted.success && salted.data(combineKey(deps.native, after.js)) === deps.hash;
 	}
 	if (before.status === undefined) return false;
 	const now = await probeRaw(deps, statusArgv(deps.platform), deps.project.root);
