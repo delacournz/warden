@@ -1,20 +1,8 @@
-import {
-	chmodSync,
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readlinkSync,
-	realpathSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
-import { type Exec, execError } from "@delacour/warden-core/exec";
+import { join } from "node:path";
+import type { Exec } from "@delacour/warden-core/exec";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 import { HELPER_ASSET, HELPER_BINARY, HELPER_SUMS_ASSET, HELPER_TARGET } from "../npm/helper";
+import { checkedTarExtract, sealTree } from "./checked-extract";
 import { checkDownloadUrl } from "./download-url";
 import {
 	type ExtractAsset,
@@ -26,7 +14,6 @@ import {
 } from "./fetch-asset";
 import type { Fetch } from "./npm-registry";
 import { parseChecksums } from "./release";
-import { checkPlainTarball } from "./tar";
 
 /** Unpack the helper tarball into `destDir` (created or replaced). Injected so the download logic stays pure. */
 export type ExtractHelper = ExtractAsset;
@@ -148,52 +135,14 @@ export async function fetchHelper(input: FetchHelperInput): AsyncResult<FetchedH
 	return ok({ dir, url, sha256: actual, release, checksum });
 }
 
-const PLAIN = "the helper holds only files, directories and links inside it";
-
-/** Where a symlink really leads (every link on the way followed); `undefined` when it leads nowhere. */
-function resolved(path: string): string | undefined {
-	try {
-		return realpathSync(path);
-	} catch {
-		return undefined;
-	}
-}
-
 /**
- * Walk an extracted helper tree. A symbolic link is kept only when its target is relative and, with every link on the
- * way followed, ends inside the tree (the stub frameworks' `Versions/Current` layout); it is never followed to change
- * a mode. A device, a FIFO or a file with a second hard link is an error. Directories and executables become `0755`,
- * other files `0644`, whatever modes the archive carried.
+ * Walk an extracted helper tree (`sealTree`). A symbolic link is kept only when its target is relative and, with every
+ * link on the way followed, ends inside the tree (the stub frameworks' `Versions/Current` layout); it is never followed
+ * to change a mode. A device, a FIFO or a file with a second hard link is an error. Directories and executables become
+ * `0755`, other files `0644`, whatever modes the archive carried.
  */
 export function sealExtracted(root: string): Result<void> {
-	const top = realpathSync(root);
-	const sealLink = (path: string, shown: string): Result<void> => {
-		const target = readlinkSync(path);
-		const end = target.startsWith("/") ? undefined : resolved(path);
-		const inside = end !== undefined && (end === top || end.startsWith(`${top}${sep}`));
-		return inside ? ok(undefined) : err(`${shown} links outside the helper (${target})`);
-	};
-	const seal = (path: string): Result<void> => {
-		const shown = relative(root, path);
-		const stat = lstatSync(path);
-		if (stat.isSymbolicLink()) return sealLink(path, shown);
-		if (stat.isDirectory()) {
-			chmodSync(path, 0o755);
-			return walk(path);
-		}
-		if (!stat.isFile()) return err(`${shown} is not a regular file: ${PLAIN}`);
-		if (stat.nlink > 1) return err(`${shown} is a hard link: ${PLAIN}`);
-		chmodSync(path, (stat.mode & 0o111) !== 0 ? 0o755 : 0o644);
-		return ok(undefined);
-	};
-	const walk = (dir: string): Result<void> => {
-		for (const name of readdirSync(dir).sort()) {
-			const sealed = seal(join(dir, name));
-			if (!sealed.success) return sealed;
-		}
-		return ok(undefined);
-	};
-	return walk(root);
+	return sealTree(root, { label: "helper", modes: "normalize" });
 }
 
 /**
@@ -203,28 +152,5 @@ export function sealExtracted(root: string): Result<void> {
  * (`sealExtracted`) before it is moved into place.
  */
 export function tarExtractHelper(exec: Exec): ExtractHelper {
-	return async (tgz, destDir): Promise<Result<void>> => {
-		const plain = checkPlainTarball(tgz);
-		if (!plain.success) return err(`${HELPER_ASSET}: ${plain.error}`);
-		mkdirSync(dirname(destDir), { recursive: true });
-		const staging = mkdtempSync(join(dirname(destDir), ".helper-"));
-		try {
-			const archive = join(staging, "helper.tgz");
-			const files = join(staging, "files");
-			mkdirSync(files);
-			writeFileSync(archive, tgz);
-			const cmd = ["tar", "-xzf", archive, "-C", files];
-			const result = await exec(cmd);
-			if (result.exitCode !== 0) return err(execError(cmd, result));
-			if (!existsSync(join(files, HELPER_BINARY))) return err(`${HELPER_ASSET} has no ${HELPER_BINARY}`);
-			const sealed = sealExtracted(files);
-			if (!sealed.success) return err(`${HELPER_ASSET}: ${sealed.error}`);
-			chmodSync(files, 0o755);
-			rmSync(destDir, { recursive: true, force: true });
-			renameSync(files, destDir);
-			return ok(undefined);
-		} finally {
-			rmSync(staging, { recursive: true, force: true });
-		}
-	};
+	return checkedTarExtract({ exec, asset: HELPER_ASSET, required: HELPER_BINARY, label: "helper", modes: "normalize" });
 }

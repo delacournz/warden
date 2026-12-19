@@ -97,7 +97,7 @@ Smoke: `echo '{"kind":"provider","deviceId":"d1","title":"t","platform":"ios","s
 
 ## Release
 
-`release.yml`'s `viewer` job (matrix: `darwin-arm64`, `darwin-x64` cross-compiled on the Mac runner, `win32-x64` on `windows-latest`) runs `tauri build`, `bun run pack:asset <target>` (writes `dist-assets/warden-viewer-<target>.tgz` with `warden viewer.app/` or `warden-viewer.exe` at the archive root, via `tar` so the exec bit and symlinks survive) and uploads it. `publish` merges the three sha256 lines into the release's `SHA256SUMS` and attaches the tarballs. The CLI downloads them for tag `v<version>`.
+`release.yml`'s `viewer` job (matrix: `darwin-arm64`, `darwin-x64` cross-compiled on the Mac runner, `win32-x64` on `windows-latest`) runs `tauri build`, `bun run pack:asset <target>` (writes `dist-assets/warden-viewer-<target>.tgz` with `warden viewer.app/` or `warden-viewer.exe` at the archive root, via `tar` so the exec bit and symlinks survive) and uploads it. `publish` merges the three sha256 lines into the release's `SHA256SUMS` and attaches the tarballs. The CLI downloads them for tag `v<version>` (or `WARDEN_VIEWER_URL`: `https:`, loopback `http:`, `file:`), checks `SHA256SUMS`, reads the tarball through before `tar` runs (files, directories, symlinks that stay inside; nothing else) and walks the unpacked tree before moving it into place, keeping packed modes less setuid / setgid / sticky and group / other write: keep packing with `tar` and never add a hard link, device or absolute / escaping symlink.
 
 Secrets (repo, or the `release` environment the job runs in). All signing ones are optional: missing, the build is unsigned and a `::warning::` is printed.
 
