@@ -383,6 +383,26 @@ export function devClientLaunchArgv(
 	];
 }
 
+/**
+ * Relaunch an app on a physical iPhone with `args`. `--` ends devicectl's own options, so `--initialUrl` and the
+ * `-EX…` defaults reach the app's argument domain as on a simulator.
+ */
+export function phoneLaunchArgv(udid: string, bundleId: string, args: readonly string[]): string[] {
+	return [
+		"xcrun",
+		"devicectl",
+		"device",
+		"process",
+		"launch",
+		"--device",
+		udid,
+		"--terminate-existing",
+		bundleId,
+		"--",
+		...args,
+	];
+}
+
 /** Android: make the host's Metro port reachable as 127.0.0.1 on the device. */
 /**
  * Point a bare React Native app (no dev client) at the Metro on `port`. iOS: relaunch it with

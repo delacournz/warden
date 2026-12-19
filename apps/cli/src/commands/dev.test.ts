@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+	DEVICECTL_LOCKSTATE_LOCKED,
+	DEVICECTL_LOCKSTATE_UNLOCKED,
+	devicectlEntry,
+	devicectlJson,
+	FAKE_IPHONE_UDID,
+} from "@delacour/warden-core/providers/devicectl.fixtures";
 import { ok } from "@delacour/warden-types/result";
 import { allowAutoGc, autoGcConsidered, autoGcOrder } from "../autogc.testing";
 import { resolveOwner } from "../claim-flags";
@@ -21,6 +28,7 @@ import {
 	type DevUiOpts,
 	defaultDevDeps,
 	devClientUrl,
+	devLanHost,
 	selectDevUi,
 } from "./dev";
 import type { DevMetroMode, DevReady, DevUi, MetroTerminal } from "./dev-ui";
@@ -781,6 +789,239 @@ describe("warden dev", () => {
 		expect(c.stderr.join("\n")).toContain(`--project nope: no such directory ${join(c.cwd, "nope")} (cwd ${c.cwd})`);
 		expect(calls).toEqual([]);
 		expect(c.db.listLeases()).toEqual([]);
+	});
+});
+
+describe("warden dev on a physical iPhone", () => {
+	const LIST = devicectlJson([
+		devicectlEntry({
+			udid: FAKE_IPHONE_UDID,
+			name: "Test iPhone",
+			deviceType: "iPhone",
+			osVersion: "27.2",
+			transportType: "wired",
+		}),
+	]);
+	const phoneExec: Array<[string, { stdout?: string; stderr?: string; exitCode?: number }]> = [
+		["xcrun devicectl list devices", { stdout: LIST }],
+		["xcrun devicectl device info lockState", { stdout: DEVICECTL_LOCKSTATE_UNLOCKED }],
+		["xcrun devicectl", {}],
+		["pgrep", { exitCode: 1 }],
+		["open", {}],
+	];
+	const LAN = "192.168.1.20";
+	const phoneLaunch = [
+		"xcrun",
+		"devicectl",
+		"device",
+		"process",
+		"launch",
+		"--device",
+		FAKE_IPHONE_UDID,
+		"--terminate-existing",
+		"com.demo",
+		"--",
+		"--initialUrl",
+		`http://${LAN}:8081`,
+		...DEV_CLIENT_ARGS,
+	];
+	const launched = (calls: string[][]) => calls.some((cmd) => cmd.join(" ").includes("process launch"));
+	/** nothing that drives, boots, shows or shuts down a simulator, and no simctl call names the phone */
+	const simulatorFree = (calls: string[][]) => {
+		expect(calls.filter((cmd) => cmd[0] === "open")).toEqual([]);
+		expect(calls.some((cmd) => cmd[1] === "simctl" && ["launch", "boot", "shutdown"].includes(cmd[2] ?? ""))).toBe(
+			false
+		);
+		expect(calls.some((cmd) => cmd[1] === "simctl" && cmd.includes(FAKE_IPHONE_UDID))).toBe(false);
+	};
+	const phoneHarness = (lanHost: { host: string | undefined } = { host: LAN }) => {
+		const h = harness();
+		h.deps = { ...h.deps, lanHost: () => lanHost.host };
+		return h;
+	};
+
+	test("--physical claims the phone, installs its dev device build, launches through devicectl at the Mac's LAN address", async () => {
+		const calls: string[][] = [];
+		const c = setup(["ios", "--physical"], calls, phoneExec);
+		const h = phoneHarness();
+		const running = createDevCommand(h.deps).run(c);
+		await waitFor(() => h.spawned.length > 0 && launched(calls));
+		expect(h.ensured[0]?.deviceId).toBe(FAKE_IPHONE_UDID);
+		expect(h.ensured[0]?.opts).toMatchObject({ kind: "dev", physical: true });
+		expect(h.ensured[0]?.opts.variant).toBeUndefined();
+		expect(calls).toContainEqual(phoneLaunch);
+		expect(c.db.listLeases().find((l) => l.resource.kind === "device")?.resource).toMatchObject({
+			id: FAKE_IPHONE_UDID,
+		});
+		h.finish(0);
+		expect(await running).toBe(0);
+		simulatorFree(calls);
+		expect(c.stderr.join("\n")).not.toContain("left Test iPhone");
+		expect(c.db.listLeases()).toEqual([]);
+	});
+
+	test("--udid <phone> (no --physical): the held phone gets the device build and the devicectl launch, no simulator", async () => {
+		const calls: string[][] = [];
+		const c = setup(["ios", "--udid", FAKE_IPHONE_UDID], calls, phoneExec);
+		const h = phoneHarness();
+		const running = createDevCommand(h.deps).run(c);
+		await waitFor(() => h.spawned.length > 0 && launched(calls));
+		expect(h.ensured[0]?.opts).toMatchObject({ kind: "dev", physical: true });
+		expect(calls).toContainEqual(phoneLaunch);
+		h.finish(0);
+		expect(await running).toBe(0);
+		simulatorFree(calls);
+	});
+
+	test("--physical --udid <phone> claims that phone", async () => {
+		const calls: string[][] = [];
+		const c = setup(["ios", "--physical", "--udid", FAKE_IPHONE_UDID], calls, phoneExec);
+		const h = phoneHarness();
+		const running = createDevCommand(h.deps).run(c);
+		await waitFor(() => h.spawned.length > 0 && launched(calls));
+		expect(c.db.listLeases().find((l) => l.resource.kind === "device")?.resource).toMatchObject({
+			id: FAKE_IPHONE_UDID,
+		});
+		h.finish(0);
+		expect(await running).toBe(0);
+		simulatorFree(calls);
+	});
+
+	test("--physical with a sim already leased by this session claims the phone, not the sim", async () => {
+		const calls: string[][] = [];
+		const c = setup(["ios", "--physical"], calls, phoneExec);
+		c.store().insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "U1", name: "warden-iphone-17-1" },
+				owner: resolveOwner(c),
+				ttlMs: 60_000,
+			},
+			c.now()
+		);
+		const h = phoneHarness();
+		const running = createDevCommand(h.deps).run(c);
+		await waitFor(() => h.spawned.length > 0 && launched(calls));
+		expect(h.ensured[0]?.deviceId).toBe(FAKE_IPHONE_UDID);
+		h.finish(0);
+		expect(await running).toBe(0);
+		simulatorFree(calls);
+	});
+
+	test("a config's ios.device.bundleIdentifier is the id launched on the phone (the device build installs under it)", async () => {
+		const calls: string[][] = [];
+		const c = setup(["ios", "--physical"], calls, phoneExec);
+		writeFileSync(
+			join(c.cwd, "warden.config.json"),
+			JSON.stringify({
+				projects: [
+					{
+						name: "demo",
+						root: ".",
+						bundleId: { ios: "com.demo", android: "com.demo" },
+						ios: { device: { bundleIdentifier: "com.team.demo" } },
+					},
+				],
+			})
+		);
+		const h = phoneHarness();
+		const running = createDevCommand(h.deps).run(c);
+		await waitFor(() => h.spawned.length > 0 && launched(calls));
+		expect(calls).toContainEqual(phoneLaunch.map((a) => (a === "com.demo" ? "com.team.demo" : a)));
+		h.finish(0);
+		expect(await running).toBe(0);
+	});
+
+	test("a locked phone with --no-wait → exit 2 device_locked, nothing leased", async () => {
+		const locked = phoneExec.map(([prefix, r]): (typeof phoneExec)[number] =>
+			prefix === "xcrun devicectl device info lockState"
+				? [prefix, { stdout: DEVICECTL_LOCKSTATE_LOCKED }]
+				: [prefix, r]
+		);
+		const c = setup(["ios", "--physical", "--no-wait"], [], locked);
+		const h = phoneHarness();
+		expect(await createDevCommand(h.deps).run(c)).toBe(2);
+		expect(c.stderr.join("\n")).toContain("locked");
+		expect(h.ensured).toEqual([]);
+		expect(c.db.listLeases()).toEqual([]);
+	});
+
+	test("--keychain-acl on a phone is ignored with a warning", async () => {
+		const calls: string[][] = [];
+		const c = setup(["ios", "--physical", "--keychain-acl"], calls, phoneExec);
+		const h = phoneHarness();
+		const running = createDevCommand(h.deps).run(c);
+		await waitFor(() => h.spawned.length > 0 && launched(calls));
+		expect(c.stderr.join("\n")).toContain("--keychain-acl ignored");
+		h.finish(0);
+		expect(await running).toBe(0);
+	});
+
+	test("--physical --udid <simulator> → exit 1, nothing leased", async () => {
+		const c = setup(["ios", "--physical", "--udid", "U1"], [], phoneExec);
+		const h = phoneHarness();
+		expect(await createDevCommand(h.deps).run(c)).toBe(1);
+		expect(c.stderr.join("\n")).toContain("not a physical iOS device id");
+		expect(h.ensured).toEqual([]);
+		expect(c.db.listLeases()).toEqual([]);
+	});
+
+	test("--physical --variant → exit 1: variants are simulator builds", async () => {
+		const c = setup(["ios", "--physical", "--variant", "dev"], [], phoneExec);
+		const h = phoneHarness();
+		expect(await createDevCommand(h.deps).run(c)).toBe(1);
+		expect(c.stderr.join("\n")).toContain("--variant");
+		expect(h.ensured).toEqual([]);
+	});
+
+	test("--physical --host → exit 1, nothing leased", async () => {
+		const c = setup(["ios", "--physical", "--host", "mini"], [], phoneExec);
+		const h = phoneHarness();
+		expect(await createDevCommand(h.deps).run(c)).toBe(1);
+		expect(c.stderr.join("\n")).toContain("--host can't be used with --physical");
+		expect(c.db.listLeases()).toEqual([]);
+	});
+
+	test("--physical --headless → exit 1", async () => {
+		const c = setup(["ios", "--physical", "--headless"], [], phoneExec);
+		const h = phoneHarness();
+		expect(await createDevCommand(h.deps).run(c)).toBe(1);
+		expect(c.stderr.join("\n")).toContain("--headless cannot be used with --physical");
+	});
+
+	test("no LAN address for the phone to reach Metro → the launch fails naming REACT_NATIVE_PACKAGER_HOSTNAME", async () => {
+		const calls: string[][] = [];
+		const c = setup(["ios", "--physical"], calls, phoneExec);
+		const h = phoneHarness({ host: undefined });
+		const running = createDevCommand(h.deps).run(c);
+		await waitFor(() => h.spawned.length > 0 && c.stderr.join("\n").includes("REACT_NATIVE_PACKAGER_HOSTNAME"));
+		expect(launched(calls)).toBe(false);
+		h.finish(0);
+		expect(await running).toBe(0);
+		expect(c.stderr.join("\n")).toContain("REACT_NATIVE_PACKAGER_HOSTNAME");
+	});
+});
+
+describe("devLanHost", () => {
+	test("REACT_NATIVE_PACKAGER_HOSTNAME wins", () => {
+		expect(devLanHost({ REACT_NATIVE_PACKAGER_HOSTNAME: "mac.local" }, {})).toBe("mac.local");
+	});
+
+	test("the first external IPv4, en0 first; loopback, IPv6 and link-local skipped", () => {
+		const nets = {
+			lo0: [{ address: "127.0.0.1", family: "IPv4", internal: true }],
+			utun3: [{ address: "10.8.0.2", family: "IPv4", internal: false }],
+			en0: [
+				{ address: "fe80::1", family: "IPv6", internal: false },
+				{ address: "169.254.10.1", family: "IPv4", internal: false },
+				{ address: "192.168.1.20", family: "IPv4", internal: false },
+			],
+		};
+		expect(devLanHost({}, nets)).toBe("192.168.1.20");
+		expect(devLanHost({}, { utun3: nets.utun3 })).toBe("10.8.0.2");
+		const bridge = [{ address: "192.168.64.1", family: "IPv4", internal: false }];
+		const usb = [{ address: "10.0.0.5", family: "IPv4", internal: false }];
+		expect(devLanHost({}, { bridge100: bridge, en7: usb })).toBe("10.0.0.5");
+		expect(devLanHost({}, { lo0: nets.lo0 })).toBeUndefined();
 	});
 });
 

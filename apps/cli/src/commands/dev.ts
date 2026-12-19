@@ -1,9 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { Option } from "@commander-js/extra-typings";
 import type { InstallMode } from "@delacour/warden-core/builds/app-option.schema";
 import { appChoices, bundleIdFor, type Project } from "@delacour/warden-core/builds/config";
 import type { ProjectContext } from "@delacour/warden-core/builds/ensure";
+import { withDeviceBundleId } from "@delacour/warden-core/builds/kinds";
 import { overlayDirFor, overlayDirUnlessRepoConfig } from "@delacour/warden-core/builds/overlay";
 import {
 	DEFAULT_METRO_PORT_SPEC,
@@ -19,11 +21,19 @@ import { PRIORITY } from "@delacour/warden-core/queue";
 import { devKeepsSim } from "@delacour/warden-core/shutdown-policy";
 import { wardenHome } from "@delacour/warden-core/store";
 import type { Lease, Owner, Platform } from "@delacour/warden-core/types";
-import { isPhysicalIosId } from "@delacour/warden-core/types";
+import { isPhysicalDevice, isPhysicalIosId } from "@delacour/warden-core/types";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 import { stopHelperAfter } from "../agent-ui/stop-helper-after";
 import { maybeAutoGc } from "../autogc";
-import { type ClaimFlagValues, parseClaimFlags, parsePlatform, resolveOwner, withClaimOptions } from "../claim-flags";
+import {
+	type ClaimFlags,
+	type ClaimFlagValues,
+	isPhysicalClaim,
+	parseClaimFlags,
+	parsePlatform,
+	resolveOwner,
+	withClaimOptions,
+} from "../claim-flags";
 import { type Command, defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import type { DevJson } from "../contracts/dev.schema";
@@ -63,6 +73,7 @@ import {
 	adbReverseArgv,
 	bareAppLaunchArgvs,
 	DEV_CLIENT_ARGS,
+	devClientLaunchArgs,
 	devClientLaunchArgv,
 	launchMetro,
 	type Metro,
@@ -71,6 +82,7 @@ import {
 	type MetroProc,
 	metroOwner,
 	metroUrl,
+	phoneLaunchArgv,
 	resolveExpoBin,
 	resolveNodeBin,
 } from "../metro";
@@ -120,6 +132,8 @@ export type DevDeps = Omit<LeaseSessionDeps, "ensureApp"> & {
 	loadTui?: LoadTui;
 	/** the devtools broker for the session (unset = none, as in tests) */
 	startBroker?: (options: BrokerOptions) => Promise<BrokerResult<Broker>>;
+	/** the address a physical iPhone reaches this Mac's Metro on (default: `devLanHost` over the live interfaces) */
+	lanHost?: () => string | undefined;
 };
 
 /** The dashboard module; imported only on the TUI path so no other command pays for it (nor for xterm). */
@@ -164,9 +178,62 @@ type DevOpts = ClaimFlagValues & {
 /** What `selectDevUi` reads from the options; `hud` is validated (the interval is at least 200 ms). */
 export type DevUiOpts = Pick<DevOpts, "json" | "tui"> & { hud: { enabled: boolean; intervalMs: number } };
 
-/** The dev-client deep link that points `scheme`'s app at the Metro on `port`. */
-export function devClientUrl(scheme: string, port: number): string {
-	return `${scheme}://expo-development-client/?url=${encodeURIComponent(`http://127.0.0.1:${port}`)}`;
+/** The dev-client deep link that points `scheme`'s app at the Metro on `port` (on `host`: a phone needs the Mac's LAN address). */
+export function devClientUrl(scheme: string, port: number, host = "127.0.0.1"): string {
+	return `${scheme}://expo-development-client/?url=${encodeURIComponent(`http://${host}:${port}`)}`;
+}
+
+/** One `os.networkInterfaces()` address, as much of it as `devLanHost` reads. */
+type NetAddress = { address: string; family: string | number; internal: boolean };
+
+/**
+ * The address a physical iPhone reaches Metro on: `REACT_NATIVE_PACKAGER_HOSTNAME` (Expo's own override), else this Mac's
+ * first external IPv4, `en0` then other `en*` first (Wi-Fi / the LAN a phone shares; VPN tunnels and VM bridges last); link-local and IPv6 are skipped. Undefined = none.
+ */
+export function devLanHost(
+	env: Record<string, string | undefined>,
+	nets: Record<string, readonly NetAddress[] | undefined>
+): string | undefined {
+	const named = env.REACT_NATIVE_PACKAGER_HOSTNAME?.trim();
+	if (named) return named;
+	// en0 first, then the other en* (Ethernet, USB adapters), then the rest (VPN tunnels, VM bridges)
+	const rank = (name: string) => (name === "en0" ? 0 : name.startsWith("en") ? 1 : 2);
+	const names = Object.keys(nets).sort((a, b) => rank(a) - rank(b));
+	for (const name of names)
+		for (const a of nets[name] ?? [])
+			if ((a.family === "IPv4" || a.family === 4) && !a.internal && !a.address.startsWith("169.254.")) return a.address;
+	return undefined;
+}
+
+/** `deps.lanHost`, else the live interfaces. */
+const lanHostOf = (ctx: CommandContext, deps: DevDeps): string | undefined =>
+	deps.lanHost ? deps.lanHost() : devLanHost(ctx.env, networkInterfaces());
+
+/** Why a phone's dev client can't be pointed at Metro: no address it can reach. */
+const NO_LAN_HOST =
+	"a physical device can't reach Metro on 127.0.0.1 and this Mac has no LAN address: connect to the phone's network or set REACT_NATIVE_PACKAGER_HOSTNAME";
+
+/** The claim flags of `dev`'s own claim (one device, labelled, high priority); only an explicit --headless counts. */
+function devClaimFlags(platform: Platform, opts: DevOpts): Result<ClaimFlags> {
+	return parseClaimFlags(
+		platform,
+		{ ...opts, headless: opts.headless === true, label: opts.label ?? DEV_LEASE_LABEL },
+		undefined,
+		undefined,
+		PRIORITY.high
+	);
+}
+
+/**
+ * What a physical device installs: on an iPhone the signed `dev` device build (a `--variant` is a simulator build, so
+ * one asked for is an error); an Android phone runs the same APK as an emulator, so only `physical` (its ABI check) is added.
+ */
+function phoneEnsure(app: EnsureOptions, platform: Platform): Result<EnsureOptions> {
+	if (platform !== "ios") return ok({ ...app, physical: true });
+	if (app.variant !== undefined && app.variantOptional !== true)
+		return err("--variant builds are simulator builds: a physical iPhone runs the project's dev device build");
+	const { variant: _variant, variantOptional: _optional, ...rest } = app;
+	return ok({ ...rest, kind: "dev", physical: true });
 }
 
 /** `value[key]` of a (non-array) object, else undefined. Hand-written checks keep zod off `dev`'s start path (15-2). */
@@ -242,7 +309,7 @@ async function bootHeldDevice(
 	const inventory = await provider.inventory();
 	// only a device known to be off is booted; anything else goes on as before (the install reports it)
 	const device = inventory.success ? inventory.data.find((d) => d.id === deviceId) : undefined;
-	if (device === undefined || device.state !== "shutdown") return ok(undefined);
+	if (device === undefined || device.state !== "shutdown" || isPhysicalDevice(device)) return ok(undefined);
 	const lease = ctx
 		.store()
 		.listLeasesByOwner(owner)
@@ -274,21 +341,55 @@ async function bootAndWait(provider: DeviceProvider, deviceId: string): AsyncRes
 	return boot.success ? provider.waitReady(deviceId, DEFAULT_READY_TIMEOUT_MS) : boot;
 }
 
-/** `--udid` / `--lease` / the caller's single device lease of `platform`; undefined = claim one. */
+/**
+ * `--udid` / `--lease` / the caller's single device lease of `platform`; undefined = claim one. With `--physical` only a
+ * phone counts (`--physical --udid` names the phone to claim, see `physicalOpts`): a sim lease of this session is passed over.
+ */
 function heldDevice(ctx: CommandContext, owner: Owner, platform: Platform, opts: DevOpts): Result<string | undefined> {
 	if (opts.udid !== undefined) return ok(opts.udid);
 	const store = ctx.store();
+	const physical = opts.physical === true;
 	if (opts.lease !== undefined) {
 		const r = store.getLease(opts.lease)?.resource;
-		return r?.kind === "device" && r.platform === platform
-			? ok(r.id)
-			: err(`no ${platform} device lease ${opts.lease}`);
+		if (r?.kind !== "device" || r.platform !== platform) return err(`no ${platform} device lease ${opts.lease}`);
+		return physical && r.physical === undefined
+			? err(`--physical: lease ${opts.lease} is not a physical device`)
+			: ok(r.id);
 	}
 	const mine = store
 		.listLeasesByOwner(owner)
-		.flatMap((l) => (l.resource.kind === "device" && l.resource.platform === platform ? [l.resource.id] : []));
+		.flatMap((l) =>
+			l.resource.kind === "device" && l.resource.platform === platform && (!physical || l.resource.physical)
+				? [l.resource.id]
+				: []
+		);
 	return ok(mine.length === 1 ? mine[0] : undefined);
 }
+
+/** Is the held device a phone: an iPhone UDID, or a device warden knows (lease, else inventory) as physical. */
+async function heldIsPhysical(ctx: CommandContext, owner: Owner, platform: Platform, id: string): Promise<boolean> {
+	if (platform === "ios") return isPhysicalIosId(id);
+	const leased = ctx
+		.store()
+		.listLeases()
+		.find((l) => l.resource.kind === "device" && l.resource.id === id)?.resource;
+	if (leased?.kind === "device" && leased.physical !== undefined) return true;
+	const inventory = await providerFor(platform, ctx, owner).inventory();
+	return inventory.success && inventory.data.some((d) => d.id === id && isPhysicalDevice(d));
+}
+
+/**
+ * `--physical --udid <id>`: the named phone is claimed (`--udid` on iOS, an adb serial on Android), not used as held.
+ * Other options pass through.
+ */
+function physicalOpts(platform: Platform, opts: DevOpts): DevOpts {
+	if (opts.physical !== true || opts.udid === undefined) return opts;
+	const { udid, ...rest } = opts;
+	return platform === "ios" ? { ...rest, physicalUdid: [udid] } : { ...rest, physicalSerial: [udid] };
+}
+
+/** The session's device kind and what is installed on it, decided before the claim or install. */
+type SessionDevice = { physical: boolean; ensure: EnsureOptions };
 
 type Session = {
 	deviceId: string;
@@ -296,6 +397,10 @@ type Session = {
 	deviceName: string | undefined;
 	/** the ensured dev build: where it came from and its fingerprint */
 	app: { source: string; hash: string } | undefined;
+	/** what `ensureApp` was asked for on this device (a phone's differs from the request: `phoneEnsure`) */
+	ensure: EnsureOptions;
+	/** a real phone: never booted, shown, restarted or shut down; its dev client reaches Metro on the LAN */
+	physical: boolean;
 	port: number;
 	leaseIds: string[];
 	release: () => Promise<void>;
@@ -320,6 +425,10 @@ async function showDevice(
 	headless: boolean
 ): Promise<void> {
 	const task = ui.task("show", "show simulator");
+	if (platform === "ios" && isPhysicalIosId(deviceId)) {
+		task.ok("physical device");
+		return;
+	}
 	if (platform !== "ios" || headless || process.platform !== "darwin") {
 		task.ok(platform !== "ios" ? "not needed" : headless ? "headless" : "skipped");
 		return;
@@ -384,8 +493,13 @@ async function openSession(
 	const held = heldDevice(ctx, owner, platform, opts);
 	if (!held.success) return held;
 	const tracker = trackInstall(ui, deps);
-	if (held.data === undefined) return openClaimedSession(ctx, ui, deps, owner, platform, opts, app, early, tracker);
-	return openHeldSession(ctx, ui, deps, owner, platform, opts, app, early, tracker, held.data);
+	const physical =
+		held.data === undefined ? isPhysicalClaim(opts) : await heldIsPhysical(ctx, owner, platform, held.data);
+	const ensure = physical ? phoneEnsure(app, platform) : ok(app);
+	if (!ensure.success) return ensure;
+	const device = { physical, ensure: ensure.data };
+	if (held.data === undefined) return openClaimedSession(ctx, ui, deps, owner, platform, opts, device, early, tracker);
+	return openHeldSession(ctx, ui, deps, owner, platform, opts, device, early, tracker, held.data);
 }
 
 /** No device held: claim one (+ the Metro port) for this session and install the app on it. */
@@ -396,19 +510,13 @@ async function openClaimedSession(
 	owner: Owner,
 	platform: Platform,
 	opts: DevOpts,
-	app: EnsureOptions,
+	device: SessionDevice,
 	early: EarlyMetro,
 	tracker: InstallTracker
 ): AsyncResult<Session> {
-	// only an explicit --headless: dev ignores config `headless` and WARDEN_HEADLESS
+	const app = device.ensure;
 	// the device lease names its holder in `warden ls` and `warden ui`'s busy / sharing messages
-	const flags = parseClaimFlags(
-		platform,
-		{ ...opts, headless: opts.headless === true, label: opts.label ?? DEV_LEASE_LABEL },
-		undefined,
-		undefined,
-		PRIORITY.high
-	);
+	const flags = devClaimFlags(platform, opts);
 	if (!flags.success) return flags;
 	if (flags.data.request.count !== 1) return err("warden dev runs on one device (drop --count)");
 	let showing: Promise<void> | undefined;
@@ -440,15 +548,18 @@ async function openClaimedSession(
 	const { outcome, ports, leaseIds } = session.data;
 	// dev's sim keeps its installs and logins across sessions: never deleted as ephemeral (WARDEN_EPHEMERAL_DEV=1 opts in)
 	if (platform === "ios" && devKeepsSim(ctx.env))
-		for (const c of outcome.claimed) ctx.store().markPersistent(platform, c.device.id, ctx.now());
+		for (const c of outcome.claimed)
+			if (!isPhysicalDevice(c.device)) ctx.store().markPersistent(platform, c.device.id, ctx.now());
+	// a phone is never shut down: nothing to do (or warn about) for it at the end
+	const sims = outcome.claimed.filter((c) => !isPhysicalDevice(c.device));
 	// dev's own device goes down with the session (Ctrl-C, a killed terminal, Metro exiting) unless --no-shutdown;
 	// `shutdownReleasedDevices` leaves a sim that was already running when leased alone
 	const release = async () => {
-		if (opts.shutdown)
+		if (opts.shutdown && sims.length > 0)
 			await shutdownDevices(
 				ctx,
 				owner,
-				outcome.claimed.map((c) => c.lease)
+				sims.map((c) => c.lease)
 			);
 		await session.data.release();
 	};
@@ -462,6 +573,8 @@ async function openClaimedSession(
 		deviceId,
 		deviceName: outcome.claimed[0]?.device.name,
 		app: tracker.installed(),
+		ensure: app,
+		physical: outcome.claimed[0] !== undefined && isPhysicalDevice(outcome.claimed[0].device),
 		port,
 		leaseIds,
 		release,
@@ -476,11 +589,12 @@ async function openHeldSession(
 	owner: Owner,
 	platform: Platform,
 	opts: DevOpts,
-	app: EnsureOptions,
+	device: SessionDevice,
 	early: EarlyMetro,
 	tracker: InstallTracker,
 	deviceId: string
 ): AsyncResult<Session> {
+	const app = device.ensure;
 	const ports = await claimRunPorts(ctx, owner, [opts.port], deps.pid, deps.isPortFree, "warden dev");
 	if (!ports.success) return ports;
 	const leaseIds = ports.data.map((p) => p.leaseId);
@@ -508,7 +622,16 @@ async function openHeldSession(
 		.store()
 		.listDevices(platform)
 		.find((d) => d.id === deviceId)?.name;
-	return ok({ deviceId, deviceName, app: tracker.installed(), port, leaseIds, release });
+	return ok({
+		deviceId,
+		deviceName,
+		app: tracker.installed(),
+		ensure: app,
+		physical: device.physical,
+		port,
+		leaseIds,
+		release,
+	});
 }
 
 /**
@@ -551,9 +674,32 @@ async function keychainAclLaunchEnv(
 /**
  * Point the dev client on `deviceId` at Metro. iOS: relaunch it with `--initialUrl` (`simctl openurl`
  * raises an "Open in …?" alert), which needs no scheme; Android: `adb reverse` first, so 127.0.0.1
- * reaches the host, then the dev-client deep link (the only use of `scheme`).
+ * reaches the host, then the dev-client deep link (the only use of `scheme`). A physical iPhone
+ * (`phoneHost` set) is relaunched through devicectl at the Mac's LAN address; an Android phone over
+ * USB takes the `adb reverse` path like an emulator. Returns the Metro URL the client was given.
  */
 async function openDevClient(
+	ctx: CommandContext,
+	platform: Platform,
+	deviceId: string,
+	project: Project,
+	scheme: SchemeOf,
+	port: number,
+	keychainAcl: boolean | undefined,
+	phoneHost: (() => string | undefined) | undefined
+): AsyncResult<string> {
+	if (platform === "ios" && phoneHost !== undefined) {
+		// on a phone this only warns that --keychain-acl is ignored
+		const acl = await keychainAclLaunchEnv(ctx, deviceId, keychainAcl);
+		if (!acl.success) return acl;
+		return openPhoneClient(ctx, deviceId, project, port, phoneHost());
+	}
+	const opened = await openLocalClient(ctx, platform, deviceId, project, scheme, port, keychainAcl);
+	return opened.success ? ok(metroUrl(port)) : opened;
+}
+
+/** `openDevClient` on a simulator / emulator / USB Android phone: Metro is reached on 127.0.0.1. */
+async function openLocalClient(
 	ctx: CommandContext,
 	platform: Platform,
 	deviceId: string,
@@ -599,6 +745,27 @@ async function openDevClient(
 		url,
 		bundle.data,
 	]);
+}
+
+/** `openDevClient` on a physical iPhone: relaunch the app through devicectl, pointed at Metro on `host`. */
+async function openPhoneClient(
+	ctx: CommandContext,
+	udid: string,
+	project: Project,
+	port: number,
+	host: string | undefined
+): AsyncResult<string> {
+	if (host === undefined) return err(NO_LAN_HOST);
+	const bundle = bundleIdFor(project, "ios");
+	if (!bundle.success) return bundle;
+	const url = `http://${host}:${port}`;
+	const args =
+		project.framework === "react-native"
+			? ["-RCT_jsLocation", `${host}:${port}`]
+			: devClientLaunchArgs(url, DEV_CLIENT_ARGS);
+	const argv = phoneLaunchArgv(udid, bundle.data, args);
+	const res = await ctx.exec(argv);
+	return res.exitCode === 0 ? ok(url) : err(`${argv.join(" ")}: ${res.stderr.trim() || `exit ${res.exitCode}`}`);
 }
 
 /**
@@ -672,6 +839,7 @@ async function restartDevice(
 	log: (line: string) => void
 ) {
 	const { deviceId } = r.session;
+	if (r.session.physical) return err(`${deviceId} is a physical device: warden never shuts down or boots it`);
 	const provider = providerFor(r.platform, ctx, r.owner);
 	log(`shutting down ${deviceId}`);
 	const down = await provider.shutdown(deviceId);
@@ -716,13 +884,39 @@ async function restartMetro(ctx: CommandContext, r: Running, swap: MetroSwap, cl
 	}
 }
 
+/** The ` — open <link> yourself` hint after a failed open: the deep link at the address the device reaches Metro on, if any. */
+async function openYourself(
+	r: Running,
+	port: number,
+	phoneHost: (() => string | undefined) | undefined
+): Promise<string> {
+	const host = phoneHost ? phoneHost() : "127.0.0.1";
+	if (host === undefined) return "";
+	const scheme = await r.scheme();
+	return scheme.success ? ` — open ${devClientUrl(scheme.data, port, host)} yourself` : "";
+}
+
+/** The LAN-address lookup for a phone's dev client; undefined when the session's device is not a phone. */
+function phoneHostOf(ctx: CommandContext, deps: DevDeps, r: Running): (() => string | undefined) | undefined {
+	return r.session.physical && r.platform === "ios" ? () => lanHostOf(ctx, deps) : undefined;
+}
+
 /** What the dashboard's action keys call back into, for this run. */
 function devActions(ui: DevUi, deps: DevDeps, opts: DevOpts, r: Running, swap: MetroSwap): DevActionHost {
 	const ctx = ui.ctx;
 	const { deviceId, port } = r.session;
 	return {
 		openClient: (log) =>
-			openDevClient(scopedCtx(ctx, log), r.platform, deviceId, r.project, r.scheme, port, opts.keychainAcl),
+			openDevClient(
+				scopedCtx(ctx, log),
+				r.platform,
+				deviceId,
+				r.project,
+				r.scheme,
+				port,
+				opts.keychainAcl,
+				phoneHostOf(ctx, deps, r)
+			).then((opened) => (opened.success ? ok(undefined) : opened)),
 		reinstall: async (log) => {
 			const ensured = await deps.ensureApp(scopedCtx(ctx, log), r.owner, r.platform, deviceId, {
 				...r.app,
@@ -930,15 +1124,26 @@ async function runMetro(ui: DevUi, deps: DevDeps, opts: DevOpts, r: Running): Pr
 		unregister = registerDevSession(ctx, deps, r, metro.data.url);
 		if (opts.open) {
 			const clientTask = ui.task("client", "dev client");
-			const opened = await openDevClient(ctx, r.platform, deviceId, r.project, r.scheme, port, opts.keychainAcl);
+			const phoneHost = phoneHostOf(ctx, deps, r);
+			const opened = await openDevClient(
+				ctx,
+				r.platform,
+				deviceId,
+				r.project,
+				r.scheme,
+				port,
+				opts.keychainAcl,
+				phoneHost
+			);
 			if (opened.success) {
-				clientTask.ok(metro.data.url);
-				note(ctx, `warden dev: opened the dev client on ${deviceId} at ${metro.data.url}`);
+				clientTask.ok(opened.data);
+				note(ctx, `warden dev: opened the dev client on ${deviceId} at ${opened.data}`);
 			} else {
 				clientTask.fail(opened.error);
-				const scheme = await r.scheme();
-				const link = scheme.success ? ` — open ${devClientUrl(scheme.data, port)} yourself` : "";
-				warn(ctx, `warden dev: couldn't open the dev client (${opened.error})${link}`);
+				warn(
+					ctx,
+					`warden dev: couldn't open the dev client (${opened.error})${await openYourself(r, port, phoneHost)}`
+				);
 			}
 		}
 		const bundle = bundleIdFor(r.project, r.platform);
@@ -1177,6 +1382,10 @@ async function dev(
 		return 1;
 	}
 	if (opts.host !== undefined) return devHost(rawCtx, deps, prepared.data, opts, opts.host);
+	// several usable phones are asked about (or refused: ambiguous_device, exit 2) before anything is leased or drawn
+	const picked = await pickDevPhone(rawCtx, prepared.data);
+	if (picked.kind === "exit") return picked.code;
+	const devOpts = picked.opts;
 	const uiOpts: DevUiOpts = {
 		json: opts.json,
 		tui: opts.tui,
@@ -1184,7 +1393,7 @@ async function dev(
 	};
 	const ui = deps.selectUi?.(rawCtx, uiOpts) ?? (await selectDevUi(rawCtx, uiOpts, deps.loadTui));
 	try {
-		return await devWithUi(ui, deps, prepared.data, opts);
+		return await devWithUi(ui, deps, prepared.data, devOpts);
 	} finally {
 		await ui.close();
 	}
@@ -1205,8 +1414,49 @@ async function devHost(ctx: CommandContext, deps: DevDeps, p: Prepared, opts: De
 	});
 }
 
+/**
+ * `--physical` with no phone held: `pickPhysical` as `warden run` does. The chosen phone is named in the options
+ * (`--udid` / `--serial` on the claim), so the claim re-checks it.
+ */
+async function pickDevPhone(
+	ctx: CommandContext,
+	prepared: Prepared
+): Promise<{ kind: "ok"; opts: DevOpts } | { kind: "exit"; code: number }> {
+	const { opts, platform, owner } = prepared;
+	if (!isPhysicalClaim(opts)) return { kind: "ok", opts };
+	const held = heldDevice(ctx, owner, platform, opts);
+	if (!held.success || held.data !== undefined) return { kind: "ok", opts };
+	const flags = devClaimFlags(platform, opts);
+	if (!flags.success) return { kind: "ok", opts };
+	const { canPrompt, pickPhysical, reportPick } = await import("../physical-pick");
+	const picked = await pickPhysical(ctx, owner, [flags.data], { prompt: canPrompt(ctx, { json: opts.json }) });
+	if (picked.kind !== "ok") return { kind: "exit", code: reportPick(ctx, "dev", picked) };
+	const ids = picked.flags[0]?.request.physical?.ids;
+	if (ids === undefined || opts.physicalUdid !== undefined || opts.physicalSerial !== undefined)
+		return { kind: "ok", opts };
+	return { kind: "ok", opts: platform === "ios" ? { ...opts, physicalUdid: ids } : { ...opts, physicalSerial: ids } };
+}
+
+/**
+ * The platform and the options as the session reads them (`physicalOpts`), with a `--physical` claim's own checks
+ * (--headless, a simulator id, --count …, an iPhone `--variant`) done before the dashboard.
+ */
+function devRequest(platformArg: string | undefined, given: DevOpts): Result<{ platform: Platform; opts: DevOpts }> {
+	const platform = parsePlatform(platformArg ?? "ios");
+	if (!platform.success) return platform;
+	const opts = physicalOpts(platform.data, given);
+	if (!isPhysicalClaim(opts)) return ok({ platform: platform.data, opts });
+	const flags = devClaimFlags(platform.data, opts);
+	if (!flags.success) return flags;
+	if (platform.data === "ios" && opts.variant !== undefined)
+		return err("--variant builds are simulator builds: a physical iPhone runs the project's dev device build");
+	return ok({ platform: platform.data, opts });
+}
+
 /** The request and the app, resolved and checked before anything is leased, built or drawn. */
 type Prepared = {
+	/** the options with `--physical --udid` turned into the named phone's claim (`physicalOpts`) */
+	opts: DevOpts;
 	platform: Platform;
 	timeoutMs: number;
 	owner: Owner;
@@ -1229,9 +1479,11 @@ async function devOverlay(ctx: CommandContext, start: string): Promise<DevOverla
  * missing for a dev-client run: with a person at the terminal each fix is offered (`dev-setup.ts`) and the
  * project is read again once one was applied; otherwise the missing pieces are the error, with their commands.
  */
-async function prepareDev(ctx: CommandContext, platformArg: string | undefined, opts: DevOpts): AsyncResult<Prepared> {
-	const platform = parsePlatform(platformArg ?? "ios");
-	if (!platform.success) return platform;
+async function prepareDev(ctx: CommandContext, platformArg: string | undefined, given: DevOpts): AsyncResult<Prepared> {
+	const request = devRequest(platformArg, given);
+	if (!request.success) return request;
+	const { opts } = request.data;
+	const platform = { data: request.data.platform };
 	const timeout = parseDuration(opts.readyTimeout);
 	if (!timeout.success) return err(`--ready-timeout: ${timeout.error}`);
 	const owner = resolveOwner(ctx);
@@ -1257,6 +1509,7 @@ async function prepareDev(ctx: CommandContext, platformArg: string | undefined, 
 	const app = ensureOptions(start.data, variant, opts);
 	if (!app.success) return app;
 	return ok({
+		opts,
 		platform: platform.data,
 		timeoutMs: timeout.data,
 		owner,
@@ -1341,7 +1594,13 @@ async function devWithUi(ui: DevUi, deps: DevDeps, prepared: Prepared, opts: Dev
 	// after the claim: its own lease keeps the background gc off the device it just took (16-1)
 	maybeAutoGc(ctx);
 	for (const off of offSignals) off();
-	if (!session.success) return fail(await sessionFailureMessage(session.error, run.launch));
+	if (!session.success) {
+		const message = await sessionFailureMessage(session.error, run.launch);
+		if (!isPhysicalClaim(opts)) return fail(message);
+		// a locked / offline phone keeps its code (device_locked, exit 2 …) as with `warden run`
+		const { reportClaimFailure } = await import("../physical-lock");
+		return reportClaimFailure(ctx, "dev", message);
+	}
 	const { launch } = run;
 	const unready = await unreadyReason(session.data, launch, schemeNeeded ? scheme : undefined);
 	if (unready !== undefined) return fail(unready);
@@ -1349,12 +1608,13 @@ async function devWithUi(ui: DevUi, deps: DevDeps, prepared: Prepared, opts: Dev
 	return runMetro(ui, deps, opts, {
 		session: session.data,
 		platform: platform.data,
-		project: project.project,
+		// a phone's dev build is installed under the device bundle id (`projects[].ios.device.bundleIdentifier`)
+		project: session.data.physical && platform.data === "ios" ? withDeviceBundleId(project.project) : project.project,
 		scheme,
 		launch,
 		aborted: run.aborted,
 		owner,
-		app,
+		app: session.data.ensure,
 		run,
 		early,
 	});
@@ -1376,7 +1636,11 @@ export function createDevCommand(deps: DevDeps): Command {
 			// dev runs on one device: --count stays accepted (1) but is not advertised
 			for (const option of claimed.options) if (option.long === "--count") option.hideHelp();
 			claimed
-				.option("--udid <udid>", "use this device instead of claiming one")
+				.option("--udid <udid>", "use this device instead of claiming one (with --physical: claim this phone)")
+				.option(
+					"--physical",
+					"claim a connected physical phone/tablet instead of a simulator/emulator (never booted, shown or shut down)"
+				)
 				.option("--lease <id>", "use the device of this lease")
 				.option("--port <from:span>", "Metro port range to lease from", DEV_PORT_SPEC)
 				.option("--project <dir>", "project directory (default: cwd)")
@@ -1411,7 +1675,7 @@ export function createDevCommand(deps: DevDeps): Command {
 					"--no-shutdown",
 					"leave the simulator booted when dev ends (default: shut down the one dev leased, unless it was already running)"
 				)
-				.addHelpText("after", "\nExamples:\n  warden dev\n  warden dev android -- --clear")
+				.addHelpText("after", "\nExamples:\n  warden dev\n  warden dev ios --physical\n  warden dev android -- --clear")
 				.action(async (platform, _expoArgs, opts) => done(await dev(ctx, deps, platform, opts)));
 			registerDevLogs(cmd, ctx, done);
 			registerDevControl(cmd, ctx, done);

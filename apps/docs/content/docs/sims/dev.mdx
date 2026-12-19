@@ -171,6 +171,7 @@ A terminal under 60 columns or 16 rows shows `terminal too small` until it is re
 |---|---|
 | `--profile <slug>` · `--runtime <runtime>` | device profile (`iphone-17`, `pixel-10`) and runtime (`latest`, `26.5`) |
 | `--udid <udid>` · `--lease <id>` | use this device instead of claiming one (also the default when this session already holds one device lease). A held sim that is shut down is booted and waited for first, but only under this session's own lease; a foreign one is never booted |
+| `--physical` | claim a connected phone instead of a simulator or emulator (a picker when several are ready); with `--udid <id>`, claim that phone. An iPhone gets the signed `dev` device build and its dev client is relaunched through `devicectl` at this Mac's LAN address (`REACT_NATIVE_PACKAGER_HOSTNAME` overrides it; phone and Mac share a network); an Android phone uses `adb reverse` over USB. A phone is never booted, shown, restarted or shut down. `--variant` and `--headless` are refused. See [Physical devices](/docs/sims/physical-devices) |
 | `--port <from:span>` | Metro port range to lease from (default `8081:100`) |
 | `--project <dir>` · `--bundle-id <id>` | project directory (default cwd); override the bundle id / package |
 | `--variant <name>` | `projects[].variants` build (default `dev` when the project has one) |
