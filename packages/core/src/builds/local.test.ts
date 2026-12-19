@@ -16,6 +16,7 @@ import { err, ok } from "@delacour/warden-types/result";
 import type { Exec, ExecResult } from "../exec";
 import { createGitFactsCache } from "../git-facts";
 import type { PodsInstallOptions } from "../pods/pods.types";
+import { machineAbi } from "./android-abi";
 import { IOS_BUILD_RESULT_BUNDLE } from "./builds.defaults";
 import { fakeApp, testProject } from "./builds.testing";
 import { releaseKey } from "./fingerprint";
@@ -304,6 +305,29 @@ describe("runLocalBuild", () => {
 		const res = await runLocalBuild({ ...base, exec: s.exec, project: s.project, platform: "android", hash: "h1" });
 		expect(res).toEqual({ success: true, data: { artifact: join(s.out, "app-debug.apk") } });
 		expect(s.calls).toContain(`${s.root} sh -c gradle-build`);
+	});
+
+	test("WARDEN_ANDROID_ABI from the caller's env reaches the Gradle command (a host's ABI, not only process.env)", async () => {
+		const s = setup(["h1", "h1"]);
+		const envs: Array<Record<string, string | undefined> | undefined> = [];
+		const exec: Exec = async (cmd, opts) => {
+			if (cmd[2] === "gradle-build") envs.push(opts?.env);
+			return s.exec(cmd, opts);
+		};
+		const abi = machineAbi(process.arch);
+		const run = (env: Record<string, string>) =>
+			runLocalBuild({
+				...base,
+				env: { ...base.env, ...env },
+				exec,
+				project: s.project,
+				platform: "android",
+				hash: "h1",
+			});
+		expect((await run({ WARDEN_ANDROID_ABI: abi })).success).toBe(true);
+		expect((await run({})).success).toBe(true);
+		expect(envs[0]?.WARDEN_ANDROID_ABI).toBe(abi);
+		expect(envs[1] && "WARDEN_ANDROID_ABI" in envs[1]).toBe(false);
 	});
 
 	test("the build command's output lines go to `output`; probes stay quiet", async () => {

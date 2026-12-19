@@ -13,6 +13,12 @@ describe("warden version", () => {
 		expect(JSON.parse(ctx.stdout.join("\n"))).toMatchObject({ channel: "dev", version: expect.any(String) });
 	});
 
+	test("--json carries this machine's CPU (process.arch): a laptop builds Android for a host's emulator from it", async () => {
+		ctx = testContext(["--json"]);
+		expect(await versionCommand.run(ctx)).toBe(0);
+		expect(JSON.parse(ctx.stdout.join("\n")).arch).toBe(process.arch);
+	});
+
 	test("--version flag routes to the version command", async () => {
 		const code = await main(["--version"], (rest) => {
 			ctx = testContext(rest);

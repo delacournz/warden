@@ -95,6 +95,19 @@ export function remoteFailure(json: unknown): { message: string; code?: string }
 	};
 }
 
+/** The host's CPU (`process.arch` from `warden version --json`): what a laptop builds Android for. Undefined when not reported. */
+export async function hostArch(
+	ctx: CommandContext,
+	host: HostRecord,
+	opts: RunOnHostOptions = {}
+): Promise<Result<string | undefined>> {
+	const ran = await wardenJson(ctx, host, ["version", "--json"], opts);
+	if (!ran.success) return ran;
+	const arch: unknown =
+		typeof ran.data.json === "object" && ran.data.json !== null ? Reflect.get(ran.data.json, "arch") : undefined;
+	return ok(typeof arch === "string" ? arch : undefined);
+}
+
 /** The host's warden version (`warden version --json`), or `HOST_VERSION_SKEW` when it is not this one's. */
 export async function hostVersion(
 	ctx: CommandContext,

@@ -172,6 +172,44 @@ describe("computeCacheKey", () => {
 		expect(await key(project, "android")).toBe(HASH);
 	});
 
+	test("Android for another ABI than this machine's (WARDEN_ANDROID_ABI) salts the key; the machine's own keeps today's", async () => {
+		const h = host("a");
+		const key = async (
+			platform: "ios" | "android",
+			env: Record<string, string>,
+			arch: string,
+			p = testProject({ fingerprintCommand: "fp" })
+		) => {
+			const res = await computeCacheKey(h.exec, p, platform, h.readFile, undefined, env, arch);
+			if (!res.success) throw new Error(res.error);
+			return res.data;
+		};
+		const abi = (v: string) => ({ WARDEN_ANDROID_ABI: v });
+		expect(await key("android", {}, "x64")).toEqual({ key: HASH, native: HASH });
+		expect(await key("android", abi("x86_64"), "x64")).toEqual({ key: HASH, native: HASH });
+		expect(await key("android", abi("arm64-v8a"), "arm64")).toEqual({ key: HASH, native: HASH });
+		expect(await key("android", abi("arm64-v8a"), "x64")).toEqual({
+			key: combineKey(HASH, "abi:arm64-v8a"),
+			native: HASH,
+		});
+		expect((await key("android", abi("x86_64"), "arm64")).key).toBe(combineKey(HASH, "abi:x86_64"));
+		const release = testProject({ fingerprintCommand: "fp", buildConfiguration: "Release" });
+		expect((await key("android", abi("arm64-v8a"), "x64", release)).key).toBe(
+			combineKey(releaseKey(HASH), "abi:arm64-v8a")
+		);
+		expect((await key("ios", abi("arm64-v8a"), "x64")).key).toBe(HASH);
+	});
+
+	test("an unknown WARDEN_ANDROID_ABI is an error on Android, ignored on iOS", async () => {
+		const h = host("a");
+		const env = { WARDEN_ANDROID_ABI: "armeabi-v7a" };
+		const project = testProject({ fingerprintCommand: "fp" });
+		const android = await computeCacheKey(h.exec, project, "android", h.readFile, undefined, env);
+		expect(android.success).toBe(false);
+		if (!android.success) expect(android.error).toContain("WARDEN_ANDROID_ABI must be arm64-v8a or x86_64");
+		expect((await computeCacheKey(h.exec, project, "ios", h.readFile, undefined, env)).success).toBe(true);
+	});
+
 	test("native+js: the key covers the JS sources, the native hash stays separate", async () => {
 		const project = testProject({ fingerprintCommand: "fp", jsInputs: ["src/**"] });
 		const a = await computeCacheKey(host("a").exec, project, "ios", host("a").readFile);
