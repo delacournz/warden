@@ -64,17 +64,14 @@ enum UnixSocket {
     }
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { throw Failure(message: "socket(): \(String(cString: strerror(errno)))") }
-    let previousMask = umask(0o177)
     let bound = withUnsafePointer(to: &address) { pointer in
       pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        OwnerOnlySocket.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
       }
     }
-    let bindError = errno
-    umask(previousMask)
-    guard bound == 0 else {
+    guard bound.result == 0 else {
       close(fd)
-      throw Failure(message: "bind(\(path)): \(String(cString: strerror(bindError)))")
+      throw Failure(message: "bind(\(path)): \(String(cString: strerror(bound.error)))")
     }
     chmod(path, 0o600)
     guard Darwin.listen(fd, backlog) == 0 else {
