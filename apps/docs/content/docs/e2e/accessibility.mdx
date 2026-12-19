@@ -107,6 +107,7 @@ An audit runs warden's rules on the snapshot, plus the platform's own audit unle
 
 - The audit fails at `--min-severity` (default `error`); `warning` also counts warnings. The CLI exits 1 on a failure and still prints the issues.
 - `--ignore <rule[:identifier]>` suppresses a finding, `--rule <id>` limits the run, `--text-size` audits at that size.
+- The result's `ran` lists every engine that ran, clean or not (`["warden", "xcuitest"]`); `sources` lists only the engines that found something.
 - A native engine that cannot run is `skipped` (a warning), never a failure. On iOS it needs the app running and the runner sources (a checkout, or the binary's embedded copy); the simulator build is unsigned and cached.
 
 Set suite defaults with the `a11y` key; a suite's key replaces the top-level one per key:
@@ -125,16 +126,24 @@ export default defineConfig({
 ## Announcements and live regions
 
 ```ts
+const { cursor } = await device.announcements();
 await screen.getByTestId("save").tap();
-await expect(device).toHaveAnnounced("Saved");
-const { announcements, cursor } = await device.announcements();
+await expect(device).toHaveAnnounced("Saved", { since: cursor, politeness: "polite" });
+await expect(device).toHaveAnnouncedOnce("Saved", { since: cursor });
 ```
 
 ```bash
-warden ui a11y announcements [--since <cursor>]
+warden ui a11y announcements [--since <cursor>] [--all | --kind k,…] [--follow]
+warden ui a11y announcements --wait "Saved" [--times 1] [--within 5000] [--kind announcement]
 ```
 
-Announcements and live-region changes come back oldest first with a cursor. `toHaveAnnounced(text, { timeoutMs?, since? })` takes a string (contains) or a RegExp; `.not` waits the timeout for none.
+Announcements and live-region changes come back oldest first with a cursor. `toHaveAnnounced(text, { timeoutMs?, since?, kind?, politeness? })` takes a string (contains) or a RegExp; `.not` waits the timeout for none.
+
+`toHaveAnnouncedTimes(text, n, { since?, windowMs?, kind?, politeness? })` and `toHaveAnnouncedOnce` count the matches after `since`, then wait `windowMs` (default 1500 ms) with no new match, so the count is final. Pass `since`: without it, everything the device kept counts. A failure lists every announcement seen with its kind, politeness and time.
+
+Politeness says whether the app asked to interrupt speech. iOS sets it on announcements (`announceForAccessibilityWithOptions(msg, { queue: true })` is `polite`, a plain `announceForAccessibility` is `assertive`); Android on live-region changes (the view's `accessibilityLiveRegion`). Android's `announceForAccessibility` carries none.
+
+On the command line `--wait` exits 1 when nothing matches, or with `--times` when the count is not n. `--all` also lists the text-less `screen-changed` / `layout-changed` events (iOS), and `--follow` prints new events until Ctrl-C.
 
 ## The injected library on iOS
 
@@ -154,6 +163,8 @@ iOS hints, custom actions, reading order and announcements come from a library i
 | `toBeA11yFocused()` | TalkBack's focus is on the element (Android) |
 | `expect(device).toPassA11yAudit(opts?)` | the audit finds nothing at or above `minSeverity` |
 | `expect(device).toHaveAnnounced(t, opts?)` | an announcement matching `t` arrived |
+| `expect(device).toHaveAnnouncedTimes(t, n, opts?)` | exactly `n` matched, after a quiet window |
+| `expect(device).toHaveAnnouncedOnce(t, opts?)` | exactly one matched |
 
 ## Snapshots
 
