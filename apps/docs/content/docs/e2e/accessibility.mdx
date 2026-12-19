@@ -143,7 +143,7 @@ Announcements and live-region changes come back oldest first with a cursor. `toH
 
 Politeness says whether the app asked to interrupt speech. iOS sets it on announcements (`announceForAccessibilityWithOptions(msg, { queue: true })` is `polite`, a plain `announceForAccessibility` is `assertive`); Android on live-region changes (the view's `accessibilityLiveRegion`). Android's `announceForAccessibility` carries none.
 
-On the command line `--wait` exits 1 when nothing matches, or with `--times` when the count is not n. `--all` also lists the text-less `screen-changed` / `layout-changed` events (iOS), and `--follow` prints new events until Ctrl-C.
+On the command line `--wait` exits 1 when nothing matches, or with `--times` when the count is not n. `--all` also lists the text-less `screen-changed` / `layout-changed` events (iOS), and `--follow` prints the events the device still holds (from `--since` when given), then new ones until Ctrl-C.
 
 ## The injected library on iOS
 

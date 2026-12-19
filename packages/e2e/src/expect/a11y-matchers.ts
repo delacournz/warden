@@ -116,7 +116,11 @@ function miscounted(asked: CountAsked, counted: AnnouncementCount): string[] {
 	const plural = times === 1 ? "announcement" : "announcements";
 	const caveats = [
 		...(counted.lost === true
-			? ["the Android event ring lost events this read never saw: the count may be short"]
+			? [
+					options.since === undefined
+						? "the Android event ring lost events this read never saw: the count may be short; pass `since` from `device.announcements()` taken just before the trigger"
+						: "the Android event ring lost events this read never saw: the count may be short",
+				]
 			: []),
 		...(counted.settled ? [] : [`matches were still arriving after ${timeoutMs + windowMs} ms: the count may grow`]),
 	];

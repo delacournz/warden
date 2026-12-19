@@ -111,7 +111,10 @@ export function registerSettingsCommands(
 				"announcements: kinds to list, comma-separated (announcement, live-region, screen-changed, layout-changed); with --wait one of announcement | live-region"
 			)
 			.option("--all", "announcements: every kind, also the text-less screen-changed / layout-changed")
-			.option("--follow", "announcements: keep printing new events until interrupted")
+			.option(
+				"--follow",
+				"announcements: print the kept events (from --since when given), then new ones until interrupted"
+			)
 	).action(async (action, args, opts) => {
 		const { uiA11y } = await import("./settings");
 		done(await uiA11y(ctx, deps, action, args, opts));

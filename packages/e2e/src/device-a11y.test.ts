@@ -382,6 +382,9 @@ describe("expect(device)", () => {
 		});
 		const lost = await failure(expectOf(device).toHaveAnnouncedTimes("a", 1, { windowMs: 10 }));
 		expect(lost.message).toContain("lost");
+		expect(lost.message).toContain("pass `since` from `device.announcements()`");
+		const withSince = await failure(expectOf(device).toHaveAnnouncedTimes("a", 1, { windowMs: 10, since: 5 }));
+		expect(withSince.message).not.toContain("pass `since`");
 		expect((await failure(expectOf(device).toHaveAnnouncedTimes("a", -1))).code).toBe("INVALID_ARGUMENT");
 		expect((await failure(expectOf(device).toHaveAnnouncedTimes("a", 1.5))).code).toBe("INVALID_ARGUMENT");
 		expect((await failure(expectOf(device).toHaveAnnouncedTimes("a", 1, { nope: 1 } as never))).code).toBe(

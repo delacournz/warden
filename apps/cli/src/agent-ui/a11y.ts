@@ -282,7 +282,13 @@ async function countFor(call: WaitCall, times: number): Promise<Result<UiSuccess
 	const { count, matched: hits, events, cursor, settled, lost } = counted.data;
 	const matched = count === times && settled && lost !== true;
 	const caveats = [
-		...(lost === true ? ["the event buffer overwrote events this wait never read: the count may be short"] : []),
+		...(lost === true
+			? [
+					call.common.since === undefined
+						? "the event buffer overwrote events this wait never read: the count may be short; pass --since <cursor> from a read just before the trigger"
+						: "the event buffer overwrote events this wait never read: the count may be short",
+				]
+			: []),
 		...(settled ? [] : ["matches were still arriving when the wait stopped: the count may grow"]),
 	];
 	return ok({
