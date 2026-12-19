@@ -74,7 +74,7 @@ function options(cmd: CommandUnknownOpts): string[] {
 }
 
 const HINT =
-	"document it in skills/warden (SKILL.md quick reference or the matching references/*.md), or list it in apps/cli/src/skill-coverage.data.ts with why agents never need it — see .claude/rules/skill-sync.md";
+	"document it in skills/warden (SKILL.md quick reference or the matching references/*.md), or list it in apps/cli/src/skill-coverage.data.ts with why agents never need it";
 
 describe("the warden skill covers the CLI", () => {
 	test("every visible command and subcommand is in the skill or deliberately omitted", () => {

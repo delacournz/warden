@@ -2,7 +2,7 @@ import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
 import { type InventoryDevice, isPhysicalReady, type Owner, type Platform } from "@delacour/warden-core/types";
 import { type ClaimFlags, withPhysicalAllowlist } from "./claim-flags";
 import type { CommandContext } from "./context";
-import { formatTable } from "./output";
+import { formatTable, note, reportError } from "./output";
 import { providerFor } from "./providers";
 
 /** The hint every `ambiguous_device` physical claim carries. */
@@ -174,19 +174,17 @@ export function candidateTable(candidates: readonly PhysicalCandidate[]): string
 export function reportPick(ctx: CommandContext, scope: string, pick: Exclude<PhysicalPick, { kind: "ok" }>): 1 | 2 {
 	if (pick.kind === "cancelled") return 1;
 	if (pick.kind === "failed") {
-		ctx.failure?.record(pick.message);
-		ctx.err(ctx.ui.color.red(`warden ${scope}: ${pick.message}`));
+		reportError(ctx, scope, pick.message);
 		return 1;
 	}
 	const message = ambiguousMessage(pick.platform, pick.candidates);
-	ctx.failure?.record(message, {
+	reportError(ctx, scope, message, {
 		code: "ambiguous_device",
 		hint: AMBIGUOUS_HINT,
 		details: { candidates: pick.candidates },
 	});
-	ctx.err(ctx.ui.color.red(`warden ${scope}: ${message}`));
 	ctx.err(candidateTable(pick.candidates));
-	ctx.err(ctx.ui.color.dim(AMBIGUOUS_HINT));
+	note(ctx, AMBIGUOUS_HINT);
 	return 2;
 }
 

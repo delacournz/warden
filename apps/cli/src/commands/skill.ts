@@ -29,9 +29,7 @@ function show(ctx: CommandContext, json: boolean, file?: string): number {
 	}
 	const content = embeddedFile(file);
 	if (content === undefined) {
-		ctx.err(
-			ctx.ui.color.red(`warden skill: no embedded file ${file} — one of: ${[...SKILL_PATHS, RULE_PATH].join(", ")}`)
-		);
+		reportError(ctx, "skill", `no embedded file ${file} — one of: ${[...SKILL_PATHS, RULE_PATH].join(", ")}`);
 		return 1;
 	}
 	emit(ctx, json, { name: SKILL_NAME, file, content }, content.trimEnd());

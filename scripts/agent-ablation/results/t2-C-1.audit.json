@@ -1,0 +1,20 @@
+{
+	"model": "claude-opus-5-5",
+	"skills_available": [],
+	"ok": true,
+	"cost_usd": 1.04,
+	"turns": 32,
+	"secs": 343,
+	"input_tokens": 1991561,
+	"output_tokens": 12875,
+	"skills_invoked": [],
+	"text_opened": ["SKILL.md", "docs/plans/"],
+	"nested_injected_inferred": [],
+	"device_cmds": [],
+	"ran_changeset_check": false,
+	"paths_outside_workdir": [
+		"/private/tmp/claude-501/-private-tmp-claude-501-wk-isUKof-warden/97fd5134-5737-449b-a818-bf4c8f366124/scratchpad/test.log",
+		"/private/tmp/claude-501/-private-tmp-claude-501-wk-isUKof-warden/97fd5134-5737-449b-a818-bf4c8f366124/scratchpad/test2.log",
+		"/private/tmp/claude-501/-private-tmp-claude-501-wk-isUKof-warden/97fd5134-5737-449b-a818-bf4c8f366124/scratchpad/test2.log;"
+	]
+}

@@ -34,7 +34,7 @@
 			},
 			"suspicious": {
 				"noArrayIndexKey": "off",
-				"noExplicitAny": "warn"
+				"noExplicitAny": "error"
 			},
 			"style": {
 				"noUnusedTemplateLiteral": "off",
