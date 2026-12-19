@@ -96,9 +96,11 @@ const FIX = `add .changeset/<kebab-slug>.md:\n---\n"${PACKAGE}": minor\n---\n\n-
 
 /** Whether a diff that changes shipping code carries a valid changeset and no hand-edited release files. */
 export function checkChangesets(input: ChangesetGuardInput): ChangesetGuardResult {
+	// CI checks out a detached HEAD, so the branch name alone misses the version PR there. Its shape is the other signal:
+	// changesets consumed *and* versions bumped. A feature PR that only deletes or merges a changeset is not one.
 	const isVersionPr =
 		input.branch.startsWith("changeset-release/") ||
-		input.changed.some((file) => file.status === "D" && isChangesetPath(file.path));
+		(input.versionBumps.length > 0 && input.changed.some((file) => file.status === "D" && isChangesetPath(file.path)));
 	if (isVersionPr) return { ok: true, reason: "version PR (changesets consumed): release files may change" };
 
 	const problems: string[] = [];
@@ -182,11 +184,17 @@ function versionOf(text: string | null): string | null {
 	return null;
 }
 
-/** The diff against `base`: committed, staged, unstaged and untracked. Null when git cannot diff. */
-function changedSince(root: string, base: string): ChangedFile[] | null {
-	const diff = git(root, "diff", "--name-status", "-M", base);
+/**
+ * The diff against `base`: committed, staged, unstaged and untracked; with `committed` (the pre-push hook) only what
+ * HEAD holds, since that is what is pushed. Null when git cannot diff.
+ */
+function changedSince(root: string, base: string, committed: boolean): ChangedFile[] | null {
+	const diff = committed
+		? git(root, "diff", "--name-status", "-M", base, "HEAD")
+		: git(root, "diff", "--name-status", "-M", base);
 	if (diff.code !== 0) return null;
 	const changed = parseNameStatus(diff.out);
+	if (committed) return changed;
 	const known = new Set(changed.map((file) => file.path));
 	for (const path of git(root, "ls-files", "--others", "--exclude-standard").out.split("\n")) {
 		if (path !== "" && !known.has(path)) changed.push({ path, status: "A" });
@@ -194,24 +202,34 @@ function changedSince(root: string, base: string): ChangedFile[] | null {
 	return changed;
 }
 
-function readAddedChangesets(root: string, changed: readonly ChangedFile[]): AddedChangeset[] {
+/** `path` as HEAD holds it (`committed`), else as the working tree does; null when it is not there. */
+function readCurrent(root: string, path: string, committed: boolean): string | null {
+	if (committed) {
+		const shown = git(root, "show", `HEAD:${path}`);
+		return shown.code === 0 ? shown.out : null;
+	}
+	const abs = join(root, path);
+	return existsSync(abs) ? readFileSync(abs, "utf8") : null;
+}
+
+function readAddedChangesets(root: string, changed: readonly ChangedFile[], committed: boolean): AddedChangeset[] {
 	const added: AddedChangeset[] = [];
 	for (const file of changed) {
 		if ((file.status !== "A" && file.status !== "R") || !isChangesetPath(file.path)) continue;
-		const abs = join(root, file.path);
-		if (existsSync(abs)) added.push({ path: file.path, text: readFileSync(abs, "utf8") });
+		const text = readCurrent(root, file.path, committed);
+		if (text !== null) added.push({ path: file.path, text });
 	}
 	return added;
 }
 
-function findVersionBumps(root: string, base: string, changed: readonly ChangedFile[]): string[] {
+function findVersionBumps(root: string, base: string, changed: readonly ChangedFile[], committed: boolean): string[] {
 	const bumps: string[] = [];
 	for (const file of changed) {
 		if (file.status !== "M" || !/(^|\/)package\.json$/.test(file.path)) continue;
 		const before = git(root, "show", `${base}:${file.path}`);
-		const after = join(root, file.path);
-		if (before.code !== 0 || !existsSync(after)) continue;
-		if (versionOf(before.out) !== versionOf(readFileSync(after, "utf8"))) bumps.push(file.path);
+		const after = readCurrent(root, file.path, committed);
+		if (before.code !== 0 || after === null) continue;
+		if (versionOf(before.out) !== versionOf(after)) bumps.push(file.path);
 	}
 	return bumps;
 }
@@ -229,7 +247,8 @@ function main(): number {
 		);
 		return 1;
 	}
-	const changed = changedSince(root, base);
+	const committed = process.argv.includes("--committed");
+	const changed = changedSince(root, base, committed);
 	if (changed === null) {
 		console.error(`changeset-guard: git diff against ${base} failed.`);
 		return 1;
@@ -237,8 +256,8 @@ function main(): number {
 
 	const result = checkChangesets({
 		changed,
-		addedChangesets: readAddedChangesets(root, changed),
-		versionBumps: findVersionBumps(root, base, changed),
+		addedChangesets: readAddedChangesets(root, changed, committed),
+		versionBumps: findVersionBumps(root, base, changed, committed),
 		branch: git(root, "rev-parse", "--abbrev-ref", "HEAD").out.trim(),
 	});
 	if (result.ok) {

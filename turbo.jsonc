@@ -171,6 +171,17 @@
 				"$TURBO_ROOT$/packages/*/tsconfig.json",
 				"$TURBO_ROOT$/apps/*/src/**",
 				"$TURBO_ROOT$/packages/*/src/**",
+				// repo-rules.test.ts's design-system scan also reads these (every tracked .ts/.tsx/.css outside src/)
+				"$TURBO_ROOT$/apps/cli/scripts/**",
+				"$TURBO_ROOT$/apps/example/*.ts",
+				"$TURBO_ROOT$/apps/example/demos/**",
+				"$TURBO_ROOT$/apps/example/e2e/**",
+				"$TURBO_ROOT$/apps/example/modules/*/*.ts",
+				"$TURBO_ROOT$/apps/example/scripts/**",
+				"$TURBO_ROOT$/packages/*/scripts/**",
+				"$TURBO_ROOT$/packages/e2e-bench/suites/**",
+				"$TURBO_ROOT$/packages/e2e/native/scripts/**",
+				"$TURBO_ROOT$/packages/e2e/native/android/scripts/**",
 				"$TURBO_ROOT$/apps/docs/Dockerfile",
 				"$TURBO_ROOT$/apps/docs/vite.config.*"
 			]
