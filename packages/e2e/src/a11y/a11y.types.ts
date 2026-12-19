@@ -61,7 +61,10 @@ export type A11yAuditOptions = {
 export type A11yAuditResult = {
 	issues: readonly A11yIssue[];
 	checked: number;
+	/** the engines that found at least one issue (kept for compatibility; see `ran`) */
 	sources: readonly A11yIssue["source"][];
+	/** every engine that ran, clean or not: `warden` always, `xcuitest` / `atf` when the native audit ran and was not skipped */
+	ran: readonly A11yIssue["source"][];
 	skipped: readonly { source: A11yIssue["source"]; reason: string }[];
 };
 
@@ -78,7 +81,20 @@ export type A11yEventSource = "uiad" | "inject";
 export type A11yEventKind = "announcement" | "live-region" | "screen-changed" | "layout-changed";
 
 /**
+ * How urgently the app asked for it to be spoken: `polite` waits for current speech, `assertive` interrupts it. iOS
+ * sets it on announcements (`queue: true` = polite, anything else assertive); Android on live-region changes (the
+ * node's `accessibilityLiveRegion`). Android's `TYPE_ANNOUNCEMENT` and screen/layout changes carry none.
+ */
+export type A11yPoliteness = "polite" | "assertive";
+
+/**
  * Something the app told assistive technology, in the order it happened (WDN-A11Y, A11Y-8). `text` is the announced
  * string (announcements and live regions); screen/layout changes carry none. `at` is epoch ms on the device.
  */
-export type A11yEvent = { kind: A11yEventKind; text?: string; at: number; source: A11yEventSource };
+export type A11yEvent = {
+	kind: A11yEventKind;
+	text?: string;
+	at: number;
+	source: A11yEventSource;
+	politeness?: A11yPoliteness;
+};

@@ -1,0 +1,6 @@
+{"kind":"announcement","at":1797690000000,"text":"Saved","politeness":"polite"}
+{"kind":"announcement","at":1797690000120,"text":"Network error","politeness":"assertive"}
+{"kind":"announcement","at":1797690000250,"text":"Item added","politeness":"assertive"}
+{"kind":"screen-changed","at":1797690000400}
+{"kind":"layout-changed","at":1797690000550}
+{"kind":"announcement","at":1797690000700,"text":"AXAnnouncementTypeSpeechDidFinish","politeness":"assertive"}

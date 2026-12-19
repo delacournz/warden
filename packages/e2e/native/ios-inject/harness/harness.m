@@ -708,6 +708,22 @@ static void kacl_add(NSString *json) {
   emit(@{ @"event": @"kacl-add", @"status": @(status), @"adds": g_k_adds, @"probes": g_k_probes });
 }
 
+/** `a11y-line <json>`: the events-file line for an announcement. {"text":s,"as":"string"|"attributed","queue"?:v}; `queue` is
+ *  set as UIAccessibilitySpeechAttributeQueueAnnouncement (any JSON value; absent = no attribute). */
+static void a11y_line(NSString *json) {
+  NSDictionary *a = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+  typedef NSString *(*LineFn)(id, long long);
+  LineFn fn = (LineFn)dlsym(RTLD_DEFAULT, "warden_inject_a11y_announcement_line");
+  if (!fn) { emit(@{ @"event": @"a11y-line", @"error": @"no warden_inject_a11y_announcement_line" }); return; }
+  NSString *text = a[@"text"] ?: @"";
+  id arg = text;
+  if ([a[@"as"] isEqualToString:@"attributed"]) {
+    NSDictionary *attrs = a[@"queue"] ? @{ @"UIAccessibilitySpeechAttributeQueueAnnouncement": a[@"queue"] } : @{};
+    arg = [[NSAttributedString alloc] initWithString:text attributes:attrs];
+  } else if ([a[@"as"] isEqualToString:@"none"]) arg = [NSNull null];
+  emit(@{ @"event": @"a11y-line", @"line": fn(arg, 1797690000000LL) });
+}
+
 static nw_path_monitor_t g_monitor;
 
 int main(void) {
@@ -719,6 +735,7 @@ int main(void) {
       if ([cmd hasPrefix:@"pk-run "]) { pk_run([cmd substringFromIndex:7]); continue; }
       if ([cmd isEqualToString:@"kacl-parse"]) { kacl_parse_table(); continue; }
       if ([cmd hasPrefix:@"kacl-parse-text "]) { emit(@{ @"event": @"kacl-parse-text", @"parsed": k_parse([cmd substringFromIndex:16]) }); continue; }
+      if ([cmd hasPrefix:@"a11y-line "]) { a11y_line([cmd substringFromIndex:10]); continue; }
       if ([cmd hasPrefix:@"kacl-run "]) { kacl_run([cmd substringFromIndex:9]); continue; }
       if ([cmd hasPrefix:@"kacl-add "]) { kacl_add([cmd substringFromIndex:9]); continue; }
       if ([cmd hasPrefix:@"cam-"]) {

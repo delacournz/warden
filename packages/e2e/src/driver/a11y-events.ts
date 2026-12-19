@@ -1,5 +1,5 @@
 import type { Result } from "@delacour/warden-types/result";
-import type { A11yEvent, A11yEventKind, A11yEventSource } from "../a11y/a11y.types";
+import type { A11yEvent, A11yEventKind, A11yEventSource, A11yPoliteness } from "../a11y/a11y.types";
 import type { Driver, DriverResult } from "./driver.types";
 
 /**
@@ -29,10 +29,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** One event object (either platform's wire shape is the same), or undefined when malformed. */
 /** iOS posts its own keyboard click / sound cues as announcements; no app said them. */
 const SYSTEM_ANNOUNCEMENT = /^AXAnnouncementType/;
 
+/**
+ * One event object (either platform's wire shape is the same), or undefined when malformed. An unknown `politeness`
+ * is left out rather than failing the read.
+ */
 export function parseA11yEvent(value: unknown, source: A11yEventSource): A11yEvent | undefined {
 	if (!isRecord(value) || typeof value.kind !== "string" || !KINDS.has(value.kind)) return undefined;
 	if (typeof value.at !== "number" || !Number.isFinite(value.at)) return undefined;
@@ -42,10 +45,13 @@ export function parseA11yEvent(value: unknown, source: A11yEventSource): A11yEve
 		...(typeof value.text === "string" && value.text !== "" ? { text: value.text } : {}),
 		at: value.at,
 		source,
+		...(value.politeness === "polite" || value.politeness === "assertive"
+			? { politeness: value.politeness as A11yPoliteness }
+			: {}),
 	};
 }
 
-/** The `a11yEvents` reply of `warden-uiad`: `{events:[{kind,text,at}], cursor, lost?}`. */
+/** The `a11yEvents` reply of `warden-uiad`: `{events:[{kind,text,politeness?,at}], cursor, lost?}` (politeness: server 0.8.0+). */
 export function parseUiadA11yEvents(data: unknown): Result<A11yEventsRead, string> {
 	if (!isRecord(data) || !Array.isArray(data.events) || typeof data.cursor !== "number") {
 		return { success: false, error: "warden-uiad answered a11yEvents with an unexpected shape" };

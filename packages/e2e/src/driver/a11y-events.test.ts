@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { parseA11yEvent, parseInjectEvents, parseUiadA11yEvents } from "./a11y-events";
 
 const line = (o: object): string => `${JSON.stringify(o)}\n`;
@@ -81,5 +82,56 @@ describe("iOS system announcement noise", () => {
 	test("AXAnnouncementType* keyboard sounds are dropped", () => {
 		const text = `${JSON.stringify({ kind: "announcement", text: "AXAnnouncementTypeKeyboardClickSound", at: 1 })}\n${JSON.stringify({ kind: "announcement", text: "Saved", at: 2 })}\n`;
 		expect(parseInjectEvents(text).events.map((e) => e.text)).toEqual(["Saved"]);
+	});
+});
+
+describe("politeness", () => {
+	const fixture = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+
+	test("keeps polite / assertive and ignores any other value instead of failing the read", () => {
+		expect(parseA11yEvent({ kind: "announcement", text: "Saved", at: 1, politeness: "polite" }, "inject")).toEqual({
+			kind: "announcement",
+			text: "Saved",
+			at: 1,
+			source: "inject",
+			politeness: "polite",
+		});
+		expect(parseA11yEvent({ kind: "live-region", text: "x", at: 1, politeness: "rude" }, "uiad")).toEqual({
+			kind: "live-region",
+			text: "x",
+			at: 1,
+			source: "uiad",
+		});
+		expect(parseA11yEvent({ kind: "live-region", text: "x", at: 1, politeness: 2 }, "uiad")).not.toHaveProperty(
+			"politeness"
+		);
+	});
+
+	test("the inject events file: announcements carry it, screen/layout changes do not, system cues are dropped", () => {
+		const read = parseInjectEvents(fixture("./ios/fixtures/inject-a11y-events.ndjson"));
+		expect(read.events.map((e) => [e.kind, e.text, e.politeness])).toEqual([
+			["announcement", "Saved", "polite"],
+			["announcement", "Network error", "assertive"],
+			["announcement", "Item added", "assertive"],
+			["screen-changed", undefined, undefined],
+			["layout-changed", undefined, undefined],
+		]);
+	});
+
+	test("the uiad a11yEvents reply: live regions carry it, TYPE_ANNOUNCEMENT has none", () => {
+		const reply = fixture("./android/fixtures/uiad-a11y-events.ndjson")
+			.split("\n")
+			.filter((l) => l.trim() !== "")
+			.map((l) => JSON.parse(l) as { op?: string; data?: unknown })
+			.find((l) => l.op === undefined && l.data !== undefined);
+		const read = parseUiadA11yEvents(reply?.data);
+		expect(read.success).toBe(true);
+		if (!read.success) return;
+		expect(read.data.events.map((e) => [e.kind, e.text, e.politeness])).toEqual([
+			["announcement", "Saved", undefined],
+			["live-region", "count 1", "polite"],
+			["live-region", "Error: name required", "assertive"],
+		]);
+		expect(read.data.cursor).toBe(3);
 	});
 });
