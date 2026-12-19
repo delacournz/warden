@@ -31,11 +31,15 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      # Pullfrog strips *_TOKEN vars from the agent's shell, so a `bun install` the agent runs
-      # 401s on `@delacournz/*` (GitHub Packages). Install here, outside the agent, so node_modules
-      # (incl. `@delacournz/apogee` and happy-dom) is ready and the token never reaches the agent.
-      # NPM_READ_TOKEN (classic PAT, read:packages) covers the design systems; the job token
-      # covers only packages that grant this repo Actions access. Same as ci.yml.
+      # Warms bun's global cache (~/.bun/install/cache) with the `@delacournz/*` tarballs (GitHub
+      # Packages). Pullfrog then checks out the PR and runs its own `bun install --frozen-lockfile`
+      # (and the agent may run more) with *_TOKEN vars stripped, so without a warm cache those
+      # 401. With it, `@delacournz/*` resolve from the cache and anything the PR adds from public
+      # npm needs no token, so the PR's own lockfile installs and the token never reaches the
+      # agent. This installs the dispatch ref (develop), so a PR that adds or bumps a
+      # `@delacournz/*` package still 401s on that one. NPM_READ_TOKEN (classic PAT,
+      # read:packages) covers the design systems; the job token covers only packages that grant
+      # this repo Actions access. Same as ci.yml.
       - name: Install dependencies
         run: bun install --frozen-lockfile
         env:
