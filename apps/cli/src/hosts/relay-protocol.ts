@@ -1,3 +1,7 @@
+import type { CapacityReason } from "@delacour/warden-core/claim-errors";
+import type { MemoryPressure } from "@delacour/warden-core/host";
+import type { WaitReason } from "@delacour/warden-core/queue";
+
 /**
  * The relay wire protocol (`warden host serve --uplink` ⇄ warden-api ⇄ `warden __relay-dial`). One WebSocket per
  * host uplink carries many channels; one WebSocket per laptop dial carries one. Each channel is exactly what one
@@ -6,13 +10,116 @@
  * - Text frames are control (`RelayControl`, JSON). `ch` is set on the uplink, absent on a dial (one channel).
  * - Binary frames are data: byte 0 the stream (`STREAM`), bytes 1–4 the channel (big-endian uint32, 0 on a dial),
  *   the rest the bytes.
+ *
+ * Proto 2 adds three uplink control frames: `hello` (host → relay, first frame), `stat` (host → relay, every
+ * `STAT_INTERVAL_MS` ± `STAT_JITTER`) and `policy` (relay → host, on connect and on change), and `org` on
+ * `open.owner`. A host that never sends `hello` is proto 1. `relay-frames.golden.json` holds one example of every
+ * frame, plus frames that must be refused; warden-api copies it verbatim.
  */
+
+/** the protocol version a `hello` announces */
+export const RELAY_PROTO = 2;
+
+/** what a proto 2 host can do; a `hello` may list caps this build does not know, and they are kept */
+export const HOST_CAPS = ["stat", "policy"] as const;
+export type HostCap = (typeof HOST_CAPS)[number];
+
+/** Limits both ends hold to. Exported only: later phases enforce them. */
+export const RELAY_LIMITS = {
+	/** largest frame, text or binary, in bytes (1 MiB) */
+	maxFrameBytes: 1024 * 1024,
+	/** words in an `open.cmd` */
+	maxCmdWords: 64,
+	/** UTF-8 bytes across all `open.cmd` words (16 KiB) */
+	maxCmdBytes: 16 * 1024,
+	/** open channels on one host uplink */
+	maxChannelsPerHost: 32,
+	/** open channels per dialling user */
+	maxChannelsPerUser: 8,
+} as const;
+
+/** a host sends `stat` this often … */
+export const STAT_INTERVAL_MS = 15_000;
+/** … give or take this share of the interval, at random, so hosts do not report in step */
+export const STAT_JITTER = 0.2;
+/** the relay marks a host offline after this many intervals with no `stat` (or when the socket closes) */
+export const STAT_MISSED_OFFLINE = 4;
+
+/**
+ * WebSocket close codes the relay sends that mean "don't come back" (`uplink.ts` `UPLINK_FINAL_CODES`):
+ * the token was refused (4401) or revoked (4403), another uplink for this host took over (4409: the newest wins,
+ * so two never fight), or the hosted session ended (4410).
+ */
+export const RELAY_CLOSE = {
+	tokenRefused: 4401,
+	tokenRevoked: 4403,
+	replaced: 4409,
+	sessionEnded: 4410,
+} as const;
+export type RelayCloseCode = (typeof RELAY_CLOSE)[keyof typeof RELAY_CLOSE];
 
 export const STREAM = { stdin: 0, stdout: 1, stderr: 2 } as const;
 export type Stream = (typeof STREAM)[keyof typeof STREAM];
 
-/** who the relay says the laptop is (from the user's API session, never from the laptop) */
-export type RelayOwner = { machineId: string; user: string };
+/**
+ * Who the relay says the laptop is (from the user's API session, never from the laptop): opaque ids the relay
+ * sets. `org` is optional only because a proto 1 relay never sends it; a decoder never invents one.
+ */
+export type RelayOwner = { machineId: string; user: string; org?: string };
+
+/** `warden capacity`'s memory pressure, or `unknown` when it could not be read */
+export type StatPressure = MemoryPressure | "unknown";
+
+/**
+ * What a host reports every `STAT_INTERVAL_MS`: the `warden capacity --json` figures plus a queue summary.
+ * Counts and enums only: there is no place for user names, labels, paths, pids, udids or lease ids.
+ */
+export type RelayStat = {
+	t: "stat";
+	/** `WARDEN_CAPACITY=on` on the host: the budget gates claims */
+	enforced: boolean;
+	/** `totalMemGb` to one decimal; core counts are integers */
+	host: { totalMemGb: number; perfCores: number; effCores: number };
+	/** `memMb` an integer, `cpu` = perfCores × 0.6 (fractional), `maxUnits` an integer or null for no cap */
+	budget: { memMb: number; cpu: number; maxUnits: number | null };
+	/** `memMb` an integer, `units` the cpu units booted (fractional with cost overrides), `booted` per platform */
+	usage: { memMb: number; units: number; ios: { booted: number }; android: { booted: number } };
+	pressure: StatPressure;
+	/** per platform, what one more boot would run out of now; null = it fits */
+	blocked: { ios: CapacityReason | null; android: CapacityReason | null };
+	/** claims waiting (`warden queue`), and how many per reason; a reason with no claims is left out, a reason this build does not know is dropped whatever its value */
+	queue: { depth: number; byReason: Partial<Record<WaitReason, number>> };
+	/** what the host measures in use, 0–100; null until it has a reading */
+	measured: { memUsedPct: number | null; cpuUsedPct: number | null };
+	/** a count of active owners on the host, an integer ≥ 0 */
+	activeOwners: number;
+};
+
+/** What the relay lets a host run. null = no limit. */
+export type RelayPolicy = {
+	t: "policy";
+	/** device count cap, an integer ≥ 0 */
+	maxDevices: number | null;
+	/** share of host memory, 0–100 */
+	maxMemPct: number | null;
+	/** share of host cpu, 0–100 */
+	maxCpuPct: number | null;
+	/** a claim is refused while another owner holds a lease on this host */
+	exclusive: boolean;
+};
+
+/** A host's first frame on a proto 2 uplink. */
+export type RelayHello = {
+	t: "hello";
+	/** an integer ≥ 2 */
+	proto: number;
+	/** the host's warden version */
+	version: string;
+	os: string;
+	arch: string;
+	/** `HOST_CAPS`, and any this build does not know */
+	caps: string[];
+};
 
 /** relay failures a dial can get instead of an exit code */
 export type RelayErrorCode = "HOST_OFFLINE" | "HOST_EXPIRED" | "HOST_UNKNOWN" | "HOST_AUTH" | "RELAY";
@@ -25,7 +132,13 @@ export type RelayControl =
 	/** the command ended (host → relay → laptop) */
 	| { t: "exit"; ch?: number; code: number }
 	/** relay → laptop: the channel could not run */
-	| { t: "error"; code: RelayErrorCode; message: string };
+	| { t: "error"; code: RelayErrorCode; message: string }
+	/** host → relay, first frame (proto 2) */
+	| RelayHello
+	/** host → relay, every `STAT_INTERVAL_MS` (proto 2) */
+	| RelayStat
+	/** relay → host, on connect and on change (proto 2) */
+	| RelayPolicy;
 
 const HEADER = 5;
 
@@ -71,7 +184,10 @@ function owner(o: object): { owner?: RelayOwner } | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
 	const machineId = field(value, "machineId");
 	const user = field(value, "user");
-	return typeof machineId === "string" && typeof user === "string" ? { owner: { machineId, user } } : undefined;
+	const org = field(value, "org");
+	if (typeof machineId !== "string" || typeof user !== "string") return undefined;
+	if (org === undefined) return { owner: { machineId, user } };
+	return typeof org === "string" ? { owner: { machineId, user, org } } : undefined;
 }
 
 function decodeOpen(o: object): RelayControl | undefined {
@@ -89,6 +205,195 @@ function decodeError(o: object): RelayControl | undefined {
 	return { t: "error", code, message };
 }
 
+function isObject(v: unknown): v is object {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** an object field, or undefined */
+function obj(o: object, key: string): object | undefined {
+	const v = field(o, key);
+	return isObject(v) ? v : undefined;
+}
+
+/** a finite number ≥ 0 */
+function amount(o: object, key: string): number | undefined {
+	const v = field(o, key);
+	return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+
+/** an integer ≥ 0 */
+function count(o: object, key: string): number | undefined {
+	const v = amount(o, key);
+	return v !== undefined && Number.isInteger(v) ? v : undefined;
+}
+
+/** a percentage 0–100 */
+function pct(o: object, key: string): number | undefined {
+	const v = amount(o, key);
+	return v !== undefined && v <= 100 ? v : undefined;
+}
+
+/** `read(o, key)`, or null when the field is null; undefined (refuse) when it is missing or bad */
+function orNull(
+	o: object,
+	key: string,
+	read: (o: object, key: string) => number | undefined
+): number | null | undefined {
+	return field(o, key) === null ? null : read(o, key);
+}
+
+function bool(o: object, key: string): boolean | undefined {
+	const v = field(o, key);
+	return typeof v === "boolean" ? v : undefined;
+}
+
+function str(o: object, key: string): string | undefined {
+	const v = field(o, key);
+	return typeof v === "string" ? v : undefined;
+}
+
+/** Record keys typed against core's unions, so a reason added there fails typecheck here until it is listed. */
+const PRESSURES: Record<StatPressure, true> = { normal: true, warn: true, critical: true, unknown: true };
+const CAPACITY_REASONS: Record<CapacityReason, true> = {
+	"ram-budget": true,
+	"cpu-budget": true,
+	"memory-pressure": true,
+	"host-load": true,
+};
+const WAIT_REASONS: Record<WaitReason, true> = {
+	"behind-earlier": true,
+	...CAPACITY_REASONS,
+	"device-limit": true,
+	"requester-limit": true,
+	"waiting-for-device": true,
+};
+
+function isPressure(v: unknown): v is StatPressure {
+	return typeof v === "string" && Object.hasOwn(PRESSURES, v);
+}
+
+function isCapacityReason(v: unknown): v is CapacityReason {
+	return typeof v === "string" && Object.hasOwn(CAPACITY_REASONS, v);
+}
+
+function isWaitReason(v: string): v is WaitReason {
+	return Object.hasOwn(WAIT_REASONS, v);
+}
+
+function blockReason(o: object, key: string): CapacityReason | null | undefined {
+	const v = field(o, key);
+	if (v === null) return null;
+	return isCapacityReason(v) ? v : undefined;
+}
+
+function decodeHello(o: object): RelayHello | undefined {
+	const proto = count(o, "proto");
+	const version = str(o, "version");
+	const os = str(o, "os");
+	const arch = str(o, "arch");
+	const caps = field(o, "caps");
+	if (proto === undefined || proto < RELAY_PROTO) return undefined;
+	if (version === undefined || os === undefined || arch === undefined) return undefined;
+	if (!Array.isArray(caps) || !caps.every((c): c is string => typeof c === "string")) return undefined;
+	return { t: "hello", proto, version, os, arch, caps: [...caps] };
+}
+
+function decodeByReason(o: object): Partial<Record<WaitReason, number>> | undefined {
+	const out: Partial<Record<WaitReason, number>> = {};
+	for (const key of Object.keys(o)) {
+		if (!isWaitReason(key)) continue;
+		const n = count(o, key);
+		if (n === undefined) return undefined;
+		out[key] = n;
+	}
+	return out;
+}
+
+function decodeStatHost(o: object): RelayStat["host"] | undefined {
+	const totalMemGb = amount(o, "totalMemGb");
+	const perfCores = count(o, "perfCores");
+	const effCores = count(o, "effCores");
+	if (totalMemGb === undefined || perfCores === undefined || effCores === undefined) return undefined;
+	return { totalMemGb, perfCores, effCores };
+}
+
+function decodeStatBudget(o: object): RelayStat["budget"] | undefined {
+	const memMb = count(o, "memMb");
+	const cpu = amount(o, "cpu");
+	const maxUnits = orNull(o, "maxUnits", count);
+	if (memMb === undefined || cpu === undefined || maxUnits === undefined) return undefined;
+	return { memMb, cpu, maxUnits };
+}
+
+function booted(o: object, key: string): { booted: number } | undefined {
+	const p = obj(o, key);
+	const n = p && count(p, "booted");
+	return n === undefined ? undefined : { booted: n };
+}
+
+function decodeStatUsage(o: object): RelayStat["usage"] | undefined {
+	const memMb = count(o, "memMb");
+	const units = amount(o, "units");
+	const ios = booted(o, "ios");
+	const android = booted(o, "android");
+	if (memMb === undefined || units === undefined || !ios || !android) return undefined;
+	return { memMb, units, ios, android };
+}
+
+function decodeStatQueue(o: object): RelayStat["queue"] | undefined {
+	const depth = count(o, "depth");
+	const reasons = obj(o, "byReason");
+	const byReason = reasons && decodeByReason(reasons);
+	return depth === undefined || !byReason ? undefined : { depth, byReason };
+}
+
+function decodeStat(o: object): RelayStat | undefined {
+	const enforced = bool(o, "enforced");
+	const hostO = obj(o, "host");
+	const budgetO = obj(o, "budget");
+	const usageO = obj(o, "usage");
+	const blockedO = obj(o, "blocked");
+	const queueO = obj(o, "queue");
+	const measuredO = obj(o, "measured");
+	const pressure = field(o, "pressure");
+	const activeOwners = count(o, "activeOwners");
+	if (enforced === undefined || activeOwners === undefined || !isPressure(pressure)) return undefined;
+	if (!hostO || !budgetO || !usageO || !blockedO || !queueO || !measuredO) return undefined;
+	const host = decodeStatHost(hostO);
+	const budget = decodeStatBudget(budgetO);
+	const usage = decodeStatUsage(usageO);
+	const queue = decodeStatQueue(queueO);
+	const ios = blockReason(blockedO, "ios");
+	const android = blockReason(blockedO, "android");
+	const memUsedPct = orNull(measuredO, "memUsedPct", pct);
+	const cpuUsedPct = orNull(measuredO, "cpuUsedPct", pct);
+	if (!host || !budget || !usage || !queue || ios === undefined || android === undefined) return undefined;
+	if (memUsedPct === undefined || cpuUsedPct === undefined) return undefined;
+	return {
+		t: "stat",
+		enforced,
+		host,
+		budget,
+		usage,
+		pressure,
+		blocked: { ios, android },
+		queue,
+		measured: { memUsedPct, cpuUsedPct },
+		activeOwners,
+	};
+}
+
+function decodePolicy(o: object): RelayPolicy | undefined {
+	const maxDevices = orNull(o, "maxDevices", count);
+	const maxMemPct = orNull(o, "maxMemPct", pct);
+	const maxCpuPct = orNull(o, "maxCpuPct", pct);
+	const exclusive = bool(o, "exclusive");
+	if (maxDevices === undefined || maxMemPct === undefined || maxCpuPct === undefined || exclusive === undefined) {
+		return undefined;
+	}
+	return { t: "policy", maxDevices, maxMemPct, maxCpuPct, exclusive };
+}
+
 /** A control frame, or undefined for anything malformed or unknown. */
 export function decodeControl(text: string): RelayControl | undefined {
 	let o: unknown;
@@ -100,6 +405,9 @@ export function decodeControl(text: string): RelayControl | undefined {
 	if (typeof o !== "object" || o === null || Array.isArray(o)) return undefined;
 	const t = field(o, "t");
 	if (t === "open") return decodeOpen(o);
+	if (t === "hello") return decodeHello(o);
+	if (t === "stat") return decodeStat(o);
+	if (t === "policy") return decodePolicy(o);
 	if (t === "error") return decodeError(o);
 	const ch = channel(o);
 	if (ch === undefined) return undefined;
@@ -107,4 +415,72 @@ export function decodeControl(text: string): RelayControl | undefined {
 	const code = field(o, "code");
 	if (t === "exit" && typeof code === "number" && Number.isInteger(code)) return { t, ...ch, code };
 	return undefined;
+}
+
+const withCh = (ch: number | undefined): { ch?: number } => (ch === undefined ? {} : { ch });
+
+/** Only the declared fields, in a fixed order, so a wider object passed in never leaks a key onto the wire. */
+function wireShape(frame: RelayControl): RelayControl {
+	switch (frame.t) {
+		case "open": {
+			const { owner: o } = frame;
+			const owner: RelayOwner | undefined =
+				o &&
+				(o.org === undefined
+					? { machineId: o.machineId, user: o.user }
+					: { machineId: o.machineId, user: o.user, org: o.org });
+			return { t: "open", ...withCh(frame.ch), cmd: [...frame.cmd], ...(owner ? { owner } : {}) };
+		}
+		case "eof":
+			return { t: "eof", ...withCh(frame.ch) };
+		case "exit":
+			return { t: "exit", ...withCh(frame.ch), code: frame.code };
+		case "error":
+			return { t: "error", code: frame.code, message: frame.message };
+		case "hello":
+			return {
+				t: "hello",
+				proto: frame.proto,
+				version: frame.version,
+				os: frame.os,
+				arch: frame.arch,
+				caps: [...frame.caps],
+			};
+		case "stat": {
+			const { host, budget, usage, blocked, queue, measured } = frame;
+			const byReason: Partial<Record<WaitReason, number>> = {};
+			for (const [key, n] of Object.entries(queue.byReason))
+				if (isWaitReason(key) && n !== undefined) byReason[key] = n;
+			return {
+				t: "stat",
+				enforced: frame.enforced,
+				host: { totalMemGb: host.totalMemGb, perfCores: host.perfCores, effCores: host.effCores },
+				budget: { memMb: budget.memMb, cpu: budget.cpu, maxUnits: budget.maxUnits },
+				usage: {
+					memMb: usage.memMb,
+					units: usage.units,
+					ios: { booted: usage.ios.booted },
+					android: { booted: usage.android.booted },
+				},
+				pressure: frame.pressure,
+				blocked: { ios: blocked.ios, android: blocked.android },
+				queue: { depth: queue.depth, byReason },
+				measured: { memUsedPct: measured.memUsedPct, cpuUsedPct: measured.cpuUsedPct },
+				activeOwners: frame.activeOwners,
+			};
+		}
+		case "policy":
+			return {
+				t: "policy",
+				maxDevices: frame.maxDevices,
+				maxMemPct: frame.maxMemPct,
+				maxCpuPct: frame.maxCpuPct,
+				exclusive: frame.exclusive,
+			};
+	}
+}
+
+/** A control frame as the JSON text it travels as; `decodeControl(encodeControl(f))` gives `f` back. */
+export function encodeControl(frame: RelayControl): string {
+	return JSON.stringify(wireShape(frame));
 }
