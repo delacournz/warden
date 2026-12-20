@@ -107,14 +107,19 @@ describe("warden host doctor (no name)", () => {
 		expect(doc.ok).toBe(true);
 		const byName = Object.fromEntries(doc.checks.map((c: { name: string }) => [c.name, c]));
 		expect(byName.enrollment).toMatchObject({ ok: true, detail: expect.stringContaining("host_1") });
-		expect(byName.service).toMatchObject({ ok: true, detail: "running (pid 12), no stat sent yet" });
+		expect(byName.service).toMatchObject({ ok: true, detail: "running (pid 12)" });
+		expect(byName.uplink).toMatchObject({
+			ok: true,
+			warning: true,
+			detail: expect.stringContaining("no stat sent yet"),
+		});
 		expect(byName.sleep).toMatchObject({ warning: true });
 		expect(byName["auto-login"]).toMatchObject({ warning: true });
 		expect(byName["remote-login"]).toMatchObject({ warning: true });
 		expect(ctx.stdout.join("")).not.toContain("whc_");
 	});
 
-	test("the service line says when the uplink last sent a stat", async () => {
+	test("the uplink line says when the uplink last sent a stat", async () => {
 		const ctx = enrolled(
 			fakeExec([
 				["launchctl print-disabled", { stdout: DISABLED_OFF }],
@@ -126,8 +131,68 @@ describe("warden host doctor (no name)", () => {
 		saveStatSent(ctx.store(), ctx.now() - 20_000);
 		expect(await createHostCommand(deps).run(ctx)).toBe(0);
 		const doc = JSON.parse(ctx.stdout.join(""));
-		const service = doc.checks.find((c: { name: string }) => c.name === "service");
-		expect(service).toMatchObject({ ok: true, detail: "running (pid 12), last stat sent 20s ago" });
+		const uplink = doc.checks.find((c: { name: string }) => c.name === "uplink");
+		expect(uplink).toEqual({ name: "uplink", ok: true, detail: "last stat sent 20s ago" });
+	});
+
+	test("enrolled --no-service with a hand-run uplink: the last stat is reported and the doctor passes", async () => {
+		const exec = fakeExec([
+			["launchctl print-disabled", { stdout: DISABLED_OFF }],
+			["launchctl print", { exitCode: 113 }],
+			["pmset -g", { stdout: PMSET_NEVER }],
+			["defaults read", { stdout: "runner\n" }],
+		]);
+		const ctx = testContext(["doctor", "--json"], { exec, os: "darwin" });
+		ctxs.push(ctx);
+		writeCredential(ctx.env, "whc_abcdefgh123");
+		saveEnrollment(ctx, {
+			hostId: "host_1",
+			organizationId: "org_1",
+			apiUrl: "https://api.example.test",
+			relayUrl: "wss://relay.example.test",
+			enrolledAt: 1,
+		});
+		saveStatSent(ctx.store(), ctx.now() - 5_000);
+		expect(await createHostCommand(deps).run(ctx)).toBe(0);
+		const doc = JSON.parse(ctx.stdout.join(""));
+		const byName = Object.fromEntries(doc.checks.map((c: { name: string }) => [c.name, c]));
+		expect(byName.service).toMatchObject({ ok: true, warning: true, detail: expect.stringContaining("not installed") });
+		expect(byName.uplink).toEqual({ name: "uplink", ok: true, detail: "last stat sent 5s ago" });
+	});
+
+	test("a stat older than the relay's offline window fails the uplink check, with what to run", async () => {
+		const ctx = enrolled(
+			fakeExec([
+				["launchctl print-disabled", { stdout: DISABLED_OFF }],
+				["launchctl print", { stdout: "\tstate = running\n\tpid = 12\n" }],
+				["pmset -g", { stdout: PMSET_NEVER }],
+				["defaults read", { stdout: "runner\n" }],
+			])
+		);
+		saveStatSent(ctx.store(), ctx.now() - 300_000);
+		expect(await createHostCommand(deps).run(ctx)).toBe(1);
+		const doc = JSON.parse(ctx.stdout.join(""));
+		const uplink = doc.checks.find((c: { name: string }) => c.name === "uplink");
+		expect(uplink).toMatchObject({ ok: false });
+		expect(String(uplink?.detail)).toContain("last stat sent 300s ago");
+		expect(String(uplink?.detail)).toContain("warden host service start");
+	});
+
+	test("off macOS an enrolled runner still gets the uplink line", async () => {
+		const ctx = testContext(["doctor", "--json"], { exec: fakeExec([["", {}]]), os: "linux" });
+		ctxs.push(ctx);
+		writeCredential(ctx.env, "whc_abcdefgh123");
+		saveEnrollment(ctx, {
+			hostId: "host_1",
+			organizationId: "org_1",
+			apiUrl: "https://api.example.test",
+			relayUrl: "wss://relay.example.test",
+			enrolledAt: 1,
+		});
+		saveStatSent(ctx.store(), ctx.now() - 1_000);
+		expect(await createHostCommand(deps).run(ctx)).toBe(0);
+		const doc = JSON.parse(ctx.stdout.join(""));
+		expect(doc.checks.map((c: { name: string }) => c.name)).toEqual(["enrollment", "uplink"]);
 	});
 
 	test("service not running fails the doctor", async () => {
