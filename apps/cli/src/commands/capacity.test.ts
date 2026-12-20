@@ -138,3 +138,114 @@ describe("warden capacity: warm pool", () => {
 		expect(ctx.stdout.join("\n")).toContain("ios/iphone-17 1/2");
 	});
 });
+
+describe("warden capacity: output pinned (the stat refactor keeps it byte-identical)", () => {
+	const sims = () =>
+		fakeSimctl([
+			wardenSim(1, "Booted"),
+			wardenSim(2, "Booted"),
+			wardenSim(3),
+			{ udid: "F1", name: "Mine", state: "Booted" },
+		]);
+	function seedSlim(c: TestContext) {
+		c.db.recordDevice({ platform: "ios", id: "U1", name: "warden-iphone-17-1" }, 1);
+		c.db.recordDevice({ platform: "ios", id: "U2", name: "warden-iphone-17-2" }, 1);
+		c.db.setSlimmed("ios", "U2", 2);
+	}
+
+	test("--json, enforced with a unit cap", async () => {
+		ctx = testContext(["--json"], { exec: sims() });
+		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "on", WARDEN_CAPACITY_HEADROOM_GB: "8", WARDEN_CAPACITY_MAX: "3" };
+		seedSlim(ctx);
+		expect(await capacityCommand.run(ctx)).toBe(0);
+		expect(ctx.stdout.join("\n")).toMatchInlineSnapshot(`
+		  "{
+		    "enforced": true,
+		    "enabled": true,
+		    "warm": {
+		      "enabled": false,
+		      "rows": []
+		    },
+		    "host": {
+		      "os": "darwin",
+		      "totalMemGb": 64,
+		      "perfCores": 20,
+		      "effCores": 4
+		    },
+		    "budget": {
+		      "memMb": 57344,
+		      "cpu": 12,
+		      "maxUnits": 3
+		    },
+		    "config": {
+		      "max": 3,
+		      "headroomGb": 8
+		    },
+		    "cost": {
+		      "ios": {
+		        "memMb": 4096,
+		        "cpu": 1
+		      },
+		      "android": {
+		        "memMb": 4096,
+		        "cpu": 2
+		      }
+		    },
+		    "slimCost": {
+		      "ios": {
+		        "memMb": 1792,
+		        "cpu": 1
+		      }
+		    },
+		    "usage": {
+		      "total": {
+		        "memMb": 9984,
+		        "units": 3
+		      },
+		      "ios": {
+		        "booted": 3,
+		        "warden": 2,
+		        "foreign": 1,
+		        "memMb": 9984,
+		        "units": 3
+		      },
+		      "android": {
+		        "booted": 0,
+		        "warden": 0,
+		        "foreign": 0,
+		        "memMb": 0,
+		        "units": 0
+		      }
+		    },
+		    "maxConcurrent": {
+		      "ios": 3,
+		      "android": 1
+		    },
+		    "pressure": "unknown",
+		    "explain": "fits: using 3.0/3.0 cpu units, 9984/57344 MB",
+		    "blocked": {
+		      "ios": "cpu-budget",
+		      "android": "cpu-budget"
+		    }
+		  }"
+		`);
+	});
+
+	test("text, not enforced", async () => {
+		ctx = testContext([], { exec: sims() });
+		seedSlim(ctx);
+		expect(await capacityCommand.run(ctx)).toBe(0);
+		expect(ctx.stdout.join("\n")).toMatchInlineSnapshot(`
+		  "host      darwin · 64 GB · 20 perf + 4 eff cores
+		  budget    48 GB · 12.0 cpu units  (limits not enforced: claims boot at once; WARDEN_CAPACITY=on enforces them)
+		  usage     3.0 units · 9984 MB booted
+		  pressure  unknown
+
+		  PLATFORM  BOOTED                   COST/DEVICE                     MAX ALONE
+		  ios       3 (2 warden, 1 foreign)  4096 MB (slim 1792 MB) / 1 cpu  12
+		  android   0 (0 warden, 0 foreign)  4096 MB / 2 cpu                 6
+
+		  fits: using 3.0/12.0 cpu units, 9984/49152 MB"
+		`);
+	});
+});

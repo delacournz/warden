@@ -1,0 +1,114 @@
+import { type Budget, hostBudget } from "@delacour/warden-core/capacity";
+import { isLeaseAlive, type PidAlive } from "@delacour/warden-core/liveness";
+import type { WaitReason } from "@delacour/warden-core/queue";
+import type { Lease, Owner, Resource } from "@delacour/warden-core/types";
+import {
+	budgetReport,
+	type CapacityInputs,
+	capacityFigures,
+	hostReport,
+	readCapacityInputs,
+	usageTotalReport,
+} from "../capacity-deps";
+import { queueSummary } from "../commands/queue";
+import type { CommandContext } from "../context";
+import { clampPct, type Measured } from "./measure";
+import { type RelayStat, STAT_INTERVAL_MS, STAT_JITTER } from "./relay-protocol";
+
+/** What the host measured, 0–100, null = no reading: `createMeasurer().sample().latest` (`measure.ts`). */
+export type MeasuredUsage = Measured;
+
+/** Everything `buildStat` reads, already gathered: it does no I/O. */
+export type StatInput = {
+	capacity: CapacityInputs;
+	/** the waiting claims (`store.listQueue()`); only `reason` is read */
+	queue: readonly { reason?: WaitReason }[];
+	/** every lease in the store (`store.listLeases()`) */
+	leases: readonly Lease[];
+	now: number;
+	pidAlive: PidAlive;
+	measured: MeasuredUsage;
+};
+
+/**
+ * Who counts as one user for `activeOwners`. The single place to change when owners carry `user` / `org`.
+ *
+ * Today: a relay or ssh laptop (`kind: "host"`) is its `user` id, so one user on two laptops is one owner; every
+ * local owner (agent session, shell, CI run) is this Mac's own login user, so together they are one owner.
+ */
+export function ownerIdentity(owner: Owner): string {
+	return owner.kind === "host" ? `host-user:${owner.user}` : "local";
+}
+
+/** a lease of something on this Mac (not a hosted cloud device, not a device on another Mac) */
+function onThisHost(resource: Resource): boolean {
+	return resource.kind !== "remote-device" && resource.kind !== "host-device";
+}
+
+/** Distinct users (`ownerIdentity`) holding a live lease of something on this Mac. */
+export function activeOwners(leases: readonly Lease[], now: number, pidAlive: PidAlive): number {
+	const users = new Set<string>();
+	for (const lease of leases) {
+		if (onThisHost(lease.resource) && isLeaseAlive(lease, now, pidAlive)) users.add(ownerIdentity(lease.owner));
+	}
+	return users.size;
+}
+
+/**
+ * The budget to report: the host's own `hostBudget` figures, which are always finite. `readCapacityBasis` already
+ * gives that; an unlimited budget handed in anyway (JSON would turn `Infinity` into null and the relay would refuse
+ * the frame) falls back to it, keeping its unit cap.
+ */
+function finiteBudget({ budget, host, config }: CapacityInputs["basis"]): Budget {
+	if (Number.isFinite(budget.memMb) && Number.isFinite(budget.cpu)) return budget;
+	return { ...hostBudget(host, config), maxUnits: budget.maxUnits };
+}
+
+/** The `stat` frame: the `warden capacity --json` and `warden queue --json` figures as counts and enums only. */
+export function buildStat(input: StatInput): RelayStat {
+	const { capacity } = input;
+	const figures = capacityFigures(capacity);
+	const host = hostReport(capacity.basis.host);
+	const budget = budgetReport(finiteBudget(capacity.basis));
+	const used = usageTotalReport(figures.used);
+	const queue = queueSummary(input.queue);
+	return {
+		t: "stat",
+		enforced: capacity.enforced,
+		host: { totalMemGb: host.totalMemGb, perfCores: host.perfCores, effCores: host.effCores },
+		budget: { memMb: budget.memMb, cpu: budget.cpu, maxUnits: budget.maxUnits },
+		usage: {
+			memMb: used.memMb,
+			units: used.units,
+			ios: { booted: figures.usage.ios.booted },
+			android: { booted: figures.usage.android.booted },
+		},
+		pressure: capacity.pressure,
+		blocked: { ios: figures.blocked.ios, android: figures.blocked.android },
+		queue: { depth: queue.depth, byReason: { ...queue.byReason } },
+		measured: { memUsedPct: clampPct(input.measured.memUsedPct), cpuUsedPct: clampPct(input.measured.cpuUsedPct) },
+		activeOwners: activeOwners(input.leases, input.now, input.pidAlive),
+	};
+}
+
+/** Gather a `StatInput` the way `warden capacity` and `warden queue` read theirs. */
+export async function readStatInput(
+	ctx: CommandContext,
+	owner: Owner,
+	measured: MeasuredUsage,
+	pidAlive: PidAlive
+): Promise<StatInput> {
+	const capacity = await readCapacityInputs(ctx, owner);
+	const store = ctx.store();
+	return { capacity, queue: store.listQueue(), leases: store.listLeases(), now: ctx.now(), pidAlive, measured };
+}
+
+/**
+ * Milliseconds until the next `stat`: `STAT_INTERVAL_MS` ± `STAT_JITTER`, so hosts do not report in step.
+ * `random` is `Math.random`-like; a value outside [0, 1) is clamped into it.
+ */
+export function nextStatDelayMs(random: () => number): number {
+	const r = random();
+	const unit = Number.isFinite(r) ? Math.min(Math.max(r, 0), 1) : 0.5;
+	return Math.round(STAT_INTERVAL_MS * (1 + (2 * unit - 1) * STAT_JITTER));
+}

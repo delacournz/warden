@@ -1,0 +1,237 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { UNLIMITED_BUDGET } from "@delacour/warden-core/capacity";
+import { PRIORITY, type WaitReason } from "@delacour/warden-core/queue";
+import type { Lease, Owner, Resource } from "@delacour/warden-core/types";
+import { resolveOwner } from "../claim-flags";
+import { capacityCommand } from "../commands/capacity";
+import { queueCommand } from "../commands/queue";
+import { fakeSimctl, wardenSim } from "../simctl.testing";
+import { type TestContext, testContext } from "../testing";
+import { decodeControl, encodeControl, STAT_INTERVAL_MS, STAT_JITTER } from "./relay-protocol";
+import { activeOwners, buildStat, type MeasuredUsage, nextStatDelayMs, ownerIdentity, readStatInput } from "./stat";
+
+let ctx: TestContext | undefined;
+afterEach(() => ctx?.cleanup());
+
+const NOW = 10 * 60_000;
+const agent: Owner = {
+	kind: "agent",
+	sessionId: "sess-secret",
+	cwd: "/Users/someone/secret-repo",
+	repo: "secret-repo",
+};
+const NO_READING: MeasuredUsage = { memUsedPct: null, cpuUsedPct: null };
+
+function enqueue(c: TestContext, id: string, enqueuedAt: number, reason?: WaitReason) {
+	c.db.enqueue({
+		id,
+		platform: "ios",
+		profile: "iphone-17",
+		units: 1,
+		priority: PRIORITY.normal,
+		enqueuedAt,
+		heartbeatAt: enqueuedAt,
+		owner: agent,
+		pid: 424242,
+		label: "label-secret",
+		...(reason !== undefined ? { reason } : {}),
+	});
+}
+
+/** One fake host: three booted sims (one foreign, one slimmed), a stopped one, three waiting claims. */
+function fakeHost(argv: string[]): TestContext {
+	const c = testContext(argv, {
+		now: () => NOW,
+		exec: fakeSimctl([
+			wardenSim(1, "Booted"),
+			wardenSim(2, "Booted"),
+			wardenSim(3),
+			{ udid: "UDID-SECRET", name: "Mine", state: "Booted" },
+		]),
+	});
+	c.env = { ...c.env, WARDEN_CAPACITY: "on", WARDEN_CAPACITY_HEADROOM_GB: "8", WARDEN_CAPACITY_MAX: "3" };
+	c.db.recordDevice({ platform: "ios", id: "U1", name: "warden-iphone-17-1" }, 1);
+	c.db.recordDevice({ platform: "ios", id: "U2", name: "warden-iphone-17-2" }, 1);
+	c.db.setSlimmed("ios", "U2", 2);
+	enqueue(c, "q_a", 0, "ram-budget");
+	enqueue(c, "q_b", 60_000, "ram-budget");
+	enqueue(c, "q_c", 120_000, "device-limit");
+	enqueue(c, "q_legacy", 180_000);
+	return c;
+}
+
+async function statOf(c: TestContext, measured = NO_READING) {
+	return buildStat(await readStatInput(c, resolveOwner(c), measured, () => true));
+}
+
+describe("buildStat", () => {
+	test("equals the `capacity --json` and `queue --json` figures for the same host", async () => {
+		ctx = fakeHost(["--json"]);
+		expect(await capacityCommand.run(ctx)).toBe(0);
+		const cap = JSON.parse(ctx.stdout.join("\n"));
+		ctx.stdout.length = 0;
+		expect(await queueCommand.run(ctx)).toBe(0);
+		const q = JSON.parse(ctx.stdout.join("\n"));
+		const stat = await statOf(ctx);
+
+		expect(stat.enforced).toBe(cap.enforced);
+		expect(stat.host).toEqual({
+			totalMemGb: cap.host.totalMemGb,
+			perfCores: cap.host.perfCores,
+			effCores: cap.host.effCores,
+		});
+		expect(stat.budget).toEqual(cap.budget);
+		expect(stat.usage).toEqual({
+			memMb: cap.usage.total.memMb,
+			units: cap.usage.total.units,
+			ios: { booted: cap.usage.ios.booted },
+			android: { booted: cap.usage.android.booted },
+		});
+		expect(stat.pressure).toBe(cap.pressure);
+		expect(stat.blocked).toEqual(cap.blocked);
+		expect(stat.queue.depth).toBe(q.queue.length);
+		const counted: Record<string, number> = {};
+		for (const r of q.queue as { reason?: string }[]) if (r.reason) counted[r.reason] = (counted[r.reason] ?? 0) + 1;
+		expect(stat.queue.byReason).toEqual(counted);
+	});
+
+	test("queue: depth counts every claim (reason-less too), byReason leaves zero reasons out", async () => {
+		ctx = fakeHost(["--json"]);
+		const stat = await statOf(ctx);
+		expect(stat.queue).toEqual({ depth: 4, byReason: { "ram-budget": 2, "device-limit": 1 } });
+	});
+
+	test("survives the frame codec unchanged", async () => {
+		ctx = fakeHost(["--json"]);
+		const stat = await statOf(ctx, { memUsedPct: 61.5, cpuUsedPct: 12.25 });
+		expect(decodeControl(encodeControl(stat))).toStrictEqual(stat);
+		const cold = await statOf(ctx);
+		expect(decodeControl(encodeControl(cold))).toStrictEqual(cold);
+	});
+
+	test("an unlimited budget still yields the finite host figures (never Infinity, which JSON turns into null)", async () => {
+		ctx = fakeHost(["--json"]);
+		const input = await readStatInput(ctx, resolveOwner(ctx), NO_READING, () => true);
+		const stat = buildStat({
+			...input,
+			capacity: { ...input.capacity, basis: { ...input.capacity.basis, budget: UNLIMITED_BUDGET } },
+		});
+		expect(Number.isFinite(stat.budget.memMb)).toBe(true);
+		expect(Number.isFinite(stat.budget.cpu)).toBe(true);
+		expect(stat.budget).toEqual({ memMb: 57344, cpu: 12, maxUnits: null });
+		expect(decodeControl(encodeControl(stat))).toStrictEqual(stat);
+	});
+
+	test("capacity not enforced: still the finite host budget", async () => {
+		ctx = fakeHost(["--json"]);
+		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "off" };
+		const stat = await statOf(ctx);
+		expect(stat.enforced).toBe(false);
+		expect(stat.budget).toEqual({ memMb: 57344, cpu: 12, maxUnits: 3 });
+	});
+
+	test("a bad measured value goes out as null, an out-of-range one is clamped", async () => {
+		ctx = fakeHost(["--json"]);
+		const input = await readStatInput(ctx, resolveOwner(ctx), NO_READING, () => true);
+		expect(buildStat({ ...input, measured: { memUsedPct: Number.NaN, cpuUsedPct: 140 } }).measured).toEqual({
+			memUsedPct: null,
+			cpuUsedPct: 100,
+		});
+	});
+
+	test("carries no name, label, path, pid, udid or lease id", async () => {
+		ctx = fakeHost(["--json"]);
+		const lease = ctx.db.insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "U1", name: "warden-iphone-17-1" },
+				owner: agent,
+				ttlMs: 60_000,
+				label: "label-secret",
+				pid: 424242,
+			},
+			NOW
+		);
+		const text = encodeControl(await statOf(ctx));
+		for (const secret of [
+			"label-secret",
+			"424242",
+			"sess-secret",
+			"secret-repo",
+			"UDID-SECRET",
+			"U1",
+			"warden-iphone",
+			lease.id,
+			"q_a",
+			"/Users",
+		]) {
+			expect(text).not.toContain(secret);
+		}
+	});
+});
+
+describe("activeOwners", () => {
+	const device = (id: string): Resource => ({ kind: "device", platform: "ios", id, name: id });
+	const lease = (owner: Owner, resource: Resource, heartbeatAt = NOW): Lease => ({
+		id: `l-${resource.kind}-${heartbeatAt}`,
+		resource,
+		owner,
+		acquiredAt: heartbeatAt,
+		heartbeatAt,
+		ttlMs: 60_000,
+	});
+	const laptopA1: Owner = { kind: "host", machineId: "m1", user: "user-a" };
+	const laptopA2: Owner = { kind: "host", machineId: "m2", user: "user-a" };
+	const laptopB: Owner = { kind: "host", machineId: "m3", user: "user-b" };
+	const localAgent: Owner = { kind: "agent", sessionId: "s1", cwd: "/w" };
+	const localShell: Owner = { kind: "user", pid: 1, cwd: "/w" };
+
+	test("distinct users: one relay user on two laptops is one, every local session is the Mac's one user", () => {
+		const leases = [
+			lease(laptopA1, device("a")),
+			lease(laptopA2, device("b")),
+			lease(laptopB, { kind: "port", port: 8081 }),
+			lease(localAgent, device("c")),
+			lease(localShell, { kind: "build", key: "k" }),
+		];
+		expect(activeOwners(leases, NOW, () => false)).toBe(3);
+	});
+
+	test("expired leases and leases of devices on other machines are not counted", () => {
+		const leases = [
+			lease(laptopA1, device("a"), NOW - 10 * 60_000),
+			lease(localAgent, { kind: "remote-device", platform: "ios", id: "r", name: "r" }),
+			lease(localAgent, { kind: "host-device", host: "h", remoteLeaseId: "x", platform: "ios", id: "d", name: "d" }),
+		];
+		expect(activeOwners(leases, NOW, () => false)).toBe(0);
+		expect(activeOwners([], NOW, () => false)).toBe(0);
+	});
+
+	test("ownerIdentity: a relay user by its user id, a local owner as the Mac's user", () => {
+		expect(ownerIdentity(laptopA1)).toBe(ownerIdentity(laptopA2));
+		expect(ownerIdentity(laptopA1)).not.toBe(ownerIdentity(laptopB));
+		expect(ownerIdentity(localAgent)).toBe(ownerIdentity(localShell));
+		expect(ownerIdentity({ kind: "ci", runId: "r" })).toBe(ownerIdentity(localAgent));
+	});
+});
+
+describe("nextStatDelayMs", () => {
+	test(`${STAT_INTERVAL_MS} ms ± ${STAT_JITTER * 100}%`, () => {
+		expect(nextStatDelayMs(() => 0)).toBe(12_000);
+		expect(nextStatDelayMs(() => 0.5)).toBe(15_000);
+		expect(nextStatDelayMs(() => 0.999_999)).toBeLessThanOrEqual(18_000);
+		expect(nextStatDelayMs(() => 0.999_999)).toBeGreaterThan(17_999);
+	});
+
+	test("a random source out of [0, 1) stays inside the bounds", () => {
+		for (const r of [-1, 2, Number.NaN]) {
+			const ms = nextStatDelayMs(() => r);
+			expect(ms).toBeGreaterThanOrEqual(12_000);
+			expect(ms).toBeLessThanOrEqual(18_000);
+		}
+		for (let i = 0; i < 1000; i++) {
+			const ms = nextStatDelayMs(Math.random);
+			expect(ms).toBeGreaterThanOrEqual(12_000);
+			expect(ms).toBeLessThanOrEqual(18_000);
+		}
+	});
+});

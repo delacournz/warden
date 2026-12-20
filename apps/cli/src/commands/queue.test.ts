@@ -101,3 +101,81 @@ describe("warden queue", () => {
 		expect(text).toContain("memory-pressure");
 	});
 });
+
+describe("warden queue: output pinned (the stat refactor keeps it byte-identical)", () => {
+	function seed(c: TestContext) {
+		row(c, "q_polling", PRIORITY.interactive, 0, undefined, "device-limit");
+		row(c, "q_gated", PRIORITY.low, 5 * 60_000, "nightly", "ram-budget");
+		row(c, "q_legacy", PRIORITY.normal, 6 * 60_000);
+	}
+
+	test("--json", async () => {
+		ctx = testContext(["--json"], { now: () => 10 * 60_000 });
+		seed(ctx);
+		expect(await queueCommand.run(ctx)).toBe(0);
+		expect(ctx.stdout.join("\n").replaceAll(String(process.pid), "<pid>")).toMatchInlineSnapshot(`
+		  "{
+		    "queue": [
+		      {
+		        "position": 1,
+		        "id": "q_legacy",
+		        "priority": "normal",
+		        "effectivePriority": 10,
+		        "aged": 0,
+		        "ageMs": 240000,
+		        "platform": "ios",
+		        "profile": "iphone-17",
+		        "units": 1,
+		        "owner": "agent abc",
+		        "where": "salient/cowrie@main",
+		        "pid": <pid>
+		      },
+		      {
+		        "position": 2,
+		        "reason": "ram-budget",
+		        "id": "q_gated",
+		        "priority": "low",
+		        "effectivePriority": 0,
+		        "aged": 0,
+		        "ageMs": 300000,
+		        "platform": "ios",
+		        "profile": "iphone-17",
+		        "units": 1,
+		        "owner": "agent abc",
+		        "where": "salient/cowrie@main",
+		        "label": "nightly",
+		        "pid": <pid>
+		      },
+		      {
+		        "reason": "device-limit",
+		        "id": "q_polling",
+		        "priority": "interactive",
+		        "effectivePriority": 40,
+		        "aged": 10,
+		        "ageMs": 600000,
+		        "platform": "ios",
+		        "profile": "iphone-17",
+		        "units": 1,
+		        "owner": "agent abc",
+		        "where": "salient/cowrie@main",
+		        "pid": <pid>
+		      }
+		    ],
+		    "enforced": false
+		  }"
+		`);
+	});
+
+	test("text", async () => {
+		ctx = testContext([], { now: () => 10 * 60_000 });
+		seed(ctx);
+		expect(await queueCommand.run(ctx)).toBe(0);
+		expect(ctx.stdout.join("\n").replaceAll(String(process.pid), "<pid>")).toMatchInlineSnapshot(`
+		  "#  PRIORITY         REASON        AGE  PLATFORM  PROFILE    UNITS  OWNER      REPO/WORKTREE        LABEL    PID
+		  1  normal                         4m   ios       iphone-17  1      agent abc  salient/cowrie@main           <pid>
+		  2  low              ram-budget    5m   ios       iphone-17  1      agent abc  salient/cowrie@main  nightly  <pid>
+		  -  interactive +10  device-limit  10m  ios       iphone-17  1      agent abc  salient/cowrie@main           <pid>
+		  capacity limits not enforced (WARDEN_CAPACITY=on to enforce)"
+		`);
+	});
+});
