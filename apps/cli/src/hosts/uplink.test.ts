@@ -484,6 +484,32 @@ describe("channel lifetime", () => {
 		expect(h.stub.procs[0]?.kills).toBeGreaterThan(0);
 	});
 
+	test("a process holding the channel's output after the leader exited cannot keep the channel: exit after the grace", async () => {
+		const never = () => new ReadableStream<Uint8Array>({ start: () => undefined });
+		let resolveExit: (code: number) => void = () => undefined;
+		const spawn: ChannelSpawn = () => ({
+			write: () => undefined,
+			end: () => undefined,
+			kill: () => undefined,
+			stdout: never(),
+			stderr: never(),
+			exited: new Promise<number>((r) => {
+				resolveExit = r;
+			}),
+		});
+		const h = harness({ spawn, drainGraceMs: 10 });
+		h.open();
+		open(h, 1);
+		await flush();
+		resolveExit(0);
+		await Bun.sleep(30);
+		await flush();
+		expect(h.controls()).toContainEqual({ t: "exit", ch: 1, code: 0 });
+		open(h, 1);
+		await flush();
+		expect(h.controls().filter((c) => c?.t === "exit")).toHaveLength(1);
+	});
+
 	test("socket close kills every channel's group", async () => {
 		const h = harness();
 		h.open();

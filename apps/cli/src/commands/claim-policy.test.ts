@@ -49,6 +49,21 @@ describe("claim under the runner policy", () => {
 		expect(JSON.parse(c.stdout.join("\n")).error.code).toBe("NO_CAPACITY");
 	});
 
+	test("a repeat of an earlier claim (same --idempotency-key) at the cap returns its leases, not NO_CAPACITY", async () => {
+		const first = ctx(alice, { maxDevices: 2 });
+		first.argv.push("--idempotency-key", "k1");
+		expect(await claimCommand.run(first)).toBe(0);
+		const again = testContext(["ios", "--json", "--no-wait", "--idempotency-key", "k1"], {
+			exec: fakeSimctl([wardenSim(1, "Booted"), wardenSim(2, "Booted")]),
+			store: first.store,
+			now: first.now,
+		});
+		ctxs.push(again);
+		again.env[HOST_OWNER_ENV] = hostOwnerEnv(alice);
+		expect(await claimCommand.run(again)).toBe(0);
+		expect(JSON.parse(again.stdout.join("\n")).leases[0].action).toBe("reuse");
+	});
+
 	test("an ssh caller (no org) is not held by the policy", async () => {
 		const c = ctx(sshCarol, { exclusive: true, maxDevices: 0 });
 		expect(await claimCommand.run(c)).toBe(0);

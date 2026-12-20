@@ -156,6 +156,8 @@ export type UplinkOptions = {
 	/** `Math.random`-like: stat jitter and redial jitter */
 	random?: () => number;
 	log?: (line: string) => void;
+	/** after a channel's leader exits, how long its output may drain (default {@link DRAIN_GRACE_MS}) */
+	drainGraceMs?: number;
 	/** aborting closes the uplink (1000) and ends its channels */
 	signal?: AbortSignal;
 };
@@ -197,11 +199,27 @@ export function openProblem(
 	return undefined;
 }
 
-async function pump(stream: ReadableStream<Uint8Array>, send: (chunk: Uint8Array) => void): Promise<void> {
+/** after a channel's leader exits, how long its output may still drain before the readers are cut */
+export const DRAIN_GRACE_MS = 2_000;
+
+/** Forward a stream until it ends or `stop` settles (then the reader is cancelled, whatever still holds the pipe). */
+async function pump(
+	stream: ReadableStream<Uint8Array>,
+	send: (chunk: Uint8Array) => void,
+	stop: Promise<void>
+): Promise<void> {
+	const reader = stream.getReader();
+	const stopped = stop.then(() => ({ done: true as const, value: undefined }));
 	try {
-		for await (const chunk of stream) send(chunk);
+		for (;;) {
+			const next = await Promise.race([reader.read(), stopped]);
+			if (next.done) break;
+			send(next.value);
+		}
 	} catch {
 		// the stream broke with its process: nothing more to forward
+	} finally {
+		reader.cancel().catch(() => undefined);
 	}
 }
 
@@ -273,13 +291,14 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		}
 		const channel: Channel = { proc, user: owner.user, stdinOpen: true };
 		channels.set(ch, channel);
-		const out = pump(proc.stdout, (c) => send(encodeData(STREAM.stdout, ch, c)));
-		const err = pump(proc.stderr, (c) => send(encodeData(STREAM.stderr, ch, c)));
 		const exited = proc.exited.then((code) => {
 			// a process the command left behind (a served driver) must not hold the channel open
 			proc.kill();
 			return code;
 		});
+		const grace = exited.then(() => new Promise<void>((r) => setTimeout(r, o.drainGraceMs ?? DRAIN_GRACE_MS)));
+		const out = pump(proc.stdout, (c) => send(encodeData(STREAM.stdout, ch, c)), grace);
+		const err = pump(proc.stderr, (c) => send(encodeData(STREAM.stderr, ch, c)), grace);
 		void Promise.all([exited, out, err]).then(([code]) => {
 			if (channels.get(ch) === channel) channels.delete(ch);
 			control({ t: "exit", ch, code });

@@ -78,12 +78,19 @@ type RelayPolicyStep =
 /**
  * A caller the relay vouched for (a host owner with an org, via `__host-serve --relay-owner`) first passes the
  * runner policy the uplink stored (`hosts/policy-claim.ts`): `exclusive` refuses (exit 2), the device cap waits
- * out of the claim's own `--wait`, the RAM/CPU ceilings hold new boots. Local and ssh callers go straight through.
+ * out of the claim's own `--wait`, the RAM/CPU ceilings hold new boots. A repeat under an idempotency key already
+ * on record takes no new device, so only the ceilings apply. Local and ssh callers go straight through.
  */
-async function relayPolicy(ctx: CommandContext, owner: Owner, flags: ClaimFlags): Promise<RelayPolicyStep> {
+async function relayPolicy(
+	ctx: CommandContext,
+	owner: Owner,
+	flags: ClaimFlags,
+	idempotencyKey: string | undefined
+): Promise<RelayPolicyStep> {
 	if (owner.kind !== "host" || owner.org === undefined) return { kind: "go", flags };
-	const { relayPolicyGate } = await import("../hosts/policy-claim");
+	const { isRepeatClaim, relayPolicyGate } = await import("../hosts/policy-claim");
 	const gate = await relayPolicyGate({
+		repeat: isRepeatClaim(ctx.store(), owner, idempotencyKey),
 		store: ctx.store(),
 		owner,
 		count: flags.request.count,
@@ -128,7 +135,7 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 	// before the spinner and any lease: several usable phones are asked about, or refused (ambiguous_device, exit 2)
 	const picked = await pickPhysical(ctx, owner, [flags.data], { prompt: canPrompt(ctx, { json: opts.json }) });
 	if (picked.kind !== "ok") return reportPick(ctx, "claim", picked);
-	const relay = await relayPolicy(ctx, owner, picked.flags[0] ?? flags.data);
+	const relay = await relayPolicy(ctx, owner, picked.flags[0] ?? flags.data, idempotencyKeyOf(ctx, opts));
 	if (relay.kind === "stop") return relay.code;
 	const claimFlags = relay.flags;
 	const { count, profile, physical } = claimFlags.request;

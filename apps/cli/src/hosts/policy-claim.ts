@@ -1,6 +1,7 @@
 import type { CapacityDeps } from "@delacour/warden-core/claim";
 import { claimError } from "@delacour/warden-core/claim-errors";
 import { processAlive } from "@delacour/warden-core/liveness";
+import { ownerKey } from "@delacour/warden-core/store";
 import type { Lease, Owner } from "@delacour/warden-core/types";
 import { overCeiling, policyGate, readMeasured, readPolicy, withPolicyPressure } from "./policy";
 
@@ -17,6 +18,15 @@ export type RelayClaimGate =
 
 type GateStore = { getMeta(key: string): string | undefined; listLeases(): Lease[] };
 
+/** true when `owner` already has a claim on record under `key` (`claim --idempotency-key`) */
+export function isRepeatClaim(
+	store: { getClaimKey(ownerKey: string, key: string): unknown },
+	owner: Owner,
+	key: string | undefined
+): boolean {
+	return key !== undefined && store.getClaimKey(ownerKey(owner), key) !== undefined;
+}
+
 /**
  * The runner policy in front of a relay owner's `claim` (`hosts/policy.ts`). `exclusive` refuses; at `maxDevices`
  * the claim waits, re-reading the policy and leases every {@link POLICY_POLL_MS}, for at most `waitMs`, then ends
@@ -30,12 +40,17 @@ export async function relayPolicyGate(input: {
 	waitMs: number;
 	now: () => number;
 	sleep: (ms: number) => Promise<void>;
+	/** a repeat of this owner's earlier claim (its idempotency key is on record): it takes no new device */
+	repeat?: boolean;
 }): Promise<RelayClaimGate> {
 	const { store, owner, count, waitMs, now, sleep } = input;
 	const started = now();
 	for (;;) {
 		const policy = readPolicy(store);
-		const gate = policyGate({ policy, owner, leases: store.listLeases(), now: now(), pidAlive: processAlive, count });
+		const gate =
+			input.repeat === true
+				? { kind: "ok" as const }
+				: policyGate({ policy, owner, leases: store.listLeases(), now: now(), pidAlive: processAlive, count });
 		const waited = now() - started;
 		if (gate.kind === "refused") return gate;
 		if (gate.kind === "ok") {
