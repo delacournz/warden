@@ -66,8 +66,9 @@ export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
 export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promise<number> {
 	const target = uplinkTarget(ctx, flags);
 	if (!target.success) {
-		reportError(ctx, SCOPE, target.error);
-		return 1;
+		// exit 0: a restart cannot fix a missing enrolment or credential, so the LaunchAgent (SuccessfulExit false) stops here
+		reportError(ctx, SCOPE, `not starting: ${target.error}`);
+		return 0;
 	}
 	const stop = new AbortController();
 	const onSignal = () => stop.abort();

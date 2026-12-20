@@ -77,9 +77,27 @@ describe("hostToken", () => {
 });
 
 describe("uplinkHost", () => {
-	test("not enrolled: exit 1 with the fix", async () => {
+	test("not enrolled: exit 0 (the LaunchAgent does not restart it) with one line naming the fix", async () => {
 		const c = ctx();
-		expect(await uplinkHost(c, {})).toBe(1);
-		expect(c.stderr.join("\n")).toContain("warden host enroll");
+		expect(await uplinkHost(c, {})).toBe(0);
+		const lines = c.stderr.filter((l) => l.trim() !== "");
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toContain("not starting");
+		expect(lines[0]).toContain("warden host enroll");
+	});
+
+	test("an unreadable or empty credential: exit 0 with one line, the credential never printed", async () => {
+		const c = ctx();
+		enrol(c);
+		expect(await uplinkHost(c, { tokenFile: `${c.env.WARDEN_HOME}/missing-token` })).toBe(0);
+		const empty = ctx();
+		const file = enrol(empty);
+		writeFileSync(file, "\n");
+		expect(await uplinkHost(empty, {})).toBe(0);
+		for (const t of [c, empty]) {
+			const lines = t.stderr.filter((l) => l.trim() !== "");
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toContain("not starting");
+		}
 	});
 });
