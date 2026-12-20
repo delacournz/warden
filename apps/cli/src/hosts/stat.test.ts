@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { UNLIMITED_BUDGET } from "@delacour/warden-core/capacity";
 import { PRIORITY, type WaitReason } from "@delacour/warden-core/queue";
-import type { Lease, Owner, Resource } from "@delacour/warden-core/types";
+import { hostOwnerFromRelay, type Lease, type Owner, type Resource, sameOwner } from "@delacour/warden-core/types";
 import { resolveOwner } from "../claim-flags";
 import { capacityCommand } from "../commands/capacity";
 import { queueCommand } from "../commands/queue";
@@ -220,6 +220,20 @@ describe("activeOwners", () => {
 			lease(localShell, device("e")),
 		];
 		expect(activeOwners(leases, NOW, () => false)).toBe(3);
+	});
+
+	test("owner is machine id + user + org: one user is one owner across laptops and orgs, two users in one org are two", () => {
+		const relayA: Owner = hostOwnerFromRelay({ machineId: "m4", user: "user-a", org: "org-1" });
+		const relayAOtherOrg: Owner = hostOwnerFromRelay({ machineId: "m5", user: "user-a", org: "org-2" });
+		const relayC: Owner = hostOwnerFromRelay({ machineId: "m4", user: "user-c", org: "org-1" });
+		const leases = [
+			lease(laptopA1, device("a")),
+			lease(relayA, device("b")),
+			lease(relayAOtherOrg, device("c")),
+			lease(relayC, device("d")),
+		];
+		expect(sameOwner(relayA, relayC)).toBe(false);
+		expect(activeOwners(leases, NOW, () => false)).toBe(2);
 	});
 
 	test("only device leases count: an owner holding just a port or a build lease is not active", () => {

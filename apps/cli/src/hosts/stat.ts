@@ -31,10 +31,10 @@ export type StatInput = {
 };
 
 /**
- * Who counts as one user for `activeOwners`. The single place to change when owners carry `user` / `org`.
- *
- * Today: a relay or ssh laptop (`kind: "host"`) is its `user` id, so one user on two laptops is one owner; every
- * local owner (agent session, shell, CI run) is this Mac's own login user, so together they are one owner.
+ * Who counts as one user for `activeOwners`. A host owner is machine id + user (+ org); only `user` names the person,
+ * so a relay or ssh laptop (`kind: "host"`) is its `user` id: one user on two laptops, or in two orgs, is one owner,
+ * while two users of one org are two. Every local owner (agent session, shell, CI run) is this Mac's own login user,
+ * so together they are one owner.
  */
 export function ownerIdentity(owner: Owner): string {
 	return owner.kind === "host" ? `host-user:${owner.user}` : "local";
