@@ -170,6 +170,24 @@ describe("createCpuSampler", () => {
 		expect(sampler()).toBe(0);
 	});
 
+	test("readings whose times are read lazily (Bun's os.cpus) are copied at sample time", () => {
+		const clock = { busy: 0, idle: 0 };
+		const lazy = (): CpuInfo[] => [
+			{
+				model: "lazy",
+				speed: 0,
+				get times() {
+					return { user: clock.busy, nice: 0, sys: 0, idle: clock.idle, irq: 0 };
+				},
+			},
+		];
+		const sampler = createCpuSampler({ cpus: lazy, platform: "darwin" });
+		expect(sampler()).toBeNull();
+		clock.busy += 30;
+		clock.idle += 70;
+		expect(sampler()).toBe(30);
+	});
+
 	test("off darwin it never reads", () => {
 		let reads = 0;
 		const sampler = createCpuSampler({

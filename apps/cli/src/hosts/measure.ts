@@ -55,7 +55,14 @@ export async function readMemUsedPct({ exec, platform, totalMem }: MemDeps): Pro
 	}
 }
 
-function cpuTotals(cpus: readonly CpuInfo[]): { busy: number; total: number } {
+/** Busy and total CPU time summed over every core, copied out of an `os.cpus()` reading. */
+export type CpuTicks = { cores: number; busy: number; total: number };
+
+/**
+ * Copy the numbers now. Bun's `os.cpus()` fills `times` lazily, on first access: an array held until the next
+ * beat and read then reports that beat's counters, so two held readings always look identical (zero delta).
+ */
+export function cpuTicks(cpus: readonly CpuInfo[]): CpuTicks {
 	let busy = 0;
 	let total = 0;
 	for (const { times } of cpus) {
@@ -63,32 +70,35 @@ function cpuTotals(cpus: readonly CpuInfo[]): { busy: number; total: number } {
 		busy += all - times.idle;
 		total += all;
 	}
-	return { busy, total };
+	return { cores: cpus.length, busy, total };
 }
 
 /**
- * CPU in use between two `os.cpus()` readings, % over every core. Null when no time passed (a zero delta), a
- * counter went backwards, or the core count changed: a reading there would be NaN or nonsense.
+ * CPU in use between two readings, % over every core. Null when no time passed (a zero delta), a counter went
+ * backwards, or the core count changed: a reading there would be NaN or nonsense.
  */
-export function cpuUsedPct(before: readonly CpuInfo[], after: readonly CpuInfo[]): number | null {
-	if (before.length === 0 || before.length !== after.length) return null;
-	const a = cpuTotals(before);
-	const b = cpuTotals(after);
-	const busy = b.busy - a.busy;
-	const total = b.total - a.total;
+export function cpuPctBetween(before: CpuTicks, after: CpuTicks): number | null {
+	if (before.cores === 0 || before.cores !== after.cores) return null;
+	const busy = after.busy - before.busy;
+	const total = after.total - before.total;
 	if (!(total > 0) || busy < 0) return null;
 	return clampPct((busy * 100) / total);
+}
+
+/** `cpuPctBetween` over two `os.cpus()` readings. */
+export function cpuUsedPct(before: readonly CpuInfo[], after: readonly CpuInfo[]): number | null {
+	return cpuPctBetween(cpuTicks(before), cpuTicks(after));
 }
 
 export type CpuDeps = { cpus: () => readonly CpuInfo[]; platform: NodeJS.Platform };
 
 /** A sampler: each call returns the CPU % since the previous call; the first call (no previous) is null. */
 export function createCpuSampler({ cpus, platform }: CpuDeps): () => number | null {
-	let previous: readonly CpuInfo[] | undefined;
+	let previous: CpuTicks | undefined;
 	return () => {
 		if (platform !== "darwin") return null;
-		const now = cpus();
-		const pct = previous === undefined ? null : cpuUsedPct(previous, now);
+		const now = cpuTicks(cpus());
+		const pct = previous === undefined ? null : cpuPctBetween(previous, now);
 		previous = now;
 		return pct;
 	};

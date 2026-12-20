@@ -1,4 +1,4 @@
-import { type Budget, hostBudget } from "@delacour/warden-core/capacity";
+import { hostBudget } from "@delacour/warden-core/capacity";
 import { isLeaseAlive, type PidAlive } from "@delacour/warden-core/liveness";
 import type { WaitReason } from "@delacour/warden-core/queue";
 import type { Lease, Owner, Resource } from "@delacour/warden-core/types";
@@ -55,21 +55,22 @@ export function activeOwners(leases: readonly Lease[], now: number, pidAlive: Pi
 }
 
 /**
- * The budget to report: the host's own `hostBudget` figures, which are always finite. `readCapacityBasis` already
- * gives that; an unlimited budget handed in anyway (JSON would turn `Infinity` into null and the relay would refuse
- * the frame) falls back to it, keeping its unit cap.
+ * The inputs with a finite budget: the host's own `hostBudget`, which `readCapacityBasis` already gives. An
+ * unlimited budget handed in anyway (JSON would turn `Infinity` into null and the relay would refuse the frame)
+ * is replaced by it whole, so the reported budget, `blocked` and the unit cap stay what `warden capacity` shows.
  */
-function finiteBudget({ budget, host, config }: CapacityInputs["basis"]): Budget {
-	if (Number.isFinite(budget.memMb) && Number.isFinite(budget.cpu)) return budget;
-	return { ...hostBudget(host, config), maxUnits: budget.maxUnits };
+function withFiniteBudget(capacity: CapacityInputs): CapacityInputs {
+	const { budget, host, config } = capacity.basis;
+	if (Number.isFinite(budget.memMb) && Number.isFinite(budget.cpu)) return capacity;
+	return { ...capacity, basis: { ...capacity.basis, budget: hostBudget(host, config) } };
 }
 
 /** The `stat` frame: the `warden capacity --json` and `warden queue --json` figures as counts and enums only. */
 export function buildStat(input: StatInput): RelayStat {
-	const { capacity } = input;
+	const capacity = withFiniteBudget(input.capacity);
 	const figures = capacityFigures(capacity);
 	const host = hostReport(capacity.basis.host);
-	const budget = budgetReport(finiteBudget(capacity.basis));
+	const budget = budgetReport(capacity.basis.budget);
 	const used = usageTotalReport(figures.used);
 	const queue = queueSummary(input.queue);
 	return {

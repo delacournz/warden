@@ -95,6 +95,30 @@ describe("buildStat", () => {
 		expect(stat.queue.byReason).toEqual(counted);
 	});
 
+	test("a readable non-normal pressure holds the next boot, in `capacity --json` and in the stat alike", async () => {
+		const pressured = () =>
+			testContext(["--json"], {
+				now: () => NOW,
+				exec: fakeSimctl(
+					[wardenSim(1, "Booted")],
+					[],
+					[
+						["sysctl -n kern.memorystatus_vm_pressure_level", { stdout: "4\n" }],
+						["cat /proc/meminfo", { stdout: "MemTotal: 1000000 kB\nMemAvailable: 10000 kB\n" }],
+					]
+				),
+			});
+		ctx = pressured();
+		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "on", WARDEN_CAPACITY_HEADROOM_GB: "8" };
+		expect(await capacityCommand.run(ctx)).toBe(0);
+		const cap = JSON.parse(ctx.stdout.join("\n"));
+		expect(cap.pressure).toBe("critical");
+		expect(cap.blocked).toEqual({ ios: "memory-pressure", android: "memory-pressure" });
+		const stat = await statOf(ctx);
+		expect(stat.pressure).toBe("critical");
+		expect(stat.blocked).toEqual(cap.blocked);
+	});
+
 	test("queue: depth counts every claim (reason-less too), byReason leaves zero reasons out", async () => {
 		ctx = fakeHost(["--json"]);
 		const stat = await statOf(ctx);
@@ -118,7 +142,9 @@ describe("buildStat", () => {
 		});
 		expect(Number.isFinite(stat.budget.memMb)).toBe(true);
 		expect(Number.isFinite(stat.budget.cpu)).toBe(true);
-		expect(stat.budget).toEqual({ memMb: 57344, cpu: 12, maxUnits: null });
+		expect(stat.budget).toEqual({ memMb: 57344, cpu: 12, maxUnits: 3 });
+		expect(stat.blocked).toEqual((await statOf(ctx)).blocked);
+		expect(stat.blocked).toEqual({ ios: "cpu-budget", android: "cpu-budget" });
 		expect(decodeControl(encodeControl(stat))).toStrictEqual(stat);
 	});
 
