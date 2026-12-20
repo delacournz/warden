@@ -142,6 +142,21 @@ describe("safeUnpack", () => {
 			],
 			why: "..",
 		},
+		{
+			what: "a long name that climbs out, hidden behind a pax path",
+			entries: [
+				...APP,
+				{ type: "longname", name: "../evil" },
+				{ type: "pax", records: { path: "Example.app/ok" } },
+				{ type: "file", name: "placeholder", body: "x" },
+			],
+			why: "..",
+		},
+		{
+			what: "a directory header with data",
+			entries: [...APP, { type: "dir", name: "Example.app/d/", body: "x".repeat(600) }],
+			why: "directory",
+		},
 	];
 
 	for (const { what, entries, why } of refusals) {

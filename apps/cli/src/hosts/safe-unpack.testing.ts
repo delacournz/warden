@@ -2,7 +2,7 @@
 
 export type TarEntry =
 	| { type: "file"; name: string; body?: string; mode?: number }
-	| { type: "dir"; name: string }
+	| { type: "dir"; name: string; body?: string }
 	| { type: "symlink"; name: string; target: string }
 	| { type: "hardlink"; name: string; target: string }
 	| { type: "fifo"; name: string }
@@ -63,9 +63,11 @@ export function tarOf(entries: readonly TarEntry[]): Uint8Array {
 				parts.push(header(entry.name, "0", body.length, entry.mode ?? 0o644), ...padded(body));
 				break;
 			}
-			case "dir":
-				parts.push(header(entry.name, "5", 0, 0o755));
+			case "dir": {
+				const body = new TextEncoder().encode(entry.body ?? "");
+				parts.push(header(entry.name, "5", body.length, 0o755), ...padded(body));
 				break;
+			}
 			case "symlink":
 				parts.push(header(entry.name, "2", 0, 0o777, entry.target));
 				break;

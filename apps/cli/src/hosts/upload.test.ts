@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
 	chmodSync,
 	existsSync,
+	linkSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -14,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { putHost } from "@delacour/warden-core/hosts/registry";
+import { checkArgs, defaultPathRoots } from "@delacour/warden-e2e/driver/remote/remote-server";
 import { type TestContext, testContext } from "../testing";
 import { streamOf, tarOf } from "./safe-unpack.testing";
 import {
@@ -181,7 +183,50 @@ describe("receiveUpload", () => {
 	});
 });
 
+describe("an upload installs through the served driver's policy", () => {
+	for (const kind of ["app", "apk"] as const) {
+		test(`a received ${kind} is what app.install accepts`, async () => {
+			const src = tmp();
+			let build: string;
+			if (kind === "app") build = appBundle(src);
+			else {
+				build = join(src, "app-release.apk");
+				writeFileSync(build, "apk");
+			}
+			const hash = await treeHash(build);
+			const tar = await packTree(build, tmp());
+			const home = tmp();
+			const name = kind === "app" ? "Example.app" : "app-release.apk";
+			const got = await receiveUpload(home, { hash, name }, Bun.file(tar).stream());
+			if (!got.success) throw new Error(got.error);
+			const checked = checkArgs("app.install", [got.data], defaultPathRoots("SIM-1", { WARDEN_HOME: home }));
+			expect(checked.success).toBe(true);
+		});
+	}
+});
+
 describe("uploadToHost", () => {
+	test("a build holding a hard link is refused before anything is sent", async () => {
+		const ctx = testContext([]);
+		ctxs.push(ctx);
+		putHost(ctx.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
+		const app = appBundle(tmp());
+		linkSync(join(app, "Info.plist"), join(app, "Copy.plist"));
+		let sent = false;
+		ctx.exec = async () => {
+			sent = true;
+			return { exitCode: 0, stdout: JSON.stringify({ present: false, path: "/h/x" }), stderr: "" };
+		};
+		const r = await uploadToHost(ctx, "mac", app, {
+			upload: async () => {
+				sent = true;
+				return { exitCode: 0, stdout: "", stderr: "" };
+			},
+		});
+		expect(!r.success && r.error).toContain("hard link");
+		expect(sent).toBe(false);
+	});
+
 	test("a build holding a symlink is refused before anything is sent", async () => {
 		const ctx = testContext([]);
 		ctxs.push(ctx);

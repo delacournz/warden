@@ -79,7 +79,8 @@ export type ServedOp = DriverOp | OptionalOp | `app.${AppOp}` | StreamOp;
  * How one op's arguments are checked before the driver sees them. Every kind also refuses a path-like key
  * (`path`, `file`, `dir`, `…Path`, `…File`, `…Dir`) anywhere in the arguments that the policy does not declare.
  * - `plain`: no argument names a file;
- * - `opaque`: the listed arguments are data for the app (a push payload), never read as a path, so not scanned;
+ * - `opaque`: the listed arguments are data for the app or the client's own snapshot (a push payload, a launch's
+ *   args and env, `readA11y`'s snapshot), never read as a path, so not scanned;
  * - `noPath`: argument `arg` may not carry `path` (the reply carries the bytes instead);
  * - `upload`: argument `arg` is a path to an upload, `uploads/<hash>/<name>` once resolved;
  * - `staged`: each key path `at` inside argument `arg`, when present, is a file in the staging dir once resolved.
@@ -143,7 +144,7 @@ export const ARG_POLICY = {
 	setText: PLAIN,
 	alertOn: PLAIN,
 	isFrontmost: PLAIN,
-	readA11y: PLAIN,
+	readA11y: { kind: "opaque", args: [0] },
 	a11yEvents: PLAIN,
 	auditNatively: PLAIN,
 	screenReaderState: PLAIN,
@@ -158,7 +159,7 @@ export const ARG_POLICY = {
 	touchMove: PLAIN,
 	touchUp: PLAIN,
 	touchCancel: PLAIN,
-	"app.launch": PLAIN,
+	"app.launch": { kind: "opaque", args: [1] },
 	"app.terminate": PLAIN,
 	"app.openUrl": PLAIN,
 	"app.install": { kind: "upload", arg: 0 },
@@ -176,7 +177,8 @@ function policyOf(op: string): ArgPolicy | undefined {
 	return Object.hasOwn(ARG_POLICY, op) ? (ARG_POLICY as Record<string, ArgPolicy>)[op] : undefined;
 }
 
-const PATH_LIKE = /^(?:path|file|dir|directory)$|[a-z0-9](?:Path|File|Dir|Directory)$/i;
+/** `path`, `file`, `dir`, or a camelCase name ending in one (`configFile`); case-sensitive, so `PROFILE` is not one */
+const PATH_LIKE = /^(?:path|file|dir|directory)$|[a-z0-9](?:Path|File|Dir|Directory)$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);

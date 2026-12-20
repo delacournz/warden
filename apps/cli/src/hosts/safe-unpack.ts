@@ -177,7 +177,7 @@ export class TarInspector {
 			at += c.length;
 		}
 		if (phase.meta === "longname") {
-			this.nextName = cString(data);
+			this.nextName = this.checkedName(cString(data));
 			return;
 		}
 		const records = paxRecords(data);
@@ -186,12 +186,19 @@ export class TarInspector {
 			if (key.startsWith("GNU.sparse")) throw new Refused("a sparse file in the archive");
 		}
 		const path = records.get("path");
-		if (path !== undefined) this.nextName = path;
+		if (path !== undefined) this.nextName = this.checkedName(path);
 		const size = records.get("size");
 		if (size !== undefined) {
 			if (!/^\d+$/.test(size)) throw new Refused("not a tar archive (bad pax size)");
 			this.nextSize = Number.parseInt(size, 10);
 		}
+	}
+
+	/** Every name the archive offers is checked, even one a later record replaces: tar may read them otherwise. */
+	private checkedName(name: string): string {
+		const why = nameRefusal(name, this.opts.expectName);
+		if (why !== undefined) throw new Refused(why);
+		return name;
 	}
 
 	private startMeta(meta: "pax" | "longname", size: number): void {
@@ -217,14 +224,19 @@ export class TarInspector {
 			return;
 		}
 		refuseType(type);
+		this.entry(block, type, size);
+	}
+
+	/** A file or directory header: its name checked and counted, its data skipped. */
+	private entry(block: Uint8Array, type: string, size: number): void {
 		const ustarName = cString(block.subarray(0, 100));
 		const prefix = cString(block.subarray(257, 263)) === "ustar" ? cString(block.subarray(345, 500)) : "";
-		const name = this.nextName ?? (prefix !== "" ? `${prefix}/${ustarName}` : ustarName);
+		// a long name or pax path that replaces the header's own was checked when it was read
+		if (this.nextName === undefined) this.checkedName(prefix !== "" ? `${prefix}/${ustarName}` : ustarName);
 		const dataSize = this.nextSize ?? size;
 		this.nextName = undefined;
 		this.nextSize = undefined;
-		const why = nameRefusal(name, this.opts.expectName);
-		if (why !== undefined) throw new Refused(why);
+		if (type === "5" && dataSize !== 0) throw new Refused("a directory entry that carries data");
 		this.entries += 1;
 		if (this.entries > this.opts.maxEntries) throw new Refused(`the archive has over ${this.opts.maxEntries} entries`);
 		const padded = Math.ceil(dataSize / BLOCK) * BLOCK;

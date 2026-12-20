@@ -59,7 +59,7 @@ export async function treeHash(path: string): Promise<string> {
 	return hash.digest("hex");
 }
 
-/** The first entry under `path` a host refuses (a symlink, a device, a socket), relative to `path`'s parent. */
+/** The first entry under `path` a host refuses, and why: a symlink, a device or socket, a file with hard links. */
 function firstUnsendable(path: string, rel = basename(path)): string | undefined {
 	const st = lstatSync(path);
 	if (st.isDirectory()) {
@@ -69,7 +69,8 @@ function firstUnsendable(path: string, rel = basename(path)): string | undefined
 		}
 		return undefined;
 	}
-	return st.isFile() ? undefined : rel;
+	if (!st.isFile()) return `${rel}: a symlink or special file`;
+	return st.nlink > 1 ? `${rel}: a file with a hard link` : undefined;
 }
 
 /** `tar` of `path` (its own name at the top) into `dir`; returns the archive path. */
@@ -181,7 +182,7 @@ export async function uploadToHost(
 	if (!isUploadName(name)) return err(`${name}: not a name a host takes (letters, digits, . _ + - and spaces)`);
 	const unsendable = firstUnsendable(path);
 	if (unsendable !== undefined) {
-		return err(`${unsendable}: a symlink or special file; a host takes plain files and directories only`);
+		return err(`${unsendable}; a host takes plain files and directories only`);
 	}
 	const hash = await treeHash(path);
 	const args = ["__host-recv", "--hash", hash, "--name", name, "--json"];

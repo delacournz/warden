@@ -271,6 +271,34 @@ describe("served driver argument policy", () => {
 		expect((await r.request("tap", [{ x: 1, y: 2 }])).result.success).toBe(true);
 		expect((await r.request("app.launch", ["com.example", { env: { DATA_PATH: "/x" } }])).result.success).toBe(true);
 	});
+
+	test("a launch's env and args are the app's data, whatever their names", async () => {
+		const r = rig();
+		const env = { PROFILE: "dev", EXPO_PROFILE: "x", LOGDIR: "/tmp", DATAPATH: "/x", configFile: "a.json", path: "/p" };
+		const reply = await r.request("app.launch", ["com.example", { env, args: ["-file", "/x"], relaunch: true }]);
+		expect(reply.result.success).toBe(true);
+		expect(r.driver.callsOf("app.launch")).toHaveLength(1);
+	});
+
+	test("upper-case keys are not path-like", async () => {
+		const r = rig();
+		expect(
+			(
+				await r.request("tap", [
+					{ x: 1, y: 2 },
+					{ PROFILE: 1, LOGDIR: 2 },
+				])
+			).result.success
+		).toBe(true);
+	});
+
+	test("readA11y takes a real wire snapshot", async () => {
+		const r = rig();
+		const { flat: _flat, ...wire } = screen;
+		const reply = await r.request("readA11y", [wire]);
+		// the fake driver has no readA11y: the refusal must be that, not the argument policy
+		expect(reply.result.error?.message ?? "").toBe("the served driver has no `readA11y`");
+	});
 });
 
 /**
