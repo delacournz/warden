@@ -1,4 +1,5 @@
 import { type AsyncResult, ok, type Result } from "@delacour/warden-types/result";
+import { decodeControl } from "../hosts/relay-protocol";
 import type {
 	ApiError,
 	Billing,
@@ -12,6 +13,9 @@ import type {
 	Me,
 	Organization,
 	RelayHost,
+	RelayHostCapacity,
+	RelayHostPolicy,
+	RelayHostStatus,
 	RemoteConnectionState,
 	RemoteDevice,
 	RevylApproval,
@@ -305,16 +309,45 @@ function parseDeviceCode(b: unknown): DeviceCode | undefined {
 	};
 }
 
+const RELAY_HOST_STATUSES: readonly RelayHostStatus[] = ["pending", "online", "offline", "paused"];
+
+/** The last `stat`, checked the way the relay codec checks the frame; anything malformed is "no stat yet". */
+function parseCapacity(value: unknown): RelayHostCapacity | undefined {
+	if (!isRecord(value)) return undefined;
+	const frame = decodeControl(JSON.stringify({ ...value, t: "stat" }));
+	if (frame?.t !== "stat") return undefined;
+	const { t: _t, ...capacity } = frame;
+	return capacity;
+}
+
+function parsePolicy(value: unknown): RelayHostPolicy | undefined {
+	if (!isRecord(value)) return undefined;
+	const frame = decodeControl(JSON.stringify({ ...value, t: "policy" }));
+	if (frame?.t !== "policy") return undefined;
+	const { t: _t, ...policy } = frame;
+	return policy;
+}
+
 function parseRelayHost(value: unknown): RelayHost | undefined {
-	if (typeof value !== "object" || value === null) return undefined;
-	const id: unknown = Reflect.get(value, "id");
-	const name: unknown = Reflect.get(value, "name");
-	const status: unknown = Reflect.get(value, "status");
-	const expiresAt: unknown = Reflect.get(value, "expiresAt");
-	if (typeof id !== "string" || typeof name !== "string") return undefined;
-	if (status !== "online" && status !== "offline") return undefined;
+	if (!isRecord(value)) return undefined;
+	const { id, name, expiresAt } = value;
+	const status = oneOf(RELAY_HOST_STATUSES, value.status);
+	if (typeof id !== "string" || typeof name !== "string" || status === undefined) return undefined;
 	if (expiresAt !== undefined && typeof expiresAt !== "number") return undefined;
-	return { id, name, status, ...(typeof expiresAt === "number" ? { expiresAt } : {}) };
+	const relayUrl = str(value.relayUrl);
+	const version = str(value.version);
+	const capacity = parseCapacity(value.capacity);
+	const policy = parsePolicy(value.policy);
+	return {
+		id,
+		name,
+		status,
+		...(relayUrl !== undefined ? { relayUrl } : {}),
+		...(capacity !== undefined ? { capacity } : {}),
+		...(policy !== undefined ? { policy } : {}),
+		...(version !== undefined ? { version } : {}),
+		...(typeof expiresAt === "number" ? { expiresAt } : {}),
+	};
 }
 
 export function createWardenApi(options: WardenApiOptions): WardenApi {
@@ -422,8 +455,8 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 		listHosts: () =>
 			call("GET", "/v1/hosts", (b) => {
 				if (!Array.isArray(b)) return undefined;
-				const hosts = b.map(parseRelayHost);
-				return hosts.every((h) => h !== undefined) ? hosts.filter((h) => h !== undefined) : undefined;
+				// a runner this build cannot read (a status it does not know) is left out, not the whole list
+				return b.map(parseRelayHost).filter((h) => h !== undefined);
 			}),
 		listDevices: () =>
 			call("GET", "/v1/devices", (b) => {

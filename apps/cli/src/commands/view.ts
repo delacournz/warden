@@ -298,6 +298,11 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 	}
 }
 
+/** `warden view <leaseId>` for a lease just claimed (`claim --host … --view`): same viewer, same release on close. */
+export function viewLease(ctx: CommandContext, leaseId: string, deps: ViewDeps = {}): Promise<number> {
+	return view(ctx, deps, leaseId, {});
+}
+
 export function createViewCommand(deps: ViewDeps = {}) {
 	return defineCommand({
 		name: "view",

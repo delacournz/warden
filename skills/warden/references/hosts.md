@@ -10,7 +10,7 @@ A **host** is another Mac (a desk Mac, a Mac mini over Tailscale, EC2 Mac, MacSt
 | 2 | `warden host setup <name> [--setup-identity <key>] [--binary <file>] [--install-dir <dir>] [--authorized-keys <file>] [--golden] [--no-helper] [--json]` | With the setup key (a normal shell): installs this warden version at `~/.local/bin/warden` (no sudo; the release binary, downloaded on the laptop with `gh`, or over HTTPS from the public release when `gh` is missing or logged out, checked against `checksums.txt`; or `--binary` for a dev/local build), `doctor --fetch-helper` (`--no-helper` skips), `golden ensure` with `--golden`, then `warden host grant --replace` of the laptop's own key (`$WARDEN_HOME/hosts/id_ed25519`, made once, comment `warden:<machineId>:<user>`). The host record switches to that key and keeps the setup key, so `warden host setup <name>` again (an upgrade) logs in with it; a record from before that falls back to ssh's default keys |
 | 3 | `warden host doctor <name> [--json]` | Reachable, key accepted, same version (any of these failing = exit 1 or its `HOST_*` code), then the host's `doctor --leases`: drift there (stale rows, orphan claim keys) is a `warn` line with the finding kinds (`checks[].warning: true`, still exit 0); fix it on the host with `warden doctor --leases --fix` |
 
-`warden host ls [--json]` · `warden host rm <name>` (also drops the pinned key).
+`warden host ls [--json]` · `warden host rm <name>` (also drops the pinned key). `ls` lists the local hosts (a relayed one shows `relayed` in the SSH column), then, when signed in, your organization's runners: `RUNNER  VIA relayed  STATUS pending|online|offline|paused  WARDEN  HERE AS <local name>`. `--json` = `{ hosts, runners: [{ id, name, status, relayed: true, version, local? }], runnersUnavailable? }` (no relay address, no token). Logged out or the API down: local hosts only, exit 0, `runnersUnavailable` says why. `auto` is reserved: `host add auto` is refused.
 
 ## A machine with no inbound ssh: CI runner, fresh hosted Mac (`host attach`)
 
@@ -27,7 +27,13 @@ Example GitHub Actions workflow (macOS runner, userspace tailscaled, `TS_AUTHKEY
 | Where | Command | What happens |
 |---|---|---|
 | the runner Mac (enrolled) | `warden host uplink [--token-file <file>]` | One outbound WebSocket to the relay the enrolment named (`<relayUrl>/v1/hosts/uplink`), Bearer = the host credential (`--token-file`, default the one `host enroll` saved; never a flag value or env). Not enrolled, or the credential file missing, unreadable or empty = one `not starting: …` line naming the fix and exit 0 (so the LaunchAgent does not restart it every 10 s). Sends `hello` (protocol 2), a `stat` every 15 s ± 20 % (capacity and queue counts, measured RAM/CPU %: no names, paths, ids), stores each `policy` the relay sends. Each command a laptop sends runs through the same forced `__host-serve`, allowlist and TTL leases as ssh, in its own process group (killed whole when the channel ends). Refused on that channel only (stderr reason, exit 2): an `owner.org` missing or not the enrolled org, `cmd` over 64 words or 16 KiB, a 33rd open channel on the runner, a 9th for one user; a spawn failure = exit 255. Redials 1 s → 30 s, jittered; holds until Ctrl-C / SIGTERM. Ends for good, exit 0 with the reason (so the LaunchAgent does not restart it): 4401 credential refused (enrol again), 4403 credential revoked (`warden host unenroll`, then enrol again; the credential is not deleted for you), 4409 another uplink for this runner took over, 4410 hosted session ended, or a relay older than protocol 2 |
-| laptop | `warden host add <name> --cloud [--host-id <id>] [--json]` | Uses this laptop's `warden login` session (account + org pinned on the record): picks `--host-id`, else the account's host called `<name>`, else its only one. Records it with the hosted session's end (`expiresAt`) and reads its warden if it is online. Can't go with `--ssh`, `--identity`, `--proxy-command`, `--jump`, `--host-key`, `--granted` |
+| laptop | `warden host add <name> --cloud [--host-id <id>] [--json]` | Optional: an explicit pin (a local name, or a runner whose name an ssh host already holds). Uses this laptop's `warden login` session (account + org pinned on the record): picks `--host-id`, else the account's host called `<name>`, else its only one. Records it with its relay address (`relayUrl`) and the hosted session's end (`expiresAt`) and reads its warden if it is online. Can't go with `--ssh`, `--identity`, `--proxy-command`, `--jump`, `--host-key`, `--granted` |
+
+**No `host add` needed.** Signed in, `--host <name>` (`claim`, `host run`, `host doctor`, `host fetch`) with no local host of that name looks it up among your organization's runners (`GET /v1/hosts`, exact name), records it, and uses it; later calls need no API call. A local ssh host of the same name wins (`claim` says so and names the runner's `--host-id`). Not found = exit 15 `HOST_UNKNOWN` listing the runners you can use; not signed in = `run warden login`. `warden dev --host` does not look runners up (it needs ssh).
+
+**Dials go to the runner's relay, never to the API.** Each runner in `GET /v1/hosts` carries `relayUrl`; a dial is `<relayUrl>/v1/hosts/<id>/dial` with the session as `Authorization: Bearer` (header only). A `relayUrl` that is not `wss://` (or `ws://` to localhost), or has a path, query or user info, is refused and nothing is dialled. A record from before relay addresses (no `relayUrl`) is looked up again on its next use and updated.
+
+**`--host auto`** (`warden claim ios --host auto [--view]`): picks one of your organization's runners: `online` only, skipping one whose last stat says the platform is blocked or whose device cap is reached; then most free device slots (the tighter of `policy.maxDevices` − booted and the cpu budget − units in use), then lowest measured RAM %, then name. A runner with no stat yet is usable but ranked last. Recorded under its name (`<name>.relay` when an ssh host holds it). Nothing usable = exit 7 (`NO_CAPACITY`'s) with `no runner can take an <platform> device now: <runner>: offline; <runner>: paused by an organization admin; <runner>: at capacity for ios (<reason>)`.
 
 ### Org runner: enrol a Mac with a one-time code (`host enroll`, no ssh keys)
 
@@ -40,11 +46,24 @@ An org owner or admin makes a code in the web app (Runners → Add runner: `wre_
 | `warden host doctor [--json]` (no name) | This runner: enrolment (host, org, relay) + credential file mode, service running with when the uplink last sent a stat (either failing = exit 1), then warnings (still exit 0): the Mac sleeps (`pmset -g`), auto-login off (a restart leaves it offline), Remote Login on (not needed once enrolled) |
 | `warden host unenroll [--json]` | Stops and removes the LaunchAgent, deletes the credential file and the pin, **on this Mac only**: the runner stays listed in the web app until an org owner or admin removes it there (the text says so; JSON: `{ unenrolled: true, hostId, stillListed: true, note }`). Not enrolled = `{ unenrolled: false }`, exit 0 |
 
-Then `claim --host`, `ui`, `app ensure`, `host run`, `host fetch` and `host doctor` work as over ssh. Not yet over the relay: `warden dev --host` (no port forward for Metro; row 151). A hosted Mac's leases are capped at its `expiresAt` and end `LEASE_LOST` `host_expired`. A relay failure is exit 255 like ssh's: `HOST_AUTH` for a refused session, else `HOST_UNREACHABLE` (`relay: HOST_OFFLINE` = no uplink).
+Then `claim --host`, `ui`, `app ensure`, `host run`, `host fetch` and `host doctor` work as over ssh. Not yet over the relay: `warden dev --host` (no port forward for Metro; row 151). A hosted Mac's leases are capped at its `expiresAt` and end `LEASE_LOST` `host_expired`. A relay failure is one fixed line (no ssh hint):
+
+| What | Line (`<runner>: …`) | Exit | Retried |
+|---|---|---|---|
+| runner offline | `the runner is offline: start it again on that Mac (warden host service start), or pick another with warden host ls` | 12 | no |
+| runner paused | `the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls` | 12 | no |
+| unknown, other org, revoked, not permitted | `no such runner, or you do not have access` | 15 | no |
+| session expired (`HOST_AUTH`) | `your session has expired: run warden login` | 13 | no |
+| the relay's own refusal (a full channel table: 8 per person per runner, 32 per runner; a slow transfer) | `the relay: <the relay's message>` | 12 | no |
+| relay unreachable (refused connect, 401/429 before the upgrade) | `cannot reach the relay (<host>): check the network and try again (retryable)` | 12 | 3 tries |
+| relay restarting (close 1012) | dialled once more after 1 s (only before any output or stdin), then `the relay is restarting (1012): try again in a moment (retryable)` | 12 | once |
+| relay closed mid-command | `the relay closed the connection before the command ended (<code>): try again` | 12 | no |
+| bad relay address | `the runner's relay address is not usable (…); nothing was dialled` | 12 | no |
+| the runner refused the command itself | its own stderr line, unchanged (`warden host uplink: …`, the runner policy's refusal) | 2 | no |
 
 ## Claim on a host (`claim --host`)
 
-`warden claim ios|android --host <name> [--profile <slug>] [--runtime <r>] [--count <n>] [--max <n>] [--wait <d> | --no-wait] [--priority <n>] [--label <x>] [--ttl <d>] [--idempotency-key <k>] [--json]`
+`warden claim ios|android --host <name|auto> [--view] [--profile <slug>] [--runtime <r>] [--count <n>] [--max <n>] [--wait <d> | --no-wait] [--priority <n>] [--label <x>] [--ttl <d>] [--idempotency-key <k>] [--json]`
 
 → `{ leases: [{ leaseId, host, remoteLeaseId, platform, udid, name, action, ttlMs, expiresAt?, label? }], udids }`
 
@@ -58,7 +77,9 @@ Then `claim --host`, `ui`, `app ensure`, `host run`, `host fetch` and `host doct
 
 `warden heartbeat` / `warden release [--shutdown]` on a host lease forward to the host (`heartbeat <remote ids> --json`, `release <remote ids> --json [--shutdown]`). An unreachable host on release is a note: the lease is gone here, and the host's expires within its TTL. With `--shutdown`, what the host shut down is listed (`shut down on the host <udid>`, joined into `--json` `shutdown`) and its reasons for leaving a device running become notes (`on the host: kept …`). `warden ls` shows a `HOST` column when there are host leases; `warden ls --hosts` lists only them. `warden check --udid <udid>` knows host leases. `warden host rm <name>` refuses while it backs leases.
 
-`--host` can't go with `--remote`, `--view`, `--physical`, `--serial` or `--udid` (exit 1).
+`--host` can't go with `--remote`, `--physical`, `--serial` or `--udid` (exit 1).
+
+`--view` (`warden claim ios --host <name|auto> --view`): claims, then opens the device the way `warden view <leaseId>` does (the live viewer, else the screenshot page) and stays until the window closes or Ctrl-C; either releases the lease here and on the host (the device is shut down if the claim booted it). Over a relayed runner the stream's signalling rides the relay and the video goes peer to peer (warden cloud TURN when signed in). One device: `--count` other than 1 is refused, and so is `--json` (claim with `--json`, then `warden view <leaseId>`). `--view` without `--remote` or `--host` = exit 1 `--view needs --remote or --host`.
 
 How a host lease ends without a release (`host_lost` in `warden events`; a `warden run` / `warden dev` holding it stops with `LEASE_LOST`, exit 11):
 

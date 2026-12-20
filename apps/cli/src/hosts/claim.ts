@@ -14,7 +14,7 @@ import {
 } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
-import { lookupHost, remoteFailure, wardenJson } from "./remote";
+import { isRetryableHostFailure, lookupHost, remoteFailure, wardenJson } from "./remote";
 
 /** How long a lease on the host lives without a renewal: short, so a laptop that vanishes frees the device soon. */
 export function remoteTtl(env: Record<string, string | undefined>): string {
@@ -134,7 +134,7 @@ function localTtl(host: HostRecord, ttlMs: number, now: number): number {
 	return host.expiresAt === undefined ? ttlMs : Math.min(ttlMs, host.expiresAt - now);
 }
 
-/** The host's claim, tried again (same argv, so the same key) while the host can't be reached. */
+/** The host's claim, tried again (same argv, so the same key) while the host or its relay can't be reached. */
 async function claimWithRetries(
 	ctx: CommandContext,
 	host: HostRecord,
@@ -146,7 +146,7 @@ async function claimWithRetries(
 	const onLine = waitLines(input.onWait);
 	for (let attempt = 1; ; attempt++) {
 		const ran = await wardenJson(ctx, host, args, { timeoutMs: 30 * 60_000, ...(onLine ? { onLine } : {}) });
-		if (ran.success || !ran.error.startsWith("HOST_UNREACHABLE:") || attempt >= CLAIM_TRIES) return ran;
+		if (ran.success || !isRetryableHostFailure(ran.error) || attempt >= CLAIM_TRIES) return ran;
 		await sleep(deps.retryDelayMs ?? RETRY_DELAY_MS);
 	}
 }

@@ -2,10 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { getHost, putHost } from "@delacour/warden-core/hosts/registry";
 import { openStore } from "@delacour/warden-core/store";
 import { ENROLLMENT_META, uplinkTokenPath } from "../hosts/enroll-store";
 import { POLICY_META } from "../hosts/policy";
-import { startFakeRelay } from "../hosts/relay.testing";
+import { startFakeHostsApi, startFakeRelay } from "../hosts/relay.testing";
 
 const CLI = join(import.meta.dir, "..", "cli.ts");
 
@@ -130,4 +131,53 @@ describe("warden host uplink ↔ host add --cloud (fake warden-api relay)", () =
 		expect(r.code).toBe(1);
 		expect(r.stderr).toContain("drop --ssh");
 	});
+
+	test("the API and the relay on different origins: an unknown name is found, an old record is looked up again", async () => {
+		const relay = startFakeRelay({ hostToken: "host-token", userToken: "user-token", name: "ci" });
+		cleanups.push(() => relay.stop());
+		const api = startFakeHostsApi({
+			userToken: "user-token",
+			hosts: () => [{ id: "h1", name: "ci", status: "online", version: null, relayUrl: relay.relayUrl }],
+		});
+		cleanups.push(() => api.stop());
+		const hostHome = enrolledHome(relay.relayUrl, "host-token");
+		const uplink = Bun.spawn([process.execPath, CLI, "host", "uplink"], {
+			env: env(hostHome, {}),
+			stdout: "ignore",
+			stderr: "pipe",
+			stdin: "ignore",
+		});
+		cleanups.push(async () => {
+			uplink.kill("SIGTERM");
+			await uplink.exited;
+		});
+		await online(relay.url);
+
+		const laptopHome = home();
+		const laptop = env(laptopHome, { WARDEN_TOKEN: "user-token", WARDEN_API_URL: api.url });
+		const found = await warden(["host", "run", "ci", "--", "ls", "--json"], laptop);
+		expect(found.stderr).toBe("");
+		expect(found.code).toBe(0);
+		expect(JSON.parse(found.stdout)).toMatchObject({ leases: [] });
+		const readRecord = () => {
+			const store = openStore(join(laptopHome, "warden.db"));
+			const record = getHost(store, "ci");
+			store.close();
+			return record;
+		};
+		expect(readRecord()?.relay).toMatchObject({ apiUrl: api.url, hostId: "h1", relayUrl: relay.relayUrl });
+
+		const store = openStore(join(laptopHome, "warden.db"));
+		putHost(store, { name: "ci", ssh: { hostname: "relay" }, relay: { apiUrl: api.url, hostId: "h1" }, addedAt: 1 });
+		store.close();
+		const before = api.calls;
+		const old = await warden(["host", "run", "ci", "--", "ls", "--json"], laptop);
+		expect(old.code).toBe(0);
+		expect(api.calls).toBe(before + 1);
+		expect(readRecord()?.relay?.relayUrl).toBe(relay.relayUrl);
+
+		const again = await warden(["host", "run", "ci", "--", "ls", "--json"], laptop);
+		expect(again.code).toBe(0);
+		expect(api.calls).toBe(before + 1);
+	}, 60_000);
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { RelayHost } from "../remote/api.types";
-import { cloudRecord, pickRelayHost } from "./cloud";
+import type { RelayHost, RelayHostCapacity } from "../remote/api.types";
+import { cloudRecord, findRunner, pickAutoRunner, pickRelayHost, runnerFreeSlots, unusableWhy } from "./cloud";
 
 const hosts: RelayHost[] = [
 	{ id: "h1", name: "mini", status: "online", expiresAt: 9_000 },
@@ -40,5 +40,121 @@ describe("cloudRecord", () => {
 			relay: { apiUrl: "https://api", hostId: "h2" },
 			addedAt: 5,
 		});
+	});
+
+	test("keeps the runner's relay URL (the dial goes there, never to the API)", () => {
+		const host: RelayHost = { id: "h9", name: "mini", status: "online", relayUrl: "wss://relay.test" };
+		expect(cloudRecord("mini", host, { apiUrl: "https://api" }, 5).relay).toEqual({
+			apiUrl: "https://api",
+			hostId: "h9",
+			relayUrl: "wss://relay.test",
+		});
+	});
+});
+
+function stat(over: {
+	booted?: number;
+	units?: number;
+	cpu?: number;
+	maxUnits?: number | null;
+	mem?: number | null;
+	blockedIos?: "ram-budget" | null;
+}): RelayHostCapacity {
+	return {
+		enforced: true,
+		host: { totalMemGb: 32, perfCores: 8, effCores: 4 },
+		budget: { memMb: 20_000, cpu: over.cpu ?? 4.8, maxUnits: over.maxUnits ?? null },
+		usage: { memMb: 1000, units: over.units ?? 0, ios: { booted: over.booted ?? 0 }, android: { booted: 0 } },
+		pressure: "normal",
+		blocked: { ios: over.blockedIos ?? null, android: null },
+		queue: { depth: 0, byReason: {} },
+		measured: { memUsedPct: over.mem === undefined ? 40 : over.mem, cpuUsedPct: 10 },
+		activeOwners: 0,
+	};
+}
+
+const runner = (name: string, more: Partial<RelayHost> = {}): RelayHost => ({
+	id: `id-${name}`,
+	name,
+	status: "online",
+	relayUrl: "wss://relay.test",
+	...more,
+});
+
+describe("findRunner", () => {
+	test("the exact name only: never the only runner under another name", () => {
+		const list = [runner("mini")];
+		expect(findRunner(list, "mini")?.id).toBe("id-mini");
+		expect(findRunner(list, "typo")).toBeUndefined();
+	});
+});
+
+describe("--host auto", () => {
+	test("free slots: the policy cap and the cpu budget, whichever is tighter", () => {
+		expect(runnerFreeSlots(runner("a", { capacity: stat({ units: 1, cpu: 4.8 }) }))).toBe(3);
+		expect(
+			runnerFreeSlots(
+				runner("a", {
+					capacity: stat({ booted: 2, units: 2, cpu: 4.8 }),
+					policy: { maxDevices: 3, maxMemPct: null, maxCpuPct: null, exclusive: false },
+				})
+			)
+		).toBe(1);
+		expect(runnerFreeSlots(runner("a", { capacity: stat({ units: 1, maxUnits: 2 }) }))).toBe(1);
+		expect(runnerFreeSlots(runner("a"))).toBeUndefined();
+	});
+
+	test("online over offline; paused and blocked for the platform are skipped", () => {
+		const list = [
+			runner("off", { status: "offline", capacity: stat({}) }),
+			runner("paused", { status: "paused", capacity: stat({}) }),
+			runner("full", { capacity: stat({ blockedIos: "ram-budget" }) }),
+			runner("ok", { capacity: stat({ units: 4 }) }),
+		];
+		const picked = pickAutoRunner(list, "ios");
+		expect(picked.kind === "picked" && picked.host.name).toBe("ok");
+		const android = pickAutoRunner(list, "android");
+		expect(android.kind === "picked" && android.host.name).toBe("full");
+	});
+
+	test("most free slots, then the lowest RAM %, then the name; no stat yet is usable but last", () => {
+		const list = [
+			runner("zeta", { capacity: stat({ units: 1, mem: 30 }) }),
+			runner("alpha", { capacity: stat({ units: 1, mem: 30 }) }),
+			runner("busy", { capacity: stat({ units: 3, mem: 5 }) }),
+			runner("hot", { capacity: stat({ units: 1, mem: 80 }) }),
+			runner("fresh"),
+		];
+		const order = () => {
+			const r = pickAutoRunner(list, "ios");
+			return r.kind === "picked" ? r.ranked.map((h) => h.name) : [];
+		};
+		expect(order()).toEqual(["alpha", "zeta", "hot", "busy", "fresh"]);
+		expect(pickAutoRunner([runner("fresh")], "ios")).toMatchObject({ kind: "picked", host: { name: "fresh" } });
+	});
+
+	test("nothing usable: one reason per runner", () => {
+		const list = [
+			runner("off", { status: "offline" }),
+			runner("new", { status: "pending" }),
+			runner("paused", { status: "paused" }),
+			runner("full", { capacity: stat({ blockedIos: "ram-budget" }) }),
+			runner("capped", {
+				capacity: stat({ booted: 2 }),
+				policy: { maxDevices: 2, maxMemPct: null, maxCpuPct: null, exclusive: false },
+			}),
+		];
+		const r = pickAutoRunner(list, "ios");
+		expect(r.kind).toBe("none");
+		if (r.kind !== "none") return;
+		expect(r.reasons).toEqual([
+			{ name: "off", why: "offline" },
+			{ name: "new", why: "not connected yet" },
+			{ name: "paused", why: "paused by an organization admin" },
+			{ name: "full", why: "at capacity for ios (ram-budget)" },
+			{ name: "capped", why: "at capacity (2 of 2 devices)" },
+		]);
+		expect(pickAutoRunner([], "ios")).toEqual({ kind: "none", reasons: [] });
+		expect(unusableWhy(runner("ok"), "ios")).toBeUndefined();
 	});
 });

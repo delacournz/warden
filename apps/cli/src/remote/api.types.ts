@@ -1,3 +1,4 @@
+import type { RelayPolicy, RelayStat } from "../hosts/relay-protocol";
 /**
  * The warden-api shapes the CLI speaks. Provisional: replaced by `@delacour/warden-api` (generated from the
  * server's OpenAPI document) once that package is published; field names here are the contract it must keep.
@@ -123,7 +124,28 @@ export type ApiError =
 	| { kind: "http"; status: number; code?: string; message: string }
 	| { kind: "invalid_response"; message: string };
 
-export type RelayHostStatus = "online" | "offline";
+/** `pending` = enrolled, never connected; `paused` = an organization admin paused it (the relay refuses dials). */
+export type RelayHostStatus = "pending" | "online" | "offline" | "paused";
 
-/** A Mac the user's org can reach through the relay (`GET /v1/hosts`); `expiresAt` = a hosted session's end (epoch ms) */
-export type RelayHost = { id: string; name: string; status: RelayHostStatus; expiresAt?: number };
+/** The runner's last `stat` frame without `t` (`warden capacity` figures, the queue, measured RAM / CPU). */
+export type RelayHostCapacity = Omit<RelayStat, "t">;
+
+/** The limits an organization admin set on a runner; null = no limit. */
+export type RelayHostPolicy = Omit<RelayPolicy, "t">;
+
+/**
+ * A runner the signed-in member may use (`GET /v1/hosts`, revoked ones never listed). `relayUrl` is the relay service
+ * that carries dials (never derived from the API URL); `capacity` is absent until the runner sent a `stat`;
+ * `expiresAt` = a hosted session's end (epoch ms).
+ */
+export type RelayHost = {
+	id: string;
+	name: string;
+	status: RelayHostStatus;
+	relayUrl?: string;
+	capacity?: RelayHostCapacity;
+	policy?: RelayHostPolicy;
+	/** the warden version the runner last reported */
+	version?: string;
+	expiresAt?: number;
+};

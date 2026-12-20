@@ -14,12 +14,18 @@ afterEach(async () => {
 	for (const c of cleanups.splice(0).reverse()) await c();
 });
 
+function dialUrlOf(relay: FakeRelay): string {
+	const url = dialUrl(relay.relayUrl, relay.hostId);
+	if (!url.success) throw new Error(url.error);
+	return url.data;
+}
+
 async function dial(relay: FakeRelay, cmd: string[]) {
 	const out: string[] = [];
 	const err: string[] = [];
 	const decoder = new TextDecoder();
 	const code = await dialRelay({
-		url: dialUrl(relay.url, relay.hostId),
+		url: dialUrlOf(relay),
 		token: "user-token",
 		machine: "m-laptop",
 		cmd,
@@ -81,7 +87,62 @@ describe("relayed host (fake warden-api relay)", () => {
 		cleanups.push(() => relay.stop());
 		const r = await dial(relay, ["warden", "ls", "--json"]);
 		expect(r.code).toBe(RELAY_FAILED);
-		expect(r.err).toContain("relay: HOST_OFFLINE");
+		expect(r.err).toContain("relay[offline]: the runner is offline");
+	});
+});
+
+describe("relay refusals (accepted, one error frame, closed: amendment A1)", () => {
+	const dialAs = async (relay: FakeRelay, token: string, hostId: string) => {
+		const err: string[] = [];
+		const url = dialUrl(relay.relayUrl, hostId);
+		if (!url.success) throw new Error(url.error);
+		const code = await dialRelay({
+			url: url.data,
+			token,
+			machine: "m-laptop",
+			cmd: ["version"],
+			out: () => {},
+			err: (c) => err.push(new TextDecoder().decode(c)),
+		});
+		return { code, err: err.join("") };
+	};
+
+	test("expired session, no access, paused and a full channel table (the relay's own text) each get a line and 255", async () => {
+		const relay = startFakeRelay({ hostToken: "host-token", userToken: "user-token" });
+		cleanups.push(() => relay.stop());
+		expect(await dialAs(relay, "old-token", "h1")).toEqual({
+			code: RELAY_FAILED,
+			err: "relay[session]: your session has expired: run warden login\n",
+		});
+		expect(await dialAs(relay, "user-token", "someone-elses")).toEqual({
+			code: RELAY_FAILED,
+			err: "relay[no-access]: no such runner, or you do not have access\n",
+		});
+		const paused = startFakeRelay({
+			hostToken: "host-token",
+			userToken: "user-token",
+			refuseDials: { t: "error", code: "HOST_OFFLINE", message: "the host is paused by an organization admin" },
+		});
+		cleanups.push(() => paused.stop());
+		expect((await dialAs(paused, "user-token", "h1")).err).toStartWith("relay[paused]: the runner is paused");
+		const full = startFakeRelay({
+			hostToken: "host-token",
+			userToken: "user-token",
+			refuseDials: { t: "error", code: "RELAY", message: "you have 8 channels open on this host" },
+		});
+		cleanups.push(() => full.stop());
+		expect((await dialAs(full, "user-token", "h1")).err).toBe(
+			"relay[relay]: the relay: you have 8 channels open on this host\n"
+		);
+	});
+
+	test("nothing listening: unreachable, retryable", async () => {
+		const relay = startFakeRelay({ hostToken: "host-token", userToken: "user-token" });
+		relay.stop();
+		const r = await dialAs(relay, "user-token", "h1");
+		expect(r.code).toBe(RELAY_FAILED);
+		expect(r.err).toContain("relay[unreachable]: cannot reach the relay");
+		expect(r.err).toContain("(retryable)");
 	});
 });
 

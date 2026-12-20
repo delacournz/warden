@@ -16,7 +16,7 @@ import {
  */
 
 type DialRole = { role: "dial"; machine: string; ch?: number };
-type Role = { role: "host" } | DialRole;
+type Role = { role: "host" } | DialRole | { role: "refused"; error: RelayControl };
 
 export type FakeRelay = {
 	/** the http base (`GET /v1/hosts`, laptop dials) */
@@ -41,6 +41,10 @@ export function startFakeRelay(o: {
 	/** the org stamped on every `open` (default "org-1"; null = none, like a proto 1 relay) */
 	org?: string | null;
 	policy?: RelayPolicy;
+	/** the status `GET /v1/hosts` reports (default: online while the uplink is up, else offline) */
+	status?: "pending" | "online" | "offline" | "paused";
+	/** refuse every dial with this `error` frame, the way the relay does for pause, no access or a full channel table */
+	refuseDials?: Extract<RelayControl, { t: "error" }>;
 }): FakeRelay {
 	const hostId = o.hostId ?? "h1";
 	const user = o.user ?? "me@example.com";
@@ -86,32 +90,46 @@ export function startFakeRelay(o: {
 		if (c?.t === "open") openDial(ws, dial, c.cmd);
 		else if (c?.t === "eof" && dial.ch !== undefined) host?.send(JSON.stringify({ t: "eof", ch: dial.ch }));
 	};
-	const listed = () => ({
+	const listed = (): Record<string, unknown> => ({
 		id: hostId,
 		name: o.name ?? "mini",
-		status: host !== undefined ? "online" : "offline",
+		status: o.status ?? (host !== undefined ? "online" : "offline"),
+		policy: { maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false },
+		version: null,
+		relayUrl: `ws://127.0.0.1:${server.port}`,
 		...(o.expiresAt !== undefined ? { expiresAt: o.expiresAt } : {}),
 	});
+	/** A1: a dial is refused after the upgrade, with one `error` frame and a close (a client cannot read an HTTP status) */
+	const refuse = (srv: Server<Role>, req: Request, error: RelayControl) =>
+		upgrade(srv, req, { role: "refused", error });
 	const upgrade = (srv: Server<Role>, req: Request, data: Role) =>
 		srv.upgrade(req, { data }) ? undefined : new Response("no", { status: 400 });
 	type Route = { token: string; serve: (srv: Server<Role>, req: Request) => Response | undefined };
 	const routes = new Map<string, Route>([
 		["/v1/hosts", { token: o.userToken, serve: () => Response.json([listed()]) }],
 		["/v1/hosts/uplink", { token: o.hostToken, serve: (srv, req) => upgrade(srv, req, { role: "host" }) }],
-		[
-			`/v1/hosts/${hostId}/dial`,
-			{
-				token: o.userToken,
-				serve: (srv, req) => upgrade(srv, req, { role: "dial", machine: req.headers.get("x-warden-machine") ?? "" }),
-			},
-		],
 	]);
 	const bearer = (req: Request) => req.headers.get("authorization")?.replace(/^Bearer /, "");
-	const server = Bun.serve<Role>({
+	const dialRoute = (srv: Server<Role>, req: Request, path: string): Response | undefined => {
+		if (bearer(req) !== o.userToken) {
+			return refuse(srv, req, {
+				t: "error",
+				code: "HOST_AUTH",
+				message: "your session is not valid; run `warden login`",
+			});
+		}
+		if (path !== `/v1/hosts/${hostId}/dial`) {
+			return refuse(srv, req, { t: "error", code: "HOST_UNKNOWN", message: "no such host, or you may not use it" });
+		}
+		if (o.refuseDials !== undefined) return refuse(srv, req, o.refuseDials);
+		return upgrade(srv, req, { role: "dial", machine: req.headers.get("x-warden-machine") ?? "" });
+	};
+	const server: Server<Role> = Bun.serve<Role>({
 		port: 0,
 		hostname: "127.0.0.1",
 		fetch(req, srv) {
 			const path = new URL(req.url).pathname;
+			if (/^\/v1\/hosts\/[^/]+\/dial$/.test(path)) return dialRoute(srv, req, path);
 			const route = routes.get(path);
 			if (route === undefined) return new Response("not found", { status: 404 });
 			if (bearer(req) !== route.token) return new Response("unauthorized", { status: 401 });
@@ -119,13 +137,18 @@ export function startFakeRelay(o: {
 		},
 		websocket: {
 			open(ws) {
+				if (ws.data.role === "refused") {
+					ws.send(encodeControl(ws.data.error));
+					ws.close();
+					return;
+				}
 				if (ws.data.role !== "host") return;
 				host = ws;
 				if (o.policy !== undefined) ws.send(encodeControl(o.policy));
 			},
 			message(ws, message) {
 				if (ws.data.role === "host") onHost(message);
-				else onDial(ws, ws.data, message);
+				else if (ws.data.role === "dial") onDial(ws, ws.data, message);
 			},
 			close(ws) {
 				if (ws.data.role === "host") host = undefined;
@@ -140,4 +163,32 @@ export function startFakeRelay(o: {
 		hostFrames,
 		stop: () => server.stop(true),
 	};
+}
+
+export type FakeHostsApi = {
+	/** the API base (`WARDEN_API_URL`): a different origin from any relay, so nothing can derive one from the other */
+	url: string;
+	/** `GET /v1/hosts` calls seen */
+	calls: number;
+	stop: () => void;
+};
+
+/** warden-api's `GET /v1/hosts` alone, on its own origin; `hosts()` is read on every call. */
+export function startFakeHostsApi(o: { userToken: string; hosts: () => unknown[] }): FakeHostsApi {
+	const api: FakeHostsApi = { url: "", calls: 0, stop: () => {} };
+	const server = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch(req) {
+			if (new URL(req.url).pathname !== "/v1/hosts") return Response.json({ code: "NOT_FOUND" }, { status: 404 });
+			if (req.headers.get("authorization") !== `Bearer ${o.userToken}`) {
+				return Response.json({ success: false, error: "no session" }, { status: 401 });
+			}
+			api.calls++;
+			return Response.json(o.hosts());
+		},
+	});
+	api.url = `http://127.0.0.1:${server.port}`;
+	api.stop = () => server.stop(true);
+	return api;
 }
