@@ -4,7 +4,7 @@ import { defaultMax, profileSlug } from "@delacour/warden-core/allocate";
 import { biometricProfile, splitBiometricProfile } from "@delacour/warden-core/biometrics";
 import { cameraProfile, splitCameraProfile } from "@delacour/warden-core/camera-profile";
 import { maxConcurrent } from "@delacour/warden-core/capacity";
-import { type CapacityDeps, type ClaimedDevice, type ClaimOutcome, claimDevices } from "@delacour/warden-core/claim";
+import { type ClaimedDevice, type ClaimInput, type ClaimOutcome, claimDevices } from "@delacour/warden-core/claim";
 import { DEFAULT_PROFILE, DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
 import { parseDuration } from "@delacour/warden-core/duration";
 import { isGoldenName } from "@delacour/warden-core/golden/golden";
@@ -412,8 +412,8 @@ export type ClaimHideOptions = {
 	unlockSleep?: (ms: number) => Promise<void>;
 	/** the wait between two checks while the claim is queued (tests; default: the claim's own 2 s) */
 	pollMs?: number;
-	/** wraps the claim's capacity reader when capacity is on (a relay caller's runner policy, `hosts/policy-claim.ts`) */
-	capacity?: (deps: CapacityDeps) => CapacityDeps;
+	/** asked under the store lock before the leases are inserted (a relay caller's runner policy, `hosts/policy-claim.ts`) */
+	admission?: ClaimInput["admission"];
 };
 
 /**
@@ -498,7 +498,7 @@ export function resolveDefaultMax(
 	return { ...request, max: Math.max(request.max, room) };
 }
 
-/** The optional `claimDevices` inputs: owner limit, claim id / idempotency key, label, pid, abort, poll, capacity. */
+/** The optional `claimDevices` inputs: owner limit, claim id / idempotency key, label, pid, abort, poll, capacity, admission. */
 function optionalClaimInputs(
 	ownerLimit: number | undefined,
 	flags: ClaimFlags,
@@ -515,6 +515,7 @@ function optionalClaimInputs(
 		...(options.abort ? { abort: options.abort } : {}),
 		...(options.pollMs !== undefined ? { pollMs: options.pollMs } : {}),
 		...(capacity ? { capacity } : {}),
+		...(options.admission ? { admission: options.admission } : {}),
 	};
 }
 
@@ -542,8 +543,7 @@ export async function claimWithFlags(
 		const unlocked = await awaitPhonesUnlocked(ctx, owner, allowed.data, unlockOptions(flags, options));
 		if (!unlocked.success) return unlocked;
 	}
-	const built = await buildCapacityDeps(ctx, owner);
-	const capacity = built && options.capacity ? options.capacity(built) : built;
+	const capacity = await buildCapacityDeps(ctx, owner);
 	const request = resolveDefaultMax(allowed.data, capacity, flags);
 	const slim = resolveSlim({ ...flags.slim, env: ctx.env });
 	if (!slim.success) return slim;

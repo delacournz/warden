@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import {
+	type AdmissionView,
 	CLAIM_ABORTED,
 	type ClaimInput,
 	claimDevices,
@@ -1786,5 +1787,100 @@ describe("claimDevices idempotency key", () => {
 		await claimDevices(input(provider));
 		await claimDevices(input(provider));
 		expect(store.listLeases()).toHaveLength(2);
+	});
+});
+
+describe("claimDevices admission", () => {
+	test("is asked under the lock with the plan's device and boot counts, the leases and the queue", async () => {
+		const provider = fakeProvider([sim("1", { state: "booted" }), sim("2")]);
+		const views: AdmissionView[] = [];
+		const result = await claimDevices(
+			input(provider, {
+				request: request({ count: 2, max: 2 }),
+				admission: (view) => {
+					views.push(view);
+					return undefined;
+				},
+			})
+		);
+		expect(result.success).toBe(true);
+		expect(views).toHaveLength(1);
+		expect(views[0]).toMatchObject({ devices: 2, boots: 1, now: NOW, leases: [], queue: [] });
+	});
+
+	test("hold waits with a device-limit queue row, then fails NO_CAPACITY with the hold's reason", async () => {
+		let now = NOW;
+		const provider = fakeProvider([sim("1", { state: "booted" })]);
+		const seen: string[][] = [];
+		const result = await claimDevices(
+			input(provider, {
+				now: () => now,
+				waitMs: 5_000,
+				pidAlive: (pid) => pid === process.pid,
+				sleep: async (ms) => {
+					now += ms;
+				},
+				capacity: {
+					budget: { memMb: 1_000_000, cpu: 4, maxUnits: Number.POSITIVE_INFINITY },
+					config: {},
+					hostInventory: async () => ok(provider.devices.map((d) => ({ ...d }))),
+				},
+				admission: (view) => {
+					seen.push(view.queue.map((q) => `${q.id === view.queueId ? "own" : "other"}:${q.reason}`));
+					return { kind: "hold", reason: "host-load", message: "the runner is busy" };
+				},
+			})
+		);
+		expect(result.success).toBe(false);
+		if (result.success) return;
+		expect(parseClaimError(result.error)).toMatchObject({ code: "NO_CAPACITY", capacityReason: "host-load" });
+		expect(result.error).toContain("the runner is busy");
+		expect(seen[1]).toEqual(["own:device-limit"]);
+		expect(store.listLeases()).toEqual([]);
+		expect(store.listQueue()).toEqual([]);
+	});
+
+	test("a hold that lifts lets the claim through", async () => {
+		const provider = fakeProvider([sim("1", { state: "booted" })]);
+		let calls = 0;
+		const result = await claimDevices(
+			input(provider, {
+				waitMs: 5_000,
+				admission: () =>
+					calls++ === 0 ? { kind: "hold", reason: "cpu-budget", message: "the cap is reached" } : undefined,
+			})
+		);
+		expect(result.success).toBe(true);
+		expect(calls).toBe(2);
+		expect(store.listLeases()).toHaveLength(1);
+	});
+
+	test("refuse ends the claim at once with the message and takes nothing", async () => {
+		const provider = fakeProvider([sim("1", { state: "booted" })]);
+		const result = await claimDevices(
+			input(provider, { waitMs: 60_000, admission: () => ({ kind: "refuse", message: "not now" }) })
+		);
+		expect(result).toEqual({ success: false, error: "not now" });
+		expect(store.listLeases()).toEqual([]);
+		expect(provider.calls).toEqual([]);
+	});
+
+	test("a repeat under an idempotency key returns its leases without asking", async () => {
+		const provider = fakeProvider([sim("1", { state: "booted" })]);
+		const first = await claimDevices(input(provider, { idempotencyKey: "k1", claimId: "c1" }));
+		expect(first.success).toBe(true);
+		let asked = 0;
+		const again = await claimDevices(
+			input(provider, {
+				idempotencyKey: "k1",
+				claimId: "c2",
+				admission: () => {
+					asked++;
+					return { kind: "refuse", message: "no" };
+				},
+			})
+		);
+		expect(again.success).toBe(true);
+		expect(asked).toBe(0);
 	});
 });

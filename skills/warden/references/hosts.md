@@ -136,9 +136,9 @@ Commands that arrive through the relay (`host uplink`) also always run with `WAR
 
 | Policy | A relay caller's `claim` |
 |---|---|
-| `maxDevices` | counts sims/emulators leased by relay callers on the runner; at the cap the claim waits out its `--wait`, then `NO_CAPACITY[cpu-budget]` (exit 7). The lone-device rule never overrides it (a cap of 0 holds) |
-| `maxMemPct` / `maxCpuPct` | new boots are held while the runner's 3-sample measured average is over the ceiling (reusing a booted device still works); `--wait` out = `NO_CAPACITY[memory-pressure]` |
-| `exclusive` | refused at once (exit 2, `this runner is exclusive and another user holds a device on it now`) while another user holds a device there; your own other laptops do not count |
+| `maxDevices` | a hard cap: counts sims/emulators leased by relay callers on the runner, checked in the same step that takes the lease, so two claims racing for the last place never both get it; at the cap the claim waits out its `--wait`, then `NO_CAPACITY[cpu-budget]` (exit 7). The lone-device rule never overrides it (a cap of 0 holds) |
+| `maxMemPct` / `maxCpuPct` | new boots are held while the runner's 3-sample measured average is over the ceiling (reusing a booted device still works); `--wait` out = `NO_CAPACITY[memory-pressure]` (RAM) or `NO_CAPACITY[host-load]` (CPU) |
+| `exclusive` | refused at once (exit 2, `this runner is exclusive and another user is using it now`) while another user holds a device there or has a claim queued ahead of yours; your own other laptops do not count |
 
 A paused runner is the relay's doing: it refuses new dials and ends live channels; the uplink stays connected.
 

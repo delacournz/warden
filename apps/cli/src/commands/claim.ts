@@ -1,7 +1,7 @@
-import type { CapacityDeps } from "@delacour/warden-core/claim";
 import { BARE_CLAIM_AGENT_TTL_MS, DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
 import { formatDuration } from "@delacour/warden-core/duration";
 import { resolveHeadless } from "@delacour/warden-core/headless";
+import { processAlive } from "@delacour/warden-core/liveness";
 import type { Owner, Platform } from "@delacour/warden-core/types";
 import { maybeAutoGc } from "../autogc";
 import {
@@ -22,6 +22,7 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import type { ClaimJson } from "../contracts/claim.schema";
 import { SCHEMA_VERSIONS } from "../contracts/versions";
+import type { RelayAdmission } from "../hosts/policy-claim";
 import { emit, heading, note, reportError, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import { canPrompt, pickPhysical, reportPick } from "../physical-pick";
@@ -71,43 +72,16 @@ function conflictingFlags(opts: ClaimOpts): string | undefined {
 	return undefined;
 }
 
-type RelayPolicyStep =
-	| { kind: "go"; flags: ClaimFlags; capacity?: (deps: CapacityDeps) => CapacityDeps }
-	| { kind: "stop"; code: number };
-
 /**
- * A caller the relay vouched for (a host owner with an org, via `__host-serve --relay-owner`) first passes the
- * runner policy the uplink stored (`hosts/policy-claim.ts`): `exclusive` refuses (exit 2), the device cap waits
- * out of the claim's own `--wait`, the RAM/CPU ceilings hold new boots. A repeat under an idempotency key already
- * on record takes no new device, so only the ceilings apply. Local and ssh callers go straight through.
+ * A caller the relay vouched for (a host owner with an org, via `__host-serve --relay-owner`) is admitted by the
+ * runner policy the uplink stored (`hosts/policy-claim.ts`), asked by the claim under the store lock right before
+ * its leases are inserted: `exclusive` refuses (exit 2), the device cap and the RAM/CPU ceilings hold the claim
+ * within its own `--wait`. A repeat under an idempotency key on record is never asked. Local and ssh callers: none.
  */
-async function relayPolicy(
-	ctx: CommandContext,
-	owner: Owner,
-	flags: ClaimFlags,
-	idempotencyKey: string | undefined
-): Promise<RelayPolicyStep> {
-	if (owner.kind !== "host" || owner.org === undefined) return { kind: "go", flags };
-	const { isRepeatClaim, relayPolicyGate } = await import("../hosts/policy-claim");
-	const gate = await relayPolicyGate({
-		repeat: isRepeatClaim(ctx.store(), owner, idempotencyKey),
-		store: ctx.store(),
-		owner,
-		count: flags.request.count,
-		waitMs: flags.waitMs,
-		now: ctx.now,
-		sleep: (ms) => Bun.sleep(ms),
-	});
-	if (gate.kind === "refused") {
-		reportError(ctx, "claim", gate.message);
-		return { kind: "stop", code: 2 };
-	}
-	if (gate.kind === "failed") return { kind: "stop", code: reportClaimFailure(ctx, "claim", gate.error) };
-	return {
-		kind: "go",
-		flags: { ...flags, waitMs: Math.max(0, flags.waitMs - gate.waitedMs) },
-		capacity: gate.capacity,
-	};
+async function relayAdmissionFor(ctx: CommandContext, owner: Owner): Promise<RelayAdmission | undefined> {
+	if (owner.kind !== "host" || owner.org === undefined) return undefined;
+	const { relayAdmission } = await import("../hosts/policy-claim");
+	return relayAdmission({ store: ctx.store(), owner, pidAlive: processAlive });
 }
 
 /** Lease, then boot / create as needed; a spinner covers the (possibly minutes-long) boot. */
@@ -135,9 +109,8 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 	// before the spinner and any lease: several usable phones are asked about, or refused (ambiguous_device, exit 2)
 	const picked = await pickPhysical(ctx, owner, [flags.data], { prompt: canPrompt(ctx, { json: opts.json }) });
 	if (picked.kind !== "ok") return reportPick(ctx, "claim", picked);
-	const relay = await relayPolicy(ctx, owner, picked.flags[0] ?? flags.data, idempotencyKeyOf(ctx, opts));
-	if (relay.kind === "stop") return relay.code;
-	const claimFlags = relay.flags;
+	const relay = await relayAdmissionFor(ctx, owner);
+	const claimFlags = picked.flags[0] ?? flags.data;
 	const { count, profile, physical } = claimFlags.request;
 	const kind = physical ? "physical" : profile;
 	if (!opts.json) heading(ctx, "claim", `${platform.data} · ${kind} ×${count}`);
@@ -148,7 +121,7 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 		async (sctx, spinner) => {
 			const result = await claimWithFlags(sctx, owner, claimFlags, leasePidFor(owner), {
 				...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
-				...(relay.capacity !== undefined ? { capacity: relay.capacity } : {}),
+				...(relay !== undefined ? { admission: relay.admission } : {}),
 			});
 			if (result.success) spinner.succeed(`claimed ${result.data.claimed.map((c) => c.device.name).join(", ")}`);
 			else spinner.fail(`claim failed`);
@@ -157,6 +130,11 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 	);
 	// after the claim: its own leases keep the background gc off the devices it just took (16-1)
 	maybeAutoGc(ctx);
+	const refused = relay?.refused();
+	if (!outcome.success && refused !== undefined) {
+		reportError(ctx, "claim", refused);
+		return 2;
+	}
 	if (!outcome.success) return reportClaimFailure(ctx, "claim", outcome.error);
 	if (opts.slim === false) hintSlimmed(ctx, outcome.data);
 	if (shortLived) {

@@ -14,7 +14,7 @@ import {
 	hostUsage,
 	totalCost,
 } from "./capacity";
-import { type ClaimErrorKind, claimError, isRuntimeMissing } from "./claim-errors";
+import { type CapacityReason, type ClaimErrorKind, claimError, isRuntimeMissing } from "./claim-errors";
 import { injectStatePath, switchOffKeychainAcl } from "./conditions/inject-state";
 import type { OrphanHost } from "./conditions/orphans";
 import { DEFAULT_READY_TIMEOUT_MS } from "./config.defaults";
@@ -38,6 +38,7 @@ import {
 	type Owner,
 	type Platform,
 	physicalNotReadyReason,
+	type QueueEntry,
 	resourceKey,
 } from "./types";
 import { readWarmSet } from "./warm-pool";
@@ -95,7 +96,32 @@ export type ClaimInput = {
 	abort?: () => boolean;
 	/** conditions a deleted lease left on a claimed device are undone before the claim returns; absent = left for gc */
 	orphans?: OrphanHost;
+	/**
+	 * A caller's own admission rule, asked under the store lock in the same transaction as the lease insert, so
+	 * two claims racing for the last place under it cannot both pass. Not asked for a repeat under an idempotency key.
+	 */
+	admission?: (view: AdmissionView) => AdmissionVerdict | undefined;
 };
+
+/** What {@link ClaimInput.admission} sees, read under the store lock. */
+export type AdmissionView = {
+	leases: readonly Lease[];
+	/** the boot queue, this claim's own row included (when it has one) */
+	queue: readonly QueueEntry[];
+	/** this claim's queue row id; rows are only written when the claim has a capacity gate */
+	queueId?: string;
+	/** when this claim started waiting (its place against other queue rows) */
+	enqueuedAt: number;
+	/** devices the claim takes now, and how many of them it boots or creates (the request count while it waits) */
+	devices: number;
+	boots: number;
+	now: number;
+};
+
+/** undefined = go on; `hold` = wait, then `NO_CAPACITY[reason]`; `refuse` = end the claim with `message` */
+export type AdmissionVerdict =
+	| { kind: "hold"; reason: CapacityReason; message: string }
+	| { kind: "refuse"; message: string };
 
 /** The error of a claim ended by `ClaimInput.abort`. */
 export const CLAIM_ABORTED = "claim aborted";
@@ -156,6 +182,8 @@ type Reserved =
 type Reservation =
 	| { kind: "assign"; items: Reserved[] }
 	| { kind: "limited"; message: string }
+	| { kind: "held"; reason: CapacityReason; message: string }
+	| { kind: "refused"; message: string }
 	| { kind: "existing"; claimed: ClaimedDevice[] }
 	| { kind: "key-busy" }
 	| { kind: "key-mismatch"; message: string }
@@ -230,10 +258,8 @@ function reserve(
 	const limited = ownerLimitHit(input, leases, cap, now);
 	if (limited) return limited;
 	const plan = allocate({ inventory, leases, request, now, pidAlive: input.pidAlive, skip });
-	if (cap && plan.kind === "assign") {
-		const gate = admit(input, cap, plan.steps, leases, now);
-		if (gate) return gate;
-	}
+	const gate = gatePlan(input, plan, leases, cap, now);
+	if (gate) return gate;
 	if (plan.kind === "wait") {
 		const blocked: DeviceWaitReason = request.physical ? "waiting-for-device" : "device-limit";
 		if (cap) holdWaitRow(input, cap, blocked, now);
@@ -246,6 +272,44 @@ function reserve(
 	const items = plan.steps.map((step) => insertReserved(input, step, now));
 	recordClaimKey(input, now);
 	return { kind: "assign", items };
+}
+
+/** The gates in front of the lease insert (caller holds the store lock): the caller's admission rule, then capacity. */
+function gatePlan(
+	input: ClaimInput,
+	plan: ReturnType<typeof allocate>,
+	leases: Lease[],
+	cap: CapacityRound | undefined,
+	now: number
+): Reservation | undefined {
+	const verdict = admissionVerdict(input, plan, leases, cap, now);
+	if (verdict) return verdict;
+	return cap && plan.kind === "assign" ? admit(input, cap, plan.steps, leases, now) : undefined;
+}
+
+/** The caller's admission rule on this plan (caller holds the store lock); a hold keeps a `device-limit` queue row. */
+function admissionVerdict(
+	input: ClaimInput,
+	plan: ReturnType<typeof allocate>,
+	leases: Lease[],
+	cap: CapacityRound | undefined,
+	now: number
+): Extract<Reservation, { kind: "held" | "refused" }> | undefined {
+	if (!input.admission) return undefined;
+	const assigned = plan.kind === "assign";
+	const verdict = input.admission({
+		leases,
+		queue: input.store.listQueue(),
+		...(cap ? { queueId: cap.queueId } : {}),
+		enqueuedAt: cap?.enqueuedAt ?? now,
+		devices: assigned ? plan.steps.length : input.request.count,
+		boots: assigned ? plan.steps.filter((s) => s.action !== "reuse").length : input.request.count,
+		now,
+	});
+	if (verdict === undefined) return undefined;
+	if (verdict.kind === "refuse") return { kind: "refused", message: verdict.message };
+	if (cap) holdWaitRow(input, cap, "device-limit", now);
+	return { kind: "held", reason: verdict.reason, message: verdict.message };
 }
 
 /** Insert the lease for one allocation step: a placeholder for a device to create, else the device's own. */
@@ -1008,6 +1072,45 @@ function logWaiting(input: ClaimInput, round: Round, what: string, blocked: Wait
 	);
 }
 
+type HeldBack = Extract<
+	Reservation,
+	{ kind: "existing" | "key-mismatch" | "key-busy" | "limited" | "refused" | "held" }
+>;
+
+const HELD_BACK: ReadonlySet<Reservation["kind"]> = new Set([
+	"existing",
+	"key-mismatch",
+	"key-busy",
+	"limited",
+	"refused",
+	"held",
+]);
+
+/** A reservation decided before the pool and the boot queue: an idempotent repeat, a limit or the admission rule. */
+function isHeldBack(reservation: Reservation): reservation is HeldBack {
+	return HELD_BACK.has(reservation.kind);
+}
+
+function settleHeldBack(
+	input: ClaimInput,
+	reservation: HeldBack,
+	round: Round
+): Promise<Result<ClaimOutcome> | undefined> | Result<ClaimOutcome> {
+	switch (reservation.kind) {
+		case "existing":
+			return ok({ claimed: reservation.claimed, reclaimed: round.reclaimed });
+		case "key-mismatch":
+		case "refused":
+			return err(reservation.message);
+		case "key-busy":
+			return settleKeyBusy(input, round);
+		case "limited":
+			return settleLimited(input, reservation.message, round);
+		case "held":
+			return settleHeld(input, reservation, round);
+	}
+}
+
 /** After a reservation: the final result, or undefined to go round again (after waiting, or without unhealthy devices). */
 async function settle(
 	input: ClaimInput,
@@ -1017,10 +1120,7 @@ async function settle(
 	const { health } = round;
 	const skippedOnce = health.skipOnce.size > 0;
 	health.skipOnce.clear();
-	if (reservation.kind === "existing") return ok({ claimed: reservation.claimed, reclaimed: round.reclaimed });
-	if (reservation.kind === "key-mismatch") return err(reservation.message);
-	if (reservation.kind === "key-busy") return settleKeyBusy(input, round);
-	if (reservation.kind === "limited") return settleLimited(input, reservation.message, round);
+	if (isHeldBack(reservation)) return settleHeldBack(input, reservation, round);
 	if (reservation.kind === "assign")
 		return completeRound(input, reservation.items, round.reclaimed, health, round.deadline);
 	if (reservation.kind === "queued" && (await settleQueued(input, reservation, round))) return undefined;
@@ -1080,6 +1180,21 @@ async function settleLimited(
 	const remaining = round.deadline - input.now();
 	if (remaining <= 0) return err(claimError({ code: "REQUESTER_LIMIT" }, message));
 	logWaiting(input, round, "one of this owner's other claims to end", "requester-limit", remaining);
+	await pause(input, remaining);
+	return undefined;
+}
+
+/** A claim the caller's admission rule holds: fail `NO_CAPACITY[reason]` when no wait is left, else poll. */
+async function settleHeld(
+	input: ClaimInput,
+	held: Extract<Reservation, { kind: "held" }>,
+	round: Round
+): Promise<Result<ClaimOutcome> | undefined> {
+	const remaining = round.deadline - input.now();
+	if (remaining <= 0) {
+		return err(claimError({ code: "NO_CAPACITY", capacityReason: held.reason }, `timed out waiting: ${held.message}`));
+	}
+	logWaiting(input, round, `room on this host (${held.message})`, "device-limit", remaining);
 	await pause(input, remaining);
 	return undefined;
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { HOST_OWNER_ENV, hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
 import type { HostOwner } from "@delacour/warden-core/types";
-import { POLICY_META } from "../hosts/policy";
+import { MEASURED_META, POLICY_META } from "../hosts/policy";
 import { fakeSimctl, wardenSim } from "../simctl.testing";
 import { type TestContext, testContext } from "../testing";
 import { claimCommand } from "./claim";
@@ -17,7 +17,7 @@ const alice: HostOwner = { kind: "host", machineId: "mach-a", user: "user-a", or
 const bob: HostOwner = { kind: "host", machineId: "mach-b", user: "user-b", org: "org-1" };
 const sshCarol: HostOwner = { kind: "host", machineId: "mach-c", user: "user-c" };
 
-function ctx(caller: HostOwner | undefined, policy: object): TestContext {
+function ctx(caller: HostOwner | undefined, policy: object, bobHolds = true): TestContext {
 	const c = testContext(["ios", "--json", "--no-wait"], {
 		exec: fakeSimctl([wardenSim(1, "Booted"), wardenSim(2, "Booted")]),
 	});
@@ -27,10 +27,15 @@ function ctx(caller: HostOwner | undefined, policy: object): TestContext {
 		POLICY_META,
 		JSON.stringify({ maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false, ...policy })
 	);
-	c.db.insertLease(
-		{ resource: { kind: "device", platform: "ios", id: "U1", name: "warden-iphone-17-1" }, owner: bob, ttlMs: 600_000 },
-		c.now()
-	);
+	if (bobHolds)
+		c.db.insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "U1", name: "warden-iphone-17-1" },
+				owner: bob,
+				ttlMs: 600_000,
+			},
+			c.now()
+		);
 	return c;
 }
 
@@ -41,6 +46,36 @@ describe("claim under the runner policy", () => {
 		const all = [...c.stdout, ...c.stderr].join("\n");
 		expect(all).toContain("exclusive");
 		expect(all).not.toContain("user-b");
+	});
+
+	test("exclusive: another user's queued claim holds the runner too (exit 2)", async () => {
+		const c = ctx(alice, { exclusive: true }, false);
+		const at = c.now() - 1_000;
+		c.db.enqueue({
+			id: "q_bob",
+			platform: "ios",
+			profile: "iphone-17",
+			units: 1,
+			priority: 0,
+			enqueuedAt: at,
+			heartbeatAt: c.now(),
+			owner: bob,
+			pid: process.pid,
+		});
+		expect(await claimCommand.run(c)).toBe(2);
+		expect(c.db.listLeases()).toEqual([]);
+	});
+
+	test("CPU ceiling: a relay caller's boot ends NO_CAPACITY[host-load]", async () => {
+		const c = testContext(["ios", "--json", "--no-wait"], { exec: fakeSimctl([wardenSim(1, "Shutdown")]) });
+		ctxs.push(c);
+		c.env[HOST_OWNER_ENV] = hostOwnerEnv(alice);
+		c.db.setMeta(POLICY_META, JSON.stringify({ maxDevices: null, maxMemPct: null, maxCpuPct: 50, exclusive: false }));
+		c.db.setMeta(MEASURED_META, JSON.stringify({ memUsedPct: 10, cpuUsedPct: 95, at: c.now() }));
+		expect(await claimCommand.run(c)).toBe(7);
+		const doc = JSON.parse(c.stdout.join("\n"));
+		expect(doc.error.code).toBe("NO_CAPACITY");
+		expect(JSON.stringify(doc)).toContain("host-load");
 	});
 
 	test("device cap: a relay caller at the cap ends NO_CAPACITY (exit 7) once --wait is spent", async () => {

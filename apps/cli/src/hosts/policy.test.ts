@@ -1,13 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { CapacityDeps } from "@delacour/warden-core/claim";
-import type { Lease, Owner } from "@delacour/warden-core/types";
-import { ok } from "@delacour/warden-types/result";
+import type { AdmissionView } from "@delacour/warden-core/claim";
+import type { Lease, Owner, QueueEntry } from "@delacour/warden-core/types";
 import {
 	DEFAULT_POLICY,
 	isRelayOwner,
 	MEASURED_MAX_AGE_MS,
-	overCeiling,
-	policyGate,
+	policyAdmission,
 	readMeasured,
 	readPolicy,
 	readStatSent,
@@ -15,7 +13,6 @@ import {
 	saveMeasured,
 	savePolicy,
 	saveStatSent,
-	withPolicyPressure,
 } from "./policy";
 
 function memStore() {
@@ -87,20 +84,6 @@ describe("measured average", () => {
 	});
 });
 
-describe("overCeiling", () => {
-	const policy = { ...DEFAULT_POLICY, maxMemPct: 80, maxCpuPct: 90 };
-	test("over either ceiling, by the average", () => {
-		expect(overCeiling(policy, { memUsedPct: 81, cpuUsedPct: 10 })).toBe(true);
-		expect(overCeiling(policy, { memUsedPct: 10, cpuUsedPct: 91 })).toBe(true);
-		expect(overCeiling(policy, { memUsedPct: 80, cpuUsedPct: 90 })).toBe(false);
-	});
-	test("no reading, or no ceiling: not over", () => {
-		expect(overCeiling(policy, undefined)).toBe(false);
-		expect(overCeiling(policy, { memUsedPct: null, cpuUsedPct: null })).toBe(false);
-		expect(overCeiling(DEFAULT_POLICY, { memUsedPct: 100, cpuUsedPct: 100 })).toBe(false);
-	});
-});
-
 describe("isRelayOwner", () => {
 	test("only a host owner with an org (from the relay); ssh grants and local owners are not", () => {
 		expect(isRelayOwner(alice)).toBe(true);
@@ -123,53 +106,85 @@ describe("relayDeviceCount", () => {
 	});
 });
 
-describe("policyGate", () => {
-	const base = { now: 2_000, pidAlive: alive, count: 1 };
+describe("policyAdmission", () => {
+	const view = (over: Partial<AdmissionView> = {}): AdmissionView => ({
+		leases: [],
+		queue: [],
+		queueId: "q_me",
+		enqueuedAt: 1_000,
+		devices: 1,
+		boots: 1,
+		now: 2_000,
+		...over,
+	});
+	const row = (id: string, owner: Owner, enqueuedAt: number): QueueEntry => ({
+		id,
+		platform: "ios",
+		profile: "iphone-17",
+		units: 1,
+		priority: 0,
+		enqueuedAt,
+		heartbeatAt: 2_000,
+		owner,
+	});
+	const base = { owner: alice, pidAlive: alive, measured: undefined };
+
 	test("default policy lets a relay claim through", () => {
-		expect(policyGate({ ...base, policy: DEFAULT_POLICY, owner: alice, leases: [] })).toEqual({ kind: "ok" });
+		expect(policyAdmission({ ...base, policy: DEFAULT_POLICY, view: view() })).toBeUndefined();
 	});
 
-	test("count cap: at the cap the claim waits", () => {
+	test("count cap: at the cap the claim is held (cpu-budget), counting the devices this claim takes", () => {
 		const policy = { ...DEFAULT_POLICY, maxDevices: 2 };
-		expect(policyGate({ ...base, policy, owner: alice, leases: [lease(bob)] }).kind).toBe("ok");
-		expect(policyGate({ ...base, policy, owner: alice, leases: [lease(bob), lease(bob)] }).kind).toBe("wait");
-		expect(policyGate({ ...base, count: 2, policy, owner: alice, leases: [lease(bob)] }).kind).toBe("wait");
+		expect(policyAdmission({ ...base, policy, view: view({ leases: [lease(bob)] }) })).toBeUndefined();
+		const held = policyAdmission({ ...base, policy, view: view({ leases: [lease(bob), lease(bob)] }) });
+		expect(held).toMatchObject({ kind: "hold", reason: "cpu-budget" });
+		expect(policyAdmission({ ...base, policy, view: view({ devices: 2, leases: [lease(bob)] }) })?.kind).toBe("hold");
 	});
 
-	test("a cap of 0 holds even with nothing leased (the lone-device rule does not apply)", () => {
+	test("a cap of 0 holds even with nothing leased", () => {
 		const policy = { ...DEFAULT_POLICY, maxDevices: 0 };
-		expect(policyGate({ ...base, policy, owner: alice, leases: [] }).kind).toBe("wait");
+		expect(policyAdmission({ ...base, policy, view: view() })?.kind).toBe("hold");
 	});
 
 	test("exclusive: refused while another user holds a device; the same user on another laptop is fine", () => {
 		const policy = { ...DEFAULT_POLICY, exclusive: true };
-		const refused = policyGate({ ...base, policy, owner: alice, leases: [lease(bob)] });
-		expect(refused.kind).toBe("refused");
-		if (refused.kind === "refused") {
-			expect(refused.message).toContain("exclusive");
-			expect(refused.message).not.toContain("bob");
-		}
-		expect(policyGate({ ...base, policy, owner: alice, leases: [lease(aliceLaptop2)] }).kind).toBe("ok");
-		expect(policyGate({ ...base, policy, owner: alice, leases: [lease(local)] }).kind).toBe("refused");
+		const refused = policyAdmission({ ...base, policy, view: view({ leases: [lease(bob)] }) });
+		expect(refused?.kind).toBe("refuse");
+		expect(refused?.message).toContain("exclusive");
+		expect(refused?.message).not.toContain("bob");
+		expect(policyAdmission({ ...base, policy, view: view({ leases: [lease(aliceLaptop2)] }) })).toBeUndefined();
+		expect(policyAdmission({ ...base, policy, view: view({ leases: [lease(local)] }) })?.kind).toBe("refuse");
 	});
-});
 
-describe("withPolicyPressure", () => {
-	const deps: CapacityDeps = {
-		budget: { memMb: 1, cpu: 1, maxUnits: 1 },
-		config: {},
-		hostInventory: async () => ok([]),
-		pressure: async () => ok("normal"),
-	};
-	test("over the ceiling the pressure reads critical, so boots are held (reuse is not)", async () => {
-		const held = withPolicyPressure(deps, () => true);
-		expect(await held.pressure?.()).toEqual(ok("critical"));
-		const free = withPolicyPressure(deps, () => false);
-		expect(await free.pressure?.()).toEqual(ok("normal"));
+	test("exclusive: another user's claim queued before this one holds the host; one queued after does not", () => {
+		const policy = { ...DEFAULT_POLICY, exclusive: true };
+		const ahead = view({ queue: [row("q_bob", bob, 500), row("q_me", alice, 1_000)] });
+		expect(policyAdmission({ ...base, policy, view: ahead })?.kind).toBe("refuse");
+		const tie = view({ queue: [row("q_a", bob, 1_000)] });
+		expect(policyAdmission({ ...base, policy, view: tie })?.kind).toBe("refuse");
+		const behind = view({ queue: [row("q_bob", bob, 1_500), row("q_me", alice, 1_000)] });
+		expect(policyAdmission({ ...base, policy, view: behind })).toBeUndefined();
+		const mine = view({ queue: [row("q_other_laptop", aliceLaptop2, 500)] });
+		expect(policyAdmission({ ...base, policy, view: mine })).toBeUndefined();
 	});
-	test("with no pressure reader the ceiling still applies", async () => {
-		const { pressure: _, ...bare } = deps;
-		expect(await withPolicyPressure(bare, () => false).pressure?.()).toEqual(ok("normal"));
-		expect(await withPolicyPressure(bare, () => true).pressure?.()).toEqual(ok("critical"));
+
+	test("ceilings hold boots (memory-pressure / host-load); reusing a booted device goes through", () => {
+		const policy = { ...DEFAULT_POLICY, maxMemPct: 80, maxCpuPct: 90 };
+		const mem = { memUsedPct: 81, cpuUsedPct: 10 };
+		const cpu = { memUsedPct: 10, cpuUsedPct: 91 };
+		expect(policyAdmission({ ...base, policy, measured: mem, view: view() })).toMatchObject({
+			kind: "hold",
+			reason: "memory-pressure",
+		});
+		expect(policyAdmission({ ...base, policy, measured: cpu, view: view() })).toMatchObject({
+			kind: "hold",
+			reason: "host-load",
+		});
+		expect(policyAdmission({ ...base, policy, measured: cpu, view: view({ boots: 0 }) })).toBeUndefined();
+		const under = { memUsedPct: 80, cpuUsedPct: 90 };
+		expect(policyAdmission({ ...base, policy, measured: under, view: view() })).toBeUndefined();
+		expect(policyAdmission({ ...base, policy, measured: undefined, view: view() })).toBeUndefined();
+		const blank = { memUsedPct: null, cpuUsedPct: null };
+		expect(policyAdmission({ ...base, policy, measured: blank, view: view() })).toBeUndefined();
 	});
 });
