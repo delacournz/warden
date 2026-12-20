@@ -17,7 +17,9 @@ import { join } from "node:path";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import { checkArgs, defaultPathRoots } from "@delacour/warden-e2e/driver/remote/remote-server";
 import { type TestContext, testContext } from "../testing";
+import { checkHostCommand } from "./allowlist";
 import { streamOf, tarOf } from "./safe-unpack.testing";
+import { shellQuote } from "./ssh";
 import {
 	checkUpload,
 	isUploadName,
@@ -290,5 +292,17 @@ describe("uploadToHost", () => {
 		});
 		expect(r.success && r.data).toBe(`/h/uploads/${hash}/Example.app`);
 		expect(sent[0]?.slice(-7)).toEqual(["warden", "__host-recv", "--hash", hash, "--name", "Example.app", "--json"]);
+	});
+
+	test("the __host-recv lines a laptop sends pass the host's served-flag allow-list", () => {
+		const hash = "f".repeat(64);
+		for (const name of ["Example.app", "app-release.apk", "My App+1.app"]) {
+			const send = ["warden", "__host-recv", "--hash", hash, "--name", name, "--json"];
+			const check = ["warden", "__host-recv", "--hash", hash, "--name", name, "--check", "--json"];
+			for (const argv of [send, check]) {
+				const checked = checkHostCommand(argv.map(shellQuote).join(" "));
+				expect(checked.success ? "ok" : checked.error).toBe("ok");
+			}
+		}
 	});
 });
