@@ -73,7 +73,10 @@ describe("planChecks", () => {
 	});
 
 	test("unrelated source runs only the always-on checks", () => {
-		expect(applicable(["apps/cli/src/cli.ts", "packages/core/src/store.ts"])).toEqual([...ALWAYS_CONTEXTS]);
+		expect(applicable(["apps/cli/src/cli.ts", "packages/core/src/store.ts"])).toEqual([
+			...ALWAYS_CONTEXTS,
+			"changeset",
+		]);
 	});
 
 	test("a markdown file alongside real source does not mask the real source", () => {
@@ -582,5 +585,19 @@ describe("turboCacheEnv", () => {
 		const env: Record<string, string | undefined> = { PATH: "/bin" };
 		turboCacheEnv(env, "/repo/.git");
 		expect(env.TURBO_CACHE_DIR).toBeUndefined();
+	});
+});
+
+describe("changeset check", () => {
+	test("runs for a skill markdown change (the skill ships) but not for other markdown", () => {
+		expect(applicable(["skills/warden/SKILL.md"])).toContain("changeset");
+		expect(applicable(["AGENTS.md", "apps/docs/content/a.md"])).not.toContain("changeset");
+	});
+
+	test("runs for a shipping source change, never required, runs the guard script", () => {
+		expect(applicable(["apps/cli/src/cli.ts"])).toContain("changeset");
+		const check = SIGNOFF_CHECKS.find((c) => c.context === "changeset");
+		expect(check?.always).toBe(false);
+		expect(check?.run.map((command) => command.argv.join(" "))).toEqual(["bun scripts/signoff/changeset-guard.ts"]);
 	});
 });

@@ -14,7 +14,7 @@
  * The gate is not weaker for being local. `basecamp/gh-signoff` writes
  * `POST /repos/:owner/:repo/statuses/<sha>` with `context: signoff[/<check>]`, and `develop`'s branch
  * protection (`gh signoff install`) requires the umbrella — see `REQUIRED_CONTEXTS` in
- * ./signoff-checks.ts and AGENTS.md § Signoff. Statuses bind to a SHA, so pushing another commit
+ * ./signoff-checks.ts and .claude/skills/signoff. Statuses bind to a SHA, so pushing another commit
  * (or pressing **Update branch**) drops the signoff and this has to run again. Which checks are
  * relevant comes from the diff, not from a promise: `planChecks` reads the path gates, and the
  * umbrella `signoff` context — the one that actually unblocks the merge — is withheld unless every

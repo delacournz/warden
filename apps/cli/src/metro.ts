@@ -4,6 +4,7 @@ import type { AppFramework } from "@delacour/warden-core/builds/native-ids";
 import { type Exec, execError } from "@delacour/warden-core/exec";
 import type { GitFacts } from "@delacour/warden-core/git-facts";
 import { findNodeBin } from "@delacour/warden-core/node-bin";
+import { adbShellArgv } from "@delacour/warden-core/shell-words";
 import type { Platform } from "@delacour/warden-core/types";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 
@@ -68,10 +69,22 @@ export function metroUrl(port: number): string {
 	return `http://127.0.0.1:${port}`;
 }
 
+/** Expo's host choices: it accepts one of them, so warden adds none when the caller's args carry one. */
+const EXPO_HOST_FLAGS = ["--host", "-m", "--lan", "--tunnel", "--localhost", "--offline"];
+const REACT_NATIVE_HOST_FLAGS = ["--host"];
+
+function choosesHost(extra: readonly string[], flags: readonly string[]): boolean {
+	return extra.some((arg) => flags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
+}
+
 /**
  * `expo start` for a dev client on `port`, plus the caller's extra args; `react-native start` for a bare
  * React Native app. `bin` (the project's own `node_modules/.bin/expo` / `react-native`) runs directly;
  * without it `bunx expo` / `npx react-native` resolves the bin first.
+ *
+ * Metro listens on loopback only (`--localhost` for Expo, `--host 127.0.0.1` for React Native): every device warden
+ * drives reaches it on `127.0.0.1` (a simulator directly, Android through `adb reverse`). Extra args that choose a
+ * host themselves (`--lan`, `--tunnel`, `--host …`) are left to decide.
  */
 export function metroArgv(
 	port: number,
@@ -80,10 +93,12 @@ export function metroArgv(
 	framework: AppFramework = "expo"
 ): string[] {
 	if (framework === "react-native") {
-		const start = ["start", "--port", String(port), ...extra];
+		const host = choosesHost(extra, REACT_NATIVE_HOST_FLAGS) ? [] : ["--host", "127.0.0.1"];
+		const start = ["start", "--port", String(port), ...host, ...extra];
 		return bin === undefined ? ["npx", "react-native", ...start] : [bin, ...start];
 	}
-	const start = ["start", "--dev-client", "--port", String(port), ...extra];
+	const host = choosesHost(extra, EXPO_HOST_FLAGS) ? [] : ["--localhost"];
+	const start = ["start", "--dev-client", "--port", String(port), ...host, ...extra];
 	return bin === undefined ? ["bunx", "expo", ...start] : [bin, ...start];
 }
 
@@ -427,8 +442,8 @@ export function bareAppLaunchArgvs(platform: Platform, deviceId: string, bundleI
 	const adb = ["adb", "-s", deviceId];
 	return [
 		[...adb, "reverse", "tcp:8081", `tcp:${port}`],
-		[...adb, "shell", "am", "force-stop", bundleId],
-		[...adb, "shell", "monkey", "-p", bundleId, "-c", "android.intent.category.LAUNCHER", "1"],
+		adbShellArgv(adb, ["am", "force-stop", bundleId]),
+		adbShellArgv(adb, ["monkey", "-p", bundleId, "-c", "android.intent.category.LAUNCHER", "1"]),
 	];
 }
 

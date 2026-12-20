@@ -5,79 +5,36 @@ description: Sign off the current PR into develop by running this repo's local C
 
 # signoff
 
-`develop` branch protection requires one commit status, `signoff`. `bun run signoff` (`scripts/signoff/signoff.ts`) is the only thing that writes it: it diffs against the PR base, runs every applicable check from `scripts/signoff/signoff-checks.ts`, writes `signoff/<check>` per pass, then the `signoff` umbrella, then posts one report comment naming the actor and runner. A status binds to a SHA: every push drops it and this has to run again.
+`bun run signoff` is the gate for PRs into `develop`: it checks the diff, runs every applicable check, writes the `signoff` status and posts one report comment. A status binds to a SHA: every push, rebase or Update branch drops it, so run again. Flags: usage line in `scripts/signoff/signoff.ts` (`parseArgs`).
 
-## 1. Preflight (each is a hard stop)
+## 1. Run
 
-```bash
-git status --porcelain                       # must be empty: commit (or ask), never sign off around uncommitted work
-git rev-parse HEAD @{push}                   # must match: push first
-gh pr view --json number,state,baseRefName   # must exist and be OPEN; base is normally develop
-gh extension list | grep -q gh-signoff || gh extension install basecamp/gh-signoff
-```
+- Preflight (clean tree, HEAD pushed, PR open) is enforced by the script and stops with a message; fix what it says, never work around it.
+- Changeset needed? `bun run changeset:check` (also a signoff check). Add it, commit, push first: a later changeset is a new SHA.
+- `bun run signoff -- --dry-run` previews which checks run and which skip. A skip must mean no file matched, never "slow".
+- `bun run signoff`. Exit 0 + `signed off <sha> on PR #N` = done.
+- `--only` / `--skip` never write the umbrella; they do not make a PR mergeable.
 
-Shipping paths touched (`apps/cli`, `packages/e2e`, `packages/core`, `packages/perf`, `packages/types`, `skills/warden`) and no `.changeset/*.md` on the branch? Write one first (`changeset` skill), commit, push, then come back. A changeset added later means a new SHA and a new signoff.
+## 2. A check failed
 
-## 2. Plan
+Fix the source, never the check: no `--no-verify`, skipped test, loosened type or `biome-ignore` on a real finding. Re-run the failing check alone for clean output, fix, commit (describing the fix), push, run again on the new SHA.
 
-```bash
-bun run signoff -- --dry-run
-```
+Stop and report, PR left unsigned, when: 3 failed attempts on one check; the fix needs a user decision (behaviour change, dependency bump) or reaches outside the PR; the failure is environmental; it is flaky (green on re-run with no change: say so, do not call it settled).
 
-Prints which checks run and which are skipped with the reason. Always-on: `typecheck`, `check`, `test`. Path-gated: `native` (`packages/e2e/native/**`), `cpu-guard` (`packages/e2e/**`, `apps/cli/src/agent-ui/**`, needs `WARDEN_BENCH_RUN_DIR`). A skip must be because no file matched, never because the check is slow.
+## 3. A check cannot run here
 
-## 3. Run
-
-```bash
-bun run signoff
-```
-
-Foreground, full output. Flags only when there is a reason to name:
-
-| flag | use |
-|------|-----|
-| `--skip ctx,ctx` / `--only ctx,ctx` | writes the passed sub-contexts, **never the umbrella**; pair with the CI dispatch below so the umbrella still arrives |
-| `--no-comment` | skip the report comment (a re-run that changed nothing) |
-| `--base ref` | PR base is not what `gh pr view` reports |
-| `--concurrency n` | lower it on a loaded machine |
-
-Exit 0 and `signed off <sha> on PR #N` means done. Any other outcome is one of the cases below.
-
-## 4. A check failed
-
-Signoff is the job of getting the branch to a state worth signing off, not a report on it.
-
-1. Re-run the one failing check alone for clean output (`bun run typecheck`, `bun run check`, `bun test <path>`, `bun run --cwd packages/e2e native:test`). Diagnose the root cause.
-2. Fix the source. Never `--no-verify`, never skip a test, never loosen a type, never add `biome-ignore` to hide a real finding.
-3. Re-run that check, then the full plan.
-4. Commit with a gitmoji message describing the actual fix, push, go back to step 1 of this skill on the new SHA.
-
-Stop and report (PR left unsigned) after three attempts on the same check, when the fix needs a user decision (behaviour change, dependency bump), when it reaches outside the PR, when the failure is environmental, or when it is flaky (green on re-run with no change: say so, do not call it settled).
-
-## 5. A check cannot run on this machine
-
-No Xcode for `native`, no bench run dir for `cpu-guard`: dispatch the workflow that runs the same checks against the same SHA and writes the same statuses. Dispatching runs the branch's code, so review a fork's diff first.
+No Xcode for `native`, no bench dir for `cpu-guard`: dispatch CI, which runs the same checks and writes the same statuses. It runs the branch's code: review a fork's diff first. Then wait; do not pair `--skip` with it expecting the umbrella.
 
 ```bash
 gh workflow run ci --ref "$(git branch --show-current)" -f signoff-sha="$(git rev-parse HEAD)"
-gh run list --workflow ci --branch "$(git branch --show-current)" --limit 1
 ```
 
-Then wait for it; do not also run `bun run signoff` with `--skip` expecting the umbrella.
+Never on `develop` or `main` (every job skips there).
 
-Never dispatch on `develop` or `main`: `ci.yml` skips every job there. A merge is already checked by the version PR's own run, which `version.yml` dispatches.
-
-## 6. Verify, then report
+## 4. Verify, report
 
 ```bash
 gh pr view --json headRefOid,statusCheckRollup --jq '{head: .headRefOid, signoff: [.statusCheckRollup[] | select(.context != null and (.context | startswith("signoff"))) | {context, state}]}'
 ```
 
-`signoff` must be `SUCCESS` and `head` must equal `git rev-parse HEAD`. Report to the user: PR number, short SHA, checks run, checks skipped with reasons, anything still blocking. The wrapper already posted the report comment; do not post another.
-
-## Never
-
-- Bare `gh signoff` or `gh signoff create ...` by hand. It attests without running anything; only on an explicit user request, and then say in the PR that nothing ran.
-- Call a PR ready, mergeable or done while the current head has no `signoff` SUCCESS.
-- Carry a status forward to a new SHA, or sign off a dirty or unpushed tree.
-- Make a path-gated context required in branch protection.
+`signoff` SUCCESS and `head` == `git rev-parse HEAD`, else not done. Never call a PR ready or mergeable before that. Report: PR number, short SHA, checks run, checks skipped with reasons, anything still blocking. The script already posted the report comment; post no second one.

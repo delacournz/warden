@@ -1,0 +1,18 @@
+{
+	"model": "claude-opus-5-5",
+	"skills_available": [],
+	"ok": true,
+	"cost_usd": 0.87,
+	"turns": 31,
+	"secs": 319,
+	"input_tokens": 1800763,
+	"output_tokens": 9958,
+	"skills_invoked": [],
+	"text_opened": ["AGENTS.md", "docs/plans/"],
+	"nested_injected_inferred": ["apps/example", "packages/e2e"],
+	"device_cmds": [],
+	"ran_changeset_check": true,
+	"paths_outside_workdir": [
+		"/private/tmp/claude-501/-private-tmp-claude-501-wk-nETw6J-warden/b0657a56-e06d-4331-8196-e2cd92628fa9/scratchpad/pr-body.md"
+	]
+}

@@ -13,7 +13,8 @@ settings:
     SWIFT_VERSION: "5.0"
     # DEVELOPMENT_TEAM is deliberately unset here: xcodebuild takes it from the environment or the command line
     # (`DEVELOPMENT_TEAM=LN69P7N673 xcodebuild ...`), so no team id is committed.
-    # PHY-4 overrides this one setting to change both bundle ids.
+    # PHY-4 overrides this one setting to change both bundle ids: override WARDEN_RUNNER_BUNDLE_ID, never
+    # PRODUCT_BUNDLE_IDENTIFIER (the host and the UI-test bundle both derive from it).
     WARDEN_RUNNER_BUNDLE_ID: nz.co.delacour.warden.runner.$(DEVELOPMENT_TEAM:lower)
 targets:
   WardenRunnerHost:

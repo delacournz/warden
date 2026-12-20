@@ -1,7 +1,10 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { type AsyncResult, ok } from "@delacour/warden-types/result";
+import type { Exec } from "@delacour/warden-core/exec";
+import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import { VIEWER_BINARY, type ViewerTarget, viewerAsset, viewerTarget } from "../npm/viewer";
+import { checkedTarExtract } from "../update/checked-extract";
+import { checkDownloadUrl } from "../update/download-url";
 import { type ExtractAsset, type FetchedAsset, fetchReleaseAsset, releaseBaseUrl } from "../update/fetch-asset";
 import type { Fetch } from "../update/npm-registry";
 
@@ -39,10 +42,17 @@ export function locateViewer(input: LocateViewerInput): string | undefined {
 
 export type FetchViewerInput = LocateViewerInput & { fetch: Fetch; extract: (target: ViewerTarget) => ExtractAsset };
 
-/** Download `warden-viewer-<target>.tgz` for this warden version, verify it against `SHA256SUMS`, extract it, and return the executable. */
+/**
+ * Download `warden-viewer-<target>.tgz` for this warden version, verify it against `SHA256SUMS`, extract it, and
+ * return the executable. A `WARDEN_VIEWER_URL` override is held to `checkDownloadUrl` before anything is fetched.
+ */
 export async function fetchViewer(input: FetchViewerInput): AsyncResult<FetchedAsset & { binary: string }> {
 	const target = viewerTarget(input.platform, input.arch, input.wsl);
 	if (!target.success) return target;
+	if (input.env.WARDEN_VIEWER_URL) {
+		const checked = checkDownloadUrl(input.env.WARDEN_VIEWER_URL, "WARDEN_VIEWER_URL");
+		if (!checked.success) return checked;
+	}
 	const fetched = await fetchReleaseAsset({
 		fetch: input.fetch,
 		extract: input.extract(target.data),
@@ -52,4 +62,22 @@ export async function fetchViewer(input: FetchViewerInput): AsyncResult<FetchedA
 	});
 	if (!fetched.success) return fetched;
 	return ok({ ...fetched.data, binary: join(fetched.data.dir, VIEWER_BINARY[target.data]) });
+}
+
+/**
+ * Unpack a viewer tarball (`checkedTarExtract`): read through before `tar` runs, walked after, then moved into place.
+ * Modes are kept as packed (less setuid / setgid / sticky and group / other write), so a signed `.app` keeps the
+ * execute bits it was signed with. A filesystem error (a Windows drive under WSL refusing a `chmod`) is returned, not
+ * thrown, so `warden view` falls back to the screenshot page.
+ */
+export function tarExtractViewer(exec: Exec, target: ViewerTarget): ExtractAsset {
+	const asset = viewerAsset(target);
+	const extract = checkedTarExtract({ exec, asset, required: VIEWER_BINARY[target], label: "viewer", modes: "keep" });
+	return async (tgz, destDir) => {
+		try {
+			return await extract(tgz, destDir);
+		} catch (error) {
+			return err(`${asset}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	};
 }

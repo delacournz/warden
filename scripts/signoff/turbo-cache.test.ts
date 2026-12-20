@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Glob } from "bun";
 
 /**
- * Holds `turbo.jsonc` to the rules that make a cached green honest (AGENTS.md § Signoff). The cache
+ * Holds `turbo.jsonc` to the rules that make a cached green honest. The cache
  * replays typecheck / check / test when the task hash is unchanged, so the hash has to cover
  * everything the task reads: a test that reads outside its workspace must declare it as a
  * `$TURBO_ROOT$/…` input or a `<pkg>#transit` dependency, and this file only guards the shape of

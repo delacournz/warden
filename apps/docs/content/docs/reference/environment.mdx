@@ -8,9 +8,11 @@ Every environment variable warden reads, and the ones `warden run`, `batch` and 
 
 ## Read by warden
 
+warden's environment is the one its caller passes: the shell's, the CI job's or the agent's. It never reads a `.env` file or a `bunfig.toml` from the directory it runs in, so a checkout cannot set these, or any other variable warden or the native build it runs reads, for you: the `pod install` warden runs sees only warden's environment, so Podfile variables kept in a `.env` (`USE_FRAMEWORKS`, `RCT_*`, `projects[].ios.pods.env` names) and `WARDEN_IOS_TEAM_ID` reach neither it nor the pods cache key. A prebuild (`expo prebuild`, `expo run:*`) is the project's own command, and Expo CLI loads the project's `.env` files itself, so they still reach it and the `pod install` `expo run:ios` runs. `export` them or set them on the job. Your specs run in their own process, which loads the project's `.env` files as `bun test` does, and the bundler loads the project's `.env*` files itself.
+
 | Variable | Effect |
 |---|---|
-| `WARDEN_HOME` | state directory (default `~/.warden`): `warden.db`, `builds`, `batches`, `ccache`, `metro-cache`, `affected`, `dev`, `logs`, `skill`, `ui`, `simd`, `android`, `perf`, `tools` |
+| `WARDEN_HOME` | state directory (default `~/.warden`): `warden.db`, `builds`, `batches`, `ccache`, `metro-cache`, `affected`, `dev`, `logs`, `skill`, `ui`, `simd`, `android`, `perf`, `tools`. Owner-only: warden creates it `0700` and its database `0600`, tightens one that group or others can reach, and stops with an error when another user owns it. Without `HOME` the default is the user's home directory |
 | `WARDEN_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID` | treat the caller as this agent session (first one set wins; a CI owner outranks them) |
 | `CI` (`true` / `1`), `GITHUB_ACTIONS=true` | detected as a CI owner; run id from `GITHUB_RUN_ID`, `CI_PIPELINE_ID` or `BUILDKITE_BUILD_ID`. Either also flips the e2e `shutdown` default to `idle` (devices stay booted after a pass) |
 | `WARDEN_TRACE_PROCESSOR` | path to a `trace_processor_shell` for `warden perf` Android native analysis, instead of the pinned copy in `$WARDEN_HOME/tools/` ([profile an app](/docs/sims/perf)) |
@@ -40,6 +42,7 @@ Every environment variable warden reads, and the ones `warden run`, `batch` and 
 | `WARDEN_ANDROID_SETTEXT=1` | Android: `fill` over a field that already holds text replaces it with one `warden-uiad` `setText` call instead of select-all and typing (specs, `warden ui fill`); off by default until the server re-reads focus before setting ([Android driver](/docs/reference/e2e-driver#android-driver)) |
 | `WARDEN_BACKGROUND=0` | turn off every detached worker (auto-gc, SessionEnd shutdown) |
 | `WARDEN_RELEASE_REPO` | GitHub repo `warden update` downloads releases from (default `delacournz/warden`) |
+| `WARDEN_VIEWER_PATH`, `WARDEN_VIEWER_URL` | the desktop viewer for `warden view`: the executable to run instead of the download, or the directory URL to download `warden-viewer-<target>.tgz` and `SHA256SUMS` from (`https:`, `http://localhost` / `127.0.0.1`, or `file:`) ([installation](/docs/getting-started/installation)) |
 | `WARDEN_SIMD`, `WARDEN_HELPER_DIR`, `WARDEN_SIMD_SOCKET`, `WARDEN_HELPER_URL` | the iOS driver helper: binary, directory, running socket, download URL ([iOS driver helper](/docs/reference/e2e-driver)) |
 | `WARDEN_SIMD_GUEST_MAX_AGE_S` | read by the `warden-simd` helper: seconds after which it replaces its iOS accessibility guests before they wedge (default 12; `0` never; a non-positive or non-numeric value keeps the default) |
 | `WARDEN_SIMD_BRIDGE_DEADLINE_MS` | read by the `warden-simd` helper: how long one read through the in-sim accessibility bridge may take before it counts as stalled and the read moves to the host `ax` reader (default 4000; `0` no deadline) |
@@ -53,7 +56,7 @@ Every environment variable warden reads, and the ones `warden run`, `batch` and 
 | `DELACOUR_TELEMETRY_DEBUG=1` | print the telemetry request body to stderr instead of sending it |
 | `CODEX_HOME` | Codex config directory (default `~/.codex`) |
 | `WARDEN_BINARY` | npm package only: run this binary instead of the platform package's |
-| `WARDEN_NPM_REGISTRY` | npm registry `warden update` uses for npm installs (default `https://registry.npmjs.org`) |
+| `WARDEN_NPM_REGISTRY` | npm registry `warden update` uses for npm installs (default `https://registry.npmjs.org`). `https:`, or `http://localhost` / `127.0.0.1`; the tarball it lists must be on the same host |
 
 ## Set by `warden run`
 

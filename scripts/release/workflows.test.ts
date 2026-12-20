@@ -309,3 +309,28 @@ describe("alpha.yml viewer", () => {
 		expect(runs(publish)).toContain("for target in darwin-arm64 darwin-x64 win32-x64");
 	});
 });
+
+describe("build order: the helper tarball is packed before the binaries", () => {
+	type Step = { name?: string; run?: string };
+	async function buildSteps(file: string): Promise<Step[]> {
+		const text = await Bun.file(join(WORKFLOWS, file)).text();
+		const parsed = Bun.YAML.parse(text) as { jobs: { build: { steps: Step[] } } };
+		return parsed.jobs.build.steps;
+	}
+
+	for (const file of ["release.yml", "alpha.yml"]) {
+		test(`${file}: the binaries must carry the helper tarball's sha256`, async () => {
+			const steps = await buildSteps(file);
+			const names = steps.map((step) => step.name ?? "");
+			const helper = names.indexOf("Build warden-simd");
+			const stream = names.indexOf("Build warden-stream");
+			const pack = names.indexOf("Pack warden-simd release asset");
+			const binaries = names.indexOf("Build release binaries");
+			expect(helper).toBeGreaterThanOrEqual(0);
+			expect(pack).toBeGreaterThan(helper);
+			expect(pack).toBeGreaterThan(stream);
+			expect(binaries).toBeGreaterThan(pack);
+			expect(steps[binaries]?.run).toContain("--require-helper-asset");
+		});
+	}
+});

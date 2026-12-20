@@ -23,6 +23,7 @@ import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/r
 import { stopHelperAfter } from "./agent-ui/stop-helper-after";
 import { buildCapacityDeps } from "./capacity-deps";
 import type { CommandContext } from "./context";
+import { warn } from "./output";
 import { applyPhysicalAllow, parsePhysicalIds, resolvePhysicalAllow } from "./physical-allow";
 import { awaitPhonesUnlocked } from "./physical-lock";
 import { providerFor } from "./providers";
@@ -386,7 +387,7 @@ export function detachLockFor(ctx: CommandContext): DetachLock {
 export function headlessDeps(ctx: CommandContext): HideDeps {
 	return {
 		exec: ctx.exec,
-		warn: (line) => ctx.err(ctx.ui.color.yellow(`warden: ${line}`)),
+		warn: (line) => warn(ctx, `warden: ${line}`),
 		onShutDown: stopHelperAfter(ctx),
 		detachLock: detachLockFor(ctx),
 	};
@@ -583,7 +584,7 @@ async function slimReusedBooted(ctx: CommandContext, outcome: ClaimOutcome, slim
 		if (booted.has(device.id) || !record || record.slimmedAt !== undefined || isGoldenName(record.name)) continue;
 		const res = await slimSimulator(ctx.exec, device.id, { profile: slim });
 		if (res.success) ctx.store().setSlimmed("ios", device.id, ctx.now());
-		else ctx.err(ctx.ui.color.yellow(`warden: ${device.name} could not be slimmed: ${res.error}`));
+		else warn(ctx, `warden: ${device.name} could not be slimmed: ${res.error}`);
 	}
 }
 

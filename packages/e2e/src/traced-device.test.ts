@@ -36,6 +36,13 @@ function setup(platform: "ios" | "android" = "ios") {
 }
 
 describe("traceDevice", () => {
+	test("a value written to the clipboard never reaches a span", async () => {
+		const { device, spans } = setup();
+		await device.setClipboard("hunter2-s3cret");
+		expect(spans().map((s) => s.op)).toEqual(["device.setClipboard"]);
+		expect(JSON.stringify(spans())).not.toContain("hunter2-s3cret");
+	});
+
 	test("each device call is a device.<name> span, in call order", async () => {
 		const { device, spans } = setup();
 		await device.home();
