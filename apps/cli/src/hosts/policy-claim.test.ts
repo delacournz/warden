@@ -64,6 +64,18 @@ describe("relayAdmission", () => {
 	});
 });
 
+describe("relayAdmission.limited", () => {
+	test("true while the stored policy sets any limit (read now, not at creation)", () => {
+		const store = meta({});
+		const relay = relayAdmission({ store, owner: alice, pidAlive: () => true });
+		expect(relay.limited()).toBe(false);
+		store.map.set(POLICY_META, JSON.stringify(policy({ maxCpuPct: 90 })));
+		expect(relay.limited()).toBe(true);
+		store.map.set(POLICY_META, JSON.stringify(policy({ exclusive: true })));
+		expect(relay.limited()).toBe(true);
+	});
+});
+
 describe("device cap under racing claims", () => {
 	let dir: string;
 	beforeEach(() => {

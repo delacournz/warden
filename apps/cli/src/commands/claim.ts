@@ -84,6 +84,19 @@ async function relayAdmissionFor(ctx: CommandContext, owner: Owner): Promise<Rel
 	return relayAdmission({ store: ctx.store(), owner, pidAlive: processAlive });
 }
 
+/** The background gc, except for a relay caller on a runner with limits: gc can boot devices (Android snapshot builds, the warm pool) outside any lease. */
+function afterClaimGc(ctx: CommandContext, relay: RelayAdmission | undefined): void {
+	if (relay === undefined || !relay.limited()) maybeAutoGc(ctx);
+}
+
+/** A failed claim's exit: 2 for the runner policy's refusal (`exclusive`), else the claim error's own code. */
+function claimFailed(ctx: CommandContext, relay: RelayAdmission | undefined, error: string): number {
+	const refused = relay?.refused();
+	if (refused === undefined) return reportClaimFailure(ctx, "claim", error);
+	reportError(ctx, "claim", refused);
+	return 2;
+}
+
 /** Lease, then boot / create as needed; a spinner covers the (possibly minutes-long) boot. */
 async function claim(ctx: CommandContext, platformArg: string | undefined, opts: ClaimOpts): Promise<number> {
 	const { color } = ctx.ui;
@@ -129,13 +142,8 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 		}
 	);
 	// after the claim: its own leases keep the background gc off the devices it just took (16-1)
-	maybeAutoGc(ctx);
-	const refused = relay?.refused();
-	if (!outcome.success && refused !== undefined) {
-		reportError(ctx, "claim", refused);
-		return 2;
-	}
-	if (!outcome.success) return reportClaimFailure(ctx, "claim", outcome.error);
+	afterClaimGc(ctx, relay);
+	if (!outcome.success) return claimFailed(ctx, relay, outcome.error);
 	if (opts.slim === false) hintSlimmed(ctx, outcome.data);
 	if (shortLived) {
 		warn(

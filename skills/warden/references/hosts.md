@@ -140,7 +140,7 @@ Commands that arrive through the relay (`host uplink`) also always run with `WAR
 | `maxMemPct` / `maxCpuPct` | new boots are held while the runner's 3-sample measured average is over the ceiling (reusing a booted device still works); `--wait` out = `NO_CAPACITY[memory-pressure]` (RAM) or `NO_CAPACITY[host-load]` (CPU) |
 | `exclusive` | refused at once (exit 2, `this runner is exclusive and another user is using it now`) while another user holds a device there or has a claim queued ahead of yours; your own other laptops do not count |
 
-Of the other relayed commands only `golden ensure` can boot or create a device (`perf` takes no `--claim`; `__driver-serve` / `__device-stream` need your own live lease): while the runner sets any of the four limits, a relay caller's `golden ensure` is refused (exit 2, `this runner has runner limits set …`), since a golden build boots outside any lease. With no limit set, and for local and ssh callers, it builds as before.
+Of the other relayed commands only `golden ensure` can boot or create a device (`perf` takes no `--claim`; `__driver-serve` / `__device-stream` need your own live lease): while the runner sets any of the four limits, a relay caller's `golden ensure` is refused (exit 2, `this runner has runner limits set …`), since a golden build boots outside any lease. With no limit set, and for local and ssh callers, it builds as before. A relay caller's `claim` on a runner with limits also starts no background `gc` (gc can build Android snapshots and warm pool devices); the runner's own use still runs it.
 
 A paused runner is the relay's doing: it refuses new dials and ends live channels; the uplink stays connected.
 
