@@ -90,7 +90,7 @@ describe("findRunner", () => {
 });
 
 describe("--host auto", () => {
-	test("free slots: the policy cap and the cpu budget, whichever is tighter", () => {
+	test("free slots (at least): the policy cap and the cpu budget, whichever is tighter", () => {
 		expect(runnerFreeSlots(runner("a", { capacity: stat({ units: 1, cpu: 4.8 }) }))).toBe(3);
 		expect(
 			runnerFreeSlots(
@@ -139,10 +139,6 @@ describe("--host auto", () => {
 			runner("new", { status: "pending" }),
 			runner("paused", { status: "paused" }),
 			runner("full", { capacity: stat({ blockedIos: "ram-budget" }) }),
-			runner("capped", {
-				capacity: stat({ booted: 2 }),
-				policy: { maxDevices: 2, maxMemPct: null, maxCpuPct: null, exclusive: false },
-			}),
 		];
 		const r = pickAutoRunner(list, "ios");
 		expect(r.kind).toBe("none");
@@ -152,9 +148,23 @@ describe("--host auto", () => {
 			{ name: "new", why: "not connected yet" },
 			{ name: "paused", why: "paused by an organization admin" },
 			{ name: "full", why: "at capacity for ios (ram-budget)" },
-			{ name: "capped", why: "at capacity (2 of 2 devices)" },
 		]);
 		expect(pickAutoRunner([], "ios")).toEqual({ kind: "none", reasons: [] });
 		expect(unusableWhy(runner("ok"), "ios")).toBeUndefined();
+	});
+
+	test("the device cap counts relay callers' devices only: at the cap here, a runner is ranked lower, never skipped", () => {
+		const cap = (maxDevices: number) => ({ maxDevices, maxMemPct: null, maxCpuPct: null, exclusive: false });
+		const capped = runner("capped", { capacity: stat({ booted: 2, units: 2, mem: 5 }), policy: cap(2) });
+		expect(unusableWhy(capped, "ios")).toBeUndefined();
+		expect(pickAutoRunner([capped], "ios")).toMatchObject({ kind: "picked", host: { name: "capped" } });
+		const list = [
+			capped,
+			runner("roomy", { capacity: stat({ booted: 1, units: 3, mem: 90 }), policy: cap(4) }),
+			runner("over", { capacity: stat({ booted: 3, units: 0, mem: 5 }), policy: cap(2) }),
+			runner("fresh"),
+		];
+		const r = pickAutoRunner(list, "ios");
+		expect(r.kind === "picked" ? r.ranked.map((h) => h.name) : []).toEqual(["roomy", "over", "capped", "fresh"]);
 	});
 });

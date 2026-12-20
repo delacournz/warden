@@ -58,18 +58,32 @@ export const AUTO_HOST = "auto";
 const booted = (h: RelayHost): number =>
 	h.capacity === undefined ? 0 : h.capacity.usage.ios.booted + h.capacity.usage.android.booted;
 
+/** Devices the cpu budget still allows (`min(budget.cpu, budget.maxUnits)` minus the units in use). */
+function budgetSlots(c: NonNullable<RelayHost["capacity"]>): number {
+	return Math.max(0, Math.floor(Math.min(c.budget.cpu, c.budget.maxUnits ?? Number.POSITIVE_INFINITY) - c.usage.units));
+}
+
 /**
- * Devices the runner can still start, from its last `stat`: the admin's device cap (`policy.maxDevices` minus booted)
- * and the cpu budget (`min(budget.cpu, budget.maxUnits)` minus the units in use), whichever is tighter.
- * Undefined with no stat yet.
+ * The runner may be at its device cap. `policy.maxDevices` counts relay callers' devices only, while the stat counts
+ * every booted one (the owner's own sims too), so at or over the cap here the runner may still admit a claim: it
+ * decides. `--host auto` ranks such a runner lower and never skips it for the cap.
+ */
+export function runnerMayBeCapped(h: RelayHost): boolean {
+	const max = h.policy?.maxDevices;
+	return h.capacity !== undefined && max !== null && max !== undefined && booted(h) >= max;
+}
+
+/**
+ * Devices the runner can at least still start, from its last `stat`: the device cap (`policy.maxDevices` minus every
+ * booted device, a lower bound since the cap counts relay callers' devices only) and the cpu budget, whichever is
+ * tighter. Undefined with no stat yet.
  */
 export function runnerFreeSlots(h: RelayHost): number | undefined {
 	const c = h.capacity;
 	if (c === undefined) return undefined;
-	const budget = Math.floor(Math.min(c.budget.cpu, c.budget.maxUnits ?? Number.POSITIVE_INFINITY) - c.usage.units);
 	const max = h.policy?.maxDevices;
 	const cap = max === null || max === undefined ? Number.POSITIVE_INFINITY : max - booted(h);
-	return Math.max(0, Math.min(budget, cap));
+	return Math.max(0, Math.min(budgetSlots(c), cap));
 }
 
 /** Why `--host auto` cannot use this runner for `platform`, or undefined when it can. */
@@ -79,10 +93,6 @@ export function unusableWhy(h: RelayHost, platform: Platform): string | undefine
 	if (h.status === "paused") return "paused by an organization admin";
 	const blocked = h.capacity?.blocked[platform];
 	if (blocked !== null && blocked !== undefined) return `at capacity for ${platform} (${blocked})`;
-	const max = h.policy?.maxDevices;
-	if (h.capacity !== undefined && max !== null && max !== undefined && booted(h) >= max) {
-		return `at capacity (${booted(h)} of ${max} devices)`;
-	}
 	return undefined;
 }
 
@@ -90,14 +100,25 @@ export type AutoPick =
 	| { kind: "picked"; host: RelayHost; ranked: RelayHost[] }
 	| { kind: "none"; reasons: Array<{ name: string; why: string }> };
 
-/** Usable first by most free slots, then lowest measured RAM %, then name; a runner with no stat yet goes last. */
+/**
+ * Usable first by: a stat (no stat yet goes last), not maybe at the device cap (`runnerMayBeCapped`), most free slots
+ * (the cpu budget's for a maybe-capped runner), lowest measured RAM %, name.
+ */
 function compareRunners(a: RelayHost, b: RelayHost): number {
-	const slotsA = runnerFreeSlots(a);
-	const slotsB = runnerFreeSlots(b);
-	if ((slotsA === undefined) !== (slotsB === undefined)) return slotsA === undefined ? 1 : -1;
-	if (slotsA !== undefined && slotsB !== undefined && slotsA !== slotsB) return slotsB - slotsA;
-	const ram = (h: RelayHost) => h.capacity?.measured.memUsedPct ?? Number.POSITIVE_INFINITY;
-	if (ram(a) !== ram(b)) return ram(a) < ram(b) ? -1 : 1;
+	if ((a.capacity === undefined) !== (b.capacity === undefined)) return a.capacity === undefined ? 1 : -1;
+	if (a.capacity === undefined || b.capacity === undefined) return byName(a, b);
+	if (runnerMayBeCapped(a) !== runnerMayBeCapped(b)) return runnerMayBeCapped(a) ? 1 : -1;
+	const slots = (h: RelayHost, c: NonNullable<RelayHost["capacity"]>) =>
+		runnerMayBeCapped(h) ? budgetSlots(c) : (runnerFreeSlots(h) ?? 0);
+	const slotsA = slots(a, a.capacity);
+	const slotsB = slots(b, b.capacity);
+	if (slotsA !== slotsB) return slotsB - slotsA;
+	const ram = (c: NonNullable<RelayHost["capacity"]>) => c.measured.memUsedPct ?? Number.POSITIVE_INFINITY;
+	if (ram(a.capacity) !== ram(b.capacity)) return ram(a.capacity) < ram(b.capacity) ? -1 : 1;
+	return byName(a, b);
+}
+
+function byName(a: RelayHost, b: RelayHost): number {
 	return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
 
