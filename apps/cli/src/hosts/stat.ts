@@ -40,16 +40,23 @@ export function ownerIdentity(owner: Owner): string {
 	return owner.kind === "host" ? `host-user:${owner.user}` : "local";
 }
 
-/** a lease of something on this Mac (not a hosted cloud device, not a device on another Mac) */
-function onThisHost(resource: Resource): boolean {
-	return resource.kind !== "remote-device" && resource.kind !== "host-device";
+/**
+ * A lease of a simulator or emulator on this Mac. Port and build leases, real phones (`physical`), hosted cloud
+ * devices (`remote-device`) and devices on another Mac (`host-device`) are not.
+ */
+function isLocalVirtualDevice(resource: Resource): boolean {
+	return resource.kind === "device" && resource.physical === undefined;
 }
 
-/** Distinct users (`ownerIdentity`) holding a live lease of something on this Mac. */
+/**
+ * Distinct users (`ownerIdentity`) holding a live simulator or emulator lease on this Mac. An owner holding only
+ * port or build leases is not active.
+ */
 export function activeOwners(leases: readonly Lease[], now: number, pidAlive: PidAlive): number {
 	const users = new Set<string>();
 	for (const lease of leases) {
-		if (onThisHost(lease.resource) && isLeaseAlive(lease, now, pidAlive)) users.add(ownerIdentity(lease.owner));
+		if (isLocalVirtualDevice(lease.resource) && isLeaseAlive(lease, now, pidAlive))
+			users.add(ownerIdentity(lease.owner));
 	}
 	return users.size;
 }

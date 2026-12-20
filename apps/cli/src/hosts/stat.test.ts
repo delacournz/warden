@@ -215,11 +215,25 @@ describe("activeOwners", () => {
 		const leases = [
 			lease(laptopA1, device("a")),
 			lease(laptopA2, device("b")),
-			lease(laptopB, { kind: "port", port: 8081 }),
+			lease(laptopB, device("d")),
 			lease(localAgent, device("c")),
-			lease(localShell, { kind: "build", key: "k" }),
+			lease(localShell, device("e")),
 		];
 		expect(activeOwners(leases, NOW, () => false)).toBe(3);
+	});
+
+	test("only device leases count: an owner holding just a port or a build lease is not active", () => {
+		const leases = [
+			lease(laptopA1, device("a")),
+			lease(laptopB, { kind: "port", port: 8081 }),
+			lease(localShell, { kind: "build", key: "k" }),
+		];
+		expect(activeOwners(leases, NOW, () => false)).toBe(1);
+	});
+
+	test("a real phone attached to this Mac is not a simulator or emulator lease", () => {
+		const phone: Resource = { kind: "device", platform: "ios", id: "p", name: "p", physical: { transport: "usb" } };
+		expect(activeOwners([lease(laptopB, phone)], NOW, () => false)).toBe(0);
 	});
 
 	test("expired leases and leases of devices on other machines are not counted", () => {
