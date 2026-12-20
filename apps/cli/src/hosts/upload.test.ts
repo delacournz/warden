@@ -4,8 +4,10 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -13,7 +15,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import { type TestContext, testContext } from "../testing";
-import { checkUpload, isUploadName, packTree, pruneUploads, receiveUpload, treeHash, uploadToHost } from "./upload";
+import { streamOf, tarOf } from "./safe-unpack.testing";
+import {
+	checkUpload,
+	isUploadName,
+	packTree,
+	pruneUploads,
+	receiveUpload,
+	treeHash,
+	UPLOAD_MAX_BYTES,
+	UPLOAD_MAX_ENTRIES,
+	uploadToHost,
+} from "./upload";
 
 const dirs: string[] = [];
 const ctxs: TestContext[] = [];
@@ -50,6 +63,13 @@ describe("treeHash", () => {
 		expect(await treeHash(b)).not.toBe(await treeHash(a));
 	});
 
+	test("the digest is pinned: a host and a laptop on different versions agree on it", async () => {
+		expect(await treeHash(appBundle(tmp()))).toBe("aca3d0e869bd26cc1f48205a494ecb897da615be24ea95de404d361015c03fc1");
+		const f = join(tmp(), "app.apk");
+		writeFileSync(f, "apk");
+		expect(await treeHash(f)).toBe("e05b440f4d357164697a88ab3406c3eb1a14ac6857c7219f635e29a16ff3c45c");
+	});
+
 	test("a single file (an .apk) hashes too", async () => {
 		const f = join(tmp(), "app.apk");
 		writeFileSync(f, "apk");
@@ -81,6 +101,65 @@ describe("receiveUpload", () => {
 		const r = await receiveUpload(home, { hash: wrong, name: "Example.app" }, Bun.file(tar).stream());
 		expect(!r.success && r.error).toContain("does not match");
 		expect(existsSync(join(home, "uploads", wrong))).toBe(false);
+		expect(readdirSync(join(home, "uploads"))).toEqual([]);
+	});
+
+	test("caps are bounded and sized for real builds", () => {
+		expect(UPLOAD_MAX_BYTES).toBe(4 * 1024 ** 3);
+		expect(UPLOAD_MAX_ENTRIES).toBe(100_000);
+	});
+
+	const hostile: { what: string; tar: Uint8Array; why: string; limits?: { maxBytes: number; maxEntries: number } }[] = [
+		{
+			what: "a symlink entry",
+			tar: tarOf([
+				{ type: "dir", name: "Example.app/" },
+				{ type: "symlink", name: "Example.app/key", target: "/etc/hosts" },
+			]),
+			why: "link",
+		},
+		{
+			what: "an entry outside the name",
+			tar: tarOf([{ type: "file", name: "../escape", body: "x" }]),
+			why: "..",
+		},
+		{
+			what: "an archive over the byte cap",
+			tar: tarOf([{ type: "file", name: "Example.app", body: "z".repeat(8192) }]),
+			why: "bytes",
+			limits: { maxBytes: 4096, maxEntries: 10 },
+		},
+		{
+			what: "one entry too many",
+			tar: tarOf([
+				{ type: "dir", name: "Example.app/" },
+				{ type: "file", name: "Example.app/a", body: "a" },
+				{ type: "file", name: "Example.app/b", body: "b" },
+			]),
+			why: "entries",
+			limits: { maxBytes: 1 << 20, maxEntries: 2 },
+		},
+	];
+
+	for (const { what, tar, why, limits } of hostile) {
+		test(`refused, nothing left: ${what}`, async () => {
+			const home = tmp();
+			const r = await receiveUpload(home, { hash: "a".repeat(64), name: "Example.app" }, streamOf(tar), limits);
+			expect(!r.success && r.error).toContain(why);
+			expect(readdirSync(join(home, "uploads"))).toEqual([]);
+		});
+	}
+
+	test("an upload at exactly the entry cap still lands", async () => {
+		const app = appBundle(tmp());
+		const hash = await treeHash(app);
+		const tar = await packTree(app, tmp());
+		const home = tmp();
+		const r = await receiveUpload(home, { hash, name: "Example.app" }, Bun.file(tar).stream(), {
+			maxBytes: 1 << 20,
+			maxEntries: 5,
+		});
+		expect(r).toEqual({ success: true, data: join(home, "uploads", hash, "Example.app") });
 	});
 
 	test("uploads unused for longer than the keep window are pruned; a recent or kept one stays", () => {
@@ -103,6 +182,27 @@ describe("receiveUpload", () => {
 });
 
 describe("uploadToHost", () => {
+	test("a build holding a symlink is refused before anything is sent", async () => {
+		const ctx = testContext([]);
+		ctxs.push(ctx);
+		putHost(ctx.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
+		const app = appBundle(tmp());
+		symlinkSync("Info.plist", join(app, "link.plist"));
+		const calls: string[][] = [];
+		ctx.exec = async (cmd) => {
+			calls.push([...cmd]);
+			return { exitCode: 0, stdout: JSON.stringify({ present: false, path: "/h/x" }), stderr: "" };
+		};
+		const r = await uploadToHost(ctx, "mac", app, {
+			upload: async (argv) => {
+				calls.push([...argv]);
+				return { exitCode: 0, stdout: "", stderr: "" };
+			},
+		});
+		expect(!r.success && r.error).toContain("symlink");
+		expect(calls).toEqual([]);
+	});
+
 	test("asks the host first; a build it already has is not sent again", async () => {
 		const ctx = testContext([]);
 		ctxs.push(ctx);
