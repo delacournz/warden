@@ -82,6 +82,11 @@ export function readStatSent(store: Pick<MetaStore, "getMeta">): number | undefi
 	return Number.isFinite(n) ? n : undefined;
 }
 
+/** true when the policy sets any limit (a cap, a ceiling or exclusive use): what `golden ensure` refuses relay callers under */
+export function hasLimits(policy: HostPolicy): boolean {
+	return policy.maxDevices !== null || policy.maxMemPct !== null || policy.maxCpuPct !== null || policy.exclusive;
+}
+
 /** A caller the relay vouched for: a host owner with an org. ssh grants (no org) and local owners are not. */
 export function isRelayOwner(owner: Owner): owner is HostOwner & { org: string } {
 	return owner.kind === "host" && owner.org !== undefined;
