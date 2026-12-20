@@ -45,7 +45,7 @@ const MAIL = `[${CONTACT}](mailto:${CONTACT})`;
 const HISTORY = `https://github.com/${gitConfig.user}/${gitConfig.repo}/commits/${gitConfig.branch}/apps/docs/src/lib/privacy.ts`;
 
 export const PRIVACY = {
-	updated: "2026-12-02",
+	updated: "2026-12-20",
 	controller: "Delacour Limited",
 	contact: CONTACT,
 	title: "Privacy policy",
@@ -167,6 +167,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 		title: "warden cloud (hosted simulators)",
 		body: [
 			"warden cloud is optional. Nothing below happens until you run `warden login`. It runs hosted iOS simulators and Android emulators for your organization, through our own server, `api.warden.co.nz`, and a device provider, Revyl, that runs the devices for us. We create a Revyl workspace for each organization, owned by the person who created the organization, so its members can open Revyl's own dashboard from warden. Your Revyl account is governed by Revyl's terms and privacy policy.",
+			"A Mac your organization runs as a self-hosted runner sends nothing until someone runs `warden host enroll` on it with a code from the web app.",
 		],
 		disclosures: [
 			{
@@ -208,6 +209,16 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				what: "During a live `warden view` while logged in: a request for short-lived TURN credentials and, with `--ice turn` or when your machines find no direct path, the stream's encrypted packets (the device's picture and your input)",
 				to: "Our own server, which asks Cloudflare (`rtc.live.cloudflare.com`) for the credentials, and Cloudflare's TURN relay, `turn.cloudflare.com`",
 				why: "So a live view works across strict NAT and firewalls. WebRTC encrypts the stream end to end, so the relay passes it on without being able to read it. `warden view --ice lan` makes no such request, and logged out `warden view` never asks for TURN.",
+			},
+			{
+				what: "When you enroll a Mac as your organization's runner with `warden host enroll`: the one-time enrolment code, the warden version, the operating system and processor type (such as `darwin`, `arm64`), and the Mac's total memory and number of performance and efficiency cores, plus a name for the runner if you give one. Nothing else about the Mac, its user or its files",
+				to: "Our own server, hosted by Railway",
+				why: "To add the Mac to your organization and size how many devices it can run. The server answers with a host credential, saved on that Mac in `~/.warden/hosts/uplink.token`, readable by you only, and never printed. The code works once and expires after 15 minutes. `warden host unenroll` deletes the credential on the Mac; an organization admin removes the runner in the web app.",
+			},
+			{
+				what: "While an enrolled runner is connected: one outbound connection from the Mac, authenticated with its host credential, carrying the warden version, operating system, processor type and hardware totals when it connects, and the commands your organization's members send to the runner and their output",
+				to: "Our relay server, hosted by Railway",
+				why: "So members of your organization can use the runner's simulators and emulators without any inbound access to the Mac. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The live view's picture and input go directly between machines, not through this connection.",
 			},
 			{
 				what: "Your organization's name and identifier, and the email address of each person who opens Revyl's dashboard: the organization's creator when the organization is set up, and any other member the first time they open it",

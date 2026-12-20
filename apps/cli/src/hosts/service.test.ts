@@ -1,0 +1,177 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fakeExec } from "../testing";
+import {
+	installService,
+	parseLaunchctlPrint,
+	SERVICE_LABEL,
+	type ServiceEnv,
+	servicePaths,
+	servicePlist,
+	serviceStatus,
+	startService,
+	stopService,
+	uninstallService,
+} from "./service";
+
+const dirs: string[] = [];
+afterEach(() => {
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function env(exec = fakeExec([])): ServiceEnv & { home: string } {
+	const home = mkdtempSync(join(tmpdir(), "warden-service-"));
+	dirs.push(home);
+	return {
+		env: { HOME: home, WARDEN_HOME: join(home, ".warden"), PATH: "/opt/homebrew/bin:/usr/bin:/bin" },
+		exec,
+		uid: 501,
+		home,
+	};
+}
+
+const SELF = ["/Users/me/.local/bin/warden"];
+
+describe("servicePlist", () => {
+	test("runs host uplink with the token file, KeepAlive, logs under $WARDEN_HOME/logs", () => {
+		const s = env();
+		const paths = servicePaths(s.env);
+		const xml = servicePlist({ self: SELF, paths, env: s.env });
+		expect(paths.plist).toBe(join(s.home, "Library/LaunchAgents/nz.co.warden.host-uplink.plist"));
+		expect(xml).toContain("<key>Label</key>\n\t<string>nz.co.warden.host-uplink</string>");
+		expect(xml).toContain(
+			[
+				"<key>ProgramArguments</key>",
+				"\t<array>",
+				"\t\t<string>/Users/me/.local/bin/warden</string>",
+				"\t\t<string>host</string>",
+				"\t\t<string>uplink</string>",
+				"\t\t<string>--token-file</string>",
+				`\t\t<string>${join(s.home, ".warden/hosts/uplink.token")}</string>`,
+				"\t</array>",
+			].join("\n")
+		);
+		expect(xml).toContain("<key>KeepAlive</key>\n\t<true/>");
+		expect(xml).toContain("<key>RunAtLoad</key>\n\t<true/>");
+		expect(xml).toContain(`<string>${join(s.home, ".warden/logs/host-uplink.log")}</string>`);
+		expect(xml).toContain(`<string>${join(s.home, ".warden/logs/host-uplink.err.log")}</string>`);
+		expect(xml).toContain("<key>WARDEN_HOME</key>\n\t\t<string>");
+		expect(xml).toContain("<key>PATH</key>\n\t\t<string>/opt/homebrew/bin:/usr/bin:/bin</string>");
+		expect(xml).toStartWith('<?xml version="1.0" encoding="UTF-8"?>');
+	});
+
+	test("escapes XML and never copies a token from the environment", () => {
+		const s = env();
+		const xml = servicePlist({
+			self: ["/Users/a&b/<warden>"],
+			paths: servicePaths(s.env),
+			env: { ...s.env, WARDEN_HOST_TOKEN: "whc_secret", WARDEN_TOKEN: "x" },
+		});
+		expect(xml).toContain("<string>/Users/a&amp;b/&lt;warden&gt;</string>");
+		expect(xml).not.toContain("whc_secret");
+		expect(xml).not.toContain("WARDEN_HOST_TOKEN");
+	});
+});
+
+describe("parseLaunchctlPrint", () => {
+	test("running with a pid", () => {
+		const out = `gui/501/nz.co.warden.host-uplink = {\n\tactive count = 1\n\tstate = running\n\tpid = 4242\n\tlast exit code = (never exited)\n}`;
+		expect(parseLaunchctlPrint(out)).toEqual({ kind: "running", pid: 4242 });
+	});
+	test("loaded but not running, with the last exit code", () => {
+		expect(parseLaunchctlPrint("\tstate = not running\n\tlast exit code = 1\n")).toEqual({
+			kind: "stopped",
+			lastExit: 1,
+		});
+		expect(parseLaunchctlPrint("\tstate = waiting\n")).toEqual({ kind: "stopped" });
+	});
+});
+
+describe("service lifecycle", () => {
+	test("status: not installed, then installed but not loaded, then running", async () => {
+		const calls: string[][] = [];
+		const s = env(
+			fakeExec(
+				[["launchctl print gui/501/nz.co.warden.host-uplink", { exitCode: 113, stderr: "Could not find service" }]],
+				calls
+			)
+		);
+		expect(await serviceStatus(s)).toEqual({ kind: "not-installed" });
+		installService(s, SELF);
+		expect(await serviceStatus(s)).toEqual({ kind: "not-loaded" });
+		const running = { ...s, exec: fakeExec([["launchctl print", { stdout: "\tstate = running\n\tpid = 7\n" }]]) };
+		expect(await serviceStatus(running)).toEqual({ kind: "running", pid: 7 });
+		expect(calls[0]).toEqual(["launchctl", "print", `gui/501/${SERVICE_LABEL}`]);
+	});
+
+	test("install writes the plist 0644 and makes the logs dir", () => {
+		const s = env();
+		const paths = installService(s, SELF);
+		expect(existsSync(paths.plist)).toBe(true);
+		expect(statSync(paths.plist).mode & 0o777).toBe(0o644);
+		expect(existsSync(paths.logDir)).toBe(true);
+		expect(readFileSync(paths.plist, "utf8")).toContain("host-uplink.log");
+	});
+
+	test("start bootstraps the plist into the GUI domain; already loaded = kickstart", async () => {
+		const calls: string[][] = [];
+		const s = env(fakeExec([["launchctl bootstrap", {}]], calls));
+		installService(s, SELF);
+		const started = await startService(s);
+		expect(started.success).toBe(true);
+		expect(calls[0]).toEqual(["launchctl", "bootstrap", "gui/501", servicePaths(s.env).plist]);
+		expect(calls.map((c) => c[1])).toEqual(["bootstrap", "print"]);
+
+		const again: string[][] = [];
+		const loaded = {
+			...s,
+			exec: fakeExec(
+				[
+					["launchctl bootstrap", { exitCode: 5, stderr: "Bootstrap failed: 5: Input/output error" }],
+					["launchctl print", { stdout: "\tstate = running\n\tpid = 9\n" }],
+					["launchctl kickstart", {}],
+				],
+				again
+			),
+		};
+		expect((await startService(loaded)).success).toBe(true);
+		expect(again.map((c) => c[1])).toEqual(["bootstrap", "print", "kickstart", "print"]);
+		expect(again[2]).toEqual(["launchctl", "kickstart", "-k", `gui/501/${SERVICE_LABEL}`]);
+	});
+
+	test("start without a plist fails with what to run", async () => {
+		const s = env();
+		const started = await startService(s);
+		expect(started).toEqual({ success: false, error: expect.stringContaining("warden host enroll") });
+	});
+
+	test("start reports a bootstrap that fails for real", async () => {
+		const s = env(
+			fakeExec([
+				["launchctl bootstrap", { exitCode: 5, stderr: "Bootstrap failed: 5: Input/output error" }],
+				["launchctl print", { exitCode: 113 }],
+			])
+		);
+		installService(s, SELF);
+		const started = await startService(s);
+		expect(started.success).toBe(false);
+		if (!started.success) expect(started.error).toContain("Input/output error");
+	});
+
+	test("stop boots the service out (KeepAlive would restart a killed one); not loaded is fine", async () => {
+		const calls: string[][] = [];
+		const s = env(fakeExec([["launchctl bootout", { exitCode: 3, stderr: "No such process" }]], calls));
+		installService(s, SELF);
+		expect((await stopService(s)).success).toBe(true);
+		expect(calls).toEqual([["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`]]);
+	});
+
+	test("uninstall stops it and deletes the plist", async () => {
+		const s = env(fakeExec([["launchctl bootout", {}]]));
+		const paths = installService(s, SELF);
+		expect((await uninstallService(s)).success).toBe(true);
+		expect(existsSync(paths.plist)).toBe(false);
+	});
+});

@@ -1,0 +1,343 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createHostCommand, type HostDeps } from "../commands/host";
+import type { Fetch } from "../remote/api";
+import { fakeExec, scriptedUi, type TestContext, testContext } from "../testing";
+import { currentBuild } from "../update/build-info";
+import { ENROLLMENT_META, readEnrollment, uplinkTokenPath } from "./enroll-store";
+import { servicePaths } from "./service";
+
+const CODE = "wre_Q2xhdWRlRW5yb2xtZW50Q29kZQ";
+const CREDENTIAL = "whc_c2VjcmV0SG9zdENyZWRlbnRpYWw";
+const API = "https://api.example.test";
+
+const ctxs: TestContext[] = [];
+afterEach(() => {
+	for (const ctx of ctxs.splice(0)) ctx.cleanup();
+});
+
+type Call = { url: string; init: RequestInit | undefined };
+
+function fakeApi(status: number, body: unknown, calls: Call[] = []): Fetch {
+	return async (url, init) => {
+		calls.push({ url, init });
+		return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+	};
+}
+
+const REPLY = {
+	hostId: "host_1",
+	credential: CREDENTIAL,
+	organizationId: "org_1",
+	relayUrl: "wss://relay.example.test",
+};
+
+function context(
+	argv: string[],
+	o: { fetch?: Fetch; stdin?: string; interactive?: boolean; exec?: ReturnType<typeof fakeExec> } = {}
+): TestContext {
+	const ctx = testContext(argv, {
+		fetch: o.fetch ?? fakeApi(200, REPLY),
+		readStdin: async () => o.stdin ?? "",
+		ui: scriptedUi({ interactive: o.interactive ?? false }),
+		exec: o.exec ?? fakeExec([["launchctl", {}]]),
+		os: "darwin",
+	});
+	ctxs.push(ctx);
+	return ctx;
+}
+
+function deps(secret?: string, prompts: string[] = []): HostDeps {
+	return {
+		enroll: {
+			uid: 501,
+			self: ["/usr/local/bin/warden"],
+			readSecret: async (message) => {
+				prompts.push(message);
+				return secret;
+			},
+		},
+	};
+}
+
+const run = (ctx: TestContext, d: HostDeps = deps()) => createHostCommand(d).run(ctx);
+
+/** Every byte the command printed, everywhere. */
+const printed = (ctx: TestContext) => [...ctx.stdout, ...ctx.stderr].join("\n");
+
+describe("warden host enroll", () => {
+	test("happy path from piped stdin: calls the API, writes a 0600 credential, pins, starts the service", async () => {
+		const calls: Call[] = [];
+		const launchctl: string[][] = [];
+		const ctx = context(["enroll", "--api", API, "--json"], {
+			fetch: fakeApi(200, REPLY, calls),
+			stdin: `${CODE}\n`,
+			exec: fakeExec(
+				[
+					["launchctl print", { stdout: "\tstate = running\n\tpid = 77\n" }],
+					["launchctl", {}],
+				],
+				launchctl
+			),
+		});
+		expect(await run(ctx)).toBe(0);
+
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.url).toBe(`${API}/v1/hosts/enroll`);
+		expect(calls[0]?.init?.method).toBe("POST");
+		const body = JSON.parse(String(calls[0]?.init?.body));
+		expect(body).toEqual({
+			token: CODE,
+			version: currentBuild().version,
+			os: "darwin",
+			arch: process.arch,
+			hardware: { totalMemMb: expect.any(Number), perfCores: expect.any(Number), effCores: expect.any(Number) },
+		});
+
+		const tokenFile = uplinkTokenPath(ctx.env);
+		expect(readFileSync(tokenFile, "utf8").trim()).toBe(CREDENTIAL);
+		expect(statSync(tokenFile).mode & 0o777).toBe(0o600);
+		expect(readEnrollment(ctx)).toEqual({
+			hostId: "host_1",
+			organizationId: "org_1",
+			apiUrl: API,
+			relayUrl: "wss://relay.example.test",
+			tokenFile,
+		});
+		expect(existsSync(servicePaths(ctx.env).plist)).toBe(true);
+		expect(launchctl.some((c) => c[1] === "bootstrap")).toBe(true);
+
+		const doc = JSON.parse(ctx.stdout.join(""));
+		expect(doc).toEqual({
+			hostId: "host_1",
+			organizationId: "org_1",
+			apiUrl: API,
+			relayUrl: "wss://relay.example.test",
+			tokenFile,
+			service: { kind: "running", pid: 77 },
+		});
+		expect(printed(ctx)).not.toContain(CODE);
+		expect(printed(ctx)).not.toContain(CREDENTIAL);
+		expect(ctx.db.getMeta(ENROLLMENT_META)).not.toContain(CREDENTIAL);
+	});
+
+	test("hidden prompt on a TTY; --no-service writes no plist and runs no launchctl", async () => {
+		const prompts: string[] = [];
+		const launchctl: string[][] = [];
+		const ctx = context(["enroll", "--api", API, "--no-service"], {
+			interactive: true,
+			exec: fakeExec([], launchctl),
+		});
+		expect(await run(ctx, deps(CODE, prompts))).toBe(0);
+		expect(prompts).toHaveLength(1);
+		expect(existsSync(servicePaths(ctx.env).plist)).toBe(false);
+		expect(launchctl.filter((c) => c[0] === "launchctl")).toEqual([]);
+		expect(printed(ctx)).toContain("host_1");
+		expect(printed(ctx)).toContain("warden host uplink");
+		expect(printed(ctx)).not.toContain(CODE);
+		expect(printed(ctx)).not.toContain(CREDENTIAL);
+	});
+
+	test("--token-file reads the code from a file", async () => {
+		const ctx = context(["enroll", "--api", API, "--no-service"]);
+		const file = join(ctx.env.WARDEN_HOME ?? "", "code.txt");
+		writeFileSync(file, `  ${CODE}  \n`);
+		ctx.argv.push("--token-file", file);
+		const calls: Call[] = [];
+		ctx.fetch = fakeApi(200, REPLY, calls);
+		expect(await run(ctx)).toBe(0);
+		expect(JSON.parse(String(calls[0]?.init?.body)).token).toBe(CODE);
+	});
+
+	test("a code passed as an argument is refused, never sent and never echoed", async () => {
+		const calls: Call[] = [];
+		const ctx = context(["enroll", CODE, "--api", API, "--json"], { fetch: fakeApi(200, REPLY, calls) });
+		expect(await run(ctx)).toBe(1);
+		expect(calls).toHaveLength(0);
+		expect(printed(ctx)).toContain("never as an argument");
+		expect(printed(ctx)).toContain("shell history");
+		expect(printed(ctx)).not.toContain(CODE);
+		expect(readEnrollment(ctx)).toBeUndefined();
+	});
+
+	test("something that is not an enrolment code is refused before any request", async () => {
+		const calls: Call[] = [];
+		const ctx = context(["enroll", "--api", API], { stdin: "whc_oops\n", fetch: fakeApi(200, REPLY, calls) });
+		expect(await run(ctx)).toBe(1);
+		expect(calls).toHaveLength(0);
+		expect(printed(ctx)).toContain("wre_");
+		expect(printed(ctx)).not.toContain("whc_oops");
+	});
+
+	test("no code at all (empty stdin) says how to give one", async () => {
+		const ctx = context(["enroll", "--api", API]);
+		expect(await run(ctx)).toBe(1);
+		expect(printed(ctx)).toContain("--token-file");
+	});
+
+	test.each([
+		["http://relay.example.test", "wss://"],
+		["wss://relay.example.test/v1/hosts", "no path"],
+		["wss://u:p@relay.example.test", "no user info"],
+		["ws://relay.example.test", "ws:// only for localhost"],
+	])("refuses relayUrl %s: nothing written", async (relayUrl, why) => {
+		const ctx = context(["enroll", "--api", API, "--no-service"], {
+			stdin: CODE,
+			fetch: fakeApi(200, { ...REPLY, relayUrl }),
+		});
+		expect(await run(ctx)).toBe(1);
+		expect(printed(ctx)).toContain(why);
+		expect(existsSync(uplinkTokenPath(ctx.env))).toBe(false);
+		expect(readEnrollment(ctx)).toBeUndefined();
+		expect(printed(ctx)).not.toContain(CREDENTIAL);
+	});
+
+	test("a reply without a whc_ credential is refused", async () => {
+		const ctx = context(["enroll", "--api", API, "--no-service"], {
+			stdin: CODE,
+			fetch: fakeApi(200, { ...REPLY, credential: "nope" }),
+		});
+		expect(await run(ctx)).toBe(1);
+		expect(printed(ctx)).toContain("unexpected reply");
+		expect(existsSync(uplinkTokenPath(ctx.env))).toBe(false);
+	});
+
+	test.each([401, 404, 410])("a used or expired code (HTTP %d) gives a clear message", async (status) => {
+		const ctx = context(["enroll", "--api", API, "--json"], {
+			stdin: CODE,
+			fetch: fakeApi(status, { message: `token ${CODE} already used` }),
+		});
+		expect(await run(ctx)).toBe(1);
+		const all = printed(ctx);
+		expect(all).toContain(`HTTP ${status}`);
+		expect(all).toContain("single-use");
+		expect(all).toContain("new one");
+		expect(all).not.toContain(CODE);
+		expect(readEnrollment(ctx)).toBeUndefined();
+	});
+
+	test("the server route not built yet (HTTP 501) says so", async () => {
+		const ctx = context(["enroll", "--api", API], { stdin: CODE, fetch: fakeApi(501, { error: "not implemented" }) });
+		expect(await run(ctx)).toBe(1);
+		expect(printed(ctx)).toContain("does not support host enrolment yet");
+	});
+
+	test("a network failure never echoes the code", async () => {
+		const ctx = context(["enroll", "--api", API], {
+			stdin: CODE,
+			fetch: async () => {
+				throw new Error(`connect failed while sending ${CODE}`);
+			},
+		});
+		expect(await run(ctx)).toBe(1);
+		expect(printed(ctx)).toContain("cannot reach warden-api");
+		expect(printed(ctx)).not.toContain(CODE);
+	});
+
+	test("plain http to a non-local API is refused (the code would travel in clear)", async () => {
+		const calls: Call[] = [];
+		const ctx = context(["enroll", "--api", "http://api.example.test"], {
+			stdin: CODE,
+			fetch: fakeApi(200, REPLY, calls),
+		});
+		expect(await run(ctx)).toBe(1);
+		expect(calls).toHaveLength(0);
+		expect(printed(ctx)).toContain("https://");
+	});
+
+	test("already enrolled: refused until unenroll", async () => {
+		const ctx = context(["enroll", "--api", API, "--no-service"], { stdin: CODE });
+		expect(await run(ctx)).toBe(0);
+		const again = testContext(["enroll", "--api", API, "--no-service"], {
+			store: ctx.store,
+			env: ctx.env,
+			fetch: fakeApi(200, REPLY),
+			readStdin: async () => CODE,
+			os: "darwin",
+		});
+		ctxs.push(again);
+		expect(await run(again)).toBe(1);
+		expect(printed(again)).toContain("warden host unenroll");
+	});
+
+	test("the service is macOS only: elsewhere enrolment needs --no-service", async () => {
+		const calls: Call[] = [];
+		const ctx = context(["enroll", "--api", API], { stdin: CODE, fetch: fakeApi(200, REPLY, calls) });
+		ctx.os = "linux";
+		expect(await run(ctx)).toBe(1);
+		expect(calls).toHaveLength(0);
+		expect(printed(ctx)).toContain("--no-service");
+	});
+});
+
+describe("warden host unenroll", () => {
+	test("stops and removes the service, deletes the credential and the pin", async () => {
+		const ctx = context(["enroll", "--api", API], { stdin: CODE });
+		expect(await run(ctx)).toBe(0);
+		expect(existsSync(servicePaths(ctx.env).plist)).toBe(true);
+
+		const launchctl: string[][] = [];
+		ctx.argv.splice(0, ctx.argv.length, "unenroll", "--json");
+		ctx.exec = fakeExec([["launchctl", {}]], launchctl);
+		ctx.stdout.length = 0;
+		expect(await run(ctx)).toBe(0);
+		expect(launchctl).toContainEqual(["launchctl", "bootout", "gui/501/nz.co.warden.host-uplink"]);
+		expect(existsSync(servicePaths(ctx.env).plist)).toBe(false);
+		expect(existsSync(uplinkTokenPath(ctx.env))).toBe(false);
+		expect(readEnrollment(ctx)).toBeUndefined();
+		expect(JSON.parse(ctx.stdout.join(""))).toEqual({ unenrolled: true, hostId: "host_1" });
+	});
+
+	test("nothing enrolled: says so, exit 0", async () => {
+		const ctx = context(["unenroll"]);
+		expect(await run(ctx)).toBe(0);
+		expect(printed(ctx)).toContain("not enrolled");
+	});
+});
+
+describe("warden host service", () => {
+	test("status / stop / start go through launchctl in gui/<uid>", async () => {
+		const ctx = context(["enroll", "--api", API, "--no-service"], { stdin: CODE });
+		expect(await run(ctx)).toBe(0);
+
+		const calls: string[][] = [];
+		ctx.exec = fakeExec(
+			[
+				["launchctl print", { exitCode: 113 }],
+				["launchctl", {}],
+			],
+			calls
+		);
+		ctx.argv.splice(0, ctx.argv.length, "service", "status", "--json");
+		ctx.stdout.length = 0;
+		expect(await run(ctx)).toBe(1);
+		expect(JSON.parse(ctx.stdout.join(""))).toMatchObject({ state: { kind: "not-installed" } });
+
+		ctx.argv.splice(0, ctx.argv.length, "service", "start", "--json");
+		ctx.stdout.length = 0;
+		ctx.exec = fakeExec(
+			[
+				["launchctl print", { stdout: "\tstate = running\n\tpid = 5\n" }],
+				["launchctl", {}],
+			],
+			calls
+		);
+		expect(await run(ctx)).toBe(0);
+		expect(existsSync(servicePaths(ctx.env).plist)).toBe(true);
+		expect(JSON.parse(ctx.stdout.join(""))).toMatchObject({ state: { kind: "running", pid: 5 } });
+
+		ctx.argv.splice(0, ctx.argv.length, "service", "status");
+		expect(await run(ctx)).toBe(0);
+
+		ctx.argv.splice(0, ctx.argv.length, "service", "stop");
+		expect(await run(ctx)).toBe(0);
+		expect(calls).toContainEqual(["launchctl", "bootout", "gui/501/nz.co.warden.host-uplink"]);
+	});
+
+	test("start when not enrolled points at enroll", async () => {
+		const ctx = context(["service", "start"]);
+		expect(await run(ctx)).toBe(1);
+		expect(printed(ctx)).toContain("warden host enroll");
+	});
+});
