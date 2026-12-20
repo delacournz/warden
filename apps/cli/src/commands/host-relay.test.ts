@@ -179,5 +179,11 @@ describe("warden host uplink ↔ host add --cloud (fake warden-api relay)", () =
 		const again = await warden(["host", "run", "ci", "--", "ls", "--json"], laptop);
 		expect(again.code).toBe(0);
 		expect(api.calls).toBe(before + 1);
+
+		// the viewer's stream command (`__device-stream`) crosses the relay like any other: doctor's `stream` check
+		const doctor = await warden(["host", "doctor", "ci", "--json"], laptop);
+		const checks = (JSON.parse(doctor.stdout) as { checks: Array<{ name: string; detail: string }> }).checks;
+		expect(checks.map((c) => c.name)).toEqual(["warden", "leases", "stream"]);
+		expect(relay.dials.some((cmd) => cmd.includes("__device-stream") && cmd.includes("--check"))).toBe(true);
 	}, 60_000);
 });

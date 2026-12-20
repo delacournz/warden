@@ -77,11 +77,14 @@ const KINDS: readonly RelayFailureKind[] = [
  */
 export const RELAY_PAUSED_MESSAGE = "the host is paused by an organization admin";
 
+/** The relay's `HOST_AUTH` message when the caller's grant on this host was revoked mid-session: no access, not a stale login. */
+export const RELAY_ACCESS_REMOVED_MESSAGE = "your access to this host was removed";
+
 /** The relay's `error` frame as a failure. `RELAY` (a full channel table, a slow transfer, a restart) keeps its text. */
 export function relayFailureFromError(control: Extract<RelayControl, { t: "error" }>): RelayFailure {
 	switch (control.code) {
 		case "HOST_AUTH":
-			return { kind: "session" };
+			return control.message === RELAY_ACCESS_REMOVED_MESSAGE ? { kind: "no-access" } : { kind: "session" };
 		case "HOST_UNKNOWN":
 			return { kind: "no-access" };
 		case "HOST_EXPIRED":
@@ -119,6 +122,25 @@ export function relayFailureCopy(f: RelayFailure): string {
 	}
 }
 
+/** How each kind's copy starts: the fixed ones in full, the ones that carry a value up to it. */
+const COPY_STARTS: ReadonlyArray<[RelayFailureKind, string]> = [
+	["offline", relayFailureCopy({ kind: "offline" })],
+	["paused", relayFailureCopy({ kind: "paused" })],
+	["no-access", relayFailureCopy({ kind: "no-access" })],
+	["session", relayFailureCopy({ kind: "session" })],
+	["expired", relayFailureCopy({ kind: "expired" })],
+	["unreachable", "cannot reach the relay ("],
+	["closed", "the relay closed the connection before the command ended ("],
+	["closed", "the relay is restarting ("],
+	["bad-relay-url", "the runner's relay address is not usable ("],
+	["relay", "the relay: "],
+];
+
+/** The failure kind a line of relay copy (`relayFailureCopy`) says, if it is one. */
+export function relayKindOfCopy(text: string): RelayFailureKind | undefined {
+	return COPY_STARTS.find(([, start]) => text.startsWith(start))?.[0];
+}
+
 /** The stderr line `__relay-dial` prints for a failure: `relay[<kind>]: <copy>`. */
 export function relayFailureLine(f: RelayFailure): string {
 	return `relay[${f.kind}]: ${relayFailureCopy(f)}\n`;
@@ -137,14 +159,37 @@ const defaultConnect = (url: string, headers: Record<string, string>): WebSocket
 	// Bun's WebSocket takes request headers (the bearer token never rides the URL)
 	new WebSocket(url, { headers });
 
-async function pumpStdin(ws: WebSocket, stdin: ReadableStream<Uint8Array> | undefined): Promise<void> {
-	if (stdin !== undefined) {
-		for await (const chunk of stdin) {
-			if (ws.readyState !== WebSocket.OPEN) return;
-			ws.send(encodeData(STREAM.stdin, 0, chunk));
-		}
+/**
+ * The caller's stdin, read once across dial attempts: a read that resolves after its socket closed is kept for the
+ * next attempt, so nothing is lost or sent twice. `sent` = a chunk reached a relay (the dial may not be repeated).
+ */
+type StdinRead = { done: true; value?: Uint8Array } | { done: false; value: Uint8Array };
+
+class StdinFeed {
+	sent = false;
+	private ended = false;
+	private pending: Promise<StdinRead> | undefined;
+	private readonly reader: { read: () => Promise<StdinRead> } | undefined;
+
+	constructor(stdin: ReadableStream<Uint8Array> | undefined) {
+		this.reader = stdin?.getReader();
+		if (this.reader === undefined) this.ended = true;
 	}
-	if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "eof" }));
+
+	async pump(ws: WebSocket): Promise<void> {
+		while (!this.ended && this.reader !== undefined) {
+			this.pending ??= this.reader.read();
+			const r = await this.pending;
+			if (ws.readyState !== WebSocket.OPEN) return;
+			this.pending = undefined;
+			if (r.done) this.ended = true;
+			else {
+				ws.send(encodeData(STREAM.stdin, 0, r.value));
+				this.sent = true;
+			}
+		}
+		if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "eof" }));
+	}
 }
 
 function onData(o: DialOptions, data: unknown): void {
@@ -164,10 +209,10 @@ function hostOf(url: string): string {
 type Attempt = { kind: "done"; code: number; failure?: RelayFailure } | { kind: "restart" };
 
 /**
- * One dial. A 1012 close before any output reached the caller and before any stdin was sent is `restart`: the relay
+ * One dial. A 1012 close before any output reached the caller and before any stdin chunk was sent is `restart`: the relay
  * went away (a deploy) before the command did anything this side can see, so the dial may be tried once more.
  */
-function dialOnce(o: DialOptions, headers: Record<string, string>): Promise<Attempt> {
+function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinFeed): Promise<Attempt> {
 	return new Promise((resolve) => {
 		let settled = false;
 		let opened = false;
@@ -186,7 +231,7 @@ function dialOnce(o: DialOptions, headers: Record<string, string>): Promise<Atte
 		// before the socket opened the relay was never reached (retryable); after, it went away mid-command
 		const lost = (code: number) => {
 			if (!opened) return failed({ kind: "unreachable", where: hostOf(o.url) });
-			if (code === RELAY_RESTART && !touched) return finish({ kind: "restart" });
+			if (code === RELAY_RESTART && !touched && !stdin.sent) return finish({ kind: "restart" });
 			return failed({ kind: "closed", code });
 		};
 		const out = {
@@ -205,8 +250,7 @@ function dialOnce(o: DialOptions, headers: Record<string, string>): Promise<Atte
 		ws.onopen = () => {
 			opened = true;
 			ws.send(JSON.stringify({ t: "open", cmd: o.cmd }));
-			if (o.stdin !== undefined) touched = true;
-			void pumpStdin(ws, o.stdin);
+			void stdin.pump(ws);
 		};
 		ws.onmessage = (event: MessageEvent) => {
 			if (typeof event.data !== "string") return onData(out, event.data);
@@ -226,10 +270,11 @@ export async function dialRelay(o: DialOptions): Promise<number> {
 		"X-Warden-Machine": o.machine,
 		...(o.organization !== undefined ? { "X-Warden-Organization": o.organization } : {}),
 	};
-	let attempt = await dialOnce(o, headers);
+	const stdin = new StdinFeed(o.stdin);
+	let attempt = await dialOnce(o, headers, stdin);
 	if (attempt.kind === "restart") {
 		await Bun.sleep(o.restartRetryMs ?? RESTART_RETRY_MS);
-		attempt = await dialOnce(o, headers);
+		attempt = await dialOnce(o, headers, stdin);
 	}
 	const done: Attempt & { kind: "done" } =
 		attempt.kind === "restart"

@@ -391,7 +391,10 @@ async function claimHostCommand(
 	const [first] = leases;
 	if (!opts.view || first === undefined) return 0;
 	const { viewLease } = await import("./view");
-	return viewLease(ctx, first.leaseId, deps.view ?? {});
+	const code = await viewLease(ctx, first.leaseId, deps.view ?? {});
+	if (code !== 0)
+		warn(ctx, `the view ended early; lease ${first.leaseId} is still held: warden release ${first.leaseId}`);
+	return code;
 }
 
 /** `claim`, with what it reaches beyond the context injected (tests). */

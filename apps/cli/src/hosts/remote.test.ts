@@ -115,6 +115,36 @@ describe("resolveAutoHost", () => {
 		expect(getHost(ctx.store(), "mini")?.relay).toBeUndefined();
 	});
 
+	test("a pin to this runner is reused (version kept); a pin to another runner under its name is never replaced", async () => {
+		const { ctx } = setup();
+		const other: HostRecord = {
+			name: "mini",
+			ssh: { hostname: "relay" },
+			relay: { apiUrl: "https://api.warden.test", hostId: "h-other" },
+			version: "0.9.0",
+			addedAt: 1,
+		};
+		putHost(ctx.store(), other);
+		const r = await resolveAutoHost(ctx, "ios");
+		expect(r.success && r.data.host.name).toBe("mini.relay");
+		expect(getHost(ctx.store(), "mini")).toEqual(other);
+
+		putHost(ctx.store(), {
+			name: "ci",
+			ssh: { hostname: "relay" },
+			relay: { apiUrl: "https://api.warden.test", hostId: "h-mini" },
+			version: "1.0.0",
+			addedAt: 2,
+		});
+		ctx.store().db.query("DELETE FROM hosts WHERE name = ?").run("mini.relay");
+		const again = await resolveAutoHost(ctx, "ios");
+		expect(again.success && again.data.host.name).toBe("ci");
+		expect(getHost(ctx.store(), "ci")).toMatchObject({
+			version: "1.0.0",
+			relay: { hostId: "h-mini", relayUrl: "wss://relay.warden.test" },
+		});
+	});
+
 	test("nothing usable: NO_CAPACITY's exit with one reason per runner", async () => {
 		const { ctx } = setup([
 			{ ...RUNNER, name: "off", status: "offline" },
@@ -184,11 +214,20 @@ describe("relay failures from a relayed host", () => {
 		const c = testContext([], { exec: async () => ({ exitCode: 2, stdout: "", stderr: `${line}\n` }) });
 		ctx = c;
 		const { wardenJson } = await import("./remote");
-		const r = await wardenJson(c, relayed, ["claim", "ios", "--json"]);
+		const r = await wardenJson(c, relayed, ["claim", "ios", "--json"], { passRefusal: true });
 		expect(r.success).toBe(false);
 		if (r.success) return;
 		expect(reportHostFailure(c, "claim", r.error)).toBe(2);
 		expect(c.stderr).toEqual([line]);
+		const plain = await wardenJson(c, relayed, ["doctor", "--json"]);
+		expect(!plain.success && plain.error).not.toContain("HOST_REFUSED");
+	});
+
+	test("the message itself is clean: any caller (not only claim) prints the copy, never a marker", async () => {
+		const { r } = await run(relayFailureLine({ kind: "paused" }));
+		expect(!r.success && r.error).toBe(
+			"HOST_UNREACHABLE: mini: the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls"
+		);
 	});
 });
 

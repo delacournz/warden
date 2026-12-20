@@ -169,6 +169,19 @@ describe("relay failures a member sees on claim --host", () => {
 		expect(ctx.stderr.join("\n")).toContain("(retryable)");
 	});
 
+	test("the runner policy's refusal as a --json envelope with exit 2 is exit 2 here too", async () => {
+		const envelope = JSON.stringify({
+			error: { message: "this runner is exclusive and another user is using it now" },
+		});
+		const { ctx } = setup(["ios", "--host", "mini"], [runner("mini")], () => ({
+			exitCode: 2,
+			stdout: envelope,
+			stderr: "",
+		}));
+		expect(await claimCommand.run(ctx)).toBe(2);
+		expect(ctx.stderr.join("\n")).toContain("mini: this runner is exclusive and another user is using it now");
+	});
+
 	test("the runner's own refusal passes through unchanged with exit 2", async () => {
 		const line = "warden host uplink: too many open channels for you on this host (8)";
 		const { ctx } = setup(["ios", "--host", "mini"], [runner("mini")], fails(`${line}\n`, 2));
@@ -225,6 +238,17 @@ describe("claim --host … --view", () => {
 		process.emit("SIGINT");
 		expect(await run).toBe(0);
 		expect(released).toHaveLength(1);
+	});
+
+	test("a view that fails keeps the lease and says how to release it", async () => {
+		const { ctx } = setup(["ios", "--host", "mini", "--view"], [runner("mini")]);
+		const released: string[] = [];
+		const cmd = createClaimCommand({ view: viewDeps(released, async () => 1) });
+		expect(await cmd.run(ctx)).toBe(1);
+		expect(released).toEqual([]);
+		const [lease] = ctx.db.listLeases();
+		expect(lease).toBeDefined();
+		expect(ctx.stderr.join("\n")).toContain(`lease ${lease?.id} is still held: warden release ${lease?.id}`);
 	});
 
 	test("--view alone still asks for --remote or --host; --json and --count are refused with --host", async () => {

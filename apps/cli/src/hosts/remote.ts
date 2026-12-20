@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { CLAIM_ERRORS, claimError } from "@delacour/warden-core/claim-errors";
 import type { ExecResult } from "@delacour/warden-core/exec";
-import { getHost, type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
+import { getHost, type HostRecord, listHosts, putHost } from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
 import type { Platform } from "@delacour/warden-core/types";
 import { type ErrorResult, err, ok, type Result } from "@delacour/warden-types/result";
@@ -11,7 +11,7 @@ import { reportClaimFailure } from "../physical-lock";
 import type { RelayHost } from "../remote/api.types";
 import { currentBuild } from "../update/build-info";
 import { AUTO_HOST, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
-import { dialUrl, parseRelayFailureLine, type RelayFailureKind } from "./relay-dial";
+import { dialUrl, parseRelayFailureLine, type RelayFailureKind, relayKindOfCopy } from "./relay-dial";
 import { classifySshFailure, hostControlDir, sshArgv } from "./ssh";
 
 /**
@@ -19,7 +19,13 @@ import { classifySshFailure, hostControlDir, sshArgv } from "./ssh";
  * `reportClaimFailure` prints them with their hint and exit code like any claim failure.
  */
 
-export type RunOnHostOptions = { trustNew?: boolean; timeoutMs?: number; onLine?: (line: string) => void };
+export type RunOnHostOptions = {
+	trustNew?: boolean;
+	timeoutMs?: number;
+	onLine?: (line: string) => void;
+	/** a relayed runner's own refusal (stderr + exit 2, no JSON) comes back as `hostRefused`, for `reportHostFailure` */
+	passRefusal?: true;
+};
 
 /** The claim code (so the exit code) each relay failure carries. Only `unreachable` is retried. */
 type RelayClaimCode = "HOST_AUTH" | "HOST_UNKNOWN" | "HOST_UNREACHABLE";
@@ -43,18 +49,28 @@ const RELAY_HINT: Record<RelayClaimCode, string> = {
 	HOST_UNREACHABLE: "warden host ls shows each runner's status",
 };
 
-const relayMarker = (f: { kind: RelayFailureKind; message: string }) => `relay[${f.kind}]: ${f.message}`;
-const MARKED = /^([A-Z_]+): (.*?)relay\[([a-z-]+)\]: (.*)$/s;
+/** `HOST_X: <host>: <relay copy>` → the code and the relay failure kind, when the message is a relay failure. */
+function relayFailureOf(error: string): { code: RelayClaimCode; kind: RelayFailureKind } | undefined {
+	const m = /^([A-Z_]+): [^:\n]+: (.*)$/s.exec(error);
+	const code = RELAY_CLAIM_CODES.find((c) => c === m?.[1]);
+	const kind = m?.[2] !== undefined ? relayKindOfCopy(m[2]) : undefined;
+	return code !== undefined && kind !== undefined ? { code, kind } : undefined;
+}
 
 /** A relayed runner refused the command itself: one stderr line and exit 2 (its uplink's refusals, the policy's). */
 const HOST_REFUSED_EXIT = 2;
 const HOST_REFUSED = "HOST_REFUSED\n";
 
+/** A runner's own refusal, printed unchanged by `reportHostFailure` with exit 2. */
+export function hostRefused(text: string): string {
+	return `${HOST_REFUSED}${text}`;
+}
+
 /** Worth trying again with the same idempotency key: ssh could not connect, or the relay could not be reached. */
 export function isRetryableHostFailure(error: string): boolean {
 	if (!error.startsWith("HOST_UNREACHABLE:")) return false;
-	const m = MARKED.exec(error);
-	return m === null || m[3] === "unreachable";
+	const relayed = relayFailureOf(error);
+	return relayed === undefined || relayed.kind === "unreachable";
 }
 
 /**
@@ -69,13 +85,12 @@ export function reportHostFailure(ctx: CommandContext, scope: string, error: str
 		for (const line of text.split("\n")) ctx.err(line);
 		return HOST_REFUSED_EXIT;
 	}
-	const m = MARKED.exec(error);
-	const code = RELAY_CLAIM_CODES.find((c) => c === m?.[1]);
-	if (m === null || code === undefined) return reportClaimFailure(ctx, scope, error);
-	const hint = RELAY_HINT[code];
-	reportError(ctx, scope, `${m[2]}${m[4]}`, { code, hint });
+	const relayed = relayFailureOf(error);
+	if (relayed === undefined) return reportClaimFailure(ctx, scope, error);
+	const hint = RELAY_HINT[relayed.code];
+	reportError(ctx, scope, error.slice(relayed.code.length + 2), { code: relayed.code, hint });
 	ctx.err(ctx.ui.color.dim(hint));
-	return CLAIM_ERRORS[code].exit;
+	return CLAIM_ERRORS[relayed.code].exit;
 }
 
 /** The host named `name`, or `HOST_UNKNOWN`. */
@@ -110,7 +125,7 @@ export async function runOnHost(
 	if (host.relay !== undefined && result.exitCode === 255) {
 		const relayed = parseRelayFailureLine(result.stderr);
 		if (relayed !== undefined) {
-			return err(claimError({ code: RELAY_FAILURE_CODE[relayed.kind] }, `${host.name}: ${relayMarker(relayed)}`));
+			return err(claimError({ code: RELAY_FAILURE_CODE[relayed.kind] }, `${host.name}: ${relayed.message}`));
 		}
 	}
 	const failure = classifySshFailure(result.exitCode, result.stderr);
@@ -144,8 +159,8 @@ export async function wardenJson(
 	if (!ran.success) return ran;
 	const { exitCode, stdout, stderr } = ran.data;
 	const json = parseJsonOutput(stdout);
-	if (json === undefined && host.relay !== undefined && exitCode === HOST_REFUSED_EXIT && stderr.trim() !== "") {
-		return err(`${HOST_REFUSED}${stderr.trim()}`);
+	if (opts.passRefusal && json === undefined && host.relay !== undefined && exitCode === HOST_REFUSED_EXIT) {
+		if (stderr.trim() !== "") return err(hostRefused(stderr.trim()));
 	}
 	if (json === undefined) {
 		const why = exitCode === 127 ? "warden is not installed there (warden host setup)" : lastLines(stderr || stdout);
@@ -320,8 +335,21 @@ export async function resolveAutoHost(
 		return fail(`no runner can take an ${platform} device now: ${why}`, CLAIM_ERRORS.NO_CAPACITY.exit);
 	}
 	const runner = picked.host;
-	const taken = getHost(ctx.store(), runner.name);
-	const name = taken !== undefined && taken.relay === undefined ? `${runner.name}.relay` : runner.name;
+	const store = ctx.store();
+	const pinned = listHosts(store).find((h) => h.relay?.hostId === runner.id);
+	if (pinned?.relay !== undefined) {
+		// this runner already has a local record (an explicit `host add --cloud` pin, or an earlier pick): use it as is
+		if (pinned.relay.relayUrl === undefined && runner.relayUrl !== undefined) {
+			putHost(store, { ...pinned, relay: { ...pinned.relay, relayUrl: runner.relayUrl } });
+		}
+		const host = getHost(store, pinned.name) ?? pinned;
+		return ok({ host, note: `--host ${AUTO_HOST}: using runner ${runner.name} (here ${host.name})` });
+	}
+	// a name no local record holds: never write over another host (ssh, or a pin to a different runner)
+	const name = [runner.name, `${runner.name}.relay`, `${runner.name}.${runner.id.slice(0, 8)}`].find(
+		(n) => getHost(store, n) === undefined
+	);
+	if (name === undefined) return fail(`${runner.name}: every local name for this runner is taken; warden host ls`);
 	const recorded = await recordRunner(ctx, name, runner, authed.data);
 	if (!recorded.success) return fail(recorded.error);
 	return ok({ host: recorded.data, note: `--host ${AUTO_HOST}: using runner ${name}` });

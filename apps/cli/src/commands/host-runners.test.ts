@@ -91,6 +91,19 @@ describe("warden host ls", () => {
 	});
 });
 
+describe("host doctor on a relayed runner", () => {
+	test("a relay failure prints its fixed line, with no marker and no ssh hint", async () => {
+		const { relayFailureLine } = await import("../hosts/relay-dial");
+		const { ctx } = setup(["doctor", "mini"]);
+		ctx.exec = async () => ({ exitCode: 255, stdout: "", stderr: relayFailureLine({ kind: "paused" }) });
+		expect(await hostCommand.run(ctx)).toBe(12);
+		const text = ctx.stderr.join("\n");
+		expect(text).toContain("mini: the runner is paused by an organization admin");
+		expect(text).not.toContain("relay[");
+		expect(text).not.toContain("ssh could not reach");
+	});
+});
+
 describe("the name auto", () => {
 	test("host add auto is refused: it picks a runner (claim --host auto)", async () => {
 		for (const argv of [

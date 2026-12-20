@@ -82,7 +82,7 @@ async function addCloud(ctx: CommandContext, name: string, opts: AddOpts): Promi
 	const record = cloudRecord(name, picked.data, relayPin(authed.data.apiUrl, pinOf(authed.data)), ctx.now());
 	const version = picked.data.status === "online" ? await hostVersion(ctx, record, { allowSkew: true }) : undefined;
 	if (version !== undefined && !version.success && /HOST_AUTH/.test(version.error)) {
-		return reportClaimFailure(ctx, SCOPE, version.error);
+		return reportHostFailure(ctx, SCOPE, version.error);
 	}
 	const recorded: HostRecord = { ...record, ...(version?.success ? { version: version.data } : {}) };
 	putHost(ctx.store(), recorded);
@@ -365,7 +365,7 @@ async function doctor(ctx: CommandContext, name: string, opts: { json?: true }):
 		checks.map((c) => `${label(c)} ${c.name}: ${c.detail}`).join("\n"),
 		{ scope: SCOPE, detail: name }
 	);
-	if (!version.success) return reportClaimFailure(ctx, SCOPE, version.error);
+	if (!version.success) return reportHostFailure(ctx, SCOPE, version.error);
 	return okAll ? 0 : 1;
 }
 
@@ -512,7 +512,7 @@ async function fetchEvidence(
 	if (!resolved.success) return reportHostFailure(ctx, "host fetch", resolved.error);
 	const { fetchPerfFromHost } = await import("../hosts/evidence");
 	const got = await fetchPerfFromHost(ctx, name, id, opts.out, deps.fetch ? { spawn: deps.fetch } : {});
-	if (!got.success) return reportClaimFailure(ctx, "host fetch", got.error);
+	if (!got.success) return reportHostFailure(ctx, "host fetch", got.error);
 	emit(ctx, opts.json === true, { host: name, session: id, dir: got.data }, got.data);
 	return 0;
 }

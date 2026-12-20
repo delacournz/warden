@@ -45,6 +45,10 @@ export function startFakeRelay(o: {
 	status?: "pending" | "online" | "offline" | "paused";
 	/** refuse every dial with this `error` frame, the way the relay does for pause, no access or a full channel table */
 	refuseDials?: Extract<RelayControl, { t: "error" }>;
+	/** close this many dials with 1012 (the relay restarting) right after their `open` */
+	restartDials?: number;
+	/** answer dials itself (no uplink needed): stdout and exit code per command line */
+	answer?: (cmd: string[]) => { stdout: string; code: number };
 }): FakeRelay {
 	const hostId = o.hostId ?? "h1";
 	const user = o.user ?? "me@example.com";
@@ -67,8 +71,20 @@ export function startFakeRelay(o: {
 			dialsByCh.delete(c.ch);
 		}
 	};
+	let restarts = o.restartDials ?? 0;
 	const openDial = (ws: ServerWebSocket<Role>, dial: DialRole, cmd: string[]) => {
 		dials.push(cmd);
+		if (restarts > 0) {
+			restarts--;
+			ws.close(1012, "restarting");
+			return;
+		}
+		if (o.answer !== undefined) {
+			const { stdout, code } = o.answer(cmd);
+			ws.send(encodeData(1, 0, new TextEncoder().encode(stdout)));
+			ws.send(JSON.stringify({ t: "exit", code }));
+			return;
+		}
 		if (host === undefined) {
 			ws.send(JSON.stringify({ t: "error", code: "HOST_OFFLINE", message: `${hostId} is not connected` }));
 			return;

@@ -94,6 +94,8 @@ describe("relay failures", () => {
 		const cases: Array<[{ code: string; message: string }, RelayFailure["kind"]]> = [
 			[{ code: "HOST_AUTH", message: "your session is not valid; run `warden login`" }, "session"],
 			[{ code: "HOST_AUTH", message: "anything" }, "session"],
+			[{ code: "HOST_AUTH", message: "your access to this host was removed" }, "no-access"],
+			[{ code: "HOST_AUTH", message: "your access to this host was removed later" }, "session"],
 			[{ code: "HOST_UNKNOWN", message: "no such host, or you may not use it" }, "no-access"],
 			[{ code: "HOST_OFFLINE", message: "the host is offline" }, "offline"],
 			[{ code: "HOST_OFFLINE", message: "the host disconnected" }, "offline"],

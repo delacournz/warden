@@ -146,6 +146,46 @@ describe("relay refusals (accepted, one error frame, closed: amendment A1)", () 
 	});
 });
 
+describe("__relay-dial (the real command, stdin as ctx.exec leaves it)", () => {
+	const run = async (relayUrl: string, home: string) => {
+		const argv = ["__relay-dial", "--api", "http://127.0.0.1:9", "--host-id", "h1", "--relay-url", relayUrl];
+		const proc = Bun.spawn([process.execPath, CLI, ...argv, "--", "version", "--json"], {
+			env: { PATH: process.env.PATH, HOME: home, WARDEN_HOME: home, WARDEN_TOKEN: "user-token", NO_COLOR: "1" },
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const [stdout, stderr, code] = await Promise.all([
+			new Response(proc.stdout).text(),
+			new Response(proc.stderr).text(),
+			proc.exited,
+		]);
+		return { stdout, stderr, code };
+	};
+
+	test("a relay restart (1012) right after open is dialled once more and the command runs", async () => {
+		const home = mkdtempSync(join(tmpdir(), "wrd-"));
+		cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+		const relay = startFakeRelay({
+			hostToken: "host-token",
+			userToken: "user-token",
+			restartDials: 1,
+			answer: () => ({ stdout: '{"version":"x"}', code: 0 }),
+		});
+		cleanups.push(() => relay.stop());
+		const r = await run(relay.relayUrl, home);
+		expect(r).toEqual({ stdout: '{"version":"x"}', stderr: "", code: 0 });
+		expect(relay.dials).toHaveLength(2);
+
+		const twice = startFakeRelay({ hostToken: "host-token", userToken: "user-token", restartDials: 2 });
+		cleanups.push(() => twice.stop());
+		const failed = await run(twice.relayUrl, home);
+		expect(failed.code).toBe(RELAY_FAILED);
+		expect(failed.stderr).toContain("relay[closed]: the relay is restarting (1012)");
+		expect(twice.dials).toHaveLength(2);
+	});
+});
+
 describe("runUplink", () => {
 	test("redials after a plain close with growing backoff, stops for good on a final code (4409: replaced)", async () => {
 		const codes = [1000, 1011, 4409];

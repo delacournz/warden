@@ -52,7 +52,7 @@ Then `claim --host`, `ui`, `app ensure`, `host run`, `host fetch` and `host doct
 |---|---|---|---|
 | runner offline | `the runner is offline: start it again on that Mac (warden host service start), or pick another with warden host ls` | 12 | no |
 | runner paused | `the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls` | 12 | no |
-| unknown, other org, revoked, not permitted | `no such runner, or you do not have access` | 15 | no |
+| unknown, other org, revoked, not permitted, access removed mid-session | `no such runner, or you do not have access` | 15 | no |
 | session expired (`HOST_AUTH`) | `your session has expired: run warden login` | 13 | no |
 | the relay's own refusal (a full channel table: 8 per person per runner, 32 per runner; a slow transfer) | `the relay: <the relay's message>` | 12 | no |
 | relay unreachable (refused connect, 401/429 before the upgrade) | `cannot reach the relay (<host>): check the network and try again (retryable)` | 12 | 3 tries |
@@ -79,7 +79,7 @@ Then `claim --host`, `ui`, `app ensure`, `host run`, `host fetch` and `host doct
 
 `--host` can't go with `--remote`, `--physical`, `--serial` or `--udid` (exit 1).
 
-`--view` (`warden claim ios --host <name|auto> --view`): claims, then opens the device the way `warden view <leaseId>` does (the live viewer, else the screenshot page) and stays until the window closes or Ctrl-C; either releases the lease here and on the host (the device is shut down if the claim booted it). Over a relayed runner the stream's signalling rides the relay and the video goes peer to peer (warden cloud TURN when signed in). One device: `--count` other than 1 is refused, and so is `--json` (claim with `--json`, then `warden view <leaseId>`). `--view` without `--remote` or `--host` = exit 1 `--view needs --remote or --host`.
+`--view` (`warden claim ios --host <name|auto> --view`): claims, then opens the device the way `warden view <leaseId>` does (the live viewer, else the screenshot page) and stays until the window closes or Ctrl-C; either releases the lease here and on the host (the device is shut down if the claim booted it). Over a relayed runner the stream's signalling rides the relay and the video goes peer to peer (warden cloud TURN when signed in). One device: `--count` other than 1 is refused, and so is `--json` (claim with `--json`, then `warden view <leaseId>`). `--view` without `--remote` or `--host` = exit 1 `--view needs --remote or --host`. A view that ends with an error (not a close) keeps the lease and prints `lease <id> is still held: warden release <id>`.
 
 How a host lease ends without a release (`host_lost` in `warden events`; a `warden run` / `warden dev` holding it stops with `LEASE_LOST`, exit 11):
 
