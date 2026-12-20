@@ -218,9 +218,6 @@ export async function hostVersion(
 /** A host to use: its record, and a line to show when it is worth saying which one was picked. */
 export type ResolvedHost = { host: HostRecord; note?: string };
 
-/** How long an ssh claim waits to learn whether an organization runner shares the name; it never fails the claim. */
-const SHADOW_CHECK_MS = 1500;
-
 type Authed = import("../remote/session").Authed;
 
 async function signedIn(ctx: CommandContext): Promise<Result<Authed>> {
@@ -260,44 +257,14 @@ function runnerList(runners: readonly RelayHost[]): string {
 		: `runners you can use: ${runners.map((r) => `${r.name} (${r.status})`).join(", ")}`;
 }
 
-/** Best effort: the organization runner an ssh host's name hides, said once so the member knows which one ran. */
-async function shadowNote(ctx: CommandContext, host: HostRecord): Promise<string | undefined> {
-	if (ctx.env.WARDEN_TOKEN === undefined && !(await hasSavedLogin(ctx))) return undefined;
-	const authed = await signedIn(ctx);
-	if (!authed.success) return undefined;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const timeout = new Promise<undefined>((resolve) => {
-		timer = setTimeout(() => resolve(undefined), SHADOW_CHECK_MS);
-	});
-	const listed = await Promise.race([authed.data.api.listHosts().catch(() => undefined), timeout]);
-	clearTimeout(timer);
-	const runner = listed?.success ? findRunner(listed.data, host.name) : undefined;
-	if (runner === undefined) return undefined;
-	return `using the local ssh host ${host.name}; your organization's runner ${host.name} is reachable under another name: warden host add <name> --cloud --host-id ${runner.id}`;
-}
-
-async function hasSavedLogin(ctx: CommandContext): Promise<boolean> {
-	const { authContext } = await import("../remote/session");
-	const auth = authContext(ctx);
-	return auth.success && auth.data.kind !== "none";
-}
-
 /**
- * The host `--host <name>` means. A local record wins (an ssh host of the same name as a runner is used, with a note);
- * with none, a signed-in member's organization runner of exactly that name is recorded (so the next call needs no
+ * The host `--host <name>` means. A local record wins and costs no API call (an ssh host of the same name as a runner
+ * is used; `host ls` shows both); with none, a signed-in member's organization runner of exactly that name is recorded (so the next call needs no
  * API) and used. `auto` is `resolveAutoHost`'s.
  */
-export async function resolveHost(
-	ctx: CommandContext,
-	name: string,
-	opts: { checkShadow?: boolean } = {}
-): Promise<Result<ResolvedHost>> {
+export async function resolveHost(ctx: CommandContext, name: string): Promise<Result<ResolvedHost>> {
 	const local = getHost(ctx.store(), name);
-	if (local !== undefined) {
-		if (local.relay !== undefined || opts.checkShadow === false) return ok({ host: local });
-		const note = await shadowNote(ctx, local);
-		return ok({ host: local, ...(note !== undefined ? { note } : {}) });
-	}
+	if (local !== undefined) return ok({ host: local });
 	const unknown = (why: string) => err(claimError({ code: "HOST_UNKNOWN" }, `no host named ${name}; ${why}`));
 	const authed = await signedIn(ctx);
 	if (!authed.success) return unknown(`to look among your organization's runners: ${authed.error}`);

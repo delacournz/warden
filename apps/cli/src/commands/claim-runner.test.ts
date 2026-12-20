@@ -83,12 +83,12 @@ describe("claim --host <name> with no local record", () => {
 		expect(ctx.stderr.join("\n")).toContain("run warden login");
 	});
 
-	test("a local ssh host of the same name wins and says so", async () => {
-		const { ctx, argvs } = setup(["ios", "--host", "mini", "--json"], [runner("mini")]);
+	test("a local ssh host of the same name wins, and an ssh claim makes no API call", async () => {
+		const { ctx, argvs, server } = setup(["ios", "--host", "mini", "--json"], [runner("mini")]);
 		putHost(ctx.db, { name: "mini", ssh: { hostname: "mini.tail" }, addedAt: 1 });
 		expect(await claimCommand.run(ctx)).toBe(0);
 		expect(argvs[0]?.[0]).toBe("ssh");
-		expect(ctx.stderr.join("\n")).toContain("using the local ssh host mini");
+		expect(server.calls).toEqual([]);
 	});
 });
 

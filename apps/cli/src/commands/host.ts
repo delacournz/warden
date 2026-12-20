@@ -108,7 +108,7 @@ function cloudAddedText(name: string, hostId: string, warden: string | undefined
 
 /** A local host, else the organization's runner of that name (recorded on first use; `hosts/remote.ts` `resolveHost`). */
 async function resolveHostRecord(ctx: CommandContext, name: string): Promise<Result<HostRecord>> {
-	const resolved = await resolveHost(ctx, name, { checkShadow: false });
+	const resolved = await resolveHost(ctx, name);
 	return resolved.success ? ok(resolved.data.host) : resolved;
 }
 

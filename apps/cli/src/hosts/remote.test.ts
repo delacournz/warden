@@ -54,13 +54,13 @@ describe("resolveHost: a name with no local record", () => {
 		expect(hostCalls(server)).toBe(1);
 	});
 
-	test("a local ssh host of the same name wins, and says the runner exists", async () => {
-		const { ctx } = setup();
+	test("a local ssh host of the same name wins, signed in, with no API call (host ls shows both)", async () => {
+		const { ctx, server } = setup();
 		putHost(ctx.store(), sshHost("mini"));
 		const r = await resolveHost(ctx, "mini");
 		expect(r.success && r.data.host.ssh.hostname).toBe("10.0.0.2");
-		expect(r.success && r.data.note).toContain("using the local ssh host mini");
-		expect(r.success && r.data.note).toContain("--host-id h-mini");
+		expect(r.success && r.data.note).toBeUndefined();
+		expect(server.calls).toEqual([]);
 	});
 
 	test("a local ssh host, logged out: used with no API call and no note", async () => {
