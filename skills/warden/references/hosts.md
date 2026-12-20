@@ -117,7 +117,7 @@ The Warden desktop app also has a dashboard: `warden desktop [--install] [--json
 
 ## Run a warden command there (`host run`, `--host`)
 
-`warden host run <name> -- <warden command…>` (short: `warden --host <name> <command…>`) runs one allowed command with the host's warden over ssh (a TTY when this terminal is one): its output, its exit code. ssh's own failure is `HOST_UNREACHABLE` / `HOST_AUTH`; a command the host refuses exits 2.
+`warden host run <name> -- <warden command…>` (short: `warden --host <name> <command…>`) runs one allowed command with the host's warden over ssh (a TTY when this terminal is one): its output, its exit code. ssh's own failure is `HOST_UNREACHABLE` / `HOST_AUTH`; on a relayed runner a relay failure is its line from the relay table above with that exit (15 no access, 13 session, 12 the rest; no ssh hint), the same for `host fetch` and `host doctor <name>`; a command the host refuses exits 2.
 
 | Runs there | Notes |
 |---|---|

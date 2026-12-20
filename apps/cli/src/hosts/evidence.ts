@@ -9,8 +9,8 @@ import { z } from "zod";
 import { writeFileAtomic } from "../agent-ui/state";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
-import { lookupHost, wardenArgv } from "./remote";
-import { classifySshFailure, sshArgv } from "./ssh";
+import { hostTransportFailure, lookupHost, wardenArgv } from "./remote";
+import { sshArgv } from "./ssh";
 
 /**
  * Evidence back from a host: `warden host fetch <name> perf <id>` pulls a perf session's directory (report,
@@ -118,6 +118,5 @@ export async function fetchPerfFromHost(
 	]);
 	if (code === 0 && unpacked.success) return unpacked;
 	const why = stderr.trim().split("\n").at(-1) || (unpacked.success ? `exited ${code}` : unpacked.error);
-	const kind = classifySshFailure(code, stderr);
-	return err(kind !== undefined ? `${kind}: ${hostName}: ${why}` : `${hostName}: ${why}`);
+	return err(hostTransportFailure(host.data, code, stderr, 1) ?? `${hostName}: ${why}`);
 }

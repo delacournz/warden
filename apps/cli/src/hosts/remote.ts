@@ -11,7 +11,7 @@ import { reportClaimFailure } from "../physical-lock";
 import type { RelayHost } from "../remote/api.types";
 import { currentBuild } from "../update/build-info";
 import { AUTO_HOST, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
-import { dialUrl, parseRelayFailureLine, type RelayFailureKind, relayKindOfCopy } from "./relay-dial";
+import { dialUrl, parseRelayFailureLine, RELAY_FAILED, type RelayFailureKind, relayKindOfCopy } from "./relay-dial";
 import { classifySshFailure, hostControlDir, sshArgv } from "./ssh";
 
 /**
@@ -108,6 +108,26 @@ export function lastLines(text: string, n = 3): string {
 	return text.trim().split("\n").slice(-n).join(" | ");
 }
 
+/**
+ * How a host command failed to get there, as a claim error for `reportHostFailure`, or undefined when the exit code is
+ * the command's own. A relayed host: only the dial's failure line (exit 255) counts, with its relay code (no access 15,
+ * session 13, the rest 12), never ssh's classification. An ssh host: ssh's own failure (exit 255).
+ */
+export function hostTransportFailure(
+	host: HostRecord,
+	exitCode: number,
+	stderr: string,
+	lines = 3
+): string | undefined {
+	if (host.relay !== undefined) {
+		const relayed = exitCode === RELAY_FAILED ? parseRelayFailureLine(stderr) : undefined;
+		return relayed && claimError({ code: RELAY_FAILURE_CODE[relayed.kind] }, `${host.name}: ${relayed.message}`);
+	}
+	const failure = classifySshFailure(exitCode, stderr);
+	if (failure === undefined) return undefined;
+	return claimError({ code: failure }, `${host.name}: ${lastLines(stderr, lines) || `ssh exited ${exitCode}`}`);
+}
+
 /** `cmd` on the host. ssh's own failure (exit 255) is `HOST_AUTH` / `HOST_UNREACHABLE`; any other exit is the result. */
 export async function runOnHost(
 	ctx: CommandContext,
@@ -122,18 +142,8 @@ export async function runOnHost(
 		timeoutMs: opts.timeoutMs ?? 60_000,
 		...(opts.onLine ? { onLine: opts.onLine } : {}),
 	});
-	if (host.relay !== undefined && result.exitCode === 255) {
-		const relayed = parseRelayFailureLine(result.stderr);
-		if (relayed !== undefined) {
-			return err(claimError({ code: RELAY_FAILURE_CODE[relayed.kind] }, `${host.name}: ${relayed.message}`));
-		}
-	}
-	const failure = classifySshFailure(result.exitCode, result.stderr);
-	if (failure !== undefined) {
-		const why = lastLines(result.stderr) || `ssh exited ${result.exitCode}`;
-		return err(claimError({ code: failure }, `${host.name}: ${why}`));
-	}
-	return ok(result);
+	const failure = hostTransportFailure(host, result.exitCode, result.stderr);
+	return failure !== undefined ? err(failure) : ok(result);
 }
 
 /** A `--json` command's stdout: the whole document, else its last line (a JSON line after other output). */

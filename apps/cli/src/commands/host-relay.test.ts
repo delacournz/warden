@@ -187,3 +187,78 @@ describe("warden host uplink ↔ host add --cloud (fake warden-api relay)", () =
 		expect(relay.dials.some((cmd) => cmd.includes("__device-stream") && cmd.includes("--check"))).toBe(true);
 	}, 60_000);
 });
+
+describe("relay failures on host run, host fetch and host doctor (fake relay refusing dials)", () => {
+	type Refusal = { code: string; message: string };
+	const kinds: Array<{ name: string; refuse: Refusal | "down"; exit: number; line: string }> = [
+		{
+			name: "no such runner",
+			refuse: { code: "HOST_UNKNOWN", message: "no such host, or you may not use it" },
+			exit: 15,
+			line: "no such runner, or you do not have access",
+		},
+		{
+			name: "access removed",
+			refuse: { code: "HOST_ACCESS_REMOVED", message: "your access to this host was removed" },
+			exit: 15,
+			line: "no such runner, or you do not have access",
+		},
+		{
+			name: "session expired",
+			refuse: { code: "HOST_AUTH", message: "your session is not valid" },
+			exit: 13,
+			line: "your session has expired: run warden login",
+		},
+		{
+			name: "offline",
+			refuse: { code: "HOST_OFFLINE", message: "the host is offline" },
+			exit: 12,
+			line: "the runner is offline",
+		},
+		{
+			name: "paused",
+			refuse: { code: "HOST_PAUSED", message: "the host is paused by an organization admin" },
+			exit: 12,
+			line: "the runner is paused by an organization admin",
+		},
+		{ name: "relay unreachable", refuse: "down", exit: 12, line: "cannot reach the relay" },
+	];
+	const commands: Array<[string, string[]]> = [
+		["host run", ["host", "run", "ci", "--", "version", "--json"]],
+		["host fetch", ["host", "fetch", "ci", "perf", "20261220-120000-abcdef"]],
+		["host doctor", ["host", "doctor", "ci"]],
+	];
+
+	for (const kind of kinds) {
+		test(`${kind.name}: exit ${kind.exit}, the relay's line, never an ssh hint`, async () => {
+			const relay = startFakeRelay({
+				hostToken: "host-token",
+				userToken: "user-token",
+				name: "ci",
+				...(kind.refuse === "down"
+					? {}
+					: { refuseDials: { t: "error" as const, code: kind.refuse.code as "RELAY", message: kind.refuse.message } }),
+			});
+			const relayUrl = relay.relayUrl;
+			if (kind.refuse === "down") relay.stop();
+			else cleanups.push(() => relay.stop());
+			const dir = home();
+			const store = openStore(join(dir, "warden.db"));
+			putHost(store, {
+				name: "ci",
+				ssh: { hostname: "relay" },
+				relay: { apiUrl: relay.url, hostId: "h1", relayUrl },
+				addedAt: 1,
+			});
+			store.close();
+			const laptop = env(dir, { WARDEN_TOKEN: "user-token", WARDEN_API_URL: relay.url });
+			for (const [label, args] of commands) {
+				const r = await warden(args, laptop);
+				expect({ label, code: r.code }).toEqual({ label, code: kind.exit });
+				expect(r.stderr).toContain(kind.line);
+				expect(r.stderr).not.toContain("ssh");
+				expect(r.stderr).not.toContain("sshd");
+			}
+		}, 60_000);
+	}
+});

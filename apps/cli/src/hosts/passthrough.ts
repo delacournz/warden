@@ -1,5 +1,4 @@
 import { mkdirSync } from "node:fs";
-import { claimError } from "@delacour/warden-core/claim-errors";
 import { wardenHome } from "@delacour/warden-core/store";
 import type { Owner } from "@delacour/warden-core/types";
 import { sameOwner } from "@delacour/warden-core/types";
@@ -7,8 +6,8 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { reportClaimFailure } from "../physical-lock";
 import { type HostLease, hostLeases } from "./claim";
-import { lookupHost, wardenArgv } from "./remote";
-import { classifySshFailure, hostControlDir, sshArgv } from "./ssh";
+import { hostTransportFailure, lookupHost, reportHostFailure, wardenArgv } from "./remote";
+import { hostControlDir, sshArgv } from "./ssh";
 
 /**
  * `warden host run <name> -- <cmd…>` (`warden --host <name> <cmd…>`): one allowed warden command run on the host
@@ -94,8 +93,6 @@ export async function runPassthrough(
 		...(deps.tty ? { forwards: ["-t"] } : {}),
 	});
 	const ran = await (deps.spawn ?? spawnPassthrough)(argv);
-	const failure = classifySshFailure(ran.exitCode, ran.stderr);
-	if (failure === undefined) return ran.exitCode;
-	const why = ran.stderr.trim().split("\n").at(-1) || `ssh exited ${ran.exitCode}`;
-	return reportClaimFailure(ctx, "host run", claimError({ code: failure }, `${hostName}: ${why}`));
+	const failure = hostTransportFailure(host.data, ran.exitCode, ran.stderr, 1);
+	return failure === undefined ? ran.exitCode : reportHostFailure(ctx, "host run", failure);
 }
