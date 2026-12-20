@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { putGrant } from "@delacour/warden-core/hosts/registry";
+import { wardenHome } from "@delacour/warden-core/store";
 import type { Owner } from "@delacour/warden-core/types";
 import { type TestContext, testContext } from "../testing";
-import { createHostServeCommand, type HostServeSpawn } from "./host-serve";
+import { createHostServeCommand, type HostServeSpawn, RELAY_CHANNEL_ENV, relayChannelEnv } from "./host-serve";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -123,7 +126,6 @@ describe("warden __host-serve", () => {
 		expect(none.ctx.stderr.join("\n")).toContain("needs --lease");
 		const unknown = setup("warden perf metrics --lease nope");
 		expect(await unknown.run()).toBe(2);
-		expect(await setup("warden perf report S1 --json").run()).toBe(0);
 	});
 
 	test("--relay-owner (host serve --uplink): the relay's owner, never with --key, malformed refused", async () => {
@@ -185,7 +187,7 @@ describe("warden __host-serve", () => {
 			expect(await h.run()).toBe(2);
 		}
 		expect(h.spawned).toHaveLength(0);
-		expect(h.ctx.stderr.join("\n")).toContain("--lease more than once");
+		expect(h.ctx.stderr.join("\n")).toContain("--lease` is given more than once");
 	});
 });
 
@@ -239,5 +241,114 @@ describe("warden __host-serve: host attach's live log", () => {
 		const { spawned, run } = setup("warden ls --json");
 		expect(await run()).toBe(0);
 		expect(spawned).toHaveLength(1);
+	});
+});
+
+describe("warden __host-serve: flag allow-lists", () => {
+	test("--ttl above the host's cap is clamped, 90s passes through, WARDEN_REMOTE_TTL_MAX moves the cap", async () => {
+		const long = setup("warden claim ios --json --ttl 365d");
+		expect(await long.run()).toBe(0);
+		expect(long.spawned[0]?.argv.slice(-2)).toEqual(["--ttl", "600s"]);
+		const usual = setup("warden claim ios --json --ttl 90s");
+		expect(await usual.run()).toBe(0);
+		expect(usual.spawned[0]?.argv.slice(-2)).toEqual(["--ttl", "90s"]);
+		const raised = setup("warden claim ios --json --ttl 2h");
+		raised.ctx.env.WARDEN_REMOTE_TTL_MAX = "1h";
+		expect(await raised.run()).toBe(0);
+		expect(raised.spawned[0]?.argv.slice(-2)).toEqual(["--ttl", "3600s"]);
+		const appended = setup("warden claim ios --json");
+		appended.ctx.env.WARDEN_REMOTE_TTL = "1d";
+		expect(await appended.run()).toBe(0);
+		expect(appended.spawned[0]?.argv.slice(-2)).toEqual(["--ttl", "600s"]);
+	});
+
+	test("an unknown or repeated flag is refused and nothing runs", async () => {
+		for (const line of [
+			"warden claim ios --json --remote",
+			"warden claim ios --json --host other",
+			"warden claim ios --json --label a --label b",
+			"warden perf js --lease L1 --metro http://169.254.169.254",
+		]) {
+			const h = setup(line);
+			expect(await h.run()).toBe(2);
+			expect(h.spawned).toHaveLength(0);
+			expect(h.ctx.stderr.join("\n")).toContain("refused");
+		}
+	});
+});
+
+describe("warden __host-serve: perf sessions are the caller's", () => {
+	const SESSION = "20261220-101500-abcdef";
+	const OTHER = "20261220-111500-abcdef";
+	const withSessions = (line: string) => {
+		const h = setup(line);
+		for (const [id, udid] of [
+			[SESSION, "U1"],
+			[OTHER, "U2"],
+		] as const) {
+			const dir = join(wardenHome(h.ctx.env), "perf", id);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "session.json"), JSON.stringify({ id, device: { udid, platform: "ios" } }));
+		}
+		const device = (id: string, owner: Owner) =>
+			h.ctx.db.insertLease(
+				{ resource: { kind: "device", platform: "ios", id, name: "iPhone" }, owner, ttlMs: 90_000 },
+				0
+			);
+		device("U1", { kind: "host", machineId: "m1", user: "chris" });
+		device("U2", { kind: "host", machineId: "m2", user: "sam" });
+		return h;
+	};
+
+	test("a report, query or fetch of a session on the caller's leased device runs", async () => {
+		for (const line of [
+			`warden perf report ${SESSION} --json`,
+			`warden perf query ${SESSION} commits --top`,
+			`warden __host-send --perf ${SESSION}`,
+		]) {
+			const h = withSessions(line);
+			expect(await h.run()).toBe(0);
+			expect(h.spawned).toHaveLength(1);
+		}
+	});
+
+	test("another owner's session, latest, or an unknown id is refused", async () => {
+		for (const line of [
+			`warden perf report ${OTHER} --json`,
+			`warden perf query ${OTHER} cpu`,
+			`warden perf diff ${SESSION} ${OTHER}`,
+			`warden __host-send --perf ${OTHER}`,
+			"warden perf report latest --json",
+			"warden perf report 20261220-000000-000000 --json",
+			"warden perf ls --json",
+		]) {
+			const h = withSessions(line);
+			expect(await h.run()).toBe(2);
+			expect(h.spawned).toHaveLength(0);
+		}
+		const h = withSessions("warden perf ls --devices --json");
+		expect(await h.run()).toBe(0);
+	});
+});
+
+describe("warden __host-serve: relay channels always enforce capacity", () => {
+	test("a channel the relay opened runs with WARDEN_CAPACITY=on, whatever the host's env says", async () => {
+		const relayed = setup("warden claim ios --json", { grant: false });
+		relayed.ctx.argv = ["--relay-owner", '{"machineId":"m9","user":"me@x.nz"}'];
+		relayed.ctx.env.WARDEN_CAPACITY = "off";
+		expect(await relayed.run()).toBe(0);
+		expect(relayed.spawned[0]?.env.WARDEN_CAPACITY).toBe("on");
+		expect(RELAY_CHANNEL_ENV).toEqual({ WARDEN_CAPACITY: "on" });
+		expect(relayChannelEnv({ A: "1", WARDEN_CAPACITY: "0" })).toEqual({ A: "1", WARDEN_CAPACITY: "on" });
+	});
+
+	test("an ssh session keeps the host's own setting", async () => {
+		const plain = setup("warden claim ios --json");
+		expect(await plain.run()).toBe(0);
+		expect(plain.spawned[0]?.env.WARDEN_CAPACITY).toBeUndefined();
+		const set = setup("warden claim ios --json");
+		set.ctx.env.WARDEN_CAPACITY = "off";
+		expect(await set.run()).toBe(0);
+		expect(set.spawned[0]?.env.WARDEN_CAPACITY).toBe("off");
 	});
 });

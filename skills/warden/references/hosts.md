@@ -89,7 +89,7 @@ The Warden desktop app also has a dashboard: `warden desktop [--install] [--json
 
 | Runs there | Notes |
 |---|---|
-| `perf <sub> …` (every subcommand) | device-bound ones act on your own lease only: a local host lease id after `--lease` becomes the host's; no `--lease` = your only device on that host (none or several → error). `--udid`, `--serial`, `--claim`, `--force`, `--allow-mutate-foreign` refused. `report` / `query` / `diff` / `ls` / `tools` take no lease |
+| `perf <sub> …` (every subcommand) | device-bound ones act on your own lease only: a local host lease id after `--lease` becomes the host's; no `--lease` = your only device on that host (none or several → error). `--udid`, `--serial`, `--claim`, `--platform`, `--physical`, `--profile`, `--runtime`, `--force`, `--allow-mutate-foreign` refused. `report` / `query` / `diff` / `ls` / `tools` take no lease; each flag is on a per-subcommand allow-list (see below) |
 | `golden ls`, `golden ensure` | `golden prune` refused |
 | `builds ls` | `builds rm` / `prune` / `import` refused |
 | `capacity`, `queue` | the host's budget and boot queue |
@@ -104,18 +104,22 @@ A spec process reaches a host's device the same way when `WARDEN_HOST` (its name
 
 The grant is a forced command in the host's `~/.ssh/authorized_keys`: `command="<warden> __host-serve --key SHA256:…",restrict,port-forwarding,permitopen="192.0.2.1:9",permitlisten="127.0.0.1:*" <key>`. No `-L` reaches anything (TCP or Unix socket); `-R` listens only on `127.0.0.1` (dev --host binds `127.0.0.1:<port>`; a bare `-R <port>:…` is refused). A grant made before this is re-written by `warden host grant` again. authorized_keys cannot limit a remote Unix-socket `-R`: set `AllowStreamLocalForwarding no` in the host's sshd (`host attach`'s sshd already does, with `AllowTcpForwarding remote`, `PermitListen 127.0.0.1:*`, `PermitOpen none`). Whatever the laptop asks for arrives in `SSH_ORIGINAL_COMMAND` and runs only if allowed (as an argv, never a shell):
 
-| Allowed | Notes |
-|---|---|
-| `version --json`, `ls --json`, `doctor [--leases] --json` | `doctor --fix` / `--fetch-helper` refused |
-| `claim … --json` | the session selector refused; no `--ttl` = `WARDEN_REMOTE_TTL` on the host (default `90s`) |
-| `heartbeat … --json`, `release … --json` | the session selector, `--all` and `--udid` refused; a lease id held by another owner refused |
-| `__driver-serve --lease <id>` | the driver of the caller's own device lease, on stdio |
-| `__device-stream --lease <id> [--ice auto\|lan] [--ice-servers <json> \| --ice-servers-stdin] [--watch] [--fps <n>]`, `__device-stream --check` | live WebRTC video of the caller's own device lease, or the one `warden view` picked (`WARDEN_VIEW_LEASE`, which it sets on its local child; ignored under `__host-serve`) (what `warden view` runs): `warden-stream`'s NDJSON signalling on stdio plus `screen` / `input-error` lines, viewer input applied as live touch and driver calls (or refused as `input-error`); `--ice-servers-stdin` reads `{"t":"config","iceServers":[…]}` as the first stdin line; `--watch` refuses all input; `--ice turn` = relayed pairs only and needs TURN servers (stdin, `--ice-servers` or the env), else exits 2 (`warden view --ice turn` fetches warden cloud's and passes `--ice turn --ice-servers-stdin`); `--check` names the publisher the host would run |
-| `__host-recv … --json` | an app build as a tar on stdin, named by its content hash: unpacked into the host's uploads only if its content matches; `app ensure` asks first whether the host has it |
-| `port claim … --json`, `port release … --json`, `port ls --json` | the host end of `dev --host`'s forward; `port release --force` refused |
-| `perf <sub>`, `golden ls\|ensure`, `builds ls`, `capacity`, `queue` (text or `--json`) | `host run`; see above |
-| `__host-send --perf <id>` | a perf session's files as a tar, only to the holder of its device (`host fetch`) |
-| `__host-tunnel … --json` | the far end of `dev --host`'s `ssh -R`: checks Metro answers through it, holds the caller's port lease until the ssh closes, then releases it |
+Every served command takes only the flags listed here (an allow-list per command, checked before anything runs): any other flag, a flag given twice, a short flag or a value outside its rule exits 2 with `refused: …`.
+
+| Allowed | Flags it takes | Notes |
+|---|---|---|
+| `version --json`, `ls --json`, `doctor [--leases] --json` | as shown | `ls --hosts`, `doctor --fix` / `--fetch-helper` refused |
+| `claim <ios\|android> --json` | `--idempotency-key`, `--ttl`, `--label`, `--profile`, `--runtime`, `--count` / `--max` (1-8), `--wait` (≤30m) / `--no-wait`, `--priority interactive\|high\|normal\|low` | `--remote`, `--host`, `--view`, `--adopt`, `--physical`, `--serial`, `--udid`, `--headless`, `--slim`, `--biometrics`, `--camera` refused. `--ttl` is clamped to `WARDEN_REMOTE_TTL_MAX` (host env, default `10m`), never below `60s`; no `--ttl` = `WARDEN_REMOTE_TTL` on the host (default `90s`), clamped the same |
+| `heartbeat <lease id…> --json`, `release <lease id…> [--shutdown] --json` | lease ids only | the session selector, `--mine`, `--label`, `--udid`, `--bad` refused; a lease id held by another owner refused |
+| `__driver-serve --lease <id>` | `--lease` | the driver of the caller's own device lease, on stdio |
+| `__device-stream --lease <id> [--ice auto\|lan\|turn] [--ice-servers <json> \| --ice-servers-stdin] [--watch] [--fps <1-120>]`, `__device-stream --check` | as shown | live WebRTC video of the caller's own device lease, or the one `warden view` picked (`WARDEN_VIEW_LEASE`, which it sets on its local child; ignored under `__host-serve`) (what `warden view` runs): `warden-stream`'s NDJSON signalling on stdio plus `screen` / `input-error` lines, viewer input applied as live touch and driver calls (or refused as `input-error`); `--ice-servers-stdin` reads `{"t":"config","iceServers":[…]}` as the first stdin line; `--watch` refuses all input; `--ice turn` = relayed pairs only and needs TURN servers (stdin, `--ice-servers` or the env), else exits 2 (`warden view --ice turn` fetches warden cloud's and passes `--ice turn --ice-servers-stdin`); `--check` names the publisher the host would run |
+| `__host-recv … --json` | the content hash, the build's file name (one path segment) and the check switch | an app build as a tar on stdin, named by its content hash: unpacked into the host's uploads only if its content matches; `app ensure` asks first whether the host has it |
+| `port claim … --json`, `port release [--lease <id>] [<port>…] --json`, `port ls --json` | `port claim`: `--from` (≥1024), `--span`, `--count`, `--ttl` (clamped as for `claim`), `--label` | the host end of `dev --host`'s forward; `port release --force` / `--mine` refused |
+| `perf <sub>`, `golden ls\|ensure`, `builds ls`, `capacity`, `queue` (text or `--json`) | `golden`: `--platform`, `--profile`, `--runtime`. Device-bound `perf`: `--lease`, `--app`, `--timeout` plus the subcommand's own capture flags | `host run`; see above. `perf js` / `react` / `heap snapshot --metro`, `perf crashes --dsym`, `perf native --analyze`, `perf tools install --yes`, `perf query --rerun`, `perf heap diff` refused. `perf report` / `query` / `diff` take full session ids (never `latest` or a prefix) of sessions on a device the caller leases there; `perf ls` only with `--devices` |
+| `__host-send --perf <id>` | `--perf` (a full session id) | a perf session's files as a tar, only to the holder of its device (`host fetch`) |
+| `__host-tunnel --port <p> --lease <id> --json` | as shown | the far end of `dev --host`'s `ssh -R`: checks Metro answers through it, holds the caller's port lease until the ssh closes, then releases it |
+
+Commands that arrive through the relay (`host uplink`) also always run with `WARDEN_CAPACITY=on`: the host's capacity budget gates every relay claim, whatever the host's own env says. ssh sessions keep the host's setting.
 
 Anything else exits 2 (`refused: …` on stderr). The owner on the host is `{kind: "host", machineId, user}` from the grant, or `{kind: "host", machineId, user, org}` from the identity the relay vouches for, never from a flag or env the laptop sends. Two owners are the same only when every field matches: same machine id with another user, or another org, is another owner, and an owner without `org` (an ssh grant, an older relay) never matches one with it. Every session of one user on one laptop is one owner there, so `WARDEN_MAX_PER_OWNER` counts per laptop and user. Host leases carry no pid: they live by heartbeat + TTL only. Leases taken before this rule keep working for the owner that took them and nobody else.
 

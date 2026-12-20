@@ -1,5 +1,19 @@
-import { describe, expect, test } from "bun:test";
-import { checkHostCommand, REDACTED, redactArgv } from "./allowlist";
+import { afterAll, describe, expect, test } from "bun:test";
+import type { CommandUnknownOpts } from "@commander-js/extra-typings";
+import { buildProgram } from "../command";
+import { COMMANDS } from "../commands/registry";
+import { testContext } from "../testing";
+import {
+	checkHostCommand,
+	DEFAULT_REMOTE_TTL_MAX_MS,
+	HOST_COMMANDS,
+	REDACTED,
+	REMOTE_TTL_MIN_MS,
+	redactArgv,
+	SERVED_FLAGS,
+	UNSERVED_SUBCOMMANDS,
+} from "./allowlist";
+import { hostClaimArgs, remoteTtl } from "./claim";
 
 const ok = (line: string) => checkHostCommand(line);
 
@@ -7,7 +21,7 @@ describe("checkHostCommand", () => {
 	test("the allowed subcommands with --json pass, without the leading warden", () => {
 		expect(ok("warden version --json")).toEqual({
 			success: true,
-			data: { argv: ["version", "--json"], name: "version" },
+			data: { argv: ["version", "--json"], name: "version", path: "version", positionals: [], values: {} },
 		});
 		expect(ok("warden claim ios --json --idempotency-key k1 --ttl 90s")).toMatchObject({
 			success: true,
@@ -96,7 +110,7 @@ describe("checkHostCommand", () => {
 			"warden builds ls",
 			"warden capacity",
 			"warden queue --json",
-			"warden __host-send --perf S1",
+			"warden __host-send --perf 20261220-101500-abcdef",
 		]) {
 			expect(ok(line).success).toBe(true);
 		}
@@ -136,5 +150,226 @@ describe("redactArgv", () => {
 
 	test("anything else is left alone", () => {
 		expect(redactArgv(["claim", "ios", "--json"])).toEqual(["claim", "ios", "--json"]);
+	});
+});
+
+describe("per-command flag allow-lists", () => {
+	const refused = (line: string) => {
+		const r = checkHostCommand(line);
+		expect(r.success, line).toBe(false);
+		return r.success ? "" : r.error;
+	};
+
+	test("RSEC-5 lines are refused", () => {
+		for (const line of [
+			"warden claim ios --ttl 365d --json --remote",
+			"warden claim ios --remote --json",
+			"warden claim ios --host x --json",
+			"warden claim ios --view --json",
+			"warden claim ios --adopt --json",
+			"warden claim ios --physical --json",
+			"warden claim ios --serial S --json",
+			"warden claim ios --udid U --json",
+			"warden perf start --lease a --lease b",
+			"warden perf js --lease L1 --metro http://169.254.169.254",
+			"warden perf crashes --lease L1 --dsym /tmp/x.dSYM",
+			"warden perf native record --lease L1 --analyze /tmp/x.trace",
+			"warden perf tools install xctrace --yes",
+			"warden ls --hosts --json",
+		]) {
+			refused(line);
+		}
+	});
+
+	test("an unknown flag is refused with a fixed message naming the command and flag", () => {
+		expect(refused("warden claim ios --json --bogus")).toBe("refused: `claim --bogus` is not allowed over warden host");
+		expect(refused("warden port claim --json --force")).toBe(
+			"refused: `port claim --force` is not allowed over warden host"
+		);
+		expect(refused("warden claim ios --json -x")).toBe("refused: `claim -x` is not allowed over warden host");
+		expect(refused("warden ls --json --remote=1")).toBe("refused: `ls --remote` is not allowed over warden host");
+	});
+
+	test("a repeated flag is refused, either form", () => {
+		expect(refused("warden claim ios --json --label a --label b")).toBe(
+			"refused: `claim --label` is given more than once over warden host"
+		);
+		refused("warden claim ios --json --json");
+		refused("warden __driver-serve --lease L1 --lease=L2");
+	});
+
+	test("a switch takes no value; a value flag needs one that fits its rule", () => {
+		refused("warden ls --json=1");
+		refused("warden claim ios --json --label");
+		refused("warden claim ios --json --count 0");
+		refused("warden claim ios --json --count 99");
+		refused("warden claim ios --json --count two");
+		refused("warden claim mac --json");
+		refused("warden claim ios android --json");
+		refused("warden claim --json");
+		refused("warden release --json");
+		refused("warden __driver-serve --lease ../x");
+		refused("warden __host-tunnel --port 80 --lease P1 --json");
+		refused("warden __host-recv --hash abc --name ../x.app --json");
+		refused("warden __device-stream --lease L1 --ice-servers notjson");
+		refused("warden __device-stream --lease L1 --ice bogus");
+		refused("warden __host-send --perf latest");
+		refused("warden claim ios --json --label --remote");
+	});
+
+	test("--ttl is clamped to the host's cap and floor, and the cap reads WARDEN_REMOTE_TTL_MAX", () => {
+		const argv = (line: string, opts?: Parameters<typeof checkHostCommand>[1]) => {
+			const r = checkHostCommand(line, opts);
+			return r.success ? r.data.argv : [r.error];
+		};
+		expect(DEFAULT_REMOTE_TTL_MAX_MS).toBe(10 * 60_000);
+		expect(argv("warden claim ios --json --ttl 365d")).toEqual([
+			"claim",
+			"ios",
+			"--json",
+			"--ttl",
+			`${DEFAULT_REMOTE_TTL_MAX_MS / 1000}s`,
+		]);
+		expect(argv("warden claim ios --json --ttl=2h")).toEqual(["claim", "ios", "--json", "--ttl", "600s"]);
+		expect(argv("warden claim ios --json --ttl 90s")).toContain("90s");
+		expect(argv("warden claim ios --json --ttl 1s")).toContain(`${REMOTE_TTL_MIN_MS / 1000}s`);
+		expect(argv("warden port claim --from 8091 --ttl 1d --json")).toContain("600s");
+		expect(argv("warden claim ios --json --ttl 30m", { ttlMaxMs: 3_600_000 })).toContain("30m");
+		expect(argv("warden claim ios --json --ttl soon")[0]).toContain("refused");
+	});
+
+	test("every command the laptop sends still passes (ssh path unchanged)", () => {
+		for (const line of [
+			"warden version --json",
+			"warden claim ios --json --idempotency-key 5f1c-aa --ttl 90s --label my-run --profile iphone-16 --runtime 18.2 --count 2 --max 3 --no-wait --priority high",
+			"warden claim android --json --idempotency-key k --ttl 90s --wait 5m",
+			"warden heartbeat L1 L2 --json",
+			"warden release L1 L2 --json --shutdown",
+			"warden ls --json",
+			"warden doctor --leases --json",
+			"warden port claim --from 8091 --ttl 90s --json",
+			"warden port release --lease P1 --json",
+			"warden port ls --json",
+			"warden __driver-serve --lease L1",
+			"warden __device-stream --lease L1 --ice lan --fps 60",
+			"warden __device-stream --lease L1 --ice turn --ice-servers-stdin --watch",
+			"warden __device-stream --check",
+			"warden __host-recv --hash 0123abcdef --name My_App.app --check --json",
+			"warden __host-recv --hash 0123abcdef --name app-release.apk --json",
+			"warden __host-tunnel --port 8091 --lease P1 --json",
+			"warden __host-send --perf 20261220-101500-abcdef",
+			"warden capacity --json",
+			"warden queue",
+			"warden golden ls --platform ios --json",
+			"warden golden ensure --platform android --profile pixel --json",
+			"warden builds ls --json",
+			"warden perf start --lease L1 --js --react --metrics --frames --logs --max-duration 5m --app com.x.y",
+			"warden perf start --lease L1 --native simpleperf --json",
+			"warden perf stop --lease L1 --no-analyze --json",
+			"warden perf record --lease L1 --duration 30s --all",
+			"warden perf mark --lease L1 after login",
+			"warden perf metrics --lease L1 --interval 1s --duration 10s",
+			"warden perf memory --lease L1 --snapshot",
+			"warden perf frames --lease L1 --reset",
+			"warden perf startup --lease L1 --cold --runs 3",
+			"warden perf js --lease L1 --duration 5s --sampling-interval 100",
+			"warden perf heap snapshot --lease L1",
+			"warden perf react --lease L1 --duration 5s --take-over",
+			"warden perf react start --lease L1",
+			"warden perf react stop --lease L1 --json",
+			"warden perf native record --lease L1 --duration 10s --leaks",
+			"warden perf logs --lease L1 --level error --grep crash --since 5m --lines 100",
+			"warden perf crashes --lease L1 --since 1h --symbolicate",
+			"warden perf doctor --lease L1 --json",
+			"warden perf report 20261220-101500-abcdef --full --json",
+			"warden perf query 20261220-101500-abcdef commits --by component --top --limit 5",
+			"warden perf diff 20261220-101500-abcdef 20261220-111500-abcdef --fail-on regress --threshold 10",
+			"warden perf ls --devices --json",
+			"warden perf tools install xctrace --json",
+		]) {
+			const r = checkHostCommand(line);
+			expect(r.success ? "ok" : r.error, line).toBe("ok");
+		}
+	});
+});
+
+const programCtx = testContext([]);
+afterAll(() => programCtx.cleanup());
+const served: readonly string[] = HOST_COMMANDS;
+const program = buildProgram(
+	await Promise.all(COMMANDS.filter((e) => served.includes(e.name)).map((e) => e.load())),
+	[],
+	programCtx
+);
+
+describe("the laptop's claim argv builder only emits allowed flags", () => {
+	test("every flag hostClaimArgs can emit passes the claim entry", () => {
+		const full = hostClaimArgs({
+			profile: "iphone-16",
+			runtime: "18.2",
+			count: "2",
+			max: "3",
+			wait: "5m",
+			priority: "low",
+		});
+		const noWait = hostClaimArgs({ wait: false });
+		for (const extra of [full, noWait]) {
+			const line = [
+				"warden",
+				"claim",
+				"ios",
+				"--json",
+				"--idempotency-key",
+				"k1",
+				"--ttl",
+				remoteTtl({}),
+				"--label",
+				"x",
+				...extra,
+			];
+			const r = checkHostCommand(line.join(" "));
+			expect(r.success ? "ok" : r.error).toBe("ok");
+		}
+	});
+});
+
+describe("the table keeps up with the commands' real flags", () => {
+	const node = (path: string): CommandUnknownOpts | undefined => {
+		let at: CommandUnknownOpts | undefined = program;
+		for (const word of path.split(" ")) at = at?.commands.find((c) => c.name() === word);
+		return at;
+	};
+	const realFlags = (cmd: CommandUnknownOpts) => cmd.options.flatMap((o) => (o.long ? [o.long] : [])).sort();
+
+	test("every served command is registered", () => {
+		expect(HOST_COMMANDS.filter((name) => node(name) === undefined)).toEqual([]);
+	});
+
+	test("every table entry lists exactly its command's flags, each allowed or refused", () => {
+		const drift = Object.entries(SERVED_FLAGS).flatMap(([path, rule]) => {
+			const cmd = node(path);
+			if (cmd === undefined) return [`${path}: no such command`];
+			const listed = [...Object.keys(rule.flags), ...rule.refused].sort();
+			const real = realFlags(cmd);
+			const missing = real.filter((f) => !listed.includes(f)).map((f) => `${path} ${f}: no table entry`);
+			const stale = listed.filter((f) => !real.includes(f)).map((f) => `${path} ${f}: not a flag of the command`);
+			return [...missing, ...stale];
+		});
+		expect(drift).toEqual([]);
+	});
+
+	test("every subcommand of a served command is in the table or deliberately not served", () => {
+		const walk = (cmd: CommandUnknownOpts, path: string): string[] =>
+			cmd.commands
+				.filter((c) => c.name() !== "help")
+				.flatMap((c) => {
+					const p = `${path} ${c.name()}`;
+					return [p, ...walk(c, p)];
+				});
+		const missing = HOST_COMMANDS.flatMap((name) => {
+			const cmd = node(name);
+			return cmd ? walk(cmd, name) : [];
+		}).filter((p) => !(p in SERVED_FLAGS) && !UNSERVED_SUBCOMMANDS.includes(p));
+		expect(missing).toEqual([]);
 	});
 });
