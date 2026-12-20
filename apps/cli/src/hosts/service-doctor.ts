@@ -9,7 +9,7 @@ import { STAT_INTERVAL_MS, STAT_MISSED_OFFLINE } from "./relay-protocol";
 import { describeService, type ServiceState, serviceStatus } from "./service";
 
 /**
- * `warden host doctor` with no name, on an enrolled runner: the enrolment, the uplink (its last stat) and, on macOS,
+ * `warden host doctor` with no name, on an enrolled runner: the enrollment, the uplink (its last stat) and, on macOS,
  * the LaunchAgent (any failing = exit 1; not installed is only a warning: `enroll --no-service`), plus warnings for what takes a runner offline unseen (the Mac sleeps; no auto-login, so a
  * restart leaves no GUI session for the LaunchAgent) and for Remote Login left on (an enrolled runner needs no
  * inbound ssh). Warnings never fail the doctor.
@@ -55,7 +55,7 @@ export function remoteLoginCheck(r: ExecResult): DoctorCheck {
 }
 
 function tokenFileProblem(path: string): string | undefined {
-	if (!existsSync(path)) return `credential file missing (${path}): warden host unenroll, then enroll again`;
+	if (!existsSync(path)) return `credential file missing (${path}): warden host unenroll, then warden host enroll`;
 	const mode = statSync(path).mode & 0o777;
 	return mode & 0o077 ? `credential file ${path} is mode ${mode.toString(8)}, not 600: chmod 600 it` : undefined;
 }

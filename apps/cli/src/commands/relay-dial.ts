@@ -90,7 +90,7 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 
 export const relayDialCommand = defineCommand({
 	name: SCOPE,
-	summary: "run one command on a relayed host through warden-api, like ssh would (internal)",
+	summary: "run one command on a relayed host through the relay, like ssh would (internal)",
 	hidden: true,
 	register: (cmd, ctx, done) => {
 		cmd

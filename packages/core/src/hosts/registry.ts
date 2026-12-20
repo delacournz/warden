@@ -19,7 +19,7 @@ export type HostRelay = { apiUrl: string; hostId: string; relayUrl?: string; acc
 
 /**
  * A Mac this laptop drives. `identity` is the key `ssh` uses; `hostKey` the pinned `known_hosts` key, once seen.
- * With `relay`, calls go through warden-api instead and the ssh fields are unused.
+ * With `relay`, calls go through the relay instead and the ssh fields are unused.
  */
 export type HostRecord = {
 	name: string;

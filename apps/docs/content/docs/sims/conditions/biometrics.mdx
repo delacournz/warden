@@ -32,7 +32,7 @@ warden claim android --biometrics
 
 ## Keychain items behind Face ID
 
-<DemoClip src="/demos/keychain/acl" label="warden ui reading a Keychain item bound to Face ID on a leased simulator: Face ID sheet, match, then refused with no prompt after a re-enrolment" />
+<DemoClip src="/demos/keychain/acl" label="warden ui reading a Keychain item bound to Face ID on a leased simulator: Face ID sheet, match, then refused with no prompt after a re-enrollment" />
 
 A simulator ignores `SecAccessControl`: a Keychain item saved behind Face ID or the passcode reads back with no sheet. `--keychain-acl` turns on warden's shim for the device, so the read shows the real Face ID sheet and returns what a phone would:
 

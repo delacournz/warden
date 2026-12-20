@@ -87,7 +87,7 @@ describe("credential file", () => {
 	});
 });
 
-describe("enrolment pin", () => {
+describe("enrollment pin", () => {
 	test("readEnrollment: undefined until saved, then the pin + token file; forget clears both", () => {
 		const ctx = context();
 		expect(readEnrollment(ctx)).toBeUndefined();

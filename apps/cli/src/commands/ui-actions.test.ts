@@ -1024,7 +1024,7 @@ describe("device controls", () => {
 		expect(h.driver.callsOf("biometrics").map((c) => c.op)).toEqual(["status", "enroll", "match", "fail", "unenroll"]);
 	});
 
-	test("biometrics reenroll: a new enrolment; the shim's generation is in the text and --json", async () => {
+	test("biometrics reenroll: a new enrollment; the shim's generation is in the text and --json", async () => {
 		const h = harness([snapshotOf(LOGIN)], {
 			onCall: (call) =>
 				call.method === "biometrics" && call.op === "reenroll"

@@ -24,7 +24,9 @@ export function pickRelayHost(
 	if (byName.length === 1 && byName[0]) return ok(byName[0]);
 	if (hosts.length === 1 && hosts[0]) return ok(hosts[0]);
 	if (hosts.length === 0) {
-		return err("this account has no relayed hosts yet: run warden host uplink on the Mac (or start a hosted one)");
+		return err(
+			"this account has no runners yet: enroll a Mac with warden host enroll (the code is in the web app), or start a hosted one"
+		);
 	}
 	return err(`which host? pick one with --host-id: ${known}`);
 }

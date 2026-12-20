@@ -165,7 +165,7 @@ export const COMMANDS: readonly CommandEntry[] = [
 		name: "host",
 		group: "Devices",
 		summary:
-			"drive another Mac's sims / emulators over ssh: add, setup, doctor, run, fetch, ls, rm (host side: enroll, service, grant, revoke)",
+			"drive sims / emulators on other Macs (ssh hosts and your organization's runners): add, setup, doctor, run, fetch, ls, rm (runner side: enroll, service, grant, revoke)",
 		load: async () => (await import("./host")).hostCommand,
 	},
 	{
@@ -235,7 +235,7 @@ export const COMMANDS: readonly CommandEntry[] = [
 	},
 	{
 		name: "__relay-dial",
-		summary: "run one command on a relayed host through warden-api, like ssh would (internal)",
+		summary: "run one command on a relayed host through the relay, like ssh would (internal)",
 		hidden: true,
 		load: async () => (await import("./relay-dial")).relayDialCommand,
 	},
@@ -376,7 +376,7 @@ export const COMMANDS: readonly CommandEntry[] = [
 	{
 		name: "login",
 		group: "Account",
-		summary: "log in to warden cloud (remote simulators) in the browser",
+		summary: "log in to warden cloud (remote simulators, your organization's runners) in the browser",
 		load: async () => (await import("./login")).loginCommand,
 	},
 	{

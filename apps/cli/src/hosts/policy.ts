@@ -7,7 +7,7 @@ import { decodeControl, type RelayPolicy } from "./relay-protocol";
 /**
  * The runner policy the relay sends (`policy` frame), kept where the claims that must obey it can read it: the uplink
  * receives it, but a relay caller's `claim` runs in its own `__host-serve` child. So the uplink stores three rows in
- * the store's `meta` table, next to the enrolment pin: the policy, the latest 3-sample measured average (for the RAM
+ * the store's `meta` table, next to the enrollment pin: the policy, the latest 3-sample measured average (for the RAM
  * and CPU ceilings) and when the last `stat` went out (for `host doctor`). The policy applies to relay owners only
  * (a host owner with an `org`): local sessions and ssh grants are never limited by it. Light module: `claim` loads it
  * only for a relay caller.

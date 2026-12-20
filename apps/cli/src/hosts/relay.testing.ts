@@ -21,7 +21,7 @@ type Role = { role: "host" } | DialRole | { role: "refused"; error: string };
 export type FakeRelay = {
 	/** the http base (`GET /v1/hosts`, laptop dials) */
 	url: string;
-	/** the same server as an enrolment's `relayUrl` */
+	/** the same server as an enrollment's `relayUrl` */
 	relayUrl: string;
 	hostId: string;
 	/** dials seen: the command lines asked for */

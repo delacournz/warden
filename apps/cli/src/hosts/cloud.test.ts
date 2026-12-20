@@ -16,7 +16,7 @@ describe("pickRelayHost", () => {
 
 	test("none, unknown id and ambiguous name each say what to do", () => {
 		const none = pickRelayHost([], "ci", undefined);
-		expect(none.success ? "" : none.error).toContain("warden host uplink");
+		expect(none.success ? "" : none.error).toContain("warden host enroll");
 		const unknown = pickRelayHost(hosts, "ci", "zz");
 		expect(unknown.success ? "" : unknown.error).toContain("h1 (mini), h2 (studio)");
 		const ambiguous = pickRelayHost(hosts, "ci", undefined);

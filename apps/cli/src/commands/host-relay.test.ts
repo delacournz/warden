@@ -123,7 +123,7 @@ describe("warden host uplink ↔ host add --cloud (fake warden-api relay)", () =
 			env(home(), { WARDEN_TOKEN: "user-token", WARDEN_API_URL: relay.url })
 		);
 		expect(r.code).toBe(0);
-		expect(r.stderr).toContain("offline: run warden host uplink there");
+		expect(r.stderr).toContain("offline: start its background service on that Mac (warden host service start)");
 	});
 
 	test("--cloud with ssh flags is refused, naming them", async () => {

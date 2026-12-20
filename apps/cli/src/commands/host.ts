@@ -49,7 +49,7 @@ type AddOpts = {
 	hostKey?: string;
 	/** the host already grants this laptop's key (`warden host attach --grant`): use it, no setup */
 	granted?: true;
-	/** reach it through warden-api's relay (`warden host uplink` there), not ssh */
+	/** reach the runner through the relay (its background service, or a hosted Mac), not ssh */
 	cloud?: true;
 	hostId?: string;
 	json?: true;
@@ -67,7 +67,7 @@ const SSH_ONLY: ReadonlyArray<[keyof AddOpts, string]> = [
 /** `host add --cloud`: find the host on warden-api, record the relay and the session that dials it, say hello. */
 async function addCloud(ctx: CommandContext, name: string, opts: AddOpts): Promise<number> {
 	const clash = SSH_ONLY.filter(([k]) => opts[k] !== undefined).map(([, flag]) => flag);
-	if (clash.length > 0) return fail(ctx, `--cloud goes through warden-api, not ssh: drop ${clash.join(", ")}`);
+	if (clash.length > 0) return fail(ctx, `--cloud goes through the relay, not ssh: drop ${clash.join(", ")}`);
 	if (!NAME.test(name)) return fail(ctx, `bad host name ${name}: letters, digits, . _ -`);
 	const [{ authedApi, pinOf }, { cloudRecord, pickRelayHost }] = await Promise.all([
 		import("../remote/session"),
@@ -103,7 +103,7 @@ function relayPin(apiUrl: string, pin: AuthPin): RelayPin {
 function cloudAddedText(name: string, hostId: string, warden: string | undefined): string {
 	return warden !== undefined
 		? `added ${name} (relay ${hostId}, warden ${warden}); next: warden host doctor ${name}`
-		: `added ${name} (relay ${hostId}); it is offline: run warden host uplink there`;
+		: `added ${name} (relay ${hostId}); it is offline: start its background service on that Mac (warden host service start)`;
 }
 
 /** A local host, else the organization's runner of that name (recorded on first use; `hosts/remote.ts` `resolveHost`). */
@@ -542,7 +542,7 @@ async function enroll(
 		reportError(
 			ctx,
 			"host enroll",
-			"the enrolment code is read from the prompt, --token-file or stdin, never as an argument (argv shows in ps and shell history): if you typed it, it is in your shell history now, so ask for a new one"
+			"the enrollment code is read from the prompt, --token-file or stdin, never as an argument (argv shows in ps and shell history): if you typed it, it is in your shell history now, so ask for a new one"
 		);
 		return 1;
 	}
@@ -571,7 +571,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 		name: "host",
 		group: "Devices",
 		summary:
-			"drive another Mac's sims / emulators over ssh: add, setup, doctor, run, fetch, ls, rm (host side: enroll, service, grant, revoke)",
+			"drive sims / emulators on other Macs (ssh hosts and your organization's runners): add, setup, doctor, run, fetch, ls, rm (runner side: enroll, service, grant, revoke)",
 		register: (cmd, ctx, done) => {
 			cmd
 				.command("add")
@@ -583,7 +583,10 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.option("--jump <host>", "ssh jump host (ProxyJump), for a host with no inbound")
 				.option("--host-key <key>", "pin this host key (`ssh-ed25519 AAAA…`) instead of trusting the first one seen")
 				.option("--granted", "the host already grants this laptop's key (host attach): use it, no setup")
-				.option("--cloud", "reach it through warden-api (warden host uplink there, or a hosted Mac), not ssh")
+				.option(
+					"--cloud",
+					"reach your organization's runner through the relay (its background service, or a hosted Mac), not ssh"
+				)
 				.option("--host-id <id>", "with --cloud: which of the account's hosts (default: the one named <name>)")
 				.option("--json", "machine-readable output")
 				.action(async (name, opts) => done(await add(ctx, name, opts)));
@@ -622,7 +625,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.description(
 					"on the runner Mac: join an org with a one-time code from the web app, then run the uplink as a LaunchAgent"
 				)
-				.option("--token-file <file>", "read the enrolment code from this file (default: hidden prompt, or stdin)")
+				.option("--token-file <file>", "read the enrollment code from this file (default: hidden prompt, or stdin)")
 				.option("--api <url>", "warden-api (default: $WARDEN_API_URL, else the hosted one)")
 				.option("--no-service", "do not install or start the LaunchAgent (run warden host uplink yourself)")
 				.option("--json", "machine-readable output")
@@ -636,7 +639,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 			const svc = cmd.command("service").description("on the runner Mac: the uplink LaunchAgent");
 			for (const [action, about] of [
 				["status", "show whether the uplink LaunchAgent is installed and running (exit 1 when not running)"],
-				["start", "install (from the enrolment) and start the uplink LaunchAgent"],
+				["start", "install (from the enrollment) and start the uplink LaunchAgent"],
 				["stop", "stop the uplink LaunchAgent until the next login or service start"],
 			] as const) {
 				svc
@@ -688,7 +691,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.action(async (name, kind, id, opts) => done(await fetchEvidence(ctx, deps, name, kind, id, opts)));
 			cmd
 				.command("ls")
-				.description("list hosts")
+				.description("list hosts and your organization's runners")
 				.option("--json", "machine-readable output")
 				.action(async (opts) => done(await ls(ctx, opts)));
 			cmd

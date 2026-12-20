@@ -23,7 +23,7 @@ test("unlocks with a matching face", async ({ app, device, screen }) => {
 | Member | Does |
 |---|---|
 | `device.biometrics.status()` | `{ enrolled, modality }` without changing anything |
-| `enroll()` / `unenroll()` / `reenroll()` | iOS only. `reenroll()` is a new enrolment (unenroll + enroll); with [Keychain access control](/docs/e2e/conditions/keychain-acl) on it returns the new `generation` |
+| `enroll()` / `unenroll()` / `reenroll()` | iOS only. `reenroll()` is a new enrollment (unenroll + enroll); with [Keychain access control](/docs/e2e/conditions/keychain-acl) on it returns the new `generation` |
 | `match()` / `fail()` | present a matching / non-matching face or finger to the pending prompt. `fail()` does not end the prompt: iOS shows a "Face Not Recognized" alert (Try Face ID Again / Cancel) and Android BiometricPrompt shows "Not recognized"; the app only hears back (`user_cancel`) when the prompt is cancelled (`device.alert({ button: "Cancel" })` on iOS). A presentation sent just as the sheet appears can be dropped, so send it again when nothing changed |
 
 Each returns `BiometricState`: `{ enrolled: boolean; modality: "face" | "fingerprint" }`. Android `enroll` / `unenroll` throw `ACTION_FAILED` (driver `E_UNSUPPORTED`).

@@ -240,11 +240,11 @@ function biometricsPhysicalError(device: UiDevice) {
 	);
 }
 
-/** The one-line result of a biometrics op (`status` has no `op:` prefix; a re-enrol names the shim's new generation). */
+/** The one-line result of a biometrics op (`status` has no `op:` prefix; a re-enroll names the shim's new generation). */
 function biometricsText(op: BiometricOp, state: BiometricState): string {
-	const enrolment = `${state.modality} ${state.enrolled ? "enrolled" : "not enrolled"}`;
+	const enrollment = `${state.modality} ${state.enrolled ? "enrolled" : "not enrolled"}`;
 	const generation = state.generation === undefined ? "" : ` (Keychain ACL generation ${state.generation})`;
-	return op === "status" ? enrolment : `${op}: ${enrolment}${generation}`;
+	return op === "status" ? enrollment : `${op}: ${enrollment}${generation}`;
 }
 
 /** `warden ui biometrics [status|enroll|unenroll|reenroll|match|fail]`: simulated Face ID / Touch ID / fingerprint; no op reads the state. */
