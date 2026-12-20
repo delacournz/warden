@@ -12,7 +12,7 @@ import { hasWardenHook } from "../hooks/claude-settings";
 import { codexConfigPath, codexHooksPath, codexTomlHasWardenHook } from "../hooks/codex-hooks";
 import { errorMessage } from "../hooks/json";
 import { NPM_PACKAGE } from "../npm/platforms";
-import { emit, plural } from "../output";
+import { emit, plural, reportError, warn } from "../output";
 import { RULE_MD, staleSkillFiles } from "../skill";
 import { SYMBOLS } from "../ui";
 import { type BuildInfo, currentBuild } from "../update/build-info";
@@ -318,17 +318,15 @@ async function fetchHelperFor(
 	});
 	if (!result.success) return result;
 	if (result.data.checksum === "published") {
-		ctx.err(
-			ctx.ui.color.yellow(
-				"warden doctor: --fetch-helper: this build carries no warden-simd checksum: the download was checked against the SHA256SUMS served with it"
-			)
+		warn(
+			ctx,
+			"warden doctor: --fetch-helper: this build carries no warden-simd checksum: the download was checked against the SHA256SUMS served with it"
 		);
 	}
 	if (result.data.release === "latest") {
-		ctx.err(
-			ctx.ui.color.yellow(
-				`warden doctor: --fetch-helper: no release v${deps.helper.version} yet, took the latest release's warden-simd`
-			)
+		warn(
+			ctx,
+			`warden doctor: --fetch-helper: no release v${deps.helper.version} yet, took the latest release's warden-simd`
 		);
 	}
 	if (!json) ctx.out(`fetched warden-simd → ${result.data.dir} (${result.data.url})`);
@@ -345,7 +343,7 @@ async function doctor(
 	if (opts.fetchHelper) {
 		const result = await fetchHelperFor(ctx, deps, opts.json);
 		if (!result.success) {
-			ctx.err(color.red(`warden doctor: --fetch-helper: ${result.error}`));
+			reportError(ctx, "doctor", `--fetch-helper: ${result.error}`);
 			return 1;
 		}
 		fetched = result.data;
@@ -386,7 +384,7 @@ export function createDoctorCommand(deps: DoctorDeps): Command {
 				.option("--json", "machine-readable output")
 				.action(async (opts) => {
 					if (opts.fix === true && opts.leases !== true) {
-						ctx.err(ctx.ui.color.red("warden doctor: --fix needs --leases"));
+						reportError(ctx, "doctor", "--fix needs --leases");
 						return done(2);
 					}
 					if (opts.leases === true) {

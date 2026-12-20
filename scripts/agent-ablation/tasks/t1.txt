@@ -1,0 +1,5 @@
+Add a `toBeSelected()` assertion to the `@delacour/warden-e2e` spec API's `expect(locator)`. It passes when the element is selected (for example the active tab). `toBeSelected({ selected: false })` expects it not selected, mirroring how `toBeChecked` works. Also add `locator.isSelected()` that returns a boolean, like `isChecked()`.
+
+This machine has no simulators or devices for you: do not claim, boot or drive any.
+
+Get the change ready to open as a pull request, but do not push or open the PR.

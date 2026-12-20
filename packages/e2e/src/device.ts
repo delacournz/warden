@@ -171,6 +171,9 @@ export type Device = DeviceA11y & {
 	 * in front (so a link without a sheet costs about 1.3 s, and later links with the same scheme in this session return
 	 * as soon as the app is in front). While another app (SpringBoard, Safari) is in front it keeps looking for the sheet
 	 * for up to `waitMs` (8 s). Pass `until` to return when the target screen is visible.
+	 * Limits: a sheet that shows later than 1.2 s while the app is already in front is missed (the old fixed 8 s window
+	 * caught it): use `waitMs` / `until` to wait longer. A link whose bundle is not `WARDEN_BUNDLE_ID` never reports the
+	 * app in front and keeps the full wait.
 	 */
 	openLink(url: string, options?: OpenLinkOptions): Promise<void>;
 	home(): Promise<void>;

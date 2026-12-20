@@ -1,7 +1,7 @@
 /**
  * What the warden skill (`skills/warden/`) deliberately leaves out, each with why an agent never needs it.
  * `skill-coverage.test.ts` fails when a visible command, subcommand or option is neither in the skill nor here,
- * and when an entry here names something that no longer exists or is now documented. Rule: `.claude/rules/skill-sync.md`.
+ * and when an entry here names something that no longer exists or is now documented.
  */
 
 const HOOK = "run by the agent hook `warden install` writes, never typed";

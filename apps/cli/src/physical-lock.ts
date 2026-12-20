@@ -11,7 +11,7 @@ import {
 import { type DeviceRequest, isPhysicalReady, type Owner } from "@delacour/warden-core/types";
 import { type AsyncResult, ok } from "@delacour/warden-types/result";
 import type { CommandContext } from "./context";
-import { reportError } from "./output";
+import { note, reportError } from "./output";
 import { providerFor } from "./providers";
 
 /** A phone about to be claimed: its CoreDevice UDID and the name the person knows it by. */
@@ -99,7 +99,7 @@ export function reportClaimFailure(ctx: CommandContext, scope: string, error: st
 	if (coded) {
 		const { message, exit, ...extra } = coded;
 		reportError(ctx, scope, message, extra);
-		ctx.err(ctx.ui.color.dim(coded.hint));
+		note(ctx, coded.hint);
 		return exit;
 	}
 	if (!isLockedClaimError(error)) {
@@ -107,8 +107,7 @@ export function reportClaimFailure(ctx: CommandContext, scope: string, error: st
 		return 1;
 	}
 	const message = lockedClaimMessage(error);
-	ctx.failure?.record(message, { code: DEVICE_LOCKED_CODE, hint: DEVICE_LOCKED_HINT });
-	ctx.err(ctx.ui.color.red(`warden ${scope}: ${message}`));
-	ctx.err(ctx.ui.color.dim(DEVICE_LOCKED_HINT));
+	reportError(ctx, scope, message, { code: DEVICE_LOCKED_CODE, hint: DEVICE_LOCKED_HINT });
+	note(ctx, DEVICE_LOCKED_HINT);
 	return 2;
 }

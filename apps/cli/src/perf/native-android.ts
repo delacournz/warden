@@ -39,6 +39,7 @@ import type { Finding } from "@delacour/warden-perf/shared/findings.types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { type UiError, uiError } from "../agent-ui/output";
 import type { CommandContext } from "../context";
+import { warn } from "../output";
 import { appPid } from "./app-process";
 import type {
 	NativeAnalysis,
@@ -119,10 +120,9 @@ async function warnIfNotProfileable(ctx: CommandContext, a: Adb, app: string): P
 	if (res.exitCode !== 0) return;
 	const flags = parsePackageFlags(res.stdout);
 	if (flags.debuggable || flags.profileable) return;
-	ctx.err(
-		ctx.ui.color.yellow(
-			`warden perf native: ${app} is neither debuggable nor profileable; samples may be empty — ${MANIFEST_HINT}`
-		)
+	warn(
+		ctx,
+		`warden perf native: ${app} is neither debuggable nor profileable; samples may be empty — ${MANIFEST_HINT}`
 	);
 }
 

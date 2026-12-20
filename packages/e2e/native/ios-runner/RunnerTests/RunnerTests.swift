@@ -13,11 +13,15 @@ import XCTest
 ///                               never printed
 ///
 /// On a Simulator the listener binds `127.0.0.1`; on a phone it is reached through the CoreDevice tunnel.
+///
+/// Device-free logic goes in RunnerCore with a `swift test`. `RunnerCore/Sources/RunnerCore/Shared/*` are symlinks to
+/// warden-simd's originals: edit those. A new op that can record an XCTest issue needs a precondition check first,
+/// because a recorded issue ends `testServe` (see `record(_:)`).
 final class RunnerTests: XCTestCase {
   private let issues = IssueCollector()
 
   /// The accessibility server refusing one snapshot read (`kAXError*`, "Failed to get matching snapshot") records an
-  /// XCTest issue, and a recorded issue ends `testServe` (see AGENTS.md) even with `continueAfterFailure`. Those are
+  /// XCTest issue, and a recorded issue ends `testServe` even with `continueAfterFailure`. Those are
   /// transient (`SnapshotIssue`): log them, hand them to the op that is running (it retries the read once, then
   /// answers `E_AX_UNAVAILABLE`), and do not record them. Every other issue records as usual.
   override func record(_ issue: XCTIssue) {

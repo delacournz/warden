@@ -57,20 +57,27 @@ describe("bytecode build", () => {
 	 * release build (`error: "await" can only be used inside an "async" function`). A child process: `Bun.build`
 	 * inside `bun test` mis-resolves workspace files.
 	 */
-	test("the CLI bundles as CommonJS bytecode (no top-level await in its graph)", async () => {
-		const outdir = mkdtempSync(join(tmpdir(), "warden-bytecode-"));
-		try {
-			const entry = resolve(import.meta.dir, "..", "cli.ts");
-			const proc = Bun.spawn(
-				["bun", "build", entry, "--target=bun", "--format=cjs", "--bytecode", "--minify", "--outdir", outdir],
-				{ stdout: "ignore", stderr: "pipe", stdin: "ignore" }
-			);
-			const stderr = await new Response(proc.stderr).text();
-			expect({ exitCode: await proc.exited, stderr }).toEqual({ exitCode: 0, stderr: "" });
-		} finally {
-			rmSync(outdir, { recursive: true, force: true });
-		}
-	}, 60_000);
+	const entries: Array<[string, string]> = [
+		["the CLI", resolve(import.meta.dir, "..", "cli.ts")],
+		["the affected graph worker", resolve(import.meta.dir, "../../../../packages/core/src/affected/graph-worker.ts")],
+	];
+	test.each(entries)(
+		"%s bundles as CommonJS bytecode (no top-level await in its graph)",
+		async (_name, entry) => {
+			const outdir = mkdtempSync(join(tmpdir(), "warden-bytecode-"));
+			try {
+				const proc = Bun.spawn(
+					["bun", "build", entry, "--target=bun", "--format=cjs", "--bytecode", "--minify", "--outdir", outdir],
+					{ stdout: "ignore", stderr: "pipe", stdin: "ignore" }
+				);
+				const stderr = await new Response(proc.stderr).text();
+				expect({ exitCode: await proc.exited, stderr }).toEqual({ exitCode: 0, stderr: "" });
+			} finally {
+				rmSync(outdir, { recursive: true, force: true });
+			}
+		},
+		60_000
+	);
 });
 
 describe("compiled binary", () => {

@@ -1,8 +1,8 @@
 {
   "name": "@delacour/warden-types",
   "version": "1.0.0",
-  "description": "Shared TypeScript utility types",
   "private": true,
+  "description": "Shared TypeScript utility types",
   "type": "module",
   "main": "./src/index.ts",
   "scripts": {

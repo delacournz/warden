@@ -3,7 +3,9 @@
 # runtime-resolved package, `@delacournz/otel-start`, is vendored as a single bundle (below).
 #
 # Build context: repo root (the service's `dockerfilePath` in delacour-monorepo's
-# apps/warden/infra/railway.ts, trimmed by the root .dockerignore).
+# apps/warden/infra/railway.ts, trimmed by the root .dockerignore). That service's `watchPatterns`
+# decide which pushes rebuild it: a new workspace dependency of apps/docs goes there too, or pushes
+# that touch only it are skipped.
 #
 # Both stages are pinned by digest (the tag before the `@` is for the reader; the digest is what is
 # pulled). Dependabot's docker updates move tag and digest together (.github/dependabot.yml).

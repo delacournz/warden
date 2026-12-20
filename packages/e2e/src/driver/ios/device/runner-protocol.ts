@@ -4,7 +4,7 @@ import { z } from "zod";
 /**
  * What the `warden-runner` (XCUITest) wire adds to the `warden-simd` protocol of `simd-protocol.ts` (the shared
  * schemas and `SimdClient` are reused unchanged): the `appState` op, and the facts about the runner the driver acts on.
- * The runner's own contract is `native/ios-runner/AGENTS.md`.
+ * The runner's side: `native/ios-runner/RunnerTests/RunnerTests.swift` (serve loop) and `RunnerCore` (ops, wire).
  */
 
 /**

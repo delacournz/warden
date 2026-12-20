@@ -133,7 +133,16 @@ jobs:
   #
   # `environment: release` is where the signing secrets live. Everything signing-related is optional: with the
   # secrets absent the build is unsigned and says so in a ::warning::, so a release never fails before they
-  # are set up (apps/viewer/AGENTS.md § Release lists them).
+  # are set up. Secrets:
+  #   NPM_READ_TOKEN                      classic PAT with read:packages, installs @delacournz/apogee (required)
+  #   APPLE_CERTIFICATE                   base64 of the Developer ID Application .p12
+  #   APPLE_CERTIFICATE_PASSWORD          the .p12 password
+  #   APPLE_SIGNING_IDENTITY              e.g. "Developer ID Application: Name (TEAMID)"
+  #   APPLE_API_ISSUER / APPLE_API_KEY    App Store Connect API issuer id / key id
+  #   APPLE_API_KEY_CONTENT               the .p8 content (written to a temp file, passed as APPLE_API_KEY_PATH)
+  #   WINDOWS_CERTIFICATE(_PASSWORD)      optional Authenticode .pfx (base64) and its password
+  # All six APPLE_* must be set for macOS signing, else none is used. Signed builds use the hardened runtime and are
+  # notarized and stapled by Tauri. No entitlements file and no App Sandbox, on purpose (receive-only WebRTC video).
   viewer:
     name: viewer (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}

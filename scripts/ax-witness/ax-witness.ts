@@ -152,7 +152,7 @@ function startRunner(
 	logFile: string,
 	readySeconds: number
 ): { xcodebuild: ChildProcess; ready: Promise<Runner> } {
-	// the runner serves only connections that open with this session token (`RunnerAuth`, ios-runner/AGENTS.md)
+	// the runner serves only connections that open with this session token (`RunnerAuth` in ios-runner `RunnerServer.swift`)
 	const token = randomBytes(32).toString("hex");
 	const env = {
 		...process.env,

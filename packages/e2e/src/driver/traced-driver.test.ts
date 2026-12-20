@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { SpanSink } from "../runner/span";
-import type { TraceEvent } from "../runner/trace";
+import { openTrace, type TraceEvent } from "../runner/trace";
 import { el, failWith, fakeDriver, snapshotOf } from "./driver.testing";
 import type { Driver, KeyName } from "./driver.types";
 import { noteSpanDetail } from "./span-detail";
@@ -173,5 +176,30 @@ describe("traceDriver", () => {
 		const driver = traceDriver(fakeDriver({ screens: [screen] }), { trace: () => sink() });
 		expect(driver.snapshot).toBe(driver.snapshot);
 		expect(driver.app).toBe(driver.app);
+	});
+});
+
+describe("traceDriver span privacy", () => {
+	const secret = "hunter2-s3cret";
+
+	/** `typeText` carries passwords: no span, and no line of `trace.jsonl`, may hold what was typed. */
+	test("typed text never reaches a span or trace.jsonl, whether the call succeeds or fails", async () => {
+		const path = join(mkdtempSync(join(tmpdir(), "trace-privacy-")), "trace.jsonl");
+		const trace = openTrace(path);
+		const driver = traceDriver(fakeDriver({ screens: [screen], typeTextQuick: true }), { trace: () => trace });
+		await driver.typeText(secret);
+		if ("typeTextQuick" in driver && typeof driver.typeTextQuick === "function") await driver.typeTextQuick(secret);
+		const failing = traceDriver(
+			fakeDriver({
+				screens: [screen],
+				onCall: (c) => (c.method === "typeText" ? failWith("E_TIMEOUT") : undefined),
+			}),
+			{ trace: () => trace }
+		);
+		await failing.typeText(secret);
+		trace.flush();
+		const written = readFileSync(path, "utf8");
+		expect(written).toContain("driver.typeText");
+		expect(written).not.toContain(secret);
 	});
 });
