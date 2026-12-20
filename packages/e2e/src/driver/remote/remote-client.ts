@@ -217,9 +217,26 @@ export async function connectRemoteDriver(options: ConnectRemoteOptions): Promis
 		return taken.success ? { success: true, data: snapshotFromWire(taken.data) } : taken;
 	};
 
+	/**
+	 * A served driver never writes where a caller says: the bytes come back and a `path` is written here, on the
+	 * caller's own machine.
+	 */
 	const screenshot: Driver["screenshot"] = async (opts) => {
-		const shot = await call<WireScreenshot>("screenshot", opts);
-		return shot.success ? { success: true, data: screenshotFromWire(shot.data) } : shot;
+		const { path, ...rest } = opts ?? {};
+		const shot = await call<WireScreenshot>("screenshot", Object.keys(rest).length > 0 ? rest : undefined);
+		if (!shot.success) return shot;
+		const data = screenshotFromWire(shot.data);
+		if (path === undefined) return { success: true, data };
+		if (data.png === undefined) {
+			return { success: false, error: driverError("E_INTERNAL", "the served driver answered no screenshot bytes") };
+		}
+		try {
+			await Bun.write(path, data.png);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			return { success: false, error: driverError("E_IO", `cannot write ${path}: ${message}`) };
+		}
+		return { success: true, data: { path } };
 	};
 
 	const liveTouchOf = (offered: ReadonlySet<string>): Partial<LiveTouch> =>

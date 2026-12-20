@@ -1,5 +1,9 @@
-import { unlinkSync } from "node:fs";
+import { realpathSync, statSync, unlinkSync } from "node:fs";
+import { join, sep } from "node:path";
+import { cameraFeedDir } from "@delacour/warden-core/conditions/camera-media";
 import { ensureSocketDir, listenOwnerOnly, restrictSocket, type SocketScope } from "@delacour/warden-core/private-fs";
+import { wardenHome } from "@delacour/warden-core/store";
+import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { Driver, DriverError, DriverResult, Logger } from "../driver.types";
 import { driverError } from "../errors";
 import { createLineSplitter } from "../ios/simd-protocol";
@@ -18,6 +22,7 @@ import {
 	type ReadyEvent,
 	type RemoteResponse,
 	requestSchema,
+	type StreamOp,
 	screenshotToWire,
 	snapshotFromWire,
 	snapshotToWire,
@@ -37,6 +42,11 @@ type ServiceOptions = {
 	alertIn?: LocalAlertIn;
 	/** answers `stream.*` (`remote-protocol.ts` `STREAM_OPS`); absent = they are `E_UNSUPPORTED` */
 	stream?: StreamService;
+	/**
+	 * Check every request's arguments against {@link ARG_POLICY}, with these as the only places a file may come
+	 * from. Absent = unchecked (the local socket server; the stdio server always checks, see `serveDriverStdio`).
+	 */
+	pathRoots?: PathRoots;
 	log?: Logger;
 };
 
@@ -47,6 +57,264 @@ export type StreamService = {
 	stats(): DriverResult<unknown>;
 	stop(): DriverResult<unknown>;
 };
+
+/** Where a served driver may read a file named by a caller. */
+export type PathRoots = {
+	/** `<WARDEN_HOME>/uploads`: builds `__host-recv` checked and moved into `uploads/<hash>/<name>` */
+	uploads: string;
+	/** this lease's staging dir (the device's camera dir): camera feeds and gpx tracks */
+	staging: string;
+};
+
+/** The roots on this machine for device `id`: `<WARDEN_HOME>/uploads` and `<WARDEN_HOME>/camera/<id>`. */
+export function defaultPathRoots(id: string, env: Record<string, string | undefined> = process.env): PathRoots {
+	const home = wardenHome(env);
+	return { uploads: join(home, "uploads"), staging: cameraFeedDir(home, id) };
+}
+
+/** Every op a served driver answers besides the control ops. */
+export type ServedOp = DriverOp | OptionalOp | `app.${AppOp}` | StreamOp;
+
+/**
+ * How one op's arguments are checked before the driver sees them. Every kind also refuses a path-like key
+ * (`path`, `file`, `dir`, `…Path`, `…File`, `…Dir`) anywhere in the arguments that the policy does not declare.
+ * - `plain`: no argument names a file;
+ * - `opaque`: the listed arguments are data for the app (a push payload), never read as a path, so not scanned;
+ * - `noPath`: argument `arg` may not carry `path` (the reply carries the bytes instead);
+ * - `upload`: argument `arg` is a path to an upload, `uploads/<hash>/<name>` once resolved;
+ * - `staged`: each key path `at` inside argument `arg`, when present, is a file in the staging dir once resolved.
+ */
+export type ArgPolicy =
+	| { kind: "plain" }
+	| { kind: "opaque"; args: readonly number[] }
+	| { kind: "noPath"; arg: number }
+	| { kind: "upload"; arg: number }
+	| { kind: "staged"; arg: number; at: readonly (readonly string[])[] };
+
+const PLAIN: ArgPolicy = { kind: "plain" };
+
+/** One entry per served op: a new op does not compile until it has one. */
+export const ARG_POLICY = {
+	health: PLAIN,
+	snapshot: PLAIN,
+	elementAtPoint: PLAIN,
+	tap: PLAIN,
+	longPress: PLAIN,
+	swipe: PLAIN,
+	drag: PLAIN,
+	pinch: PLAIN,
+	rotate: PLAIN,
+	gesture: PLAIN,
+	typeText: PLAIN,
+	key: PLAIN,
+	pressButton: PLAIN,
+	screenshot: { kind: "noPath", arg: 0 },
+	orientation: PLAIN,
+	settle: PLAIN,
+	alert: PLAIN,
+	appearance: PLAIN,
+	clipboard: PLAIN,
+	network: PLAIN,
+	networkFaults: PLAIN,
+	location: { kind: "staged", arg: 0, at: [["path"]] },
+	clock: PLAIN,
+	permissions: PLAIN,
+	timezone: PLAIN,
+	locale: PLAIN,
+	a11y: PLAIN,
+	battery: PLAIN,
+	keyboard: PLAIN,
+	keyboardState: PLAIN,
+	dismissKeyboard: PLAIN,
+	memoryWarning: PLAIN,
+	push: { kind: "opaque", args: [0] },
+	biometrics: PLAIN,
+	camera: {
+		kind: "staged",
+		arg: 0,
+		at: [
+			["back", "path"],
+			["front", "path"],
+		],
+	},
+	passkeys: PLAIN,
+	pressKeyRepeat: PLAIN,
+	selectAll: PLAIN,
+	setText: PLAIN,
+	alertOn: PLAIN,
+	isFrontmost: PLAIN,
+	readA11y: PLAIN,
+	a11yEvents: PLAIN,
+	auditNatively: PLAIN,
+	screenReaderState: PLAIN,
+	screenReaderNext: PLAIN,
+	screenReaderPrev: PLAIN,
+	screenReaderActivate: PLAIN,
+	screenReaderFocused: PLAIN,
+	screenReaderSpoken: PLAIN,
+	pressElement: PLAIN,
+	scrollElement: PLAIN,
+	touchDown: PLAIN,
+	touchMove: PLAIN,
+	touchUp: PLAIN,
+	touchCancel: PLAIN,
+	"app.launch": PLAIN,
+	"app.terminate": PLAIN,
+	"app.openUrl": PLAIN,
+	"app.install": { kind: "upload", arg: 0 },
+	"app.uninstall": PLAIN,
+	"app.isInstalled": PLAIN,
+	"app.isRunning": PLAIN,
+	"app.clearData": PLAIN,
+	"stream.start": { kind: "noPath", arg: 0 },
+	"stream.keyframe": PLAIN,
+	"stream.stats": PLAIN,
+	"stream.stop": PLAIN,
+} as const satisfies Record<ServedOp, ArgPolicy>;
+
+function policyOf(op: string): ArgPolicy | undefined {
+	return Object.hasOwn(ARG_POLICY, op) ? (ARG_POLICY as Record<string, ArgPolicy>)[op] : undefined;
+}
+
+const PATH_LIKE = /^(?:path|file|dir|directory)$|[a-z0-9](?:Path|File|Dir|Directory)$/i;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** The first path-like key in `value` whose key path is not in `allowed`, as `a.b.c`. */
+function undeclaredPathKey(value: unknown, trail: string, allowed: ReadonlySet<string>): string | undefined {
+	if (Array.isArray(value)) {
+		for (const [i, item] of value.entries()) {
+			const hit = undeclaredPathKey(item, `${trail}.${i}`, allowed);
+			if (hit !== undefined) return hit;
+		}
+		return undefined;
+	}
+	if (!isRecord(value)) return undefined;
+	for (const [key, item] of Object.entries(value)) {
+		const at = `${trail}.${key}`;
+		if (PATH_LIKE.test(key) && !allowed.has(at)) return at;
+		const hit = undeclaredPathKey(item, at, allowed);
+		if (hit !== undefined) return hit;
+	}
+	return undefined;
+}
+
+/** `candidate` resolved (symlinks and `..` followed), when it exists and lies inside `root` (resolved too). */
+function resolvedInside(root: string, candidate: string): string | undefined {
+	try {
+		const base = realpathSync(root);
+		const real = realpathSync(candidate);
+		return real.startsWith(base + sep) ? real : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+const UPLOAD_HASH = /^[0-9a-f]{64}$/;
+
+/** An upload's resolved path: exactly `uploads/<hash>/<name>`, never a scratch dir or anything deeper. */
+function uploadPath(roots: PathRoots, candidate: unknown): string | undefined {
+	if (typeof candidate !== "string" || candidate === "") return undefined;
+	const real = resolvedInside(roots.uploads, candidate);
+	if (real === undefined) return undefined;
+	const rest = real.slice(realpathSync(roots.uploads).length + 1).split(sep);
+	const [hash, name] = rest;
+	if (rest.length !== 2 || hash === undefined || name === undefined) return undefined;
+	return UPLOAD_HASH.test(hash) && !name.startsWith(".") ? real : undefined;
+}
+
+/** A staged file's resolved path: a regular file inside the staging dir. */
+function stagedPath(roots: PathRoots, candidate: unknown): string | undefined {
+	if (typeof candidate !== "string" || candidate === "") return undefined;
+	const real = resolvedInside(roots.staging, candidate);
+	if (real === undefined) return undefined;
+	try {
+		return statSync(real).isFile() ? real : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Replace the value at `keys` inside `value` (a copy); `value` unchanged where the path is absent. */
+function withValueAt(value: unknown, keys: readonly string[], next: string): unknown {
+	const [head, ...rest] = keys;
+	if (head === undefined || !isRecord(value) || !(head in value)) return value;
+	return { ...value, [head]: rest.length === 0 ? next : withValueAt(value[head], rest, next) };
+}
+
+function valueAt(value: unknown, keys: readonly string[]): unknown {
+	let at = value;
+	for (const key of keys) {
+		if (!isRecord(at) || !(key in at)) return undefined;
+		at = at[key];
+	}
+	return at;
+}
+
+/**
+ * The arguments `op` may run with under `roots`: paths resolved to where they really are, or why the request is
+ * refused. A caller never chooses where the host writes, and reads only from what it uploaded or staged.
+ */
+export function checkArgs(op: string, args: readonly unknown[], roots: PathRoots): Result<unknown[], string> {
+	const policy = policyOf(op);
+	if (policy === undefined) return err(`\`${op}\` has no argument policy`);
+	const applied = applyPolicy(op, policy, [...args], roots);
+	if (!applied.success) return applied;
+	const { out, allowed, opaque } = applied.data;
+	for (const [i, value] of out.entries()) {
+		if (opaque.includes(i)) continue;
+		const hit = undeclaredPathKey(value, `.${i}`, allowed);
+		if (hit !== undefined) return err(`\`${op}\` does not take a path (${hit.slice(1)})`);
+	}
+	return ok(out);
+}
+
+type Applied = { out: unknown[]; allowed: ReadonlySet<string>; opaque: readonly number[] };
+
+/** `policy`'s own check on `out` (changed in place): resolved paths, and which keys the scan may then skip. */
+function applyPolicy(op: string, policy: ArgPolicy, out: unknown[], roots: PathRoots): Result<Applied, string> {
+	switch (policy.kind) {
+		case "plain":
+			return ok({ out, allowed: new Set(), opaque: [] });
+		case "opaque":
+			return ok({ out, allowed: new Set(), opaque: policy.args });
+		case "noPath": {
+			const value = out[policy.arg];
+			if (isRecord(value) && value.path !== undefined && value.path !== null) {
+				return err(`\`${op}\` takes no path here: the reply carries the data`);
+			}
+			return ok({ out, allowed: new Set(), opaque: [] });
+		}
+		case "upload": {
+			const real = uploadPath(roots, out[policy.arg]);
+			if (real === undefined) return err(`\`${op}\` installs only a build uploaded to this host`);
+			out[policy.arg] = real;
+			return ok({ out, allowed: new Set(), opaque: [] });
+		}
+		case "staged":
+			return applyStaged(op, policy, out, roots);
+	}
+}
+
+function applyStaged(
+	op: string,
+	policy: Extract<ArgPolicy, { kind: "staged" }>,
+	out: unknown[],
+	roots: PathRoots
+): Result<Applied, string> {
+	const allowed = new Set<string>();
+	for (const keys of policy.at) {
+		const value = valueAt(out[policy.arg], keys);
+		if (value === undefined || value === null) continue;
+		const real = stagedPath(roots, value);
+		if (real === undefined) return err(`\`${op}\` reads only files staged for this lease (${keys.join(".")})`);
+		out[policy.arg] = withValueAt(out[policy.arg], keys, real);
+		allowed.add(`.${policy.arg}.${keys.join(".")}`);
+	}
+	return ok({ out, allowed, opaque: [] });
+}
 
 async function runStreamOp(
 	stream: StreamService | undefined,
@@ -249,13 +517,22 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 		flush(conn);
 	};
 
+	const checkedArgs = (op: string, args: readonly unknown[]): Result<unknown[], string> => {
+		if (options.pathRoots === undefined) return ok([...args]);
+		const checked = checkArgs(op, args, options.pathRoots);
+		if (!checked.success) log?.(`remote: refused ${op}: ${checked.error}`);
+		return checked;
+	};
+
 	const run = async (op: string, args: readonly unknown[]): DriverResult<unknown> => {
 		if (op === "ping") return { success: true, data: { pid: process.pid } };
 		if (op === "shutdown") {
 			queueMicrotask(() => options.onShutdown?.());
 			return { success: true, data: null };
 		}
-		return runDriverOp(driver, op, args, log);
+		const checked = checkedArgs(op, args);
+		if (!checked.success) return badRequest(checked.error);
+		return runDriverOp(driver, op, checked.data, log);
 	};
 
 	const onLine = (conn: Conn, line: string) => {
@@ -280,7 +557,10 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 		onActivity();
 		if (isStreamOp(op)) {
 			// beside the driver chain: a keyframe request must not wait for a tap
-			void runStreamOp(options.stream, op, args)
+			const checked = checkedArgs(op, args);
+			void (
+				checked.success ? runStreamOp(options.stream, op, checked.data) : Promise.resolve(badRequest(checked.error))
+			)
 				.then((result) => send(conn, { id, result, capabilities: driver.capabilities } satisfies RemoteResponse))
 				.finally(() => {
 					inFlight -= 1;
@@ -409,6 +689,8 @@ export async function serveDriver(options: ServeDriverOptions): Promise<RemoteSe
  * Serve `driver` to the one client on the other end of a byte stream: `warden __driver-serve` on its stdin / stdout,
  * reached through `ssh` by `connectRemoteDriver({ transport: stdioTransport(…) })`. Same protocol and `ready`
  * handshake as the socket server; `finished` resolves when the input ends or the client asks for `shutdown`.
+ * The caller is another machine, so every request is checked against {@link ARG_POLICY} (`pathRoots`, default
+ * {@link defaultPathRoots} of the served device).
  */
 export function serveDriverStdio(options: ServeDriverStdioOptions): StdioDriverServer {
 	let finish: () => void = () => undefined;
@@ -417,6 +699,7 @@ export function serveDriverStdio(options: ServeDriverStdioOptions): StdioDriverS
 	});
 	const service = driverService({
 		...options,
+		pathRoots: options.pathRoots ?? defaultPathRoots(options.driver.id),
 		onShutdown: () => {
 			options.onShutdown?.();
 			finish();

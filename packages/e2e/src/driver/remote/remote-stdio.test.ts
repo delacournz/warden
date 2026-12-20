@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { el, fakeDriver, snapshotOf } from "../driver.testing";
 import type { TransportFactory } from "../ios/simd-transport";
@@ -82,6 +84,27 @@ describe("remote driver over stdio", () => {
 		const taken = await remote.snapshot();
 		expect(taken.success && taken.data.flat.map((e) => e.label)).toEqual(["Go"]);
 		expect(driver.callsOf("tap")).toEqual([{ method: "tap", point: { x: 3, y: 4 } }]);
+	});
+
+	test("a screenshot to a path is taken as bytes and written on the caller's side", async () => {
+		const png = new Uint8Array([137, 80, 78, 71]);
+		const driver = fakeDriver({
+			screens: [screen],
+			platform: "ios",
+			onCall: (call) => (call.method === "screenshot" ? { data: { png } } : undefined),
+		});
+		const { transport } = pipePair(driver);
+		const client = await connect(transport);
+		const dir = mkdtempSync(join(tmpdir(), "remote-shot-"));
+		try {
+			const path = join(dir, "shot.png");
+			const shot = await client.driver().screenshot({ path, scale: 0.5 });
+			expect(shot).toEqual({ success: true, data: { path } });
+			expect(new Uint8Array(readFileSync(path))).toEqual(png);
+			expect(driver.callsOf("screenshot")).toEqual([{ method: "screenshot", opts: { scale: 0.5 } }]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	test("the server finishes when its input ends, and closes the driver", async () => {
