@@ -68,7 +68,7 @@ Boot, create, shut down, erase or slim a phone; `release --shutdown` and `gc` le
 
 - `--physical` claims a ready phone (several: picker on a terminal, else `ambiguous_device`); `--physical --udid <id>` claims that one. `--udid <phone>` without `--physical` uses it as held, like a sim. A sim this session already leased is passed over with `--physical`.
 - iPhone: installs the `dev` device build (signed, see suites.md "Device builds"); `--variant` fails. Android phone: the same dev APK, `abi_mismatch` guards it.
-- iPhone: the dev client is relaunched with `xcrun devicectl device process launch --terminate-existing` at `http://<Mac LAN IPv4>:<port>` (`en0`, then other `en*`, VPN / VM bridges last); `REACT_NATIVE_PACKAGER_HOSTNAME` overrides the address. No address → the open fails (troubleshooting 159); phone and Mac must share a network. Android phone: `adb reverse`, so 127.0.0.1 works over USB.
+- iPhone: the dev client is relaunched with `xcrun devicectl device process launch --terminate-existing` at `http://<Mac LAN IPv4>:<port>` (`en0`, then other `en*`, VPN / VM bridges last); `REACT_NATIVE_PACKAGER_HOSTNAME` overrides the address. No address → the open fails (troubleshooting 160); phone and Mac must share a network. Android phone: `adb reverse`, so 127.0.0.1 works over USB.
 - Never shown in Simulator / Device Hub, booted, restarted (the dashboard's restart-sim action refuses) or shut down at the end. `--json` `metroUrl` stays the Mac's `127.0.0.1` URL.
 - Rejected with it: `--headless` and the other claim flags above.
 
