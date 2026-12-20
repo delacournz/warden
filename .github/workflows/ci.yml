@@ -19,6 +19,14 @@ name: ci
 # Dispatching needs write access, so a maintainer chooses every run. For a fork PR, review the code
 # first: this checks it out and runs it. The status write lives in its own job that never checks
 # anything out, so only that job holds `statuses: write`.
+#
+# Dependabot pull requests are the one automatic run: Dependabot cannot run `bun run signoff` or
+# dispatch, so without this its pull requests sit blocked on `signoff` until a maintainer dispatches by
+# hand. The `pull_request` trigger fires for every pull request, but `validate` skips (and so every job
+# after it) unless Dependabot opened it from this repo and Dependabot triggered this run: a human's
+# pull request, or a human's push onto a Dependabot branch, still signs off locally. Dependabot runs
+# get Dependabot secrets, not Actions secrets, so `NPM_READ_TOKEN` there is the Dependabot secret of
+# that name (else the job token); the per-job `permissions` below raise Dependabot's read-only token.
 on:
   workflow_dispatch:
     inputs:
@@ -26,6 +34,11 @@ on:
         description: Full commit SHA to test and sign off (the PR head)
         required: true
         type: string
+  pull_request:
+
+# The commit every job tests and signs off: the dispatch input, else the Dependabot pull request's head.
+env:
+  SIGNOFF_SHA: ${{ inputs.signoff-sha || github.event.pull_request.head.sha }}
 
 permissions:
   contents: read
@@ -51,16 +64,25 @@ jobs:
   # request (based on another feature branch, retargeted to develop later) keeps its SHA and its
   # status through the retarget, so it is signed off here too. The open pull requests are listed
   # rather than looked up by commit: that lookup leaves out a head that lives in a fork.
-  # Skipped on develop/main (see the header), which skips every job after it.
+  # Skipped on develop/main, and on any pull_request run that is not Dependabot's (see the header),
+  # which skips every job after it.
   validate:
-    if: github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/main'
+    if: >-
+      github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/main' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.user.login == 'dependabot[bot]' &&
+          github.actor == 'dependabot[bot]' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        )
+      )
     runs-on: ubuntu-24.04
     permissions:
       pull-requests: read
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.signoff-sha }}
+          SHA: ${{ env.SIGNOFF_SHA }}
         run: |
           if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "signoff-sha must be a full 40-char commit SHA" >&2; exit 1
@@ -87,7 +109,7 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.signoff-sha }}
+          SHA: ${{ env.SIGNOFF_SHA }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=pending -f context=signoff \
@@ -99,7 +121,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.signoff-sha }}
+          ref: ${{ env.SIGNOFF_SHA }}
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -119,7 +141,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
-          key: turbo-ci-${{ runner.os }}-${{ runner.arch }}-${{ inputs.signoff-sha }}
+          key: turbo-ci-${{ runner.os }}-${{ runner.arch }}-${{ env.SIGNOFF_SHA }}
           restore-keys: |
             turbo-ci-${{ runner.os }}-${{ runner.arch }}-
 
@@ -130,7 +152,7 @@ jobs:
       # and apps/docs' optional OpenTelemetry packages (Actions read access granted per package).
       - run: bun install --frozen-lockfile
         env:
-          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || github.token }}
+          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
       - run: bun run typecheck
       - run: bun run check
       - run: bun run test
@@ -148,7 +170,7 @@ jobs:
       - id: paths
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.signoff-sha }}
+          SHA: ${{ env.SIGNOFF_SHA }}
         run: |
           # An unreadable compare runs native rather than skipping it.
           files=$(gh api "repos/$GITHUB_REPOSITORY/compare/develop...$SHA" --jq '.files[].filename' 2>/dev/null || printf 'packages/e2e/native/\napps/viewer/\ncrates/warden-rtc/\ncrates/warden-stream/\n')
@@ -179,7 +201,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.signoff-sha }}
+          ref: ${{ env.SIGNOFF_SHA }}
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -215,7 +237,7 @@ jobs:
       # optional OpenTelemetry packages ride on the same token.
       - run: bun install --frozen-lockfile
         env:
-          NPM_TOKEN: ${{ github.token }}
+          NPM_TOKEN: ${{ (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
       - run: bun run --cwd packages/e2e native:deps
       - run: bun run --cwd packages/e2e native:build
       - run: swift test --package-path packages/e2e/native/ios
@@ -235,7 +257,7 @@ jobs:
     steps:
       - uses: namespacelabs/nscloud-checkout-action@66f2dc6f6c42a8ac6c4e53473c4840006822831e # v9.0.1
         with:
-          ref: ${{ inputs.signoff-sha }}
+          ref: ${{ env.SIGNOFF_SHA }}
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -256,7 +278,7 @@ jobs:
       # this repo Actions read access). Only the viewer's closure is installed.
       - run: bun install --frozen-lockfile --filter @delacour/warden-viewer
         env:
-          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || github.token }}
+          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
       - run: bun run --cwd apps/viewer build:frontend
       - run: bun run --cwd apps/viewer test:rust
 
@@ -269,7 +291,7 @@ jobs:
     steps:
       - uses: namespacelabs/nscloud-checkout-action@66f2dc6f6c42a8ac6c4e53473c4840006822831e # v9.0.1
         with:
-          ref: ${{ inputs.signoff-sha }}
+          ref: ${{ env.SIGNOFF_SHA }}
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # v1 (stable toolchain)
@@ -293,7 +315,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.signoff-sha }}
+          ref: ${{ env.SIGNOFF_SHA }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -318,7 +340,7 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.signoff-sha }}
+          SHA: ${{ env.SIGNOFF_SHA }}
           CHECKS: ${{ needs.checks.result }}
           CHANGESET: ${{ needs.changeset.result }}
           NATIVE: ${{ needs.native.result }}

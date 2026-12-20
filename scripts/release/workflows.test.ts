@@ -39,9 +39,9 @@ describe("workflow triggers", () => {
 		expect(workflow.on.push?.branches).toBeUndefined();
 	});
 
-	test("ci.yml is workflow_dispatch only", async () => {
+	test("ci.yml runs on workflow_dispatch and (Dependabot-gated) pull_request, never a push", async () => {
 		const { workflow } = await load("ci.yml");
-		expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+		expect(Object.keys(workflow.on).sort()).toEqual(["pull_request", "workflow_dispatch"]);
 	});
 });
 

@@ -518,10 +518,28 @@ describe("drift guard", () => {
 		}
 	});
 
-	test("ci.yml is workflow_dispatch only — no billed run on a pull request or a push", async () => {
+	test("ci.yml runs on dispatch, and on pull requests only for Dependabot — no billed run on a push", async () => {
 		const workflow = await ciWorkflow();
-		expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+		expect(Object.keys(workflow.on).sort()).toEqual(["pull_request", "workflow_dispatch"]);
 		expect(workflow.on.workflow_dispatch?.inputs).toHaveProperty("signoff-sha");
+	});
+
+	test("ci.yml runs a pull_request event only for a Dependabot pull request from this repo", async () => {
+		// Dependabot cannot run `bun run signoff` or dispatch, so its pull requests get the CI run instead.
+		// A human's pull request still signs off locally: no billed run on every push.
+		const condition = (await ciWorkflow()).jobs.validate?.if ?? "";
+		expect(condition).toContain("github.event_name == 'workflow_dispatch'");
+		expect(condition).toContain("github.event_name == 'pull_request'");
+		expect(condition).toContain("github.event.pull_request.user.login == 'dependabot[bot]'");
+		expect(condition).toContain("github.actor == 'dependabot[bot]'");
+		expect(condition).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+	});
+
+	test("ci.yml takes the SHA from the dispatch input, else the pull request head", async () => {
+		const text = await Bun.file(join(ROOT, ".github/workflows/ci.yml")).text();
+		expect(text).toContain("SIGNOFF_SHA: ${{ inputs.signoff-sha || github.event.pull_request.head.sha }}");
+		// every job reads the one SHA, so a pull_request run never checks out or signs off an empty ref
+		expect(text.match(/\$\{\{ inputs\.signoff-sha \}\}/g)).toBeNull();
 	});
 
 	test("ci.yml skips a dispatch on develop or main — the version PR run already gates the release", async () => {
