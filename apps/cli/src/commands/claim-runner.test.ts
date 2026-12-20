@@ -251,6 +251,19 @@ describe("claim --host … --view", () => {
 		expect(ctx.stderr.join("\n")).toContain(`lease ${lease?.id} is still held: warden release ${lease?.id}`);
 	});
 
+	test("a view that ends because the lease is gone prints no release hint", async () => {
+		const { ctx } = setup(["ios", "--host", "mini", "--view"], [runner("mini")]);
+		const released: string[] = [];
+		const cmd = createClaimCommand({
+			view: viewDeps(released, async (c, lease) => {
+				c.store().deleteLeases([lease.id]);
+				return 11;
+			}),
+		});
+		expect(await cmd.run(ctx)).toBe(11);
+		expect(ctx.stderr.join("\n")).not.toContain("still held");
+	});
+
 	test("--view alone still asks for --remote or --host; --json and --count are refused with --host", async () => {
 		for (const [argv, text] of [
 			[["ios", "--view"], "--view needs --remote or --host"],

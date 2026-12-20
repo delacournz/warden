@@ -392,7 +392,7 @@ async function claimHostCommand(
 	if (!opts.view || first === undefined) return 0;
 	const { viewLease } = await import("./view");
 	const code = await viewLease(ctx, first.leaseId, deps.view ?? {});
-	if (code !== 0)
+	if (code !== 0 && ctx.store().getLease(first.leaseId) !== undefined)
 		warn(ctx, `the view ended early; lease ${first.leaseId} is still held: warden release ${first.leaseId}`);
 	return code;
 }
