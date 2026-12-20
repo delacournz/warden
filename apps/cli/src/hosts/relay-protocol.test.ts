@@ -7,6 +7,7 @@ import {
 	encodeData,
 	HOST_CAPS,
 	RELAY_CLOSE,
+	RELAY_ERROR_CODES,
 	RELAY_LIMITS,
 	RELAY_PROTO,
 	type RelayControl,
@@ -117,6 +118,22 @@ describe("relay protocol v2 frames", () => {
 });
 
 describe("golden frames (copied verbatim by the server)", () => {
+	test("every error code has a relay->laptop example; proto stays 2 (the two newer codes are additive)", () => {
+		expect([...RELAY_ERROR_CODES]).toEqual([
+			"HOST_OFFLINE",
+			"HOST_PAUSED",
+			"HOST_EXPIRED",
+			"HOST_UNKNOWN",
+			"HOST_AUTH",
+			"HOST_ACCESS_REMOVED",
+			"RELAY",
+		]);
+		const errors = golden.control.filter((c) => c.json.t === "error");
+		expect(errors.every((c) => c.direction === "relay->laptop")).toBe(true);
+		expect(errors.map((c) => c.name)).toEqual(["error.dial", "error.paused", "error.access-removed"]);
+		expect(RELAY_PROTO).toBe(2);
+	});
+
 	test("is proto 2 and covers every control frame type", () => {
 		expect(golden.proto).toBe(RELAY_PROTO);
 		const types = new Set(golden.control.map((c) => c.json.t));

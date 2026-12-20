@@ -16,7 +16,7 @@ import {
  */
 
 type DialRole = { role: "dial"; machine: string; ch?: number };
-type Role = { role: "host" } | DialRole | { role: "refused"; error: RelayControl };
+type Role = { role: "host" } | DialRole | { role: "refused"; error: string };
 
 export type FakeRelay = {
 	/** the http base (`GET /v1/hosts`, laptop dials) */
@@ -43,8 +43,11 @@ export function startFakeRelay(o: {
 	policy?: RelayPolicy;
 	/** the status `GET /v1/hosts` reports (default: online while the uplink is up, else offline) */
 	status?: "pending" | "online" | "offline" | "paused";
-	/** refuse every dial with this `error` frame, the way the relay does for pause, no access or a full channel table */
-	refuseDials?: Extract<RelayControl, { t: "error" }>;
+	/**
+	 * refuse every dial with this `error` frame, the way the relay does for pause, no access or a full channel table;
+	 * a string is sent as is (a frame from a newer relay, say)
+	 */
+	refuseDials?: Extract<RelayControl, { t: "error" }> | string;
 	/** close this many dials with 1012 (the relay restarting) right after their `open` */
 	restartDials?: number;
 	/** answer dials itself (no uplink needed): stdout and exit code per command line */
@@ -116,8 +119,8 @@ export function startFakeRelay(o: {
 		...(o.expiresAt !== undefined ? { expiresAt: o.expiresAt } : {}),
 	});
 	/** A1: a dial is refused after the upgrade, with one `error` frame and a close (a client cannot read an HTTP status) */
-	const refuse = (srv: Server<Role>, req: Request, error: RelayControl) =>
-		upgrade(srv, req, { role: "refused", error });
+	const refuse = (srv: Server<Role>, req: Request, error: RelayControl | string) =>
+		upgrade(srv, req, { role: "refused", error: typeof error === "string" ? error : encodeControl(error) });
 	const upgrade = (srv: Server<Role>, req: Request, data: Role) =>
 		srv.upgrade(req, { data }) ? undefined : new Response("no", { status: 400 });
 	type Route = { token: string; serve: (srv: Server<Role>, req: Request) => Response | undefined };
@@ -154,7 +157,7 @@ export function startFakeRelay(o: {
 		websocket: {
 			open(ws) {
 				if (ws.data.role === "refused") {
-					ws.send(encodeControl(ws.data.error));
+					ws.send(ws.data.error);
 					ws.close();
 					return;
 				}

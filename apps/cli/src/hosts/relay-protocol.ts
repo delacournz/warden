@@ -122,8 +122,22 @@ export type RelayHello = {
 	caps: string[];
 };
 
-/** relay failures a dial can get instead of an exit code */
-export type RelayErrorCode = "HOST_OFFLINE" | "HOST_EXPIRED" | "HOST_UNKNOWN" | "HOST_AUTH" | "RELAY";
+/**
+ * Relay failures a dial can get instead of an exit code. `HOST_PAUSED` (an organization admin paused the runner) and
+ * `HOST_ACCESS_REMOVED` (the member's access to the runner was removed while connected) were added within proto 2
+ * before its first release. A client meeting a code it does not know treats the frame as a generic relay failure
+ * with the relay's message.
+ */
+export const RELAY_ERROR_CODES = [
+	"HOST_OFFLINE",
+	"HOST_PAUSED",
+	"HOST_EXPIRED",
+	"HOST_UNKNOWN",
+	"HOST_AUTH",
+	"HOST_ACCESS_REMOVED",
+	"RELAY",
+] as const;
+export type RelayErrorCode = (typeof RELAY_ERROR_CODES)[number];
 
 export type RelayControl =
 	/** dial: laptop → relay (no `ch`, no `owner`); uplink: relay → host, with both */
@@ -163,10 +177,8 @@ export function decodeData(frame: Uint8Array): { stream: Stream; ch: number; pay
 	return { stream, ch, payload: frame.subarray(HEADER) };
 }
 
-const ERROR_CODES: readonly RelayErrorCode[] = ["HOST_OFFLINE", "HOST_EXPIRED", "HOST_UNKNOWN", "HOST_AUTH", "RELAY"];
-
 function isErrorCode(code: unknown): code is RelayErrorCode {
-	return ERROR_CODES.some((c) => c === code);
+	return RELAY_ERROR_CODES.some((c) => c === code);
 }
 
 function field(o: object, key: string): unknown {

@@ -121,7 +121,7 @@ describe("relay refusals (accepted, one error frame, closed: amendment A1)", () 
 		const paused = startFakeRelay({
 			hostToken: "host-token",
 			userToken: "user-token",
-			refuseDials: { t: "error", code: "HOST_OFFLINE", message: "the host is paused by an organization admin" },
+			refuseDials: { t: "error", code: "HOST_PAUSED", message: "the host is paused by an organization admin" },
 		});
 		cleanups.push(() => paused.stop());
 		expect((await dialAs(paused, "user-token", "h1")).err).toStartWith("relay[paused]: the runner is paused");
@@ -134,6 +134,26 @@ describe("relay refusals (accepted, one error frame, closed: amendment A1)", () 
 		expect((await dialAs(full, "user-token", "h1")).err).toBe(
 			"relay[relay]: the relay: you have 8 channels open on this host\n"
 		);
+		const removed = startFakeRelay({
+			hostToken: "host-token",
+			userToken: "user-token",
+			refuseDials: { t: "error", code: "HOST_ACCESS_REMOVED", message: "your access to this host was removed" },
+		});
+		cleanups.push(() => removed.stop());
+		expect((await dialAs(removed, "user-token", "h1")).err).toBe(
+			"relay[no-access]: no such runner, or you do not have access\n"
+		);
+		// a newer relay's code this build does not know: never a silent close, the relay's own words
+		const newer = startFakeRelay({
+			hostToken: "host-token",
+			userToken: "user-token",
+			refuseDials: '{"t":"error","code":"HOST_FUTURE","message":"the runner is being moved"}',
+		});
+		cleanups.push(() => newer.stop());
+		expect(await dialAs(newer, "user-token", "h1")).toEqual({
+			code: RELAY_FAILED,
+			err: "relay[relay]: the relay: the runner is being moved\n",
+		});
 	});
 
 	test("nothing listening: unreachable, retryable", async () => {

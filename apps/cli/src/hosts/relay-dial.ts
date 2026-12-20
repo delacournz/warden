@@ -71,29 +71,44 @@ const KINDS: readonly RelayFailureKind[] = [
 	"relay",
 ];
 
-/**
- * The relay's `HOST_OFFLINE` message for a paused runner. The frozen codec has no paused code, so this text is the
- * only way to tell pause from offline; any other `HOST_OFFLINE` text reads as offline.
- */
-export const RELAY_PAUSED_MESSAGE = "the host is paused by an organization admin";
-
-/** The relay's `HOST_AUTH` message when the caller's grant on this host was revoked mid-session: no access, not a stale login. */
-export const RELAY_ACCESS_REMOVED_MESSAGE = "your access to this host was removed";
-
 /** The relay's `error` frame as a failure. `RELAY` (a full channel table, a slow transfer, a restart) keeps its text. */
 export function relayFailureFromError(control: Extract<RelayControl, { t: "error" }>): RelayFailure {
 	switch (control.code) {
 		case "HOST_AUTH":
-			return control.message === RELAY_ACCESS_REMOVED_MESSAGE ? { kind: "no-access" } : { kind: "session" };
+			return { kind: "session" };
+		case "HOST_ACCESS_REMOVED":
 		case "HOST_UNKNOWN":
 			return { kind: "no-access" };
 		case "HOST_EXPIRED":
 			return { kind: "expired" };
 		case "HOST_OFFLINE":
-			return control.message === RELAY_PAUSED_MESSAGE ? { kind: "paused" } : { kind: "offline" };
+			return { kind: "offline" };
+		case "HOST_PAUSED":
+			return { kind: "paused" };
 		case "RELAY":
 			return { kind: "relay", message: control.message };
 	}
+}
+
+const UNDESCRIBED = "an error the relay did not describe";
+
+/**
+ * A text frame from the relay as a failure: a known `error` frame by its code, and an `error` frame whose code this
+ * build does not know (a newer relay) as a generic relay failure carrying the relay's message, never a silent close.
+ * Anything that is not an `error` frame is undefined.
+ */
+export function relayFailureOfFrame(text: string): RelayFailure | undefined {
+	const control = decodeControl(text);
+	if (control !== undefined) return control.t === "error" ? relayFailureFromError(control) : undefined;
+	let raw: unknown;
+	try {
+		raw = JSON.parse(text);
+	} catch {
+		return undefined;
+	}
+	if (typeof raw !== "object" || raw === null || Reflect.get(raw, "t") !== "error") return undefined;
+	const message = Reflect.get(raw, "message");
+	return { kind: "relay", message: typeof message === "string" && message !== "" ? message : UNDESCRIBED };
 }
 
 /** The one line a member reads for each failure. */
@@ -255,8 +270,9 @@ function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinF
 		ws.onmessage = (event: MessageEvent) => {
 			if (typeof event.data !== "string") return onData(out, event.data);
 			const control = decodeControl(event.data);
-			if (control?.t === "exit") finish({ kind: "done", code: control.code });
-			else if (control?.t === "error") failed(relayFailureFromError(control));
+			if (control?.t === "exit") return finish({ kind: "done", code: control.code });
+			const failure = relayFailureOfFrame(event.data);
+			if (failure !== undefined) failed(failure);
 		};
 		ws.onerror = () => lost(1006);
 		ws.onclose = (event: CloseEvent) => lost(event.code);

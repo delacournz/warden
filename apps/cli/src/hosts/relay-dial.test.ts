@@ -8,6 +8,7 @@ import {
 	relayFailureCopy,
 	relayFailureFromError,
 	relayFailureLine,
+	relayFailureOfFrame,
 } from "./relay-dial";
 
 /** A WebSocket stand-in the test drives by hand: records what was sent, fires the handlers it is told to. */
@@ -93,14 +94,12 @@ describe("relay failures", () => {
 	test("the relay's error frames map to fixed copy (frames as the relay service sends them)", () => {
 		const cases: Array<[{ code: string; message: string }, RelayFailure["kind"]]> = [
 			[{ code: "HOST_AUTH", message: "your session is not valid; run `warden login`" }, "session"],
-			[{ code: "HOST_AUTH", message: "anything" }, "session"],
-			[{ code: "HOST_AUTH", message: "your access to this host was removed" }, "no-access"],
-			[{ code: "HOST_AUTH", message: "your access to this host was removed later" }, "session"],
+			[{ code: "HOST_AUTH", message: "your access to this host was removed" }, "session"],
+			[{ code: "HOST_ACCESS_REMOVED", message: "anything" }, "no-access"],
 			[{ code: "HOST_UNKNOWN", message: "no such host, or you may not use it" }, "no-access"],
 			[{ code: "HOST_OFFLINE", message: "the host is offline" }, "offline"],
-			[{ code: "HOST_OFFLINE", message: "the host disconnected" }, "offline"],
-			[{ code: "HOST_OFFLINE", message: "the host is paused by an organization admin" }, "paused"],
-			[{ code: "HOST_OFFLINE", message: "paused, maybe" }, "offline"],
+			[{ code: "HOST_OFFLINE", message: "the host is paused by an organization admin" }, "offline"],
+			[{ code: "HOST_PAUSED", message: "anything" }, "paused"],
 			[{ code: "HOST_EXPIRED", message: "session over" }, "expired"],
 			[{ code: "RELAY", message: "you have 8 channels open on this host" }, "relay"],
 			[{ code: "RELAY", message: "the relay is restarting; try again" }, "relay"],
@@ -109,6 +108,20 @@ describe("relay failures", () => {
 			const f = relayFailureFromError({ t: "error", code: frame.code as never, message: frame.message });
 			expect(f.kind).toBe(kind);
 		}
+	});
+
+	test("an error frame with a code this build does not know is a relay failure with the relay's message", () => {
+		expect(relayFailureOfFrame('{"t":"error","code":"HOST_FUTURE","message":"the runner is being moved"}')).toEqual({
+			kind: "relay",
+			message: "the runner is being moved",
+		});
+		expect(relayFailureOfFrame('{"t":"error","code":"HOST_PAUSED","message":"x"}')).toEqual({ kind: "paused" });
+		expect(relayFailureOfFrame('{"t":"error","code":7}')).toEqual({
+			kind: "relay",
+			message: "an error the relay did not describe",
+		});
+		expect(relayFailureOfFrame('{"t":"exit","code":0}')).toBeUndefined();
+		expect(relayFailureOfFrame("not json")).toBeUndefined();
 	});
 
 	test("each failure has fixed, plain copy; a line round-trips to its kind", () => {

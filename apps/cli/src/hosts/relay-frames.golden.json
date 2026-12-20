@@ -209,6 +209,24 @@
 				"code": "HOST_OFFLINE",
 				"message": "host is offline"
 			}
+		},
+		{
+			"name": "error.paused",
+			"direction": "relay->laptop",
+			"json": {
+				"t": "error",
+				"code": "HOST_PAUSED",
+				"message": "the host is paused by an organization admin"
+			}
+		},
+		{
+			"name": "error.access-removed",
+			"direction": "relay->laptop",
+			"json": {
+				"t": "error",
+				"code": "HOST_ACCESS_REMOVED",
+				"message": "your access to this host was removed"
+			}
 		}
 	],
 	"data": [
