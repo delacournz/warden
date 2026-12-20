@@ -464,7 +464,7 @@ async function key(ctx: CommandContext, opts: { json?: true }): Promise<number> 
 	return 0;
 }
 
-async function uplink(ctx: CommandContext, opts: { api?: string; tokenFile?: string }): Promise<number> {
+async function uplink(ctx: CommandContext, opts: { tokenFile?: string }): Promise<number> {
 	return (await import("../hosts/uplink-run")).uplinkHost(ctx, opts);
 }
 
@@ -549,9 +549,10 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.action(async (opts) => done(await attach(ctx, opts)));
 			cmd
 				.command("uplink")
-				.description("on the host: keep an outbound link to warden-api so laptops reach it with no inbound at all")
-				.option("--api <url>", "warden-api (default: $WARDEN_API_URL, else the hosted one)")
-				.option("--token-file <file>", "the host token (default: $WARDEN_HOST_TOKEN)")
+				.description(
+					"on an enrolled runner Mac: keep an outbound link to the relay so laptops reach it with no inbound at all"
+				)
+				.option("--token-file <file>", "the host credential (default: the one warden host enroll saved)")
 				.action(async (opts) => done(await uplink(ctx, opts)));
 			cmd
 				.command("enroll")

@@ -7,6 +7,7 @@ import { dialRelay, dialUrl, RELAY_FAILED } from "./relay-dial";
 import { channelCommand, runUplink, serveUplink } from "./uplink";
 
 const CLI = join(import.meta.dir, "..", "cli.ts");
+const HELLO = { version: "0.0.0-test", os: "darwin", arch: "arm64" };
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -44,7 +45,7 @@ describe("channelCommand", () => {
 			channelCommand(["/w"], { A: "1" }, { machineId: "m", user: "u@x" }, ["claim", "ios", "--label", "a b"])
 		).toEqual({
 			argv: ["/w", "__host-serve", "--relay-owner", '{"machineId":"m","user":"u@x"}'],
-			env: { A: "1", SSH_ORIGINAL_COMMAND: "claim ios --label 'a b'" },
+			env: { A: "1", SSH_ORIGINAL_COMMAND: "claim ios --label 'a b'", WARDEN_CAPACITY: "on" },
 		});
 	});
 });
@@ -56,8 +57,10 @@ describe("relayed host (fake warden-api relay)", () => {
 		const hostHome = mkdtempSync(join(tmpdir(), "wrelay-"));
 		cleanups.push(() => rmSync(hostHome, { recursive: true, force: true }));
 		const uplink = serveUplink({
-			apiUrl: relay.url,
+			relayUrl: relay.relayUrl,
 			hostToken: "host-token",
+			organizationId: "org-1",
+			hello: HELLO,
 			env: { PATH: process.env.PATH, WARDEN_HOME: hostHome, HOME: hostHome, WARDEN_BACKGROUND: "0" },
 			self: [process.execPath, CLI],
 		});
@@ -69,7 +72,8 @@ describe("relayed host (fake warden-api relay)", () => {
 		expect(refused.code).toBe(2);
 		expect(refused.err).toContain("not allowed");
 		relay.stop();
-		expect(typeof (await uplink)).toBe("number");
+		expect((await uplink).kind).toBe("closed");
+		expect(relay.hostFrames[0]?.t).toBe("hello");
 	}, 30_000);
 
 	test("no uplink: the dial fails like ssh (255, a relay line)", async () => {
@@ -98,15 +102,18 @@ describe("runUplink", () => {
 		});
 		cleanups.push(() => server.stop(true));
 		const sleeps: number[] = [];
-		const code = await runUplink({
-			apiUrl: `http://127.0.0.1:${server.port}`,
+		const outcome = await runUplink({
+			relayUrl: `ws://127.0.0.1:${server.port}`,
 			hostToken: "t",
+			organizationId: "org-1",
+			hello: HELLO,
 			env: {},
 			self: ["/w"],
 			sleep: async (ms) => void sleeps.push(ms),
+			random: () => 0.5,
 			now: () => 0,
 		});
-		expect(code).toBe(4409);
+		expect(outcome).toMatchObject({ kind: "final", code: 4409 });
 		expect(connects).toBe(3);
 		expect(sleeps).toEqual([1_000, 2_000]);
 	});
@@ -121,8 +128,10 @@ describe("runUplink", () => {
 		cleanups.push(() => server.stop(true));
 		const stop = new AbortController();
 		const done = runUplink({
-			apiUrl: `http://127.0.0.1:${server.port}`,
+			relayUrl: `ws://127.0.0.1:${server.port}`,
 			hostToken: "t",
+			organizationId: "org-1",
+			hello: HELLO,
 			env: {},
 			self: ["/w"],
 			signal: stop.signal,
@@ -130,6 +139,6 @@ describe("runUplink", () => {
 				if (line.endsWith("open")) stop.abort();
 			},
 		});
-		expect(await done).toBe(0);
+		expect(await done).toEqual({ kind: "stopped" });
 	});
 });

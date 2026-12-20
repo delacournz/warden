@@ -1,0 +1,161 @@
+import type { CapacityDeps } from "@delacour/warden-core/claim";
+import { isLeaseAlive, type PidAlive } from "@delacour/warden-core/liveness";
+import type { HostOwner, Lease, Owner } from "@delacour/warden-core/types";
+import { ok } from "@delacour/warden-types/result";
+import type { Measured } from "./measure";
+import { decodeControl, type RelayPolicy } from "./relay-protocol";
+
+/**
+ * The runner policy the relay sends (`policy` frame), kept where the claims that must obey it can read it: the uplink
+ * receives it, but a relay caller's `claim` runs in its own `__host-serve` child. So the uplink stores three rows in
+ * the store's `meta` table, next to the enrolment pin: the policy, the latest 3-sample measured average (for the RAM
+ * and CPU ceilings) and when the last `stat` went out (for `host doctor`). The policy applies to relay owners only
+ * (a host owner with an `org`): local sessions and ssh grants are never limited by it. Light module: `claim` loads it
+ * only for a relay caller.
+ */
+
+export const POLICY_META = "host_policy";
+export const MEASURED_META = "host_measured";
+export const STAT_SENT_META = "host_stat_sent";
+
+/** an average older than this (4 missed beats) is no reading: a stopped uplink never holds boots forever */
+export const MEASURED_MAX_AGE_MS = 60_000;
+
+export type HostPolicy = Omit<RelayPolicy, "t">;
+
+/** No policy received yet: capacity enforcement (forced on for relay channels anyway) and no extra caps. */
+export const DEFAULT_POLICY: HostPolicy = { maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false };
+
+type MetaStore = { getMeta(key: string): string | undefined; setMeta(key: string, value: string): void };
+
+function parseJson(raw: string | undefined): unknown {
+	if (raw === undefined) return undefined;
+	try {
+		return JSON.parse(raw);
+	} catch {
+		return undefined;
+	}
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Store a policy the codec already accepted. */
+export function savePolicy(store: MetaStore, policy: RelayPolicy): void {
+	const { t: _, ...rest } = policy;
+	store.setMeta(POLICY_META, JSON.stringify(rest));
+}
+
+/** The stored policy, re-checked with the codec; nothing stored or anything malformed = {@link DEFAULT_POLICY}. */
+export function readPolicy(store: Pick<MetaStore, "getMeta">): HostPolicy {
+	const raw = parseJson(store.getMeta(POLICY_META));
+	if (!isRecord(raw)) return DEFAULT_POLICY;
+	const decoded = decodeControl(JSON.stringify({ ...raw, t: "policy" }));
+	if (decoded?.t !== "policy") return DEFAULT_POLICY;
+	const { t: _, ...policy } = decoded;
+	return policy;
+}
+
+function pctOrNull(value: unknown): number | null {
+	return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function saveMeasured(store: MetaStore, average: Measured, now: number): void {
+	store.setMeta(MEASURED_META, JSON.stringify({ ...average, at: now }));
+}
+
+/** The uplink's last 3-sample average, or undefined when there is none or it is older than {@link MEASURED_MAX_AGE_MS}. */
+export function readMeasured(store: Pick<MetaStore, "getMeta">, now: number): Measured | undefined {
+	const raw = parseJson(store.getMeta(MEASURED_META));
+	if (!isRecord(raw) || typeof raw.at !== "number") return undefined;
+	if (now - raw.at > MEASURED_MAX_AGE_MS || raw.at > now + MEASURED_MAX_AGE_MS) return undefined;
+	return { memUsedPct: pctOrNull(raw.memUsedPct), cpuUsedPct: pctOrNull(raw.cpuUsedPct) };
+}
+
+export function saveStatSent(store: MetaStore, now: number): void {
+	store.setMeta(STAT_SENT_META, String(now));
+}
+
+export function readStatSent(store: Pick<MetaStore, "getMeta">): number | undefined {
+	const raw = store.getMeta(STAT_SENT_META);
+	const n = raw === undefined ? Number.NaN : Number(raw);
+	return Number.isFinite(n) ? n : undefined;
+}
+
+/** A caller the relay vouched for: a host owner with an org. ssh grants (no org) and local owners are not. */
+export function isRelayOwner(owner: Owner): owner is HostOwner & { org: string } {
+	return owner.kind === "host" && owner.org !== undefined;
+}
+
+/** true while the measured average is over a ceiling the policy sets; no reading never holds. */
+export function overCeiling(policy: HostPolicy, measured: Measured | undefined): boolean {
+	if (measured === undefined) return false;
+	const over = (value: number | null, ceiling: number | null) => value !== null && ceiling !== null && value > ceiling;
+	return over(measured.memUsedPct, policy.maxMemPct) || over(measured.cpuUsedPct, policy.maxCpuPct);
+}
+
+/** a live simulator or emulator lease on this Mac (not a port, build, phone, cloud or other-Mac device) */
+function liveLocalDevice(lease: Lease, now: number, pidAlive: PidAlive): boolean {
+	return (
+		lease.resource.kind === "device" && lease.resource.physical === undefined && isLeaseAlive(lease, now, pidAlive)
+	);
+}
+
+/** Devices leased by relay owners on this Mac: what `maxDevices` counts. */
+export function relayDeviceCount(leases: readonly Lease[], now: number, pidAlive: PidAlive): number {
+	return leases.filter((l) => isRelayOwner(l.owner) && liveLocalDevice(l, now, pidAlive)).length;
+}
+
+/** The person behind an owner: a relay or ssh user by id; every local session is this Mac's own user. */
+function personOf(owner: Owner): string {
+	return owner.kind === "host" ? `host-user:${owner.user}` : "local";
+}
+
+export type PolicyGate = { kind: "ok" } | { kind: "wait"; message: string } | { kind: "refused"; message: string };
+
+/**
+ * What the policy says about a relay owner's claim of `count` devices now. `exclusive` refuses at once while
+ * another person holds a device here (no name, no count). `maxDevices` makes the claim wait: the caller queues
+ * until room frees up or `--wait` runs out (`NO_CAPACITY`). A cap of 0 holds even on an empty host.
+ */
+export function policyGate(input: {
+	policy: HostPolicy;
+	owner: Owner;
+	leases: readonly Lease[];
+	now: number;
+	pidAlive: PidAlive;
+	count: number;
+}): PolicyGate {
+	const { policy, owner, leases, now, pidAlive, count } = input;
+	if (policy.exclusive) {
+		const me = personOf(owner);
+		const other = leases.some((l) => liveLocalDevice(l, now, pidAlive) && personOf(l.owner) !== me);
+		if (other) {
+			return {
+				kind: "refused",
+				message: "this runner is exclusive and another user holds a device on it now: try again later",
+			};
+		}
+	}
+	if (policy.maxDevices !== null && relayDeviceCount(leases, now, pidAlive) + count > policy.maxDevices) {
+		return { kind: "wait", message: `this runner's device cap (${policy.maxDevices}) is reached` };
+	}
+	return { kind: "ok" };
+}
+
+/**
+ * The claim's capacity reader with the policy's RAM/CPU ceilings folded into memory pressure: while `over()` the
+ * gate reads `critical`, so new boots queue (and end `NO_CAPACITY[memory-pressure]`) while reusing an already
+ * booted device still goes through. Pressure also beats the lone-device rule, so a ceiling is a hard stop.
+ */
+export function withPolicyPressure(deps: CapacityDeps, over: () => boolean): CapacityDeps {
+	const read = deps.pressure;
+	return {
+		...deps,
+		pressure: async () => {
+			if (over()) return ok("critical");
+			return read ? read() : ok("normal");
+		},
+	};
+}

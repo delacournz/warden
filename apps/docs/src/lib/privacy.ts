@@ -216,9 +216,14 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "To add the Mac to your organization and size how many devices it can run. The server answers with a host credential, saved on that Mac in `~/.warden/hosts/uplink.token`, readable by you only, and never printed. The code works once and expires after 15 minutes. `warden host unenroll` deletes the credential on the Mac; an organization admin removes the runner in the web app.",
 			},
 			{
-				what: "While an enrolled runner is connected: one outbound connection from the Mac, authenticated with its host credential, carrying the warden version, operating system, processor type and hardware totals when it connects, and the commands your organization's members send to the runner and their output",
+				what: "While an enrolled runner is connected (`warden host uplink`): one outbound connection from the Mac to the relay address it was enrolled with, authenticated with its host credential. When it connects it says the protocol version, the warden version, the operating system, the processor type and what it supports. Then it carries the commands your organization's members send to the runner and their output",
 				to: "Our relay server, hosted by Railway",
-				why: "So members of your organization can use the runner's simulators and emulators without any inbound access to the Mac. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The live view's picture and input go directly between machines, not through this connection.",
+				why: "So members of your organization can use the runner's simulators and emulators without any inbound access to the Mac. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The relay sends back your organization's limits for the runner (device cap, memory and processor ceilings, exclusive use), which the Mac stores and applies to members' claims. The live view's picture and input go directly between machines, not through this connection.",
+			},
+			{
+				what: "Every 15 seconds (give or take 3) while an enrolled runner is connected, a status report of counts and states only: `enforced`, `host` (`totalMemGb`, `perfCores`, `effCores`), `budget` (`memMb`, `cpu`, `maxUnits`), `usage` (`memMb`, `units`, `ios.booted`, `android.booted`), `pressure`, `blocked` (`ios`, `android`), `queue` (`depth`, `byReason`), `measured` (`memUsedPct`, `cpuUsedPct`) and `activeOwners`. No user names, labels, paths, process ids, device ids or lease ids",
+				to: "Our relay server, hosted by Railway",
+				why: "So your organization sees whether the runner is online, how busy it is and whether it has room for another device, and so warden can route members to a runner with room. It stops when the connection ends.",
 			},
 			{
 				what: "Your organization's name and identifier, and the email address of each person who opens Revyl's dashboard: the organization's creator when the organization is set up, and any other member the first time they open it",

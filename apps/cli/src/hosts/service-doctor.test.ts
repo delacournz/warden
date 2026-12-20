@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createHostCommand } from "../commands/host";
 import { fakeExec, type TestContext, testContext } from "../testing";
 import { saveEnrollment, writeCredential } from "./enroll-store";
+import { saveStatSent } from "./policy";
 import { installService } from "./service";
 import { autoLoginCheck, remoteLoginCheck, sleepCheck } from "./service-doctor";
 
@@ -106,11 +107,27 @@ describe("warden host doctor (no name)", () => {
 		expect(doc.ok).toBe(true);
 		const byName = Object.fromEntries(doc.checks.map((c: { name: string }) => [c.name, c]));
 		expect(byName.enrollment).toMatchObject({ ok: true, detail: expect.stringContaining("host_1") });
-		expect(byName.service).toMatchObject({ ok: true, detail: "running (pid 12)" });
+		expect(byName.service).toMatchObject({ ok: true, detail: "running (pid 12), no stat sent yet" });
 		expect(byName.sleep).toMatchObject({ warning: true });
 		expect(byName["auto-login"]).toMatchObject({ warning: true });
 		expect(byName["remote-login"]).toMatchObject({ warning: true });
 		expect(ctx.stdout.join("")).not.toContain("whc_");
+	});
+
+	test("the service line says when the uplink last sent a stat", async () => {
+		const ctx = enrolled(
+			fakeExec([
+				["launchctl print-disabled", { stdout: DISABLED_OFF }],
+				["launchctl print", { stdout: "\tstate = running\n\tpid = 12\n" }],
+				["pmset -g", { stdout: PMSET_NEVER }],
+				["defaults read", { stdout: "runner\n" }],
+			])
+		);
+		saveStatSent(ctx.store(), ctx.now() - 20_000);
+		expect(await createHostCommand(deps).run(ctx)).toBe(0);
+		const doc = JSON.parse(ctx.stdout.join(""));
+		const service = doc.checks.find((c: { name: string }) => c.name === "service");
+		expect(service).toMatchObject({ ok: true, detail: "running (pid 12), last stat sent 20s ago" });
 	});
 
 	test("service not running fails the doctor", async () => {

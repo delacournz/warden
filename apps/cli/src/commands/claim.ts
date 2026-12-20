@@ -1,3 +1,4 @@
+import type { CapacityDeps } from "@delacour/warden-core/claim";
 import { BARE_CLAIM_AGENT_TTL_MS, DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
 import { formatDuration } from "@delacour/warden-core/duration";
 import { resolveHeadless } from "@delacour/warden-core/headless";
@@ -70,6 +71,38 @@ function conflictingFlags(opts: ClaimOpts): string | undefined {
 	return undefined;
 }
 
+type RelayPolicyStep =
+	| { kind: "go"; flags: ClaimFlags; capacity?: (deps: CapacityDeps) => CapacityDeps }
+	| { kind: "stop"; code: number };
+
+/**
+ * A caller the relay vouched for (a host owner with an org, via `__host-serve --relay-owner`) first passes the
+ * runner policy the uplink stored (`hosts/policy-claim.ts`): `exclusive` refuses (exit 2), the device cap waits
+ * out of the claim's own `--wait`, the RAM/CPU ceilings hold new boots. Local and ssh callers go straight through.
+ */
+async function relayPolicy(ctx: CommandContext, owner: Owner, flags: ClaimFlags): Promise<RelayPolicyStep> {
+	if (owner.kind !== "host" || owner.org === undefined) return { kind: "go", flags };
+	const { relayPolicyGate } = await import("../hosts/policy-claim");
+	const gate = await relayPolicyGate({
+		store: ctx.store(),
+		owner,
+		count: flags.request.count,
+		waitMs: flags.waitMs,
+		now: ctx.now,
+		sleep: (ms) => Bun.sleep(ms),
+	});
+	if (gate.kind === "refused") {
+		reportError(ctx, "claim", gate.message);
+		return { kind: "stop", code: 2 };
+	}
+	if (gate.kind === "failed") return { kind: "stop", code: reportClaimFailure(ctx, "claim", gate.error) };
+	return {
+		kind: "go",
+		flags: { ...flags, waitMs: Math.max(0, flags.waitMs - gate.waitedMs) },
+		capacity: gate.capacity,
+	};
+}
+
 /** Lease, then boot / create as needed; a spinner covers the (possibly minutes-long) boot. */
 async function claim(ctx: CommandContext, platformArg: string | undefined, opts: ClaimOpts): Promise<number> {
 	const { color } = ctx.ui;
@@ -95,7 +128,9 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 	// before the spinner and any lease: several usable phones are asked about, or refused (ambiguous_device, exit 2)
 	const picked = await pickPhysical(ctx, owner, [flags.data], { prompt: canPrompt(ctx, { json: opts.json }) });
 	if (picked.kind !== "ok") return reportPick(ctx, "claim", picked);
-	const claimFlags = picked.flags[0] ?? flags.data;
+	const relay = await relayPolicy(ctx, owner, picked.flags[0] ?? flags.data);
+	if (relay.kind === "stop") return relay.code;
+	const claimFlags = relay.flags;
 	const { count, profile, physical } = claimFlags.request;
 	const kind = physical ? "physical" : profile;
 	if (!opts.json) heading(ctx, "claim", `${platform.data} · ${kind} ×${count}`);
@@ -106,6 +141,7 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 		async (sctx, spinner) => {
 			const result = await claimWithFlags(sctx, owner, claimFlags, leasePidFor(owner), {
 				...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+				...(relay.capacity !== undefined ? { capacity: relay.capacity } : {}),
 			});
 			if (result.success) spinner.succeed(`claimed ${result.data.claimed.map((c) => c.device.name).join(", ")}`);
 			else spinner.fail(`claim failed`);

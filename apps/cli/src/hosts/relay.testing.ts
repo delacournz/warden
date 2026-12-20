@@ -1,20 +1,33 @@
 import type { Server, ServerWebSocket } from "bun";
-import { decodeControl, decodeData, encodeData } from "./relay-protocol";
+import {
+	decodeControl,
+	decodeData,
+	encodeControl,
+	encodeData,
+	type RelayControl,
+	type RelayPolicy,
+} from "./relay-protocol";
 
 /**
- * A stand-in for warden-api's relay (RMT-14 builds the real one): `GET /v1/hosts` for the user token, the host's
- * uplink at `/v1/hosts/uplink`, laptop dials at `/v1/hosts/<id>/dial`. Routes channels exactly as the protocol in
- * `relay-protocol.ts` says, and stamps the owner from the dial's `X-Warden-Machine` and the user.
+ * A stand-in for the relay (P4 builds the real one): `GET /v1/hosts` for the user token, the host's uplink at
+ * `/v1/hosts/uplink`, laptop dials at `/v1/hosts/<id>/dial`. Routes channels exactly as the protocol in
+ * `relay-protocol.ts` says, and stamps the owner from the dial's `X-Warden-Machine`, the user and the org. Sends
+ * `policy` (when given) as the host connects, and keeps every control frame the host sent in `hostFrames`.
  */
 
 type DialRole = { role: "dial"; machine: string; ch?: number };
 type Role = { role: "host" } | DialRole;
 
 export type FakeRelay = {
+	/** the http base (`GET /v1/hosts`, laptop dials) */
 	url: string;
+	/** the same server as an enrolment's `relayUrl` */
+	relayUrl: string;
 	hostId: string;
 	/** dials seen: the command lines asked for */
 	dials: string[][];
+	/** control frames the host sent, in order (`hello` first, then `stat`, `exit`…) */
+	hostFrames: RelayControl[];
 	stop: () => void;
 };
 
@@ -25,12 +38,17 @@ export function startFakeRelay(o: {
 	name?: string;
 	expiresAt?: number;
 	user?: string;
+	/** the org stamped on every `open` (default "org-1"; null = none, like a proto 1 relay) */
+	org?: string | null;
+	policy?: RelayPolicy;
 }): FakeRelay {
 	const hostId = o.hostId ?? "h1";
 	const user = o.user ?? "me@example.com";
 	let host: ServerWebSocket<Role> | undefined;
 	const dialsByCh = new Map<number, ServerWebSocket<Role>>();
 	const dials: string[][] = [];
+	const hostFrames: RelayControl[] = [];
+	const org = o.org === undefined ? "org-1" : o.org;
 	let nextCh = 1;
 	const onHost = (message: string | Buffer) => {
 		if (typeof message !== "string") {
@@ -39,6 +57,7 @@ export function startFakeRelay(o: {
 			return;
 		}
 		const c = decodeControl(message);
+		if (c !== undefined) hostFrames.push(c);
 		if (c?.t === "exit" && c.ch !== undefined) {
 			dialsByCh.get(c.ch)?.send(JSON.stringify({ t: "exit", code: c.code }));
 			dialsByCh.delete(c.ch);
@@ -53,7 +72,9 @@ export function startFakeRelay(o: {
 		const ch = nextCh++;
 		dial.ch = ch;
 		dialsByCh.set(ch, ws);
-		host.send(JSON.stringify({ t: "open", ch, cmd, owner: { machineId: dial.machine, user } }));
+		host.send(
+			JSON.stringify({ t: "open", ch, cmd, owner: { machineId: dial.machine, user, ...(org !== null ? { org } : {}) } })
+		);
 	};
 	const onDial = (ws: ServerWebSocket<Role>, dial: DialRole, message: string | Buffer) => {
 		if (typeof message !== "string") {
@@ -98,7 +119,9 @@ export function startFakeRelay(o: {
 		},
 		websocket: {
 			open(ws) {
-				if (ws.data.role === "host") host = ws;
+				if (ws.data.role !== "host") return;
+				host = ws;
+				if (o.policy !== undefined) ws.send(encodeControl(o.policy));
 			},
 			message(ws, message) {
 				if (ws.data.role === "host") onHost(message);
@@ -109,5 +132,12 @@ export function startFakeRelay(o: {
 			},
 		},
 	});
-	return { url: `http://127.0.0.1:${server.port}`, hostId, dials, stop: () => server.stop(true) };
+	return {
+		url: `http://127.0.0.1:${server.port}`,
+		relayUrl: `ws://127.0.0.1:${server.port}`,
+		hostId,
+		dials,
+		hostFrames,
+		stop: () => server.stop(true),
+	};
 }

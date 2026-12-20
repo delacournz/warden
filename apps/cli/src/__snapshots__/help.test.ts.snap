@@ -2125,8 +2125,8 @@ Commands:
                             to grant on a host or pass to host attach
   attach                    on a machine with no inbound ssh (a CI runner): a
                             user-level sshd that lets one laptop key in
-  uplink                    on the host: keep an outbound link to warden-api so
-                            laptops reach it with no inbound at all
+  uplink                    on an enrolled runner Mac: keep an outbound link to
+                            the relay so laptops reach it with no inbound at all
   enroll                    on the runner Mac: join an org with a one-time code
                             from the web app, then run the uplink as a
                             LaunchAgent
@@ -2214,13 +2214,12 @@ Options:
 $ warden host uplink --help
 Usage: warden host uplink [options]
 
-on the host: keep an outbound link to warden-api so laptops reach it with no
-inbound at all
+on an enrolled runner Mac: keep an outbound link to the relay so laptops reach
+it with no inbound at all
 
 Options:
-  --api <url>          warden-api (default: $WARDEN_API_URL, else the hosted
-                       one)
-  --token-file <file>  the host token (default: $WARDEN_HOST_TOKEN)
+  --token-file <file>  the host credential (default: the one warden host enroll
+                       saved)
   -h, --help           display help for command
 
 $ warden host enroll --help

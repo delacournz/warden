@@ -4,7 +4,7 @@ import { defaultMax, profileSlug } from "@delacour/warden-core/allocate";
 import { biometricProfile, splitBiometricProfile } from "@delacour/warden-core/biometrics";
 import { cameraProfile, splitCameraProfile } from "@delacour/warden-core/camera-profile";
 import { maxConcurrent } from "@delacour/warden-core/capacity";
-import { type ClaimedDevice, type ClaimOutcome, claimDevices } from "@delacour/warden-core/claim";
+import { type CapacityDeps, type ClaimedDevice, type ClaimOutcome, claimDevices } from "@delacour/warden-core/claim";
 import { DEFAULT_PROFILE, DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
 import { parseDuration } from "@delacour/warden-core/duration";
 import { isGoldenName } from "@delacour/warden-core/golden/golden";
@@ -412,6 +412,8 @@ export type ClaimHideOptions = {
 	unlockSleep?: (ms: number) => Promise<void>;
 	/** the wait between two checks while the claim is queued (tests; default: the claim's own 2 s) */
 	pollMs?: number;
+	/** wraps the claim's capacity reader when capacity is on (a relay caller's runner policy, `hosts/policy-claim.ts`) */
+	capacity?: (deps: CapacityDeps) => CapacityDeps;
 };
 
 /**
@@ -540,7 +542,8 @@ export async function claimWithFlags(
 		const unlocked = await awaitPhonesUnlocked(ctx, owner, allowed.data, unlockOptions(flags, options));
 		if (!unlocked.success) return unlocked;
 	}
-	const capacity = await buildCapacityDeps(ctx, owner);
+	const built = await buildCapacityDeps(ctx, owner);
+	const capacity = built && options.capacity ? options.capacity(built) : built;
 	const request = resolveDefaultMax(allowed.data, capacity, flags);
 	const slim = resolveSlim({ ...flags.slim, env: ctx.env });
 	if (!slim.success) return slim;
