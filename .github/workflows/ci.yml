@@ -48,7 +48,7 @@ permissions:
 # One run per branch, newest wins. A signoff binds to a SHA, so once a branch moves on (a second
 # merge into develop re-pushes the version PR head seconds after the first; a maintainer dispatches
 # again after a push) the older run's result is already stale: cancel it instead of paying for two.
-# The cancelled run's `signoff` job still settles its pending status as failure, so the old SHA
+# The cancelled run's `settle` job still settles its pending status as failure, so the old SHA
 # never shows "in progress". Keyed on the ref, not the SHA: two dispatches on one branch with
 # different heads must share a group for the newer to cancel the older.
 # Except develop: every job skips there (`validate`, below), so a dispatch on develop tests nothing.
@@ -100,7 +100,7 @@ jobs:
   # A dispatched run is bound to the ref it was started on, so the PR's Checks tab shows nothing
   # until the final status lands and the required `signoff` row reads "waiting for status". Post it
   # as pending straight away, pointing at this run, so the PR shows the check in progress. The
-  # `signoff` job settles it as success or failure. Never checks anything out.
+  # `settle` job settles it as success or failure. Never checks anything out.
   pending:
     needs: validate
     runs-on: ubuntu-24.04
@@ -249,7 +249,7 @@ jobs:
           WARDEN_RUNNER_BUNDLE_ID=nz.co.delacour.warden.runner.ci
 
   # The viewer's Rust tests (apps/viewer, Tauri). Its TypeScript is covered by the `checks` job. Path-gated,
-  # never a required context: the umbrella still waits on it through the `signoff` job below.
+  # never a required context: the umbrella still waits on it through the `settle` job below.
   viewer:
     needs: native-changes
     if: needs.native-changes.outputs.viewer == 'true'
@@ -331,7 +331,10 @@ jobs:
   # A failed or cancelled check settles the pending `signoff` as failure, so the PR never shows a run
   # that is still "in progress" after it ended. Nothing to settle when validate was skipped (develop,
   # main) or refused the SHA: no pending status was posted.
-  signoff:
+  # Never id or name a job `signoff` (or `signoff/<check>`): this workflow runs on every pull request and
+  # skips this job outside Dependabot, and a skipped check run of that name satisfies the required
+  # `signoff` context, so a human pull request would merge with no signoff.
+  settle:
     needs: [validate, pending, checks, changeset, native-changes, native, viewer, stream]
     if: always() && needs.validate.result == 'success'
     runs-on: ubuntu-24.04

@@ -504,7 +504,7 @@ describe("stream check", () => {
 
 type Workflow = {
 	on: Record<string, { inputs?: Record<string, unknown> } | null>;
-	jobs: Record<string, { if?: string; needs?: string | string[]; steps?: { run?: string }[] }>;
+	jobs: Record<string, { name?: string; if?: string; needs?: string | string[]; steps?: { run?: string }[] }>;
 };
 
 async function ciWorkflow(): Promise<Workflow> {
@@ -535,6 +535,17 @@ describe("drift guard", () => {
 		expect(condition).toContain("github.event.pull_request.head.repo.full_name == github.repository");
 	});
 
+	test("no ci.yml job reports a check run named like a signoff context", async () => {
+		// ci.yml runs on every pull request, and skips every job outside Dependabot. A skipped check run named
+		// `signoff` would satisfy the required `signoff` context, so a human PR would merge with no signoff at all.
+		const { jobs } = await ciWorkflow();
+		for (const [id, job] of Object.entries(jobs)) {
+			const checkRun = job.name ?? id;
+			expect(checkRun).not.toBe(UMBRELLA_CONTEXT);
+			expect(checkRun.startsWith(`${UMBRELLA_CONTEXT}/`)).toBe(false);
+		}
+	});
+
 	test("ci.yml takes the SHA from the dispatch input, else the pull request head", async () => {
 		const text = await Bun.file(join(ROOT, ".github/workflows/ci.yml")).text();
 		expect(text).toContain("SIGNOFF_SHA: ${{ inputs.signoff-sha || github.event.pull_request.head.sha }}");
@@ -546,9 +557,9 @@ describe("drift guard", () => {
 		const { jobs } = await ciWorkflow();
 		expect(jobs.validate?.if).toContain("github.ref != 'refs/heads/develop'");
 		expect(jobs.validate?.if).toContain("github.ref != 'refs/heads/main'");
-		// signoff runs on always(); without this it would post a failure status on the develop tip.
-		expect(jobs.signoff?.needs).toContain("validate");
-		expect(jobs.signoff?.if).toContain("needs.validate.result == 'success'");
+		// settle runs on always(); without this it would post a failure status on the develop tip.
+		expect(jobs.settle?.needs).toContain("validate");
+		expect(jobs.settle?.if).toContain("needs.validate.result == 'success'");
 	});
 
 	test("the dispatched run writes every check's context and the umbrella", async () => {
