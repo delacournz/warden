@@ -3,9 +3,16 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { err, ok } from "@delacour/warden-types/result";
-import { openStore, type Store } from "../store";
+import { openStore, ownerTag, type Store } from "../store";
 import type { Owner } from "../types";
-import { type BuildLockDeps, buildLockKey, buildTreeLockKey, liveBuildLocks, withBuildLock } from "./lock";
+import {
+	type BuildLockDeps,
+	buildLockKey,
+	buildResource,
+	buildTreeLockKey,
+	liveBuildLocks,
+	withBuildLock,
+} from "./lock";
 import type { EnsureResult } from "./resolve";
 
 let dir: string;
@@ -148,4 +155,19 @@ describe("build-lock race (two processes)", () => {
 		expect(check.listLeases()).toEqual([]);
 		check.close();
 	}, 20_000);
+
+	test("a remote caller (host owner) waiting on another owner's lock reads only the hash", async () => {
+		const bob = { kind: "host", machineId: "mach-b", user: "user-b", org: "org-b" } as const;
+		store.insertLease({ resource: buildResource("k|ios|h"), owner: bob, ttlMs: 60_000, pid: 1 }, 1_000);
+		const lines: string[] = [];
+		const d = deps({
+			owner: { kind: "host", machineId: "mach-a", user: "user-a", org: "org-a" },
+			pidAlive: () => true,
+			log: (l) => lines.push(l),
+		});
+		const res = await withBuildLock(d, "k|ios|h", async () => ok(1));
+		const text = [...lines, res.success ? "" : res.error].join("\n");
+		expect(text).toContain(`other ${ownerTag(bob)}`);
+		for (const raw of ["mach-b", "user-b", "org-b"]) expect(text).not.toContain(raw);
+	});
 });

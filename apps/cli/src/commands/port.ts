@@ -3,6 +3,14 @@ import { formatDuration, parseDuration } from "@delacour/warden-core/duration";
 import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
 import { detectOwner, inPlaceShellOwner, type OwnerContext, readGitInfo } from "@delacour/warden-core/owner";
 import {
+	describeOwnerFor,
+	describeViewed,
+	locationOfViewed,
+	ownerViewOf,
+	type ViewedLease,
+	viewLease,
+} from "@delacour/warden-core/owner-view";
+import {
 	claimPorts,
 	DEFAULT_PORT_SPAN,
 	isPortFree,
@@ -13,7 +21,6 @@ import {
 } from "@delacour/warden-core/ports";
 import { processStartedAt } from "@delacour/warden-core/process-start";
 import type { Lease, Owner } from "@delacour/warden-core/types";
-import { describeOwner, ownerLocation } from "@delacour/warden-core/types";
 import type { Result } from "@delacour/warden-types/result";
 import { err, ok } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
@@ -115,22 +122,27 @@ async function release(ctx: CommandContext, ports: string[], opts: PortReleaseOp
 	if (!selector.success) return fail(ctx, "release", selector.error);
 	const res = releasePorts(ctx.store(), selector.data, opts.force ? {} : { onlyOwner: me() });
 	const lines = res.released.map((l) => color.green(`released ${portOf(l)} (${l.id})`));
-	emit(ctx, opts.json === true, res, lines.length > 0 ? lines.join("\n") : color.dim("nothing released"));
+	const view = ownerViewOf(ctx.env);
+	const shown = { ...res, denied: res.denied.map((l) => viewLease(l, view)) };
+	emit(ctx, opts.json === true, shown, lines.length > 0 ? lines.join("\n") : color.dim("nothing released"));
 	for (const l of res.denied) {
-		warn(ctx, `port ${portOf(l)} is leased by ${describeOwner(l.owner)} — use --force to release it`);
+		warn(
+			ctx,
+			`port ${portOf(l)} is leased by ${describeOwnerFor(l.owner, ownerViewOf(ctx.env))} — use --force to release it`
+		);
 	}
 	for (const m of res.missing) reportError(ctx, "port release", `no port lease for ${m}`);
 	return res.denied.length > 0 || res.missing.length > 0 ? 1 : 0;
 }
 
-function lsRow(ctx: CommandContext, lease: Lease, now: number): string[] {
+function lsRow(ctx: CommandContext, lease: Lease, shown: ViewedLease, now: number): string[] {
 	const { color } = ctx.ui;
 	const alive = isLeaseAlive(lease, now, processAlive);
 	return [
 		color.bold(String(portOf(lease))),
 		alive ? color.green("alive") : color.yellow("stale"),
-		describeOwner(lease.owner),
-		ownerLocation(lease.owner) ?? "",
+		describeViewed(shown.owner),
+		locationOfViewed(shown.owner) ?? "",
 		lease.label ?? "",
 		formatDuration(now - lease.acquiredAt),
 		`${formatDuration(now - lease.heartbeatAt)} ago`,
@@ -140,7 +152,9 @@ function lsRow(ctx: CommandContext, lease: Lease, now: number): string[] {
 
 function ls(ctx: CommandContext, json: boolean): number {
 	const { color } = ctx.ui;
-	const leases = listPortLeases(ctx.store());
+	const view = ownerViewOf(ctx.env);
+	const stored = listPortLeases(ctx.store());
+	const leases = stored.map((l) => viewLease(l, view));
 	const now = ctx.now();
 	const text =
 		leases.length === 0
@@ -148,7 +162,7 @@ function ls(ctx: CommandContext, json: boolean): number {
 			: table(
 					ctx,
 					["PORT", "STATE", "OWNER", "WHERE", "LABEL", "AGE", "HEARTBEAT", "LEASE"],
-					leases.map((l) => lsRow(ctx, l, now)),
+					stored.map((l) => lsRow(ctx, l, viewLease(l, view), now)),
 					{ column: 3, keep: "end", min: 16 }
 				);
 	emit(ctx, json, leases, text, { scope: "port ls", detail: plural(leases.length, "port lease") });

@@ -1,6 +1,7 @@
 import { isLeaseAlive, type PidAlive, processAlive } from "@delacour/warden-core/liveness";
+import { describeOwnerFor, ownerViewFor } from "@delacour/warden-core/owner-view";
 import { wardenHome } from "@delacour/warden-core/store";
-import { describeOwner, type Lease, type Owner, type Platform, sameOwner } from "@delacour/warden-core/types";
+import { type Lease, type Owner, type Platform, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { UiDeviceFlags, UiDeviceSource } from "../agent-ui/device";
 import { type UiDeviceInfo, type UiError, uiError } from "../agent-ui/output";
@@ -116,7 +117,7 @@ function liveLease(ctx: CommandContext, deps: PerfDeviceDeps, platform: Platform
 
 function holderOf(lease: Lease | undefined, owner: Owner): string | undefined {
 	if (lease === undefined || sameOwner(lease.owner, owner)) return undefined;
-	return `${describeOwner(lease.owner)}${lease.label ? ` (${lease.label})` : ""}`;
+	return `${describeOwnerFor(lease.owner, ownerViewFor(owner))}${lease.label ? ` (${lease.label})` : ""}`;
 }
 
 /** Booted devices that are warden's (known to the store), optionally of one platform. */

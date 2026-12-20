@@ -286,10 +286,12 @@ function hostOwnerKey(owner: HostOwner): string {
  * `__host-serve` shows in place of another owner's ids.
  */
 export function ownerTag(owner: Owner): string {
-	return createHash("sha256")
-		.update(`warden-owner:${ownerKey(owner)}`)
-		.digest("hex")
-		.slice(0, 12);
+	return ownerKeyTag(ownerKey(owner));
+}
+
+/** `ownerTag` from an owner key already in hand (a `claim_keys` or `lease_events` row). */
+export function ownerKeyTag(key: string): string {
+	return createHash("sha256").update(`warden-owner:${key}`).digest("hex").slice(0, 12);
 }
 
 /** Why leases are being deleted when it is history worth logging (see `Store.deleteLeases`). */

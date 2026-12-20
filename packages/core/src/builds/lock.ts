@@ -1,7 +1,8 @@
 import { type AsyncResult, err } from "@delacour/warden-types/result";
 import { isLeaseAlive, type PidAlive } from "../liveness";
+import { describeOwnerFor, ownerViewFor } from "../owner-view";
 import type { Store } from "../store";
-import { type BuildResource, describeOwner, type Lease, type Owner, type Platform } from "../types";
+import type { BuildResource, Lease, Owner, Platform } from "../types";
 import { BUILD_LOCK_POLL_MS, BUILD_LOCK_TTL_MS, BUILD_LOCK_WAIT_MS } from "./builds.defaults";
 
 /** Lease key serialising work on one (project, platform, fingerprint). */
@@ -68,7 +69,7 @@ function attempt(deps: BuildLockDeps, resource: BuildResource): Attempt | undefi
 /** One poll while another owner holds the lock: the wait line the first time, `onWait` every time. */
 function noticeHolder(deps: BuildLockDeps, held: Lease, first: boolean): void {
 	if (first) {
-		const holder = describeOwner(held.owner);
+		const holder = describeOwnerFor(held.owner, ownerViewFor(deps.owner));
 		deps.log?.(deps.waitLine?.(holder) ?? `another warden (${holder}) is fetching/building this app — waiting`);
 	}
 	deps.onWait?.(held);
@@ -94,7 +95,9 @@ export async function withBuildLock<T>(deps: BuildLockDeps, key: string, fn: () 
 			}
 		}
 		if (deps.now() - started >= waitMs) {
-			return err(`timed out waiting for build lock ${key}${got ? ` (held by ${describeOwner(got.lease.owner)})` : ""}`);
+			return err(
+				`timed out waiting for build lock ${key}${got ? ` (held by ${describeOwnerFor(got.lease.owner, ownerViewFor(deps.owner))})` : ""}`
+			);
 		}
 		if (got) {
 			noticeHolder(deps, got.lease, !announced);

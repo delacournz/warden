@@ -4,3 +4,4 @@
 
 - On a warden host, a lease owner is now the full identity behind the caller: machine id and user from the grant, plus the org for a relayed caller. Two callers that share a machine id but not a user or org are different owners and cannot release, heartbeat or profile each other's leases. Existing host leases are re-keyed on upgrade and keep working for the owner that took them.
 - `ls --json` run through `warden host` marks each lease `mine`, and shows another owner's lease with `owner: {kind: "other", id}` (a short stable hash) and no pid.
+- Through `warden host`, messages and JSON that name another owner (a device or port leased by someone else, a build lock held by someone else, `queue`, `port ls`, `doctor --leases`) show them as `other <hash>`, the same hash `ls --json` uses. Run on the host itself, they keep showing the full owner.

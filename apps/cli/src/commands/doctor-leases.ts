@@ -7,6 +7,7 @@ import {
 	type LeaseFinding,
 } from "@delacour/warden-core/lease-doctor";
 import { type PidAlive, processAlive } from "@delacour/warden-core/liveness";
+import { type OwnerView, ownerKeyFor, ownerViewOf } from "@delacour/warden-core/owner-view";
 import { type MarkerFs, realMarkerFs } from "@delacour/warden-core/ownership";
 import type { InventoryDevice, Platform } from "@delacour/warden-core/types";
 import type { AsyncResult } from "@delacour/warden-types/result";
@@ -33,6 +34,11 @@ export const realLeaseDoctorDeps = (): LeaseDoctorDeps => ({
 const PLATFORMS: readonly Platform[] = ["ios", "android"];
 
 type Row = LeaseFinding & { severity: "drift" | "info"; fixable: boolean; message: string; fixed: boolean };
+
+/** A finding as `view` sees it: run through `__host-serve`, another owner's key is hashed (the host admin sees it raw). */
+function viewFinding(f: LeaseFinding, view: OwnerView): LeaseFinding {
+	return f.kind === "stale_claim_key" ? { ...f, ownerKey: ownerKeyFor(f.ownerKey, view) } : f;
+}
 
 /**
  * `warden doctor --leases [--fix]`: drift between the registry and the machine (see `lease-doctor.ts`). Exit 0
@@ -65,13 +71,17 @@ export async function doctorLeases(
 	});
 	const outcome = opts.fix ? applyLeaseFixes(store, found, now, deps.pidAlive) : { fixed: [], unfixed: found };
 	const fixedSet = new Set<LeaseFinding>(outcome.fixed);
-	const rows: Row[] = found.map((f) => ({
-		...f,
-		severity: findingSeverity(f),
-		fixable: findingFixable(f),
-		message: describeFinding(f),
-		fixed: fixedSet.has(f),
-	}));
+	const view = ownerViewOf(ctx.env);
+	const rows: Row[] = found.map((f) => {
+		const shown = viewFinding(f, view);
+		return {
+			...shown,
+			severity: findingSeverity(f),
+			fixable: findingFixable(f),
+			message: describeFinding(shown),
+			fixed: fixedSet.has(f),
+		};
+	});
 	const drift = rows.filter((r) => r.severity === "drift" && !r.fixed);
 	const ok = drift.length === 0;
 	const { color } = ctx.ui;
