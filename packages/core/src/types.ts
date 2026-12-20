@@ -48,7 +48,7 @@ export type RemoteDeviceResource = {
 };
 /**
  * A device on another Mac (`warden claim --host`): `id` / `name` are the host's udid / serial and device name,
- * `remoteLeaseId` the lease the host holds for this laptop (owner `host:<machineId>` there). `expiresAt` is set
+ * `remoteLeaseId` the lease the host holds for this laptop (a host owner there). `expiresAt` is set
  * when the host itself ends then (a hosted Mac's session): the lease is capped there and ends `host_expired`.
  */
 export type HostDeviceResource = {
@@ -67,10 +67,15 @@ export type UserOwner = { kind: "user"; pid: number; tty?: string; cwd: string; 
 export type CiOwner = { kind: "ci"; runId: string };
 /**
  * A laptop driving this Mac over `warden host` (`__host-serve`): who it is comes from the SSH key it authenticated
- * with (its `host grant`), never from a flag. Leases it holds are TTL-only (no pid) and its owner key is
- * `host:<machineId>`, so every session on that laptop counts as one owner here.
+ * with (its `host grant`: `machineId` + `user`) or from the owner the relay vouches for (`machineId`, `user` and, from
+ * a proto 2 relay, `org`), never from a flag. Leases it holds are TTL-only (no pid). Two host owners are the same only
+ * when every field matches, `org` included: an owner without `org` (an ssh grant, an older relay) is never the same
+ * as one with it. Every session on that laptop, for that user, counts as one owner here.
  */
-export type HostOwner = { kind: "host"; machineId: string; user: string };
+export type HostOwner = { kind: "host"; machineId: string; user: string; org?: string };
+
+/** The identity a relay vouches for on a channel (`RelayOwner` in the CLI's relay protocol), structurally. */
+export type RelayIdentity = { machineId: string; user: string; org?: string };
 export type Owner = AgentOwner | UserOwner | CiOwner | HostOwner;
 
 export type Lease = {
@@ -173,7 +178,7 @@ export function describeOwner(owner: Owner): string {
 		case "ci":
 			return `ci ${owner.runId}`;
 		case "host":
-			return `host ${owner.user}@${owner.machineId}`;
+			return `host ${owner.user}@${owner.machineId}${owner.org !== undefined ? ` (org ${owner.org})` : ""}`;
 	}
 }
 
@@ -188,8 +193,28 @@ export function sameOwner(a: Owner, b: Owner): boolean {
 	if (a.kind === "agent" && b.kind === "agent") return a.sessionId === b.sessionId;
 	if (a.kind === "user" && b.kind === "user") return a.pid === b.pid;
 	if (a.kind === "ci" && b.kind === "ci") return a.runId === b.runId;
-	if (a.kind === "host" && b.kind === "host") return a.machineId === b.machineId;
+	if (a.kind === "host" && b.kind === "host") return sameHostOwner(a, b);
 	return false;
+}
+
+/** Every field equal; an absent `org` only equals another absent `org`. */
+function sameHostOwner(a: HostOwner, b: HostOwner): boolean {
+	return a.machineId === b.machineId && a.user === b.user && a.org === b.org;
+}
+
+/** The store's owner for an identity the relay vouched for: every field it supplied, none invented. */
+export function hostOwnerFromRelay(relay: RelayIdentity): HostOwner {
+	return {
+		kind: "host",
+		machineId: relay.machineId,
+		user: relay.user,
+		...(relay.org !== undefined ? { org: relay.org } : {}),
+	};
+}
+
+/** Whether `owner` (a lease's, a queue row's) is the caller the relay vouched for. */
+export function sameRelayOwner(owner: Owner, relay: RelayIdentity): boolean {
+	return sameOwner(owner, hostOwnerFromRelay(relay));
 }
 
 /** A claim waiting for host capacity to boot devices (`boot_queue` row). */

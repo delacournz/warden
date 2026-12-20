@@ -56,7 +56,19 @@ export const HOST_OWNER_ENV = "WARDEN_HOST_OWNER";
 
 const ID = /^[A-Za-z0-9._:@+-]{1,128}$/;
 
-/** `{"machineId","user"}` from `WARDEN_HOST_OWNER`, or undefined when absent or malformed. */
+/** The `WARDEN_HOST_OWNER` value for `owner`: every field, so `parseHostOwner` gives back the same owner. */
+export function hostOwnerEnv(owner: HostOwner): string {
+	return JSON.stringify({
+		machineId: owner.machineId,
+		user: owner.user,
+		...(owner.org !== undefined ? { org: owner.org } : {}),
+	});
+}
+
+/**
+ * `{"machineId","user","org"?}` from `WARDEN_HOST_OWNER` (or `--relay-owner`), or undefined when absent or malformed.
+ * `org` is kept when present and must be well formed: dropping it would make a relay owner look like an ssh grant.
+ */
 export function parseHostOwner(raw: string | undefined): HostOwner | undefined {
 	if (raw === undefined || raw === "") return undefined;
 	let value: unknown;
@@ -70,7 +82,10 @@ export function parseHostOwner(raw: string | undefined): HostOwner | undefined {
 	const user: unknown = Reflect.get(value, "user");
 	if (typeof machineId !== "string" || typeof user !== "string") return undefined;
 	if (!ID.test(machineId) || !ID.test(user)) return undefined;
-	return { kind: "host", machineId, user };
+	const org: unknown = Reflect.get(value, "org");
+	if (org === undefined) return { kind: "host", machineId, user };
+	if (typeof org !== "string" || !ID.test(org)) return undefined;
+	return { kind: "host", machineId, user, org };
 }
 
 type HostRow = { name: string; json: string; added_at: number };

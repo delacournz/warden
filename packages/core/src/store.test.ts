@@ -4,8 +4,17 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { getInstall, listBuilds, recordInstall } from "./builds/cache";
-import { MIGRATIONS, openStore, QUEUE_TTL_MS, type Store, wardenHome } from "./store";
-import type { Owner, QueueEntry } from "./types";
+import {
+	HOST_OWNER_KEY_MIGRATION,
+	MIGRATIONS,
+	openStore,
+	ownerKey,
+	ownerTag,
+	QUEUE_TTL_MS,
+	type Store,
+	wardenHome,
+} from "./store";
+import { type Owner, type QueueEntry, sameOwner } from "./types";
 
 let dir: string;
 let store: Store;
@@ -638,5 +647,128 @@ describe("boot queue", () => {
 				.sort()
 		).toEqual(["r0", "r1", "r2", "r3", "r4", "r5"]);
 		local.close();
+	});
+});
+
+describe("host owner key migration", () => {
+	type Row = { owner_key: string; owner: string };
+	const hostRow = (machineId: string, user: string) => JSON.stringify({ kind: "host", machineId, user });
+
+	function oldStore(): string {
+		const path = join(dir, "old-host-owners.db");
+		const db = new Database(path, { create: true });
+		const before = MIGRATIONS.findIndex((sql) => sql.includes(HOST_OWNER_KEY_MIGRATION));
+		expect(before).toBeGreaterThan(0);
+		for (const sql of MIGRATIONS.slice(0, before)) db.exec(sql);
+		db.exec(`PRAGMA user_version = ${before}`);
+		const lease = db.query(
+			`INSERT INTO leases (id, resource_key, resource, owner_key, owner, acquired_at, heartbeat_at, ttl_ms, claim_id)
+			 VALUES (?, ?, ?, ?, ?, 0, 0, 90000, ?)`
+		);
+		lease.run("l_a", "port:1", '{"kind":"port","port":1}', "host:m1", hostRow("m1", "alice"), "c_a");
+		lease.run("l_b", "port:2", '{"kind":"port","port":2}', "host:m1", hostRow("m1", "bob"), "c_b");
+		lease.run("l_odd", "port:3", '{"kind":"port","port":3}', 'host:m"\\é/x', hostRow('m"\\é/x', "u:1"), null);
+		lease.run(
+			"l_agent",
+			"port:4",
+			'{"kind":"port","port":4}',
+			"agent:s1",
+			'{"kind":"agent","sessionId":"s1","cwd":"/tmp"}',
+			"c_x"
+		);
+		db.query(
+			`INSERT INTO boot_queue (id, platform, profile, units, priority, enqueued_at, heartbeat_at, owner_key, owner, claim_id)
+			 VALUES ('q_c', 'ios', 'iphone-17', 1, 10, 0, 0, 'host:m2', ?, 'c_q')`
+		).run(hostRow("m2", "carol"));
+		const key = db.query(
+			"INSERT INTO claim_keys (owner_key, key, claim_id, platform, profile, count, created_at) VALUES (?, ?, ?, 'ios', 'p', 1, 0)"
+		);
+		key.run("host:m1", "k1", "c_a");
+		key.run("host:m1", "k2", "c_b");
+		key.run("host:m2", "k3", "c_q");
+		key.run("host:m9", "k4", "c_gone");
+		key.run("agent:s1", "k5", "c_x");
+		const event = db.query("INSERT INTO lease_events (at, type, lease_id, owner_key) VALUES (0, 'granted', ?, ?)");
+		event.run("l_a", "host:m1");
+		event.run("l_gone", "host:m1");
+		db.close();
+		return path;
+	}
+
+	test("every live row is re-keyed from the owner it stores, so two users on one machine id split", () => {
+		const migrated = openStore(oldStore());
+		const alice: Owner = { kind: "host", machineId: "m1", user: "alice" };
+		const bob: Owner = { kind: "host", machineId: "m1", user: "bob" };
+		expect(migrated.listLeasesByOwner(alice).map((l) => l.id)).toEqual(["l_a"]);
+		expect(migrated.listLeasesByOwner(bob).map((l) => l.id)).toEqual(["l_b"]);
+		for (const table of ["leases", "boot_queue"]) {
+			for (const row of migrated.db.query<Row, []>(`SELECT owner_key, owner FROM ${table}`).all()) {
+				expect(row.owner_key).toBe(ownerKey(JSON.parse(row.owner) as Owner));
+			}
+		}
+		expect(migrated.listLeasesByOwner({ kind: "agent", sessionId: "s1", cwd: "/" }).map((l) => l.id)).toEqual([
+			"l_agent",
+		]);
+		migrated.close();
+	});
+
+	test("old rows keep working for their original owner and nobody else", () => {
+		const migrated = openStore(oldStore());
+		const lease = migrated.getLease("l_a");
+		expect(lease).toBeDefined();
+		if (lease === undefined) return;
+		expect(sameOwner(lease.owner, { kind: "host", machineId: "m1", user: "alice" })).toBe(true);
+		expect(sameOwner(lease.owner, { kind: "host", machineId: "m1", user: "bob" })).toBe(false);
+		expect(sameOwner(lease.owner, { kind: "host", machineId: "m1", user: "alice", org: "o1" })).toBe(false);
+		expect(migrated.listLeasesByOwner({ kind: "host", machineId: "m1", user: "alice", org: "o1" })).toEqual([]);
+		migrated.close();
+	});
+
+	test("idempotency keys follow their claim; a key whose claim is gone is dropped; other owners untouched", () => {
+		const migrated = openStore(oldStore());
+		const key = (owner: Owner, k: string) => migrated.getClaimKey(ownerKey(owner), k)?.claimId;
+		expect(key({ kind: "host", machineId: "m1", user: "alice" }, "k1")).toBe("c_a");
+		expect(key({ kind: "host", machineId: "m1", user: "bob" }, "k2")).toBe("c_b");
+		expect(key({ kind: "host", machineId: "m2", user: "carol" }, "k3")).toBe("c_q");
+		expect(migrated.getClaimKey("host:m1", "k1")).toBeUndefined();
+		expect(migrated.getClaimKey("host:m9", "k4")).toBeUndefined();
+		expect(migrated.getClaimKey("agent:s1", "k5")?.claimId).toBe("c_x");
+		const events = migrated.db
+			.query<{ lease_id: string; owner_key: string }, []>("SELECT lease_id, owner_key FROM lease_events ORDER BY id")
+			.all();
+		expect(events).toEqual([
+			{ lease_id: "l_a", owner_key: ownerKey({ kind: "host", machineId: "m1", user: "alice" }) },
+			{ lease_id: "l_gone", owner_key: "host:m1" },
+		]);
+		migrated.close();
+	});
+});
+
+describe("ownerKey and ownerTag", () => {
+	const owners: Owner[] = [
+		{ kind: "host", machineId: "m1", user: "alice" },
+		{ kind: "host", machineId: "m1", user: "bob" },
+		{ kind: "host", machineId: "m1", user: "alice", org: "o1" },
+		{ kind: "host", machineId: "m1", user: "alice", org: "o2" },
+		{ kind: "host", machineId: "m1:alice", user: "x" },
+		{ kind: "host", machineId: "m1", user: "alice:x" },
+		{ kind: "host", machineId: "m2", user: "alice" },
+		{ kind: "agent", sessionId: "m1", cwd: "/" },
+		{ kind: "ci", runId: "m1" },
+		{ kind: "user", pid: 7, cwd: "/" },
+	];
+	test("two owners share a key exactly when sameOwner says they are the same", () => {
+		for (const a of owners) {
+			for (const b of owners) expect(ownerKey(a) === ownerKey(b)).toBe(sameOwner(a, b));
+		}
+	});
+	test("ownerTag is short, stable, distinct per owner and carries no raw id", () => {
+		const tags = owners.map(ownerTag);
+		expect(new Set(tags).size).toBe(owners.length);
+		expect(ownerTag({ kind: "host", machineId: "m1", user: "alice" })).toBe(tags[0] ?? "");
+		for (const tag of tags) {
+			expect(tag).toMatch(/^[0-9a-f]{12}$/);
+			expect(tag).not.toContain("alice");
+		}
 	});
 });

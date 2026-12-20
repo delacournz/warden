@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { HOST_OWNER_ENV, hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
+import { ownerTag } from "@delacour/warden-core/store";
 import type { Owner } from "@delacour/warden-core/types";
 import { type TestContext, testContext } from "../testing";
 import { lsCommand } from "./ls";
@@ -95,5 +97,61 @@ describe("warden ls with remote leases", () => {
 		ctx.db.insertLease({ resource: { kind: "port", port: 1 }, owner: agent, ttlMs: 60_000 }, ctx.now());
 		expect(await lsCommand.run(ctx)).toBe(0);
 		expect(server.calls).toEqual([]);
+	});
+});
+
+describe("warden ls served over __host-serve", () => {
+	const alice: Owner = { kind: "host", machineId: "m1", user: "alice", org: "o1" };
+	const bob: Owner = { kind: "host", machineId: "m1", user: "bob", org: "o1" };
+	const aliceSsh: Owner = { kind: "host", machineId: "m1", user: "alice" };
+
+	function served(argv: string[]): TestContext {
+		const c = testContext(argv);
+		c.env[HOST_OWNER_ENV] = hostOwnerEnv({ kind: "host", machineId: "m1", user: "alice", org: "o1" });
+		const owners: Owner[] = [alice, bob, aliceSsh, agent, { kind: "user", pid: 4242, cwd: "/home/x", repo: "r" }];
+		owners.forEach((owner, i) => {
+			c.db.insertLease({ resource: { kind: "port", port: 100 + i }, owner, ttlMs: 60_000, pid: 4242 }, c.now());
+		});
+		return c;
+	}
+
+	test("--json marks the caller's leases as theirs and shows every other owner as a short stable hash", async () => {
+		ctx = served(["--json"]);
+		expect(await lsCommand.run(ctx)).toBe(0);
+		const out: { leases: { resource: { port: number }; owner: unknown; mine: boolean; pid?: number }[] } = JSON.parse(
+			ctx.stdout.join("\n")
+		);
+		const byPort = new Map(out.leases.map((l) => [l.resource.port, l]));
+		expect(byPort.get(100)).toMatchObject({ mine: true, owner: alice });
+		const others = [101, 102, 103, 104].map((p) => byPort.get(p));
+		for (const lease of others) {
+			expect(lease?.mine).toBe(false);
+			expect(lease?.owner).toEqual({ kind: "other", id: expect.stringMatching(/^[0-9a-f]{12}$/) });
+			expect(lease?.pid).toBeUndefined();
+		}
+		expect(byPort.get(101)?.owner).toEqual({ kind: "other", id: ownerTag(bob) });
+		expect(byPort.get(102)?.owner).toEqual({ kind: "other", id: ownerTag(aliceSsh) });
+		const foreign = JSON.stringify(others);
+		for (const raw of ["bob", "alice", "m1", "o1", "abc", "salient", "cowrie", "/w", "/home/x", "4242"]) {
+			expect(foreign).not.toContain(raw);
+		}
+	});
+
+	test("the table hides other owners too", async () => {
+		ctx = served([]);
+		expect(await lsCommand.run(ctx)).toBe(0);
+		const text = ctx.stdout.join("\n");
+		expect(text).toContain("host alice@m1 (org o1)");
+		expect(text).toContain(ownerTag(bob));
+		for (const raw of ["bob", "abc", "salient", "/home/x", "pid 4242"]) expect(text).not.toContain(raw);
+	});
+
+	test("run locally (no host owner), --json keeps today's shape", async () => {
+		ctx = testContext(["--json"]);
+		ctx.db.insertLease({ resource: { kind: "port", port: 1 }, owner: bob, ttlMs: 60_000 }, ctx.now());
+		expect(await lsCommand.run(ctx)).toBe(0);
+		const lease = JSON.parse(ctx.stdout.join("\n")).leases[0];
+		expect(lease.owner).toEqual(bob);
+		expect("mine" in lease).toBe(false);
 	});
 });

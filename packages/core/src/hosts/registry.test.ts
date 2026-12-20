@@ -10,6 +10,7 @@ import {
 	getGrant,
 	getHost,
 	type HostRecord,
+	hostOwnerEnv,
 	listGrants,
 	listHosts,
 	parseHostOwner,
@@ -37,13 +38,16 @@ const loop: HostRecord = {
 
 describe("host owner", () => {
 	const a = { kind: "host", machineId: "m1", user: "chris" } as const;
-	test("its owner key is the machine id, so the per-owner limit counts per laptop", () => {
-		expect(ownerKey(a)).toBe("host:m1");
-		expect(ownerKey({ ...a, user: "someone" })).toBe("host:m1");
+	test("its owner key is machine id and user (and org when the relay gave one): never just the machine id", () => {
+		expect(ownerKey(a)).toBe('host:["m1","chris"]');
+		expect(ownerKey({ ...a, user: "someone" })).not.toBe(ownerKey(a));
+		expect(ownerKey({ ...a, org: "o1" })).toBe('host:["m1","chris","o1"]');
+		expect(ownerKey(a)).not.toBe("host:m1");
 	});
-	test("same machine = same owner; never the same as an agent or user", () => {
+	test("same machine and user = same owner; never the same as an agent or user", () => {
 		expect(sameOwner(a, { ...a })).toBe(true);
 		expect(sameOwner(a, { ...a, machineId: "m2" })).toBe(false);
+		expect(sameOwner(a, { ...a, user: "sam" })).toBe(false);
 		expect(sameOwner(a, { kind: "agent", sessionId: "m1", cwd: "/" })).toBe(false);
 	});
 	test("described by user and machine, no location", () => {
@@ -56,6 +60,21 @@ describe("host owner", () => {
 		expect(parseHostOwner("nope")).toBeUndefined();
 		expect(parseHostOwner('{"machineId":"","user":"x"}')).toBeUndefined();
 		expect(parseHostOwner('{"machineId":"m 1","user":"x"}')).toBeUndefined();
+	});
+	test("parseHostOwner keeps a relay owner's org, and refuses a malformed one", () => {
+		expect(parseHostOwner('{"machineId":"m1","user":"chris","org":"o1"}')).toEqual({ ...a, org: "o1" });
+		expect(parseHostOwner('{"machineId":"m1","user":"chris","org":""}')).toBeUndefined();
+		expect(parseHostOwner('{"machineId":"m1","user":"chris","org":7}')).toBeUndefined();
+		expect(parseHostOwner('{"machineId":"m1","user":"chris","org":"o 1"}')).toBeUndefined();
+	});
+	test("hostOwnerEnv round-trips through parseHostOwner with every field, org included", () => {
+		const relayed = { ...a, org: "o1" } as const;
+		expect(parseHostOwner(hostOwnerEnv(relayed))).toEqual(relayed);
+		expect(parseHostOwner(hostOwnerEnv(a))).toEqual(a);
+		expect(JSON.parse(hostOwnerEnv(a))).toEqual({ machineId: "m1", user: "chris" });
+	});
+	test("describeOwner names the org of a relay owner", () => {
+		expect(describeOwner({ ...a, org: "o1" })).toBe("host chris@m1 (org o1)");
 	});
 });
 
