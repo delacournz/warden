@@ -61,7 +61,7 @@ warden claim ios --host auto --view   # claim it and open it in the viewer
 warden host ls                        # your hosts, then your organization's runners
 ```
 
-`--host <name>` looks the name up among your organization's runners the first time, records it on this laptop, and uses it from then on with no lookup. A host you added over ssh with the same name wins. Not signed in, or no runner by that exact name, the claim exits 15 (`HOST_UNKNOWN`) and lists the runners you can use.
+`--host <name>` looks the name up among your organization's runners the first time, records it on this laptop, and uses it from then on with no lookup. A host you added over ssh with the same name wins. With no runner by that exact name, the claim exits 15 (`HOST_UNKNOWN`) and lists the runners you can use. Not signed in, it exits 15 with `no host named <name>; to look among your organization's runners: …`, saying why (run `warden login`).
 
 `--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, at their device cap, or whose last report says the platform cannot take another device. Of the rest it picks the one with the most free device slots, then the lowest measured RAM use, then by name. A runner that has not reported yet is usable but tried last. With none usable it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
 
@@ -77,13 +77,13 @@ On the runner's page in the web app, an owner or admin sets limits for that runn
 
 | Limit | What a member sees |
 |---|---|
-| **Max devices** | A hard cap on the sims and emulators that members hold on the runner, checked in the same step that takes the lease, so two claims racing for the last place never both get it. At the cap a claim waits out its `--wait`, then exits 7: `NO_CAPACITY[cpu-budget]: timed out waiting: this runner's device cap (2) is reached`. A cap of 0 lets nobody in. |
+| **Max devices** | A hard cap on the sims and emulators that members hold on the runner, checked in the same step that takes the lease, so two claims racing for the last place never both get it. At the cap a claim waits out its `--wait`, then exits 7 with `NO_CAPACITY[cpu-budget]` and `this runner's device cap (2) is reached`. A cap of 0 lets nobody in. |
 | **RAM ceiling** / **CPU ceiling** | While the runner's measured use, averaged over its last three readings, is over the ceiling, claims that would boot a new device wait; a claim that reuses a booted device still goes through. After `--wait` it exits 7 with `NO_CAPACITY[memory-pressure]` (`this runner's memory ceiling (80%) is reached`) or `NO_CAPACITY[host-load]` (`this runner's CPU ceiling (70%) is reached`). A runner with no reading yet holds nothing. |
 | **Exclusive** | One person at a time. A claim is refused at once, exit 2, with `this runner is exclusive and another user is using it now: try again later` while someone else holds a device on the runner (including a person at the Mac itself) or has a claim queued ahead. Your own other laptops do not count. No names are shown. |
 | **Pause** | The relay refuses new commands and ends running ones; the runner stays connected. Members see `the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls` (exit 12). |
 | **Restrict to members** | Only the members chosen can use the runner. Everyone else, and anyone removed while connected, sees `no such runner, or you do not have access` (exit 15); a removed member's running commands end. |
 
-While any of the first four limits is set, `golden ensure` sent through the relay is refused (exit 2, `this runner has runner limits set, so golden images are built on it by its owner only: claim a device instead`), since building a golden image boots a device outside any lease. A member's claim on such a runner also starts no background `gc`.
+While a device cap, a RAM or CPU ceiling, or exclusive use is set, `golden ensure` sent through the relay is refused (exit 2, `this runner has runner limits set, so golden images are built on it by its owner only: claim a device instead`), since building a golden image boots a device outside any lease. A member's claim on such a runner also starts no background `gc`.
 
 Commands that come through the relay also always run with the runner's [capacity budget](/docs/sims/capacity) enforced, whatever the Mac's own setting is. So even with no limits set, a member's claim can queue when the Mac's memory or cores are fully booked.
 
@@ -109,7 +109,7 @@ The runners page shows each runner's status, booted devices against its cap, RAM
 
 ## When something goes wrong
 
-What a member sees on the laptop, and what an owner sees on the Mac (in `warden host service status`, `warden host doctor` and the service log):
+What a member sees on the laptop, and what an owner finds on the Mac. On the Mac the messages are in the service's error log, `~/.warden/logs/host-uplink.err.log`; `warden host service status` and `warden host doctor` only show that the service is not running and its last exit code.
 
 | Message | Meaning | Fix |
 |---|---|---|
@@ -125,7 +125,8 @@ What a member sees on the laptop, and what an owner sees on the Mac (in `warden 
 | On the Mac: `another uplink for this runner took over (is it enrolled on another Mac too?)` | The same credential connected from somewhere else; the newest connection wins and this one stops | Keep one: `warden host service stop` on the other Mac, or enroll each Mac as its own runner |
 | On the Mac: `this runner's credential was revoked: run warden host unenroll, then enrol again (warden host enroll)` | An owner or admin removed the runner in the web app. The service stops and stays stopped; the credential file is left for you to remove | `warden host unenroll`, then `warden host enroll` with a new code |
 | On the Mac: `the relay refused this runner's credential: enrol it again (warden host enroll)` | The relay does not accept the credential | `warden host unenroll`, then `warden host enroll` with a new code |
-| On the Mac: `not starting: this Mac is not enrolled as a runner: run warden host enroll first` | The service started with no enrollment, or the credential file is missing, unreadable or empty | `warden host enroll` with a code from the web app |
+| On the Mac: `not starting: this Mac is not enrolled as a runner: run warden host enroll first` | The service started with no enrollment on this Mac | `warden host enroll` with a code from the web app |
+| On the Mac: `not starting: cannot read the credential file … (ENOENT): enrol again (warden host enroll)`, or `… is empty: …` | The enrollment is there but its credential file is missing, unreadable or empty | `warden host unenroll`, then `warden host enroll` with a new code (`enroll` refuses while the old enrollment is there) |
 
 The service stops for good after any message on the Mac above (so launchd does not restart it every few seconds), until you run `warden host service start` or log in again. A network drop is not like that: the service reconnects by itself, waiting from 1 up to 30 seconds between tries.
 
@@ -141,7 +142,7 @@ The service stops for good after any message on the Mac above (so launchd does n
 
 ## Cost and license
 
-The runner itself is free: warden does not charge for enrolling or using your own Mac. Live video that warden relays for you (when two machines find no direct path) is billed per GB. You are responsible for the Apple license terms that cover the Mac and the software on it; the **Exclusive** limit is there if you need the runner used by one person at a time.
+The runner itself is free: warden does not charge for enrolling or using your own Mac. Live video that warden relays for you (when two machines find no direct path) is billed per GB from your organization's credit (see [pricing](/pricing)). You are responsible for the Apple license terms that cover the Mac and the software on it; the **Exclusive** limit is there if you need the runner used by one person at a time.
 
 ## Add a host over ssh
 
