@@ -5,6 +5,7 @@ import { createHostCommand, type HostDeps } from "../commands/host";
 import type { Fetch } from "../remote/api";
 import { fakeExec, scriptedUi, type TestContext, testContext } from "../testing";
 import { currentBuild } from "../update/build-info";
+import { checkHostCommand } from "./allowlist";
 import { ENROLLMENT_META, readEnrollment, uplinkTokenPath } from "./enroll-store";
 import { servicePaths } from "./service";
 
@@ -366,5 +367,20 @@ describe("warden host service", () => {
 		const ctx = context(["service", "start"]);
 		expect(await run(ctx)).toBe(1);
 		expect(printed(ctx)).toContain("warden host enroll");
+	});
+});
+
+describe("never reachable through the forced command", () => {
+	test.each([
+		"warden host enroll --json",
+		"warden host enroll --token-file /tmp/x --json",
+		"warden host unenroll --json",
+		"warden host service start --json",
+		"warden host service stop --json",
+		"warden host service status --json",
+		"warden host doctor --json",
+		"warden host uplink --token-file /tmp/x",
+	])("%s is refused by __host-serve", (line) => {
+		expect(checkHostCommand(line).success).toBe(false);
 	});
 });
