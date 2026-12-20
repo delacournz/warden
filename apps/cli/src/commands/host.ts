@@ -560,7 +560,6 @@ export function createHostCommand(deps: HostDeps = {}) {
 				)
 				.option("--token-file <file>", "read the enrolment code from this file (default: hidden prompt, or stdin)")
 				.option("--api <url>", "warden-api (default: $WARDEN_API_URL, else the hosted one)")
-				.option("--name <name>", "a name for this runner")
 				.option("--no-service", "do not install or start the LaunchAgent (run warden host uplink yourself)")
 				.option("--json", "machine-readable output")
 				.allowExcessArguments()

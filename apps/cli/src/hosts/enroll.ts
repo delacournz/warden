@@ -48,7 +48,6 @@ export type EnrollDeps = {
 export type EnrollFlags = {
 	tokenFile?: string;
 	api?: string;
-	name?: string;
 	/** commander's `--no-service` */
 	service?: boolean;
 	json?: true;
@@ -169,12 +168,7 @@ function httpError(status: number, api: string, detail: string): string {
 }
 
 /** `POST <api>/v1/hosts/enroll` with the code and this machine's totals; never logs the body. */
-async function requestEnroll(
-	ctx: CommandContext,
-	api: string,
-	code: string,
-	name?: string
-): Promise<Result<EnrollReply>> {
+async function requestEnroll(ctx: CommandContext, api: string, code: string): Promise<Result<EnrollReply>> {
 	const facts = await (ctx.hostFacts?.() ?? readHostFacts(ctx.exec));
 	const body = {
 		token: code,
@@ -186,7 +180,6 @@ async function requestEnroll(
 			perfCores: facts.perfCores,
 			effCores: facts.effCores,
 		},
-		...(name !== undefined ? { name } : {}),
 	};
 	const fetchFn = ctx.fetch ?? fetch;
 	let res: Response;
@@ -210,17 +203,12 @@ async function requestEnroll(
 	return parseReply(json);
 }
 
-const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$/;
-
 export type EnrollDoc = Enrollment & { service: ServiceState | null };
 
 /** Why enrolment cannot start here, before any code is read. */
 function enrollBlocker(ctx: CommandContext, flags: EnrollFlags): string | undefined {
 	if (flags.service !== false && !isMac(ctx)) {
 		return "the background service is macOS only: pass --no-service and run warden host uplink yourself";
-	}
-	if (flags.name !== undefined && !NAME.test(flags.name)) {
-		return `bad --name ${flags.name}: letters, digits, space . _ - (63 at most)`;
 	}
 	const existing = readEnrollmentPin(ctx);
 	if (existing !== undefined) {
@@ -252,7 +240,7 @@ export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: 
 	if (!api.success) return fail(ctx, SCOPE, api.error);
 	const code = await readCode(ctx, flags, deps);
 	if (!code.success) return fail(ctx, SCOPE, code.error);
-	const reply = await requestEnroll(ctx, api.data, code.data, flags.name);
+	const reply = await requestEnroll(ctx, api.data, code.data);
 	if (!reply.success) return fail(ctx, SCOPE, redact(reply.error, [code.data]));
 
 	const { credential, ...ids } = reply.data;
@@ -298,12 +286,15 @@ export async function unenrollHost(
 	emit(
 		ctx,
 		flags.json === true,
-		{ unenrolled: true, hostId: pin.hostId },
-		`unenrolled host ${pin.hostId}: service, credential and pin removed`
+		{ unenrolled: true, hostId: pin.hostId, stillListed: true, note: STILL_LISTED },
+		`unenrolled host ${pin.hostId}: service, credential and pin removed\n${STILL_LISTED}`
 	);
-	if (flags.json !== true) note(ctx, "the runner stays listed in the web app until an org admin removes it there");
 	return 0;
 }
+
+/** Unenrol is local: no route revokes the credential, so the runner stays in the org until removed there. */
+export const STILL_LISTED =
+	"this Mac only: the runner stays listed in the web app until an org owner or admin removes it there";
 
 export type ServiceAction = "status" | "start" | "stop";
 

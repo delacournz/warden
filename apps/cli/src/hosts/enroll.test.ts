@@ -11,6 +11,8 @@ import { servicePaths } from "./service";
 const CODE = "wre_Q2xhdWRlRW5yb2xtZW50Q29kZQ";
 const CREDENTIAL = "whc_c2VjcmV0SG9zdENyZWRlbnRpYWw";
 const API = "https://api.example.test";
+const STILL_LISTED =
+	"this Mac only: the runner stays listed in the web app until an org owner or admin removes it there";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -161,6 +163,17 @@ describe("warden host enroll", () => {
 		expect(readEnrollment(ctx)).toBeUndefined();
 	});
 
+	test("--name is not an option: the admin names the runner in the web app", async () => {
+		const calls: Call[] = [];
+		const ctx = context(["enroll", "--api", API, "--name", "mini", "--no-service"], {
+			stdin: CODE,
+			fetch: fakeApi(200, REPLY, calls),
+		});
+		expect(await run(ctx)).toBe(1);
+		expect(calls).toHaveLength(0);
+		expect(printed(ctx)).toContain("unknown option '--name'");
+	});
+
 	test("something that is not an enrolment code is refused before any request", async () => {
 		const calls: Call[] = [];
 		const ctx = context(["enroll", "--api", API], { stdin: "whc_oops\n", fetch: fakeApi(200, REPLY, calls) });
@@ -286,7 +299,21 @@ describe("warden host unenroll", () => {
 		expect(existsSync(servicePaths(ctx.env).plist)).toBe(false);
 		expect(existsSync(uplinkTokenPath(ctx.env))).toBe(false);
 		expect(readEnrollment(ctx)).toBeUndefined();
-		expect(JSON.parse(ctx.stdout.join(""))).toEqual({ unenrolled: true, hostId: "host_1" });
+		expect(JSON.parse(ctx.stdout.join(""))).toEqual({
+			unenrolled: true,
+			hostId: "host_1",
+			stillListed: true,
+			note: STILL_LISTED,
+		});
+	});
+
+	test("text output says the runner stays listed in the web app", async () => {
+		const ctx = context(["enroll", "--api", API, "--no-service"], { stdin: CODE });
+		expect(await run(ctx)).toBe(0);
+		ctx.argv.splice(0, ctx.argv.length, "unenroll");
+		ctx.stdout.length = 0;
+		expect(await run(ctx)).toBe(0);
+		expect(ctx.stdout.join("\n")).toContain(STILL_LISTED);
 	});
 
 	test("nothing enrolled: says so, exit 0", async () => {
