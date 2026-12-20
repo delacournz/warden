@@ -1,7 +1,5 @@
-import { appendFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync } from "node:fs";
 import { getGrant, HOST_OWNER_ENV, hostOwnerEnv, parseHostOwner } from "@delacour/warden-core/hosts/registry";
-import { wardenHome } from "@delacour/warden-core/store";
 import { type HostOwner, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
@@ -87,18 +85,6 @@ function perfRefusal(ctx: CommandContext, argv: readonly string[], owner: Parame
 	return undefined;
 }
 
-/** The device a perf session on this host ran on (its `session.json`), or undefined when there is no such session. */
-function sessionUdid(ctx: CommandContext, id: string): string | undefined {
-	try {
-		const json: unknown = JSON.parse(readFileSync(join(wardenHome(ctx.env), "perf", id, "session.json"), "utf8"));
-		const device: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "device") : undefined;
-		const udid: unknown = typeof device === "object" && device !== null ? Reflect.get(device, "udid") : undefined;
-		return typeof udid === "string" ? udid : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
 /** The session ids a served command reads (perf report / query / diff, `__host-send --perf`). */
 function sessionIds(cmd: HostCommand): string[] {
 	switch (cmd.path) {
@@ -115,28 +101,23 @@ function sessionIds(cmd: HostCommand): string[] {
 }
 
 /**
- * Why a perf session read is refused: a session is the caller's while they lease the device it ran on, so another
- * owner's session (or one on no device of theirs) is never read. `perf ls` lists devices only.
+ * Why a perf session read is refused: a session is the caller's when they opened it (its recorded owner is the
+ * same machine id, user and org), so another owner's session, or one opened on the host itself, is never read.
+ * `perf ls` lists devices only. `perf/session.ts` (zod) is loaded only for these reads, never on a heartbeat.
  */
-function perfSessionRefusal(ctx: CommandContext, cmd: HostCommand, owner: HostOwner): string | undefined {
+async function perfSessionRefusal(
+	cmd: HostCommand,
+	ctx: CommandContext,
+	owner: HostOwner
+): Promise<string | undefined> {
 	if (cmd.path === "perf ls" && !cmd.argv.includes("--devices")) {
 		return "refused: `perf ls` lists sessions of every owner; over warden host use `perf ls --devices`";
 	}
 	const ids = sessionIds(cmd);
 	if (ids.length === 0) return undefined;
-	const leased = new Set(
-		ctx
-			.store()
-			.listLeasesByOwner(owner)
-			.flatMap((l) => (l.resource.kind === "device" && sameOwner(l.owner, owner) ? [l.resource.id] : []))
-	);
-	for (const id of ids) {
-		const udid = sessionUdid(ctx, id);
-		if (udid === undefined || !leased.has(udid)) {
-			return `refused: perf session ${id} is not on a device you lease on this host`;
-		}
-	}
-	return undefined;
+	const { sessionOwnedBy } = await import("../perf/session");
+	const foreign = ids.find((id) => !sessionOwnedBy(ctx, id, owner));
+	return foreign === undefined ? undefined : `refused: perf session ${foreign} is not one you started on this host`;
 }
 
 /** Why the lease ids `argv` names are refused for `owner`: someone else's lease (release, heartbeat, perf). */
@@ -212,7 +193,7 @@ async function serve(ctx: CommandContext, deps: HostServeDeps, opts: ServeOpts):
 	}
 	const { name } = checked.data;
 	const argv = [...checked.data.argv];
-	const refused = leaseRefusal(ctx, name, argv, owner) ?? perfSessionRefusal(ctx, checked.data, owner);
+	const refused = leaseRefusal(ctx, name, argv, owner) ?? (await perfSessionRefusal(checked.data, ctx, owner));
 	if (refused !== undefined) {
 		logServe(ctx, owner, argv, refused);
 		reportError(ctx, SCOPE, refused);

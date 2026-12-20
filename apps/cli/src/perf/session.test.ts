@@ -9,8 +9,11 @@ import {
 	createSession,
 	listSessions,
 	readSession,
+	SESSION_OWNER_FILE,
 	type SessionDeps,
 	sessionDir,
+	sessionOwnedBy,
+	sessionOwner,
 	stopSession,
 	sweepSessions,
 	updateSession,
@@ -229,5 +232,55 @@ describe("sweepSessions (cap + stale)", () => {
 		updateSession(c, dead.data.id, (s) => ({ ...s, capturers: collector(5) }));
 		expect(sweepSessions(c, deps)).toEqual([{ id: dead.data.id, reason: "stale" }]);
 		expect(readSession(c, live.data.id)?.status).toBe("running");
+	});
+});
+
+describe("the session's owner (a host caller's sessions are theirs)", () => {
+	const alice = { kind: "host", machineId: "m1", user: "alice", org: "o1" } as const;
+
+	test("a session opened under WARDEN_HOST_OWNER records that owner, org included", () => {
+		const { c } = setup();
+		c.env.WARDEN_HOST_OWNER = JSON.stringify({ machineId: "m1", user: "alice", org: "o1" });
+		const made = createSession(c, fakeDeps(), input);
+		if (!made.success) throw new Error("no session");
+		expect(existsSync(join(sessionDir(c, made.data.id), SESSION_OWNER_FILE))).toBe(true);
+		expect(sessionOwner(c, made.data.id)).toEqual(alice);
+		expect(sessionOwnedBy(c, made.data.id, alice)).toBe(true);
+	});
+
+	test("another user, another org, no org, or another machine is not the owner", () => {
+		const { c } = setup();
+		c.env.WARDEN_HOST_OWNER = JSON.stringify({ machineId: "m1", user: "alice", org: "o1" });
+		const made = createSession(c, fakeDeps(), input);
+		if (!made.success) throw new Error("no session");
+		const id = made.data.id;
+		for (const other of [
+			{ ...alice, user: "bob" },
+			{ ...alice, org: "o2" },
+			{ kind: "host", machineId: "m1", user: "alice" } as const,
+			{ ...alice, machineId: "m2" },
+		]) {
+			expect(sessionOwnedBy(c, id, other)).toBe(false);
+		}
+	});
+
+	test("a session opened on the host itself (no host owner) records none and no host caller owns it", () => {
+		const { c } = setup();
+		const made = createSession(c, fakeDeps(), input);
+		if (!made.success) throw new Error("no session");
+		expect(existsSync(join(sessionDir(c, made.data.id), SESSION_OWNER_FILE))).toBe(false);
+		expect(sessionOwner(c, made.data.id)).toBeUndefined();
+		expect(sessionOwnedBy(c, made.data.id, alice)).toBe(false);
+	});
+
+	test("an unknown id, a malformed id, or a malformed owner file is owned by nobody", () => {
+		const { c } = setup();
+		expect(sessionOwnedBy(c, "20261220-101500-abcdef", alice)).toBe(false);
+		expect(sessionOwnedBy(c, "../x", alice)).toBe(false);
+		c.env.WARDEN_HOST_OWNER = JSON.stringify({ machineId: "m1", user: "alice", org: "o1" });
+		const made = createSession(c, fakeDeps(), input);
+		if (!made.success) throw new Error("no session");
+		writeFileSync(join(sessionDir(c, made.data.id), SESSION_OWNER_FILE), "{not json");
+		expect(sessionOwnedBy(c, made.data.id, alice)).toBe(false);
 	});
 });

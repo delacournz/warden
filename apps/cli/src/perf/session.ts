@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { HOST_OWNER_ENV, hostOwnerEnv, parseHostOwner } from "@delacour/warden-core/hosts/registry";
 import { type PidAlive, processAlive } from "@delacour/warden-core/liveness";
 import { describeOwnerFor, type OwnerView, ownerViewOf } from "@delacour/warden-core/owner-view";
 import { ownerTag } from "@delacour/warden-core/store";
+import { type HostOwner, sameOwner } from "@delacour/warden-core/types";
 import { overCap } from "@delacour/warden-perf/shared/caps";
 import {
 	formatSessionId,
@@ -110,6 +112,37 @@ export function updateSession(
 		if (next !== current) writeSession(ctx, next);
 		return next;
 	});
+}
+
+/**
+ * Beside `session.json`: who opened the session when a host caller did (`WARDEN_HOST_OWNER`, set by `__host-serve`),
+ * as `hostOwnerEnv` JSON (machine id, user, org). A session opened on the host itself has none.
+ */
+export const SESSION_OWNER_FILE = "owner.json";
+
+/** The host owner that opened session `id`; undefined for none, an unknown id or an unreadable record. */
+export function sessionOwner(ctx: Pick<CommandContext, "env">, id: string): HostOwner | undefined {
+	if (!isSessionId(id)) return undefined;
+	try {
+		return parseHostOwner(readFileSync(join(sessionDir(ctx, id), SESSION_OWNER_FILE), "utf8").trim());
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Whether host caller `owner` opened session `id` (same machine id, user and org). A session with no owner record
+ * (opened on the host itself, or before owners were recorded) belongs to no host caller.
+ */
+export function sessionOwnedBy(ctx: Pick<CommandContext, "env">, id: string, owner: HostOwner): boolean {
+	const recorded = sessionOwner(ctx, id);
+	return recorded !== undefined && sameOwner(recorded, owner);
+}
+
+function recordSessionOwner(ctx: SessionHost, id: string): void {
+	const owner = parseHostOwner(ctx.env[HOST_OWNER_ENV]);
+	if (owner === undefined) return;
+	writeFileAtomic(join(sessionDir(ctx, id), SESSION_OWNER_FILE), `${hostOwnerEnv(owner)}\n`);
 }
 
 /** Every session on disk, newest first. */
@@ -264,6 +297,7 @@ export function createSession(ctx: SessionHost, deps: SessionDeps, input: NewSes
 			marks: [],
 		};
 		writeSession(ctx, session);
+		recordSessionOwner(ctx, session.id);
 		updateState(ctx, udid, (state) => ({ ...state, perf: { sessionId: session.id } }));
 		return ok(session);
 	});

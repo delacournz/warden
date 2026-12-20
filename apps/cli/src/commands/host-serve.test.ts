@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { putGrant } from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
 import type { Owner } from "@delacour/warden-core/types";
+import { SESSION_OWNER_FILE } from "../perf/session";
 import { type TestContext, testContext } from "../testing";
 import { createHostServeCommand, type HostServeSpawn, RELAY_CHANNEL_ENV, relayChannelEnv } from "./host-serve";
 
@@ -278,33 +279,39 @@ describe("warden __host-serve: flag allow-lists", () => {
 });
 
 describe("warden __host-serve: perf sessions are the caller's", () => {
-	const SESSION = "20261220-101500-abcdef";
-	const OTHER = "20261220-111500-abcdef";
+	const MINE = "20261220-101500-abcdef";
+	const THEIRS = "20261220-111500-abcdef";
+	const UNOWNED = "20261220-121500-abcdef";
+	const chris = { machineId: "m1", user: "chris" };
 	const withSessions = (line: string) => {
 		const h = setup(line);
-		for (const [id, udid] of [
-			[SESSION, "U1"],
-			[OTHER, "U2"],
+		for (const [id, udid, owner] of [
+			[MINE, "U1", chris],
+			[THEIRS, "U1", { machineId: "m1", user: "chris", org: "o2" }],
+			[UNOWNED, "U1", undefined],
 		] as const) {
 			const dir = join(wardenHome(h.ctx.env), "perf", id);
 			mkdirSync(dir, { recursive: true });
 			writeFileSync(join(dir, "session.json"), JSON.stringify({ id, device: { udid, platform: "ios" } }));
+			if (owner !== undefined) writeFileSync(join(dir, SESSION_OWNER_FILE), JSON.stringify(owner));
 		}
-		const device = (id: string, owner: Owner) =>
-			h.ctx.db.insertLease(
-				{ resource: { kind: "device", platform: "ios", id, name: "iPhone" }, owner, ttlMs: 90_000 },
-				0
-			);
-		device("U1", { kind: "host", machineId: "m1", user: "chris" });
-		device("U2", { kind: "host", machineId: "m2", user: "sam" });
+		h.ctx.db.insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "U1", name: "iPhone" },
+				owner: { kind: "host", ...chris },
+				ttlMs: 90_000,
+			},
+			0
+		);
 		return h;
 	};
 
-	test("a report, query or fetch of a session on the caller's leased device runs", async () => {
+	test("a report, query, diff or fetch of the caller's own session runs", async () => {
 		for (const line of [
-			`warden perf report ${SESSION} --json`,
-			`warden perf query ${SESSION} commits --top`,
-			`warden __host-send --perf ${SESSION}`,
+			`warden perf report ${MINE} --json`,
+			`warden perf query ${MINE} commits --top`,
+			`warden perf diff ${MINE} ${MINE}`,
+			`warden __host-send --perf ${MINE}`,
 		]) {
 			const h = withSessions(line);
 			expect(await h.run()).toBe(0);
@@ -312,12 +319,23 @@ describe("warden __host-serve: perf sessions are the caller's", () => {
 		}
 	});
 
-	test("another owner's session, latest, or an unknown id is refused", async () => {
+	test("the caller's own session stays readable after the device lease is gone", async () => {
+		const h = setup(`warden perf report ${MINE} --json`);
+		const dir = join(wardenHome(h.ctx.env), "perf", MINE);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "session.json"), JSON.stringify({ id: MINE, device: { udid: "U9", platform: "ios" } }));
+		writeFileSync(join(dir, SESSION_OWNER_FILE), JSON.stringify(chris));
+		expect(await h.run()).toBe(0);
+	});
+
+	test("another owner's session (even on the caller's leased device), an unowned one, latest or an unknown id is refused", async () => {
 		for (const line of [
-			`warden perf report ${OTHER} --json`,
-			`warden perf query ${OTHER} cpu`,
-			`warden perf diff ${SESSION} ${OTHER}`,
-			`warden __host-send --perf ${OTHER}`,
+			`warden perf report ${THEIRS} --json`,
+			`warden perf report ${UNOWNED} --json`,
+			`warden perf query ${THEIRS} cpu`,
+			`warden perf diff ${MINE} ${THEIRS}`,
+			`warden __host-send --perf ${THEIRS}`,
+			`warden __host-send --perf ${UNOWNED}`,
 			"warden perf report latest --json",
 			"warden perf report 20261220-000000-000000 --json",
 			"warden perf ls --json",
@@ -325,6 +343,7 @@ describe("warden __host-serve: perf sessions are the caller's", () => {
 			const h = withSessions(line);
 			expect(await h.run()).toBe(2);
 			expect(h.spawned).toHaveLength(0);
+			expect(h.ctx.stderr.join("\n")).not.toContain("o2");
 		}
 		const h = withSessions("warden perf ls --devices --json");
 		expect(await h.run()).toBe(0);
