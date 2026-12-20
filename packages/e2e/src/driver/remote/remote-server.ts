@@ -47,8 +47,19 @@ type ServiceOptions = {
 	 * from. Absent = unchecked (the local socket server; the stdio server always checks, see `serveDriverStdio`).
 	 */
 	pathRoots?: PathRoots;
+	/** driver ops queued or running past which a request is refused at once (default {@link MAX_QUEUED_OPS}) */
+	maxQueued?: number;
+	/** longest request line; past it the client is dropped (default the splitter's 8 MiB) */
+	maxLineBytes?: number;
 	log?: Logger;
 };
+
+/**
+ * Driver ops (all connections together) that may wait behind the one running. Ops run one at a time and a
+ * well-behaved client keeps one or two in flight; past this many a request is answered `E_BAD_REQUEST` (busy,
+ * retryable) at once instead of growing the queue without end.
+ */
+export const MAX_QUEUED_OPS = 64;
 
 /** The device's live video behind `stream.*`; replies are the iOS helper's shapes. */
 export type StreamService = {
@@ -484,6 +495,9 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 	const encoder = new TextEncoder();
 	let chain: Promise<unknown> = Promise.resolve();
 	let inFlight = 0;
+	/** driver ops on `chain`, queued or running (stream ops run beside it and are not counted) */
+	let queued = 0;
+	const maxQueued = options.maxQueued ?? MAX_QUEUED_OPS;
 
 	const ready = (): ReadyEvent => ({
 		event: "ready",
@@ -570,12 +584,24 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 				});
 			return;
 		}
+		if (queued >= maxQueued) {
+			inFlight -= 1;
+			onActivity();
+			const busy = driverError("E_BAD_REQUEST", `driver busy: ${maxQueued} requests already queued, try again`, {
+				retryable: true,
+				detail: { reason: "queue_full" },
+			});
+			send(conn, { id, result: { success: false, error: busy } } satisfies RemoteResponse);
+			return;
+		}
+		queued += 1;
 		const next = chain.then(async () => {
 			const result = await run(op, args);
 			send(conn, { id, result, capabilities: driver.capabilities } satisfies RemoteResponse);
 		});
 		chain = next.catch(() => undefined);
 		void next.finally(() => {
+			queued -= 1;
 			inFlight -= 1;
 			onActivity();
 		});
@@ -596,14 +622,32 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 		open(conn) {
 			conns.add(conn);
 			outboxes.set(conn, { queued: new Uint8Array(0) });
-			splitters.set(conn, createLineSplitter());
+			splitters.set(
+				conn,
+				createLineSplitter({
+					...(options.maxLineBytes !== undefined ? { maxLineBytes: options.maxLineBytes } : {}),
+					onOverflow: () => {
+						log?.("remote: a request line past the size cap; dropping that client");
+						conns.delete(conn);
+						try {
+							conn.end();
+						} catch {
+							// already gone
+						}
+						onActivity();
+					},
+				})
+			);
 			onActivity();
 			send(conn, ready());
 		},
 		data(conn, chunk) {
 			const splitter = splitters.get(conn);
-			if (splitter === undefined) return;
-			for (const line of splitter.push(chunk)) onLine(conn, line);
+			if (splitter === undefined || !conns.has(conn)) return;
+			for (const line of splitter.push(chunk)) {
+				if (!conns.has(conn)) return;
+				onLine(conn, line);
+			}
 		},
 		drain: flush,
 		close(conn) {

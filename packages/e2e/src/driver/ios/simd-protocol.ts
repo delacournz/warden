@@ -496,25 +496,65 @@ export function mapWireError(wire: WireError): DriverError {
 
 // ---------- framing ----------
 
+/** the longest line a splitter holds (8 MiB of UTF-8): past it the line is dropped and reported, never buffered */
+export const MAX_LINE_BYTES = 8 * 1024 * 1024;
+
 export type LineSplitter = {
 	/** feed raw bytes; returns the complete lines (without `\n` / `\r\n`, blanks dropped) */
 	push(chunk: Uint8Array): string[];
 	/** the unterminated tail (a crashed helper may leave one) */
 	rest(): string;
+	/** true once a line went past the cap */
+	overflowed(): boolean;
 };
 
-/** Newline framing that is safe against chunk boundaries inside a line or a UTF-8 sequence. */
-export function createLineSplitter(): LineSplitter {
+export type LineSplitterOptions = {
+	/** default {@link MAX_LINE_BYTES} */
+	maxLineBytes?: number;
+	/** called for each line past the cap (it is dropped); `push` never throws, so a socket callback stays safe */
+	onOverflow?: (error: Error) => void;
+};
+
+/**
+ * Newline framing that is safe against chunk boundaries inside a line or a UTF-8 sequence. A line longer than
+ * `maxLineBytes` is not buffered: what was held is dropped, the rest of that line is skipped up to its newline,
+ * and `onOverflow` is told. Callers without `onOverflow` just lose that one line.
+ */
+export function createLineSplitter(options: LineSplitterOptions = {}): LineSplitter {
+	const max = options.maxLineBytes ?? MAX_LINE_BYTES;
 	const decoder = new TextDecoder("utf-8");
 	let buffer = "";
+	let skipping = false;
+	let overflowed = false;
+	// a JS string's UTF-8 size is at most 3 bytes per UTF-16 unit: only count when it could be over
+	const tooLong = (text: string) => text.length * 3 > max && Buffer.byteLength(text, "utf8") > max;
+	const overflow = () => {
+		overflowed = true;
+		options.onOverflow?.(new Error(`line longer than ${max} bytes dropped`));
+	};
 	return {
 		push(chunk) {
 			buffer += decoder.decode(chunk, { stream: true });
-			const lines = buffer.split("\n");
-			buffer = lines.pop() ?? "";
+			const pieces = buffer.split("\n");
+			buffer = pieces.pop() ?? "";
+			// the first piece finishes a line that already went over the cap
+			const complete = skipping && pieces.length > 0 ? pieces.slice(1) : skipping ? [] : pieces;
+			if (pieces.length > 0) skipping = false;
+			if (skipping) buffer = "";
+			const lines: string[] = [];
+			for (const piece of complete) {
+				if (tooLong(piece)) overflow();
+				else lines.push(piece);
+			}
+			if (!skipping && tooLong(buffer)) {
+				buffer = "";
+				skipping = true;
+				overflow();
+			}
 			return lines.map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line)).filter((line) => line.length > 0);
 		},
 		rest: () => buffer,
+		overflowed: () => overflowed,
 	};
 }
 
