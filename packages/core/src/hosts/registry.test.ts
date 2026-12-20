@@ -73,9 +73,6 @@ describe("host owner", () => {
 		expect(parseHostOwner(hostOwnerEnv(a))).toEqual(a);
 		expect(JSON.parse(hostOwnerEnv(a))).toEqual({ machineId: "m1", user: "chris" });
 	});
-	test("describeOwner names the org of a relay owner", () => {
-		expect(describeOwner({ ...a, org: "o1" })).toBe("host chris@m1 (org o1)");
-	});
 });
 
 describe("hosts", () => {

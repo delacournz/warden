@@ -178,7 +178,7 @@ export function describeOwner(owner: Owner): string {
 		case "ci":
 			return `ci ${owner.runId}`;
 		case "host":
-			return `host ${owner.user}@${owner.machineId}${owner.org !== undefined ? ` (org ${owner.org})` : ""}`;
+			return `host ${owner.user}@${owner.machineId}`;
 	}
 }
 

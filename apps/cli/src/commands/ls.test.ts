@@ -141,9 +141,21 @@ describe("warden ls served over __host-serve", () => {
 		ctx = served([]);
 		expect(await lsCommand.run(ctx)).toBe(0);
 		const text = ctx.stdout.join("\n");
-		expect(text).toContain("host alice@m1 (org o1)");
+		expect(text).toContain("host alice@m1");
 		expect(text).toContain(ownerTag(bob));
 		for (const raw of ["bob", "abc", "salient", "/home/x", "pid 4242"]) expect(text).not.toContain(raw);
+	});
+
+	test("a host owner value that does not parse still redacts every owner (fail closed)", async () => {
+		ctx = served(["--json"]);
+		ctx.env[HOST_OWNER_ENV] = '{"machineId":"m1","user":"has space"}';
+		expect(await lsCommand.run(ctx)).toBe(0);
+		const out: { leases: { owner: { kind: string }; mine: boolean }[] } = JSON.parse(ctx.stdout.join("\n"));
+		expect(out.leases).toHaveLength(5);
+		for (const lease of out.leases) {
+			expect(lease.mine).toBe(false);
+			expect(lease.owner.kind).toBe("other");
+		}
 	});
 
 	test("run locally (no host owner), --json keeps today's shape", async () => {

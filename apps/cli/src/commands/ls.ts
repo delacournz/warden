@@ -48,12 +48,25 @@ type ListedOwner = Owner | OtherOwner;
 type ListedLease = Omit<Lease, "owner" | "pid"> & { owner: ListedOwner; pid?: number; mine?: boolean };
 
 /**
- * What one lease shows. Run locally (`caller` undefined): the lease as stored. Served over `__host-serve`: `mine` on
- * every lease, and another owner's lease loses its owner (→ `OtherOwner`) and its pid.
+ * Who asks. `served` = run by `__host-serve` (`WARDEN_HOST_OWNER` set); `owner` absent when that value does not parse,
+ * which still redacts everything (fail closed) and marks nothing as the caller's.
  */
-function present(lease: Lease, caller: HostOwner | undefined): ListedLease {
-	if (caller === undefined) return lease;
-	if (sameOwner(lease.owner, caller)) return { ...lease, mine: true };
+type Caller = { served: false } | { served: true; owner?: HostOwner };
+
+function callerOf(env: Record<string, string | undefined>): Caller {
+	const raw = env[HOST_OWNER_ENV];
+	if (raw === undefined || raw === "") return { served: false };
+	const owner = parseHostOwner(raw);
+	return owner ? { served: true, owner } : { served: true };
+}
+
+/**
+ * What one lease shows. Run locally: the lease as stored. Served over `__host-serve`: `mine` on every lease, and
+ * another owner's lease loses its owner (→ `OtherOwner`) and its pid.
+ */
+function present(lease: Lease, caller: Caller): ListedLease {
+	if (!caller.served) return lease;
+	if (caller.owner !== undefined && sameOwner(lease.owner, caller.owner)) return { ...lease, mine: true };
 	const { pid: _pid, owner, ...rest } = lease;
 	return { ...rest, owner: { kind: "other", id: ownerTag(owner) }, mine: false };
 }
@@ -75,7 +88,7 @@ async function list(ctx: CommandContext, json: boolean, hostsOnly: boolean): Pro
 		.filter((l) => !hostsOnly || l.resource.kind === "host-device");
 	const showHost = stored.some((l) => l.resource.kind === "host-device");
 	const reasons = await stopReasons(ctx, stored);
-	const caller = parseHostOwner(ctx.env[HOST_OWNER_ENV]);
+	const caller = callerOf(ctx.env);
 	const leases = stored.map((lease) => {
 		const stopReason = lease.resource.kind === "remote-device" ? reasons[lease.resource.id] : undefined;
 		return {
