@@ -41,7 +41,7 @@ warden host service start    # rewrites the LaunchAgent from the enrollment and 
 warden host doctor           # no name: this runner
 ```
 
-`warden host doctor` with no name checks the enrollment, the credential file's mode, and that the service is running and when it last reported. Either of those failing exits 1. It also warns, without failing, about what takes a runner offline unseen: the Mac goes to sleep, automatic login is off (after a restart nobody is logged in, so the service cannot start), and Remote Login is on (an enrolled runner needs no inbound ssh).
+`warden host doctor` with no name checks the enrollment and the credential file's mode, the uplink (when it last sent a status report: more than 60 seconds ago fails, since the relay then shows the runner offline; none yet is a warning), and on macOS that the LaunchAgent is running. Any of those failing exits 1. A LaunchAgent that is not installed is only a warning, because a runner enrolled with `--no-service` runs `warden host uplink` by hand. It also warns, without failing, about what takes a runner offline unseen: the Mac goes to sleep, automatic login is off (after a restart nobody is logged in, so the service cannot start), and Remote Login is on (an enrolled runner needs no inbound ssh).
 
 To take the Mac out, run `warden host unenroll` on it. That stops and removes the service and deletes the credential and the enrollment record, **on this Mac only**: the runner stays listed in the web app until an owner or admin removes it there.
 
@@ -63,7 +63,7 @@ warden host ls                        # your hosts, then your organization's run
 
 `--host <name>` looks the name up among your organization's runners the first time, records it on this laptop, and uses it from then on with no lookup. A host you added over ssh with the same name wins. With no runner by that exact name, the claim exits 15 (`HOST_UNKNOWN`) and lists the runners you can use. Not signed in, it exits 15 with `no host named <name>; to look among your organization's runners: …`, saying why (run `warden login`).
 
-`--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, at their device cap, or whose last report says the platform cannot take another device. Of the rest it picks the one with the most free device slots, then the lowest measured RAM use, then by name. A runner that has not reported yet is usable but tried last. With none usable it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
+`--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, or whose last report says the platform cannot take another device. Of the rest it prefers runners below their device cap, with the most free device slots first, then the lowest measured RAM use, then by name. A runner whose booted devices already reach its cap is not skipped, because the cap counts only members' devices and the report counts every booted one: it comes after every runner below its cap (ranked by its free CPU budget, then RAM, then name), and the runner itself decides, holding the claim at its cap as [below](#limits-the-owner-sets). A runner that has not reported yet is usable but tried last. With none usable it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
 
 `--view` claims one device and opens it straight away, the same as [`warden view`](#drive-and-view-the-device). Closing the window or Ctrl-C releases the lease, here and on the runner. It takes one device only and no `--json`; for an agent, claim with `--json` and run `warden view <leaseId>` when a person wants to watch.
 
@@ -109,7 +109,7 @@ The runners page shows each runner's status, booted devices against its cap, RAM
 
 ## When something goes wrong
 
-What a member sees on the laptop, and what an owner finds on the Mac. On the Mac the messages are in the service's error log, `~/.warden/logs/host-uplink.err.log`; `warden host service status` and `warden host doctor` only show that the service is not running and its last exit code.
+What a member sees on the laptop, and what an owner finds on the Mac. A member gets the same message and exit code from `warden claim --host`, `warden host run`, `warden host fetch` and `warden host doctor <name>`, with no ssh hint. On the Mac the messages are in the service's error log, `~/.warden/logs/host-uplink.err.log`; `warden host service status` and `warden host doctor` show only that the service is not running (with its last exit code) and how long ago the uplink last reported.
 
 | Message | Meaning | Fix |
 |---|---|---|
@@ -123,10 +123,10 @@ What a member sees on the laptop, and what an owner finds on the Mac. On the Mac
 | `the relay: …` (exit 12) | Any other refusal from the relay, in its own words, such as too many commands open at once | Do what it says; wait for your other commands on that runner to finish |
 | `warden host uplink: refused: …` (exit 2) | The runner itself refused the command: you are signed in to another organization, the command is too long, or the runner or you have too many channels open (32 per runner, 8 per person) | Switch organization with `warden login`, or wait for your other commands to finish |
 | On the Mac: `another uplink for this runner took over (is it enrolled on another Mac too?)` | The same credential connected from somewhere else; the newest connection wins and this one stops | Keep one: `warden host service stop` on the other Mac, or enroll each Mac as its own runner |
-| On the Mac: `this runner's credential was revoked: run warden host unenroll, then enrol again (warden host enroll)` | An owner or admin removed the runner in the web app. The service stops and stays stopped; the credential file is left for you to remove | `warden host unenroll`, then `warden host enroll` with a new code |
-| On the Mac: `the relay refused this runner's credential: enrol it again (warden host enroll)` | The relay does not accept the credential | `warden host unenroll`, then `warden host enroll` with a new code |
+| On the Mac: `this runner's credential was revoked: warden host unenroll, then warden host enroll with a new code from the web app` | An owner or admin removed the runner in the web app. The service stops and stays stopped; the credential file is left for you to remove | `warden host unenroll`, then `warden host enroll` with a new code |
+| On the Mac: `the relay refused this runner's credential: warden host unenroll, then warden host enroll with a new code from the web app` | The relay does not accept the credential | `warden host unenroll`, then `warden host enroll` with a new code |
 | On the Mac: `not starting: this Mac is not enrolled as a runner: run warden host enroll first` | The service started with no enrollment on this Mac | `warden host enroll` with a code from the web app |
-| On the Mac: `not starting: cannot read the credential file … (ENOENT): enrol again (warden host enroll)`, or `… is empty: …` | The enrollment is there but its credential file is missing, unreadable or empty | `warden host unenroll`, then `warden host enroll` with a new code (`enroll` refuses while the old enrollment is there) |
+| On the Mac: `not starting: cannot read the credential file … (ENOENT): warden host unenroll, then warden host enroll`, or `not starting: the credential file … is empty: …` | The enrollment is there but its credential file is missing, unreadable or empty | `warden host unenroll`, then `warden host enroll` with a new code (`enroll` refuses while the old enrollment is there) |
 
 The service stops for good after any message on the Mac above (so launchd does not restart it every few seconds), until you run `warden host service start` or log in again. A network drop is not like that: the service reconnects by itself, waiting from 1 up to 30 seconds between tries.
 
