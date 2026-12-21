@@ -68,8 +68,10 @@ export const onDocked = (handler: (docked: boolean) => void) =>
 /** Open, close (`open`) or flip (no argument) this device window's Tools window; answers whether it is open. */
 export const toggleTools = (open?: boolean) => call<boolean>("tools_toggle", open === undefined ? {} : { open });
 
-/** Size the Tools window to its content (Rust clamps it to the monitor and keeps the top edge). */
-/** Fit the Tools window to `height`; answers the height it set (less when capped by the monitor). */
+/**
+ * Fit the Tools window to `height` (Rust caps it at 90% of the monitor and keeps the top edge); answers the height the
+ * window has afterwards, less when capped or clamped by the OS.
+ */
 export const fitTools = (height: number) => call<number>("tools_fit", { height });
 
 /** Subscribe in an effect: resolves the async unlisten and drops a late one after cleanup. */

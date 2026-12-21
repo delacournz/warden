@@ -420,9 +420,10 @@ pub async fn tools_toggle(
     Ok(want)
 }
 
-/// The tools window's content height changed: set its inner height (at most 90% of the
-/// monitor, `fit_height`), keeping the top edge; re-dock when docked. Answers the height it set,
-/// so the panel scrolls only when that is less than it asked for.
+/// The tools window's content height changed, or the OS resized the window: set its inner height
+/// (at most 90% of its monitor, `fit_height`), keeping the top edge; re-dock when docked. Answers
+/// the height the window has afterwards (less if the OS clamped it), so the panel scrolls only
+/// when that is less than it asked for.
 #[tauri::command]
 pub fn tools_fit(height: f64, window: WebviewWindow) -> CmdResult<f64> {
     let Some(dev) = dev_label(window.label()) else {
@@ -437,9 +438,11 @@ pub fn tools_fit(height: f64, window: WebviewWindow) -> CmdResult<f64> {
         .map_err(werr)?
         .to_logical::<f64>(scale);
     let monitor = monitor_rect(&window);
-    let height = fit_height(height, monitor.h);
     window
-        .set_size(tauri::LogicalSize::new(TOOLS_WIDTH, height))
+        .set_size(tauri::LogicalSize::new(
+            TOOLS_WIDTH,
+            fit_height(height, monitor.h),
+        ))
         .map_err(werr)?;
     with_state(&dev, |s| s.note_set((top.x, top.y)));
     window
@@ -448,7 +451,8 @@ pub fn tools_fit(height: f64, window: WebviewWindow) -> CmdResult<f64> {
     if with_state(&dev, |s| s.docked).unwrap_or(false) {
         apply_dock(window.app_handle(), &dev);
     }
-    Ok(height)
+    let size = window.inner_size().map_err(werr)?;
+    Ok(size.to_logical::<f64>(scale).height)
 }
 
 #[cfg(test)]

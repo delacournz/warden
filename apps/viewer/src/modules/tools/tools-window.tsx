@@ -8,7 +8,7 @@ import { TITLEBAR_HEIGHT } from "../toolbar/layout.ts";
 import { shortcutLabel } from "../toolbar/shortcut.ts";
 import { barTitle } from "../toolbar/title.ts";
 import { changeSummary, type ToolsIntent } from "./conditions.ts";
-import { needsScroll } from "./fit.ts";
+import { needsScroll, resizedElsewhere } from "./fit.ts";
 import { LocationTile } from "./location-tile.tsx";
 import { PermissionsTile } from "./permissions-tile.tsx";
 import { A11yToggles, AppearanceTile, TextSizeTile, type TileProps } from "./setting-tiles.tsx";
@@ -45,8 +45,9 @@ function useToolsState(deviceId: string): ToolsState | null {
 }
 
 /**
- * Sizes the window to the panel's natural height. Rust caps it at 90% of the monitor and answers the height it set;
- * the body scrolls only then (`needsScroll`), so no scrollbar ever comes and goes while the window catches up.
+ * Sizes the window to the panel's natural height. Rust caps it at 90% of the monitor and answers the height the window
+ * has; the body scrolls only when that is short (`needsScroll`), so no scrollbar comes and goes while the window
+ * catches up. A resize the fit did not make (`resizedElsewhere`) asks again, so a window the OS shortened scrolls.
  */
 function useFitToContent() {
 	const panel = useRef<HTMLDivElement>(null);
@@ -60,24 +61,35 @@ function useFitToContent() {
 		if (!p || !s || !c) return;
 		let frame = 0;
 		let last = 0;
+		let applied = 0;
+		const fit = (height: number) =>
+			fitTools(height).then(
+				(got) => {
+					applied = got;
+					setScrolls(needsScroll(height, got));
+				},
+				() => undefined
+			);
 		const measure = () => {
 			cancelAnimationFrame(frame);
 			frame = requestAnimationFrame(() => {
 				const height = Math.ceil(p.offsetHeight - s.clientHeight + c.offsetHeight);
 				if (height === last) return;
 				last = height;
-				fitTools(height).then(
-					(applied) => setScrolls(needsScroll(height, applied)),
-					() => undefined
-				);
+				void fit(height);
 			});
+		};
+		const onResize = () => {
+			if (resizedElsewhere(window.innerHeight, applied)) void fit(last);
 		};
 		const observer = new ResizeObserver(measure);
 		observer.observe(c);
+		window.addEventListener("resize", onResize);
 		measure();
 		return () => {
 			cancelAnimationFrame(frame);
 			observer.disconnect();
+			window.removeEventListener("resize", onResize);
 		};
 	}, []);
 	const overflow = scrolls ? "overflow-y-auto [scrollbar-width:thin]" : "overflow-y-hidden";
