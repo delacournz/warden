@@ -2,17 +2,12 @@ import { Button } from "@delacournz/apogee/button";
 import { Toggle } from "@delacournz/apogee/toggle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@delacournz/apogee/tooltip";
 import { cloneElement, createContext, type ReactElement, type ReactNode, useContext } from "react";
+import { iconButtonClass, QUIET, ROUND } from "./icon-class.ts";
 
 export type HintSide = "top" | "bottom";
 
 /** Which side of a control its tooltip opens on: below in the titlebar, above in the bottom bar. */
 export const HintSideContext = createContext<HintSide>("bottom");
-
-const QUIET =
-	"text-muted-foreground hover:text-foreground focus-visible:text-foreground disabled:border-transparent! disabled:bg-transparent! disabled:opacity-40 disabled:shadow-none! disabled:before:hidden";
-
-/** In a dock capsule: round, a soft hover well, and room for a corner badge. */
-const ROUND = "relative rounded-full! before:rounded-full! hover:bg-white/8";
 
 type HintProps = {
 	label: string;
@@ -63,8 +58,7 @@ export function IconButton({
 	round = false,
 	className = "",
 }: IconButtonProps) {
-	const tone = destructive ? `${QUIET} hover:bg-destructive/15 hover:text-destructive` : QUIET;
-	const style = `${tone} ${round ? ROUND : ""} ${className}`;
+	const style = `${iconButtonClass({ destructive, round })} ${className}`;
 	const control = (
 		<Button
 			variant="ghost"
