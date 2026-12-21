@@ -14,7 +14,7 @@ import type { Scope } from "../../core/api/device.api.ts";
 import type { DeviceActions, Orientation } from "../interaction/device-actions.ts";
 import type { Availability } from "./availability.ts";
 import { HintSideContext, IconButton, IconToggle } from "./icon-button.tsx";
-import { ACTIONBAR_HEIGHT } from "./layout.ts";
+import { ACTIONBAR_HEIGHT, CAPSULE_HEIGHT, DOCK_PADDING } from "./layout.ts";
 import { OpenUrlAction } from "./open-url-action.tsx";
 import { formatElapsed } from "./recorder.ts";
 import { shortcutLabel } from "./shortcut.ts";
@@ -40,7 +40,11 @@ type DockProps = {
 
 /** One cluster of the dock: a glass capsule the window drag passes around, never through. */
 function Capsule({ children }: { children: ReactNode }) {
-	return <div className="glass-capsule flex h-[34px] items-center gap-0.5 rounded-full px-[3px]">{children}</div>;
+	return (
+		<div className="glass-capsule flex items-center gap-0.5 rounded-full px-[3px]" style={{ height: CAPSULE_HEIGHT }}>
+			{children}
+		</div>
+	);
 }
 
 function RecordButton({ recorder, disabledReason }: { recorder: Recorder; disabledReason: string | null }) {
@@ -98,8 +102,8 @@ export function Dock({
 		<HintSideContext.Provider value="top">
 			<footer
 				data-tauri-drag-region
-				className="flex shrink-0 cursor-grab select-none items-center justify-center px-2 active:cursor-grabbing"
-				style={{ height: ACTIONBAR_HEIGHT }}
+				className="flex shrink-0 cursor-grab select-none items-start justify-center px-2 active:cursor-grabbing"
+				style={{ height: ACTIONBAR_HEIGHT, paddingTop: DOCK_PADDING.top, paddingBottom: DOCK_PADDING.bottom }}
 			>
 				<div
 					role="toolbar"

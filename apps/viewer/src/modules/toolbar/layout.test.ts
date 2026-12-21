@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
 	ACTIONBAR_HEIGHT,
+	CAPSULE_HEIGHT,
 	CHROME_HEIGHT,
 	CHROME_WIDTH,
+	DOCK_PADDING,
 	SCREEN_PADDING,
 	screenPadding,
 	TITLEBAR_HEIGHT,
@@ -20,5 +22,11 @@ describe("window chrome", () => {
 	test("the CSS padding is built from the same numbers", () => {
 		const { top, x, bottom } = SCREEN_PADDING;
 		expect(screenPadding()).toBe(`${top}px ${x}px ${bottom}px`);
+	});
+
+	test("the dock's capsules sit as far below the screen as above the window's bottom edge", () => {
+		const above = SCREEN_PADDING.bottom + DOCK_PADDING.top;
+		expect(above).toBe(DOCK_PADDING.bottom);
+		expect(ACTIONBAR_HEIGHT).toBe(DOCK_PADDING.top + CAPSULE_HEIGHT + DOCK_PADDING.bottom);
 	});
 });
