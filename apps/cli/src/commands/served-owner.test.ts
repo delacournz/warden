@@ -3,6 +3,7 @@ import { HOST_OWNER_ENV, hostOwnerEnv } from "@delacour/warden-core/hosts/regist
 import { ownerKey, ownerTag } from "@delacour/warden-core/store";
 import type { HostOwner, Owner } from "@delacour/warden-core/types";
 import { ok } from "@delacour/warden-types/result";
+import { checkHostCommand, HOST_COMMANDS } from "../hosts/allowlist";
 import { fakeSimctl, wardenSim } from "../simctl.testing";
 import { type TestContext, testContext } from "../testing";
 import { claimCommand } from "./claim";
@@ -176,4 +177,64 @@ test("no bare describeOwner / ownerLocation outside files a remote caller never 
 		if (/\b(describeOwner|ownerLocation)\(/.test(text)) found.push(`apps/cli/src/${rel}`);
 	}
 	expect(found.sort()).toEqual(Object.keys(LOCAL_ONLY).sort());
+});
+
+/**
+ * The commands `LOCAL_ONLY` rests on being unserved: each reason that opens with a backticked command, plus the command a
+ * file's directory belongs to (`agent-ui/` is `ui`, `e2e/` is `e2e`). `release.ts` rests on `--json` instead.
+ */
+const DIR_COMMAND: Record<string, string> = { "agent-ui": "ui", e2e: "e2e" };
+
+function unservedByLocalOnly(): { names: Set<string>; unclassified: string[] } {
+	const names = new Set<string>();
+	const unclassified: string[] = [];
+	for (const [file, reason] of Object.entries(LOCAL_ONLY)) {
+		const named = /^`([a-z][a-z0-9-]*)[ `]/.exec(reason)?.[1];
+		const dir = DIR_COMMAND[file.split("/")[3] ?? ""];
+		if (named !== undefined) names.add(named);
+		if (dir !== undefined) names.add(dir);
+		if (named === undefined && dir === undefined && file !== "apps/cli/src/commands/release.ts")
+			unclassified.push(file);
+	}
+	return { names, unclassified };
+}
+
+describe("what LOCAL_ONLY rests on stays true", () => {
+	test("every LOCAL_ONLY entry names the unserved command it rests on", () => {
+		const { names, unclassified } = unservedByLocalOnly();
+		expect(unclassified).toEqual([]);
+		expect(names.has("ui")).toBe(true);
+		expect(names.has("e2e")).toBe(true);
+	});
+
+	test("no command a LOCAL_ONLY file belongs to is in the served-command table", () => {
+		const served = new Set<string>(HOST_COMMANDS);
+		for (const name of unservedByLocalOnly().names) {
+			expect({ name, served: served.has(name) }).toEqual({ name, served: false });
+			expect({ name, allowed: checkHostCommand(`warden ${name} --json`).success }).toEqual({ name, allowed: false });
+		}
+	});
+
+	test("__host-serve refuses each of them and spawns nothing", async () => {
+		for (const name of unservedByLocalOnly().names) {
+			const c = testContext(["--relay-owner", hostOwnerEnv(alice)]);
+			ctxs.push(c);
+			c.env.SSH_ORIGINAL_COMMAND = `warden ${name} --json`;
+			const spawned: string[][] = [];
+			const run = createHostServeCommand({
+				spawn: async (argv) => {
+					spawned.push([...argv]);
+					return 0;
+				},
+				self: ["/w"],
+			});
+			expect({ name, code: await run.run(c) }).toEqual({ name, code: 2 });
+			expect(spawned).toEqual([]);
+		}
+	});
+
+	test("release over a host needs --json, so its interactive picker is never reached", () => {
+		expect(checkHostCommand("warden release L1").success).toBe(false);
+		expect(checkHostCommand("warden release L1 --json").success).toBe(true);
+	});
 });
