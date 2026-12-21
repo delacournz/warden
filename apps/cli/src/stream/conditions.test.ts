@@ -147,6 +147,17 @@ describe("viewer conditions", () => {
 		expect(t.driver.calls.some((c) => c.method === "permissions" && c.opts?.bundleId === "com.b")).toBe(true);
 	});
 
+	test("the line's app follows the app the agent opened last, not the one the panel last set", async () => {
+		const t = rig();
+		writeState(t.ctx, "SIM-1", { generation: 0, updatedAt: 0, app: "com.a" });
+		await t.send({ type: "condition", id: "p1", set: { area: "permissions", grants: { camera: "denied" } } });
+		writeState(t.ctx, "SIM-1", { generation: 1, updatedAt: 1, app: "com.b" });
+		const query = await t.send({ type: "conditionsQuery", id: "q" });
+		expect(query.bundleId).toBe("com.b");
+		expect(query.permissions).toEqual({});
+		expect(query.changed).toEqual(["permissions"]);
+	});
+
 	test("appearance is recorded with its first previous value and reset puts that back", async () => {
 		const t = rig();
 		const before = (await t.send({ type: "conditionsQuery", id: "q0" })).appearance;

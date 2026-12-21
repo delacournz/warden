@@ -378,7 +378,7 @@ const NO_APP: Failure = { code: "E_NO_APP", message: "Open an app first (warden 
 export function createViewerConditions(host: ViewerConditionsHost): ViewerConditions {
 	const { ctx, device, deps, env } = host;
 	const leaseId = device.lease.id;
-	/** the app permissions last applied to, for the line */
+	/** the app permissions last applied to: the line's app when the agent has opened none */
 	let lastBundle: string | undefined;
 
 	const appOf = (): string | undefined => {
@@ -391,7 +391,7 @@ export function createViewerConditions(host: ViewerConditionsHost): ViewerCondit
 
 	async function snapshot(id: string | undefined, outcome: Outcome): Promise<ConditionsLine> {
 		const records = activeConditions(ctx.store(), leaseId);
-		const bundleId = outcome.bundleId ?? lastBundle ?? appOf();
+		const bundleId = outcome.bundleId ?? appOf() ?? lastBundle;
 		const location = locationOf(records);
 		const appearance = await host.driver.appearance().catch(() => undefined);
 		return {
