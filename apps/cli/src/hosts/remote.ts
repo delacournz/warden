@@ -6,7 +6,7 @@ import { wardenHome } from "@delacour/warden-core/store";
 import type { Platform } from "@delacour/warden-core/types";
 import { type ErrorResult, err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
-import { reportError } from "../output";
+import { note, reportError } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import type { RelayHost } from "../remote/api.types";
 import { currentBuild } from "../update/build-info";
@@ -89,7 +89,7 @@ export function reportHostFailure(ctx: CommandContext, scope: string, error: str
 	if (relayed === undefined) return reportClaimFailure(ctx, scope, error);
 	const hint = RELAY_HINT[relayed.code];
 	reportError(ctx, scope, error.slice(relayed.code.length + 2), { code: relayed.code, hint });
-	ctx.err(ctx.ui.color.dim(hint));
+	note(ctx, hint);
 	return CLAIM_ERRORS[relayed.code].exit;
 }
 
