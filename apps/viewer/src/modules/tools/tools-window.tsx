@@ -8,6 +8,7 @@ import { TITLEBAR_HEIGHT } from "../toolbar/layout.ts";
 import { shortcutLabel } from "../toolbar/shortcut.ts";
 import { barTitle } from "../toolbar/title.ts";
 import { changeSummary, type ToolsIntent } from "./conditions.ts";
+import { needsScroll } from "./fit.ts";
 import { LocationTile } from "./location-tile.tsx";
 import { PermissionsTile } from "./permissions-tile.tsx";
 import { A11yToggles, AppearanceTile, TextSizeTile, type TileProps } from "./setting-tiles.tsx";
@@ -43,11 +44,15 @@ function useToolsState(deviceId: string): ToolsState | null {
 	return state;
 }
 
-/** Sizes the window to the panel's natural height; Rust clamps it to 90% of the monitor and the body scrolls. */
+/**
+ * Sizes the window to the panel's natural height. Rust caps it at 90% of the monitor and answers the height it set;
+ * the body scrolls only then (`needsScroll`), so no scrollbar ever comes and goes while the window catches up.
+ */
 function useFitToContent() {
 	const panel = useRef<HTMLDivElement>(null);
 	const scroller = useRef<HTMLDivElement>(null);
 	const content = useRef<HTMLDivElement>(null);
+	const [scrolls, setScrolls] = useState(false);
 	useLayoutEffect(() => {
 		const p = panel.current;
 		const s = scroller.current;
@@ -61,7 +66,10 @@ function useFitToContent() {
 				const height = Math.ceil(p.offsetHeight - s.clientHeight + c.offsetHeight);
 				if (height === last) return;
 				last = height;
-				void fitTools(height).catch(() => undefined);
+				fitTools(height).then(
+					(applied) => setScrolls(needsScroll(height, applied)),
+					() => undefined
+				);
 			});
 		};
 		const observer = new ResizeObserver(measure);
@@ -72,7 +80,8 @@ function useFitToContent() {
 			observer.disconnect();
 		};
 	}, []);
-	return { panel, scroller, content };
+	const overflow = scrolls ? "overflow-y-auto [scrollbar-width:thin]" : "overflow-y-hidden";
+	return { panel, scroller, content, overflow };
 }
 
 /** Whether Rust has this window docked beside its device window (it opens docked). */
@@ -204,7 +213,7 @@ function PanelHeader({ title }: { title: string | null }) {
  */
 export function ToolsWindow({ deviceId }: { deviceId: string }) {
 	const state = useToolsState(deviceId);
-	const { panel, scroller, content } = useFitToContent();
+	const { panel, scroller, content, overflow } = useFitToContent();
 	const [openTile, setOpenTile] = useState<"location" | "permissions" | null>(null);
 	const docked = useDocked();
 	usePinnedLike(state);
@@ -234,7 +243,7 @@ export function ToolsWindow({ deviceId }: { deviceId: string }) {
 				className="tools-root flex h-svh flex-col overflow-hidden rounded-[14px] bg-background text-foreground"
 			>
 				<PanelHeader title={docked || !state ? null : barTitle(state.title)} />
-				<div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
+				<div ref={scroller} className={`min-h-0 flex-1 ${overflow}`}>
 					<div ref={content} className="flex flex-col gap-2 px-3 pb-3">
 						{notice && <Banner tone="info">{notice}</Banner>}
 						{state?.conditions?.error && <Banner tone="error">{state.conditions.error.message}</Banner>}

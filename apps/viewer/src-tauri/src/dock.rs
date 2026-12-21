@@ -59,6 +59,12 @@ pub fn is_own_move(expected: (f64, f64), actual: (f64, f64), tol: f64) -> bool {
     (expected.0 - actual.0).abs() <= tol && (expected.1 - actual.1).abs() <= tol
 }
 
+/// The panel's height for content `requested` tall: all of it, up to 90% of the monitor's height
+/// (then the panel scrolls).
+pub fn fit_height(requested: f64, monitor_h: f64) -> f64 {
+    requested.min(monitor_h * 0.9)
+}
+
 /// True when the panel at `panel` still sits at `offset` from its parent at `parent` (within `tol`):
 /// it was carried along with the parent, or placed by us, rather than dragged away on its own.
 pub fn carried(offset: (f64, f64), panel: (f64, f64), parent: (f64, f64), tol: f64) -> bool {
@@ -240,5 +246,11 @@ mod tests {
             h: 800.0,
         };
         assert_eq!(snaps(below, parent, TOOLS_GAP, SNAP_DISTANCE), None);
+    }
+
+    #[test]
+    fn the_panel_fits_its_content_up_to_ninety_percent_of_the_monitor() {
+        assert_eq!(fit_height(500.0, 1000.0), 500.0);
+        assert_eq!(fit_height(950.0, 1000.0), 900.0);
     }
 }

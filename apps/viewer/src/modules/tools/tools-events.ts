@@ -69,7 +69,8 @@ export const onDocked = (handler: (docked: boolean) => void) =>
 export const toggleTools = (open?: boolean) => call<boolean>("tools_toggle", open === undefined ? {} : { open });
 
 /** Size the Tools window to its content (Rust clamps it to the monitor and keeps the top edge). */
-export const fitTools = (height: number) => call<void>("tools_fit", { height });
+/** Fit the Tools window to `height`; answers the height it set (less when capped by the monitor). */
+export const fitTools = (height: number) => call<number>("tools_fit", { height });
 
 /** Subscribe in an effect: resolves the async unlisten and drops a late one after cleanup. */
 export function listenEffect(subscribe: () => Promise<UnlistenFn>): () => void {

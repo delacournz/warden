@@ -14,8 +14,8 @@
 
 use crate::commands::{viewer_for, ApiError, CmdResult};
 use crate::dock::{
-    carried, dock_origin, is_own_move, snaps, Rect, Size, OWN_MOVE_TOLERANCE, SETTLE_MS,
-    SNAP_DISTANCE, TOOLS_GAP, TOOLS_WIDTH,
+    carried, dock_origin, fit_height, is_own_move, snaps, Rect, Size, OWN_MOVE_TOLERANCE,
+    SETTLE_MS, SNAP_DISTANCE, TOOLS_GAP, TOOLS_WIDTH,
 };
 use crate::follow;
 use crate::registry::Registry;
@@ -421,9 +421,10 @@ pub async fn tools_toggle(
 }
 
 /// The tools window's content height changed: set its inner height (at most 90% of the
-/// monitor), keeping the top edge; re-dock when docked.
+/// monitor, `fit_height`), keeping the top edge; re-dock when docked. Answers the height it set,
+/// so the panel scrolls only when that is less than it asked for.
 #[tauri::command]
-pub fn tools_fit(height: f64, window: WebviewWindow) -> CmdResult<()> {
+pub fn tools_fit(height: f64, window: WebviewWindow) -> CmdResult<f64> {
     let Some(dev) = dev_label(window.label()) else {
         return Err(ApiError::new("BAD_WINDOW", "call this from a tools window"));
     };
@@ -436,7 +437,7 @@ pub fn tools_fit(height: f64, window: WebviewWindow) -> CmdResult<()> {
         .map_err(werr)?
         .to_logical::<f64>(scale);
     let monitor = monitor_rect(&window);
-    let height = height.min(monitor.h * 0.9);
+    let height = fit_height(height, monitor.h);
     window
         .set_size(tauri::LogicalSize::new(TOOLS_WIDTH, height))
         .map_err(werr)?;
@@ -447,7 +448,7 @@ pub fn tools_fit(height: f64, window: WebviewWindow) -> CmdResult<()> {
     if with_state(&dev, |s| s.docked).unwrap_or(false) {
         apply_dock(window.app_handle(), &dev);
     }
-    Ok(())
+    Ok(height)
 }
 
 #[cfg(test)]
