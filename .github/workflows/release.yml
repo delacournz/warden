@@ -102,13 +102,14 @@ jobs:
       - name: Build warden-stream
         run: bun run --cwd packages/e2e native:stream
 
-      - name: Build release binaries
-        run: bun run --cwd apps/cli build:release
-
       # warden-simd-darwin-arm64.tgz + SHA256SUMS: what `warden doctor --fetch-helper` downloads into
-      # $WARDEN_HOME/simd/<version>/ (a self-updated or standalone binary has no helper next to it).
+      # $WARDEN_HOME/simd/<version>/ (a self-updated or standalone binary has no helper next to it). Packed before
+      # the binaries, which carry the tarball's sha256 and hold the download to it.
       - name: Pack warden-simd release asset
         run: bun run --cwd apps/cli build:helper-asset
+
+      - name: Build release binaries
+        run: bun run --cwd apps/cli build:release --require-helper-asset
 
       # Repository / homepage / bugs links go into the manifests only once the repo is public.
       - name: Stage npm packages
@@ -132,7 +133,16 @@ jobs:
   #
   # `environment: release` is where the signing secrets live. Everything signing-related is optional: with the
   # secrets absent the build is unsigned and says so in a ::warning::, so a release never fails before they
-  # are set up (apps/viewer/AGENTS.md § Release lists them).
+  # are set up. Secrets:
+  #   NPM_READ_TOKEN                      classic PAT with read:packages, installs @delacournz/apogee (required)
+  #   APPLE_CERTIFICATE                   base64 of the Developer ID Application .p12
+  #   APPLE_CERTIFICATE_PASSWORD          the .p12 password
+  #   APPLE_SIGNING_IDENTITY              e.g. "Developer ID Application: Name (TEAMID)"
+  #   APPLE_API_ISSUER / APPLE_API_KEY    App Store Connect API issuer id / key id
+  #   APPLE_API_KEY_CONTENT               the .p8 content (written to a temp file, passed as APPLE_API_KEY_PATH)
+  #   WINDOWS_CERTIFICATE(_PASSWORD)      optional Authenticode .pfx (base64) and its password
+  # All six APPLE_* must be set for macOS signing, else none is used. Signed builds use the hardened runtime and are
+  # notarized and stapled by Tauri. No entitlements file and no App Sandbox, on purpose (receive-only WebRTC video).
   viewer:
     name: viewer (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
@@ -403,3 +413,70 @@ jobs:
             echo "$line"
             echo "- $line" >> "$GITHUB_STEP_SUMMARY"
           done
+
+  # `warden mcp` in the official MCP Registry (registry.modelcontextprotocol.io), from the server.json `build:npm`
+  # staged for this version. Its own job, after `publish`: a registry outage never fails or holds up the npm release,
+  # and a rerun of only this job finishes the listing. The registry checks the npm package's `mcpName` against the
+  # entry's name, so it publishes only once npm serves this version (`publish` waits for that). Org namespace
+  # `io.github.delacournz` is granted through GitHub OIDC (the interactive login cannot prove an org role), so no
+  # secret and no environment. Nothing from the repo runs here: only the build artifact and a pinned, Sigstore-
+  # verified mcp-publisher. `--skip-existing` makes a rerun a no-op once the version is listed.
+  mcp-registry:
+    needs: [publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # MCP Registry login (github-oidc)
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.39
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+
+      - run: tar -xzf dist.tgz
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Pinned on purpose: bump MCP_PUBLISHER_VERSION deliberately, never `releases/latest`.
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar -xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      # The registry refuses an entry whose npm package lacks a matching mcpName; say which side is wrong here.
+      - name: Check npm carries the entry's mcpName
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./dist/npm/server.json').name")
+          package=$(node -p "require('./dist/npm/server.json').packages[0].identifier")
+          version=$(node -p "require('./dist/npm/server.json').packages[0].version")
+          published=$(npm view "$package@$version" mcpName --prefer-online)
+          if [ "$published" != "$name" ]; then
+            echo "::error::$package@$version on npm has mcpName '$published', server.json name is '$name'"
+            exit 1
+          fi
+          echo "$package@$version mcpName = $name"
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate dist/npm/server.json
+
+      - name: Log in to the MCP Registry (GitHub OIDC)
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish to the MCP Registry
+        run: |
+          ./mcp-publisher publish --skip-existing dist/npm/server.json
+          name=$(node -p "require('./dist/npm/server.json').name")
+          version=$(node -p "require('./dist/npm/server.json').version")
+          echo "- MCP Registry: $name@$version" >> "$GITHUB_STEP_SUMMARY"

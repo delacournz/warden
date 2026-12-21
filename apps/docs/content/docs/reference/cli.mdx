@@ -89,7 +89,7 @@ Claim devices, run a command with `WARDEN_UDIDS` set, release on exit. Takes eve
 | `--app` | install the project's app on each device first |
 | `--project <dir>` | `--app`: project directory (default: cwd) |
 | `--variant <name>` | `--app`: install this `projects[].variants` build (`dev`, `e2e`…) |
-| `--bundle-id <id>` | `--app`: override the bundle id / package |
+| `--bundle-id <id>` | `--app`: override the bundle id / package. Must be an app id for the platform (Android: `com.example.app`, two or more dot-separated segments of letters, digits and `_`, each starting with a letter; iOS: letters, digits, `.` and `-`) |
 | `--variant <name>` | `--app`: install this `projects[].variants` build (`dev`, `e2e`…) |
 | `--no-eas` / `--no-build` | `--app`: skip EAS downloads / local builds |
 | `--install-mode <clean\|reinstall>` | `--app`: `clean` = fresh app data each run without reinstalling an unchanged build (falls back to reinstall if the reset fails); `reinstall` = uninstall + install each run. Default: install only when the build differs |
@@ -143,7 +143,7 @@ List the specs of `e2e.<suite>` (optional with one suite) that the changes since
 
 | Flag | |
 |---|---|
-| `--base <ref>` | compare against this ref (default: the suite's `base`, `main`) |
+| `--base <ref>` | compare against this ref (default: the suite's `base`, `main`); a value starting with `-` is not a ref |
 | `--platform <platform>` | `ios \| android` (default: the suite's `platform`, else both) |
 | `--files <list>` | comma-separated changed files (relative to cwd) instead of git |
 | `--required-only` | only `required` specs |
@@ -377,7 +377,7 @@ The worktree-friendly `expo run:*`; the platform defaults to `ios`. Before leasi
 
 Metro counts as ready (`--ready-timeout`, default `2m`) only once `/status` on that port is proven to serve **this** project root (the `X-React-Native-Project-Root` header, else the listening process's cwd). Another checkout's Metro on the port fails the command with `port <p> is served by <dir>, not this worktree` instead of being attached to.
 
-Then the dev client is opened on the device: iOS relaunches the app with `--initialUrl <metroUrl>` (no "Open in …?" alert); Android runs `adb reverse` and opens `exp+<slug>://expo-development-client/?url=…` (`--scheme` to override). `--no-open` skips this. `--json` prints one line `{ udid, port, metroUrl, leaseIds }` on stdout once Metro is ready (Metro's own output goes to stderr). The device and port stay leased (heartbeat every 30 s) until Metro exits; Ctrl-C stops Metro and releases what it leased. `--no-eas`, `--no-build`, `--install-mode`, `--reset-keychain`, `--project`, `--bundle-id`. `--headless` closes the claimed sim's window and gives Metro `WARDEN_HEADLESS=1`; dev is headless only with the flag (config `headless` and `WARDEN_HEADLESS` don't apply).
+Then the dev client is opened on the device: iOS relaunches the app with `--initialUrl <metroUrl>` (no "Open in …?" alert); Android runs `adb reverse` and opens `exp+<slug>://expo-development-client/?url=…` (`--scheme` to override; a scheme is a letter, then letters, digits, `+`, `.`, `-` or `_`). `--no-open` skips this. `--json` prints one line `{ udid, port, metroUrl, leaseIds }` on stdout once Metro is ready (Metro's own output goes to stderr). The device and port stay leased (heartbeat every 30 s) until Metro exits; Ctrl-C stops Metro and releases what it leased. `--no-eas`, `--no-build`, `--install-mode`, `--reset-keychain`, `--project`, `--bundle-id`. `--headless` closes the claimed sim's window and gives Metro `WARDEN_HEADLESS=1`; dev is headless only with the flag (config `headless` and `WARDEN_HEADLESS` don't apply).
 
 On an interactive terminal it draws a dashboard (task rows, live output, Metro's terminal, a perf HUD and action keys; [guide](/docs/sims/dev#dashboard)). `--no-tui` or `WARDEN_TUI=0` prints plain lines with Metro on the terminal instead; `--json` and non-terminal output are always plain. The HUD and the devtools broker are off by default: `--hud` / `--devtools` start them, and `warden dev enable|disable <hud|perf|devtools|all>` flips them on a running session (`warden dev status` reads them). `--hud-interval <duration>` sets the HUD's sampling interval (default `1s`, at least `200ms`). `--no-shutdown` leaves the simulator dev booted running when dev ends. Session logs go to `$WARDEN_HOME/dev/<leaseId>/`, which `warden gc` sweeps once the lease is gone and the files are 24 h old.
 
@@ -436,7 +436,7 @@ The agent CLI over the e2e driver: read the screen, act on it, wait. Full guide:
 | `--udid <udid>` · `--serial <serial>` · `--lease <id>` | the device (else `WARDEN_UDID`, a single `WARDEN_UDIDS`, your only device lease) |
 | `--claim` | take a device when none is leased, or take over a stale lease; `--platform ios\|android`, `--profile <slug>`, `--runtime <runtime>` pick it |
 | `--timeout <ms>` | per-command deadline (default 5000) |
-| `--force` | drive the device even while a live warden process (`warden e2e`, `batch`, `run`) holds your lease on it; without it the call exits 2 (`device_busy`) naming the owner, pid and label. Your own `warden dev` device needs no `--force`: the call shares it (`"attachedTo": "<leaseId>"` in `--json`; `close --release` keeps that lease). Another owner's live lease still refuses |
+| `--force` | drive the device even while a live warden process (`warden e2e`, `batch`, `run`) holds your lease on it; without it the call exits 2 (`device_busy`) naming the owner, pid and label. Your own `warden dev` device needs no `--force`: the call shares it (`"attachedTo": "<leaseId>"` in `--json`; `close --release` keeps that lease). A device you hold from another terminal (a `warden claim` or `warden dev` there) is refused with `device_foreign` and a hint; `--force` borrows it: the call uses that lease as it is (no heartbeat, `attachedTo` in `--json`, `close --release` keeps it). An agent's or CI's live lease still refuses |
 | `--no-record` | while a `record` is active, do not append this call to it |
 | `--json` | one JSON document on stdout: `{ok, command, device, generation?, durationMs, result, warnings?}` or `{ok:false, command, error:{code, message, hint?}}` |
 
@@ -462,7 +462,7 @@ Exit codes: 0 ok · 1 failed or usage (also the `record` errors `no_recording`, 
 | `record start <name>` | `--to <spec>`, `--helper <module#fn>` `--prerequisite <text>`, `--ids <module>`, `--options <module#name>` (shared `test.use` options, or `none`), `--title <title>`, `--suite <name>`, `--overwrite`. Journals every later action; `stop` writes `<specsDir>/<name>.e2e.ts` (or the helper). [Guide](/docs/e2e/author-specs) |
 | `record use <module#fn>` | `--suite <name>`. Runs the exported helper once on this device (a generated one-test spec through the spec process `stop` verifies with); on a pass appends a `use` step, which the spec calls as `await fn(fixtures)` imported relative to its path. Exit 1 `helper_missing` (module or export not found), `use_failed` (helper failed; `details.evidence`), `verify_unavailable` (no suite), `no_recording`; nothing is recorded on failure |
 | `record note <text>` · `record undo [n]` · `record status` · `record cancel` | `note`: a comment above the next action; `undo`: drop the last n steps (notes count); `status`: target, step count, last 5 steps, lints; `cancel`: drop the journal (a written spec stays) |
-| `record stop` | `--no-verify`, `--suite <name>`, `--overwrite`. Writes the spec or helper, merges ids, prints lints and the `specs.<id>` entry for `warden.config.ts` (`--json`: `result.config` `{ id, suite?, snippet, entries, routes, unresolved, captured, hints }`, `null` for a helper; routes are read on dev clients only, need the suite's `routerRoot`, and capture stops after 3 failed reads), then runs the spec once on this device (helpers are not run). Exit 1 (`verify_failed`, `verify_unavailable`, `target_exists`) keeps the journal; `--force` is the busy-device option, not this one |
+| `record stop` | `--no-verify`, `--suite <name>`, `--overwrite`. Writes the spec or helper, merges ids, prints lints and the `specs.<id>` entry for `warden.config.ts` (`--json`: `result.config` `{ id, suite?, snippet, entries, routes, unresolved, captured, hints }`, `null` for a helper; routes are read on dev clients only, need the suite's `routerRoot`, and capture stops after 3 failed reads), then runs the spec once on this device (helpers are not run). Exit 1 (`verify_failed`, `verify_unavailable`, `target_exists`) keeps the journal; `--force` is the busy / borrow device option, not this one |
 | `eval <expr>` · `tree` · `logs` · `network log` · `reload` | dev client only (`--metro <url>`): `eval --await`; `tree --all --max <n> --screen <name>`; `logs [n]\|start [--bodies]\|stop\|mark <label>\|clear`; `network log [n]` (default 50; bare `network [n]` is a deprecated alias) `--include headers,body --id <id>`; `eval`, `tree`, `logs` and `reload` take `--metro <url>` (default: `WARDEN_METRO_URL`, `state.json`, then this owner's leased ports) |
 
 
@@ -495,7 +495,7 @@ Device-bound subcommands take the `warden ui` options (`--udid`, `--serial`, `--
 
 | Option | Effect |
 |---|---|
-| `--app <id>` | bundle id (iOS) / package (Android). Default: the foreground app (iOS: the one running non-Apple app), then the app in `warden.config.ts` |
+| `--app <id>` | bundle id (iOS) / package (Android). Default: the foreground app (iOS: the one running non-Apple app), then the app in `warden.config.ts`. An id that is not an app id for the device's platform is a `usage` error |
 | `--allow-mutate-foreign` | let a mutating step act on a device someone else holds. Refused (`device_busy`) while a live warden process (`e2e`, `batch`, `run`, `dev`) holds the lease |
 
 Which device: `--udid\|--serial\|--lease`, `WARDEN_UDID`, a single `WARDEN_UDIDS`, your only device lease, then the only booted device warden knows (created by warden, or leased). Several candidates exit 2 with `ambiguous_device` and list them (udid, name, holder, foreground app). A device warden does not know exits 2 with `device_unknown`: perf never attaches to foreign devices.
@@ -785,9 +785,9 @@ Every tab asks `warden __complete -- <words…>`, which walks the same command t
 
 ### `warden skill show | install`
 
-`show [--file <name>] [--json]` prints SKILL.md, or one file of the skill folder such as `references/ui.md`. `warden install --claude` stages the embedded skill in `$WARDEN_HOME/skill/warden/` and installs it with the same `skills add` command.
+`show [--file <name>] [--json]` prints SKILL.md, or one file of the skill folder such as `references/ui.md`. `warden install --claude` does not use this command: it writes the embedded skill folder straight to `~/.claude/skills/warden`.
 
-`install` runs `bunx skills add` (npx fallback): `--from local|github` (default `local`: this binary's embedded copy; `github` is the updatable release repo), `--project` (default: global), `-a/--agent <agent...>`, `--copy` (copy instead of symlink), `-y`, `--dry-run` (print the command, run nothing), `--json`.
+`install` runs the `skills` CLI at one exact version compiled into warden (`bunx skills@1.9.0 add`, npx fallback; `--dry-run` prints it). A global install starts it in `$WARDEN_HOME/skill/`, so the package it runs never comes from the directory you are in; `--project` runs it in the project. Options: `--from local|github` (default `local`: this binary's embedded copy; `github` is the updatable release repo), `--project` (default: global), `-a/--agent <agent...>`, `--copy` (copy instead of symlink), `-y`, `--dry-run` (print the command, run nothing), `--json`.
 
 ### `warden hook session-end`
 
@@ -799,7 +799,7 @@ Check home, db, device tools, the iOS simulator helper, install method (and its 
 
 ### `warden update`
 
-`--check`, `--release`, `--force`, `--to <path>`. npm / bun installs print their package manager's upgrade command instead. See [Updating](/docs/releases/updating).
+`--check`, `--release`, `--force`, `--allow-downgrade` (install a latest release older than this binary; refused otherwise), `--to <path>`. npm / bun installs print their package manager's upgrade command instead. See [Updating](/docs/releases/updating).
 
 ### `warden version`
 

@@ -73,7 +73,10 @@ describe("planChecks", () => {
 	});
 
 	test("unrelated source runs only the always-on checks", () => {
-		expect(applicable(["apps/cli/src/cli.ts", "packages/core/src/store.ts"])).toEqual([...ALWAYS_CONTEXTS]);
+		expect(applicable(["apps/cli/src/cli.ts", "packages/core/src/store.ts"])).toEqual([
+			...ALWAYS_CONTEXTS,
+			"changeset",
+		]);
 	});
 
 	test("a markdown file alongside real source does not mask the real source", () => {
@@ -502,7 +505,7 @@ describe("stream check", () => {
 
 type Workflow = {
 	on: Record<string, { inputs?: Record<string, unknown> } | null>;
-	jobs: Record<string, { if?: string; needs?: string | string[]; steps?: { run?: string }[] }>;
+	jobs: Record<string, { name?: string; if?: string; needs?: string | string[]; steps?: { run?: string }[] }>;
 };
 
 async function ciWorkflow(): Promise<Workflow> {
@@ -516,19 +519,48 @@ describe("drift guard", () => {
 		}
 	});
 
-	test("ci.yml is workflow_dispatch only — no billed run on a pull request or a push", async () => {
+	test("ci.yml runs on dispatch, and on pull requests only for Dependabot — no billed run on a push", async () => {
 		const workflow = await ciWorkflow();
-		expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+		expect(Object.keys(workflow.on).sort()).toEqual(["pull_request", "workflow_dispatch"]);
 		expect(workflow.on.workflow_dispatch?.inputs).toHaveProperty("signoff-sha");
+	});
+
+	test("ci.yml runs a pull_request event only for a Dependabot pull request from this repo", async () => {
+		// Dependabot cannot run `bun run signoff` or dispatch, so its pull requests get the CI run instead.
+		// A human's pull request still signs off locally: no billed run on every push.
+		const condition = (await ciWorkflow()).jobs.validate?.if ?? "";
+		expect(condition).toContain("github.event_name == 'workflow_dispatch'");
+		expect(condition).toContain("github.event_name == 'pull_request'");
+		expect(condition).toContain("github.event.pull_request.user.login == 'dependabot[bot]'");
+		expect(condition).toContain("github.actor == 'dependabot[bot]'");
+		expect(condition).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+	});
+
+	test("no ci.yml job reports a check run named like a signoff context", async () => {
+		// ci.yml runs on every pull request, and skips every job outside Dependabot. A skipped check run named
+		// `signoff` would satisfy the required `signoff` context, so a human PR would merge with no signoff at all.
+		const { jobs } = await ciWorkflow();
+		for (const [id, job] of Object.entries(jobs)) {
+			const checkRun = job.name ?? id;
+			expect(checkRun).not.toBe(UMBRELLA_CONTEXT);
+			expect(checkRun.startsWith(`${UMBRELLA_CONTEXT}/`)).toBe(false);
+		}
+	});
+
+	test("ci.yml takes the SHA from the dispatch input, else the pull request head", async () => {
+		const text = await Bun.file(join(ROOT, ".github/workflows/ci.yml")).text();
+		expect(text).toContain("SIGNOFF_SHA: ${{ inputs.signoff-sha || github.event.pull_request.head.sha }}");
+		// every job reads the one SHA, so a pull_request run never checks out or signs off an empty ref
+		expect(text.match(/\$\{\{ inputs\.signoff-sha \}\}/g)).toBeNull();
 	});
 
 	test("ci.yml skips a dispatch on develop or main — the version PR run already gates the release", async () => {
 		const { jobs } = await ciWorkflow();
 		expect(jobs.validate?.if).toContain("github.ref != 'refs/heads/develop'");
 		expect(jobs.validate?.if).toContain("github.ref != 'refs/heads/main'");
-		// signoff runs on always(); without this it would post a failure status on the develop tip.
-		expect(jobs.signoff?.needs).toContain("validate");
-		expect(jobs.signoff?.if).toContain("needs.validate.result == 'success'");
+		// settle runs on always(); without this it would post a failure status on the develop tip.
+		expect(jobs.settle?.needs).toContain("validate");
+		expect(jobs.settle?.if).toContain("needs.validate.result == 'success'");
 	});
 
 	test("the dispatched run writes every check's context and the umbrella", async () => {
@@ -583,5 +615,19 @@ describe("turboCacheEnv", () => {
 		const env: Record<string, string | undefined> = { PATH: "/bin" };
 		turboCacheEnv(env, "/repo/.git");
 		expect(env.TURBO_CACHE_DIR).toBeUndefined();
+	});
+});
+
+describe("changeset check", () => {
+	test("runs for a skill markdown change (the skill ships) but not for other markdown", () => {
+		expect(applicable(["skills/warden/SKILL.md"])).toContain("changeset");
+		expect(applicable(["AGENTS.md", "apps/docs/content/a.md"])).not.toContain("changeset");
+	});
+
+	test("runs for a shipping source change, never required, runs the guard script", () => {
+		expect(applicable(["apps/cli/src/cli.ts"])).toContain("changeset");
+		const check = SIGNOFF_CHECKS.find((c) => c.context === "changeset");
+		expect(check?.always).toBe(false);
+		expect(check?.run.map((command) => command.argv.join(" "))).toEqual(["bun scripts/signoff/changeset-guard.ts"]);
 	});
 });

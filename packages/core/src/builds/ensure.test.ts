@@ -17,7 +17,7 @@ import {
 	simulatorBaseDir,
 	storeArtifact,
 } from "./cache";
-import { JSON_CONFIG_FILE } from "./config";
+import { bundleIdFor, JSON_CONFIG_FILE } from "./config";
 import {
 	type EnsureInput,
 	type EnsureKindInput,
@@ -188,6 +188,41 @@ describe("ensureKindBuild for a device target", () => {
 		expect(!res.success && res.error).toContain("EAS skipped");
 		expect(calls.some((c) => c.includes("eas"))).toBe(false);
 		expect(kindHash(key)).toBe("fp:device-ABCDE12345:release:js");
+	});
+});
+
+describe("ensureApp off macOS", () => {
+	const NEEDS_MAC = "local iOS build needs macOS: get the build from EAS, or build it on a Mac";
+
+	test("iOS on linux: no local build runs, and the miss says why", async () => {
+		const calls: string[] = [];
+		const res = await ensureApp(input(fake([], calls), { build: true, deviceId: undefined, os: "linux" }));
+		expect(res).toEqual({ success: false, error: `no build for fingerprint H: EAS skipped; ${NEEDS_MAC}` });
+		expect(calls).toEqual([]);
+	});
+
+	test("iOS on linux with a cached build: still served from the cache", async () => {
+		const path = await seedCache();
+		const res = await ensureApp(input(fake([], []), { build: true, deviceId: undefined, os: "linux" }));
+		expect(res).toEqual({ success: true, data: { appPath: path, hash: "H", source: "cache", installed: false } });
+	});
+
+	test("Android on linux: the local build still runs", async () => {
+		const calls: string[] = [];
+		const res = await ensureApp(
+			input(fake([], calls), { platform: "android", build: true, deviceId: undefined, os: "linux" })
+		);
+		expect(res.success).toBe(false);
+		if (!res.success) expect(res.error).not.toContain("needs macOS");
+		expect(calls.length).toBeGreaterThan(0);
+	});
+
+	test("--no-build on linux keeps the --no-build text", async () => {
+		const res = await ensureApp(input(fake([], []), { build: false, deviceId: undefined, os: "linux" }));
+		expect(res).toEqual({
+			success: false,
+			error: "no build for fingerprint H: EAS skipped; local build skipped (--no-build)",
+		});
 	});
 });
 
@@ -784,6 +819,57 @@ describe("ensureApp", () => {
 });
 
 describe("projectContext", () => {
+	test("--bundle-id that is not an app id for its platform is an error naming the flag", async () => {
+		const top = join(dir, "flag");
+		mkdirSync(top, { recursive: true });
+		writeFileSync(join(top, "app.json"), JSON.stringify({ expo: { name: "a" } }));
+		const exec: Exec = async () => ({ exitCode: 1, stdout: "", stderr: "" });
+		const git = () => createGitFactsCache();
+		const bad = await projectContext({ exec, env, start: top, bundleId: { android: "com.my-app" }, git: git() });
+		expect(bad.success).toBe(false);
+		if (!bad.success) expect(bad.error).toContain("--bundle-id");
+		expect((await projectContext({ exec, env, start: top, bundleId: { ios: "com.my-app" }, git: git() })).success).toBe(
+			true
+		);
+	});
+
+	test("an id Expo resolved that is not an app id fails only its own platform, naming the app config", async () => {
+		const top = join(dir, "dynamic");
+		mkdirSync(top, { recursive: true });
+		writeFileSync(join(top, "app.config.ts"), "export default {}");
+		const resolved = { slug: "demo", ios: { bundleIdentifier: "com.demo" }, android: { package: "demo" } };
+		const exec: Exec = async (cmd) =>
+			cmd.join(" ") === EXPO_CONFIG_ARGV.join(" ")
+				? { exitCode: 0, stdout: JSON.stringify(resolved), stderr: "" }
+				: { exitCode: 1, stdout: "", stderr: "" };
+		const res = await projectContext({ exec, env, start: top, git: createGitFactsCache() });
+		if (!res.success) throw new Error(res.error);
+		expect(bundleIdFor(res.data.project, "ios")).toEqual({ success: true, data: "com.demo" });
+		const android = bundleIdFor(res.data.project, "android");
+		expect(android.success).toBe(false);
+		if (!android.success) {
+			expect(android.error).toContain("expo.android.package");
+			expect(android.error).not.toContain("--bundle-id");
+		}
+	});
+
+	test("outside a git checkout: a project root below the command's directory finds that directory's config; without one only the start is read", async () => {
+		const top = join(dir, "plain");
+		mkdirSync(join(top, "apps", "a"), { recursive: true });
+		writeFileSync(
+			join(top, JSON_CONFIG_FILE),
+			JSON.stringify({ projects: [{ name: "a", root: "apps/a", bundleId: { ios: "com.a" } }] })
+		);
+		const exec: Exec = async () => ({ exitCode: 1, stdout: "", stderr: "" });
+		const start = join(top, "apps", "a");
+		const git = () => createGitFactsCache();
+		const below = await projectContext({ exec, env, start, cwd: top, git: git() });
+		if (!below.success) throw new Error(below.error);
+		expect(below.data.project.name).toBe("a");
+		expect((await projectContext({ exec, env, start, git: git() })).success).toBe(false);
+		expect((await projectContext({ exec, env, start, cwd: join(top, "apps", "b"), git: git() })).success).toBe(false);
+	});
+
 	test("loads the config bounded by the git toplevel and keys by remote", async () => {
 		const repo = join(dir, "repo");
 		mkdirSync(join(repo, "apps", "a"), { recursive: true });

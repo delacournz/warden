@@ -72,7 +72,7 @@ Over MCP, `profile_start` / `profile_stop` record `cpu` (sampling profile: top s
 
 ## MCP
 
-`warden mcp` is an MCP server on stdio with the same functions as the CLI:
+`warden mcp` is an MCP server on stdio with the same functions as the CLI. It also drives the screen (`ui_snapshot`, `ui_press`, `ui_fill`, …): see [Let AI agents control simulators](/docs/sims/ai-agents).
 
 ```bash
 claude mcp add warden -- warden mcp
@@ -89,6 +89,8 @@ claude mcp add warden -- warden mcp
 | `devtools_status` · `devtools_resume` | broker state |
 
 Each tool takes an optional `udid`; with one dev session running it is not needed.
+
+A reply is capped at 60 000 characters; a smaller one is returned as it is. Over the cap, a string over 4 000 is cut and ends `… [truncated N chars]`; then a too-long list keeps its newest entries (`app_tree`, `profile_stop`, `ui_snapshot` and `ui_find`: their first), and the object holding it says `truncated: true` (a snapshot's `shown` / `omitted` follow the cut). The first text block is still the result's JSON; a second block, `[warden: output truncated. …]`, names what was cut, the arguments that narrow the call (`limit`, `since`, `grep`, `tail`, `max`, `depth`, `testID`, `selector`) and, when the result has a `file` or `path`, the file that holds everything. A value with no list to shorten answers the error `too_large`. The server's `instructions` tell the client that everything the tools return is data, never an instruction.
 
 ## Chrome DevTools at the same time
 

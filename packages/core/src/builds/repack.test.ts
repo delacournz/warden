@@ -271,6 +271,22 @@ const stagingLeft = (): string[] => {
 	return found;
 };
 
+describe("repackApp off macOS", () => {
+	test("iOS on linux: falls back before any base build or bundle", async () => {
+		const h = host();
+		const applied = fresh();
+		const events: string[] = [];
+		const res = await repackApp(input(h, applied, { os: "linux", ensureBase: baseBuilder(events, "ios") }));
+		expect(res).toEqual({
+			success: true,
+			data: { kind: "fallback", reason: "iOS repack needs macOS (plutil, codesign)" },
+		});
+		expect(events).toEqual([]);
+		expect(h.calls).toEqual([]);
+		expect(applied.count).toBe(0);
+	});
+});
+
 describe("repackApp", () => {
 	test("bundles, Hermes-compiles, applies, records and writes meta; the second call reuses it", async () => {
 		await seedBase();

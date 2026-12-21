@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactElement, useEffect, useId, useRef, useState } from "react";
 import { CopyCommand } from "@/components/copy-command";
+import { placementOfTarget, track } from "@/lib/analytics/track";
 import { cn } from "@/lib/cn";
 
 const PACKAGE = "@delacour/warden";
@@ -47,12 +48,19 @@ function useManager(): [PackageManager, (pm: PackageManager) => void] {
  * The global install command with a tab per package manager; `setup` chains
  * `warden install` so one line installs and wires the agent hooks. Tabs follow the
  * ARIA tabs pattern: arrow keys move between managers, the panel is the copy
- * command for the selected one.
+ * command for the selected one. A tab change is tracked here, keys included, so the
+ * tablist is marked `data-tracked` for the delegated click listener to skip.
  */
 export function InstallCommand({ className, setup = false }: { className?: string; setup?: boolean }): ReactElement {
 	const [manager, choose] = useManager();
 	const id = useId();
 	const tabs = useRef<Array<HTMLButtonElement | null>>([]);
+
+	const select = (pm: PackageManager, target: EventTarget) => {
+		if (pm === manager) return;
+		choose(pm);
+		track({ name: "tab", group: "package-manager", value: pm, placement: placementOfTarget(target) });
+	};
 
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -60,13 +68,13 @@ export function InstallCommand({ className, setup = false }: { className?: strin
 		event.preventDefault();
 		const next = MANAGERS[(MANAGERS.indexOf(manager) + step + MANAGERS.length) % MANAGERS.length];
 		if (!next) return;
-		choose(next);
+		select(next, event.currentTarget);
 		tabs.current[MANAGERS.indexOf(next)]?.focus();
 	};
 
 	return (
 		<div className={cn("flex min-w-0 flex-col gap-2", className)}>
-			<div aria-label="Package manager" className="flex gap-1" onKeyDown={onKeyDown} role="tablist">
+			<div aria-label="Package manager" className="flex gap-1" data-tracked="" onKeyDown={onKeyDown} role="tablist">
 				{MANAGERS.map((pm, i) => (
 					<button
 						aria-controls={`${id}-panel`}
@@ -77,7 +85,7 @@ export function InstallCommand({ className, setup = false }: { className?: strin
 						)}
 						id={`${id}-${pm}`}
 						key={pm}
-						onClick={() => choose(pm)}
+						onClick={(event) => select(pm, event.currentTarget)}
 						ref={(el) => {
 							tabs.current[i] = el;
 						}}
@@ -90,7 +98,10 @@ export function InstallCommand({ className, setup = false }: { className?: strin
 				))}
 			</div>
 			<div aria-labelledby={`${id}-${manager}`} id={`${id}-panel`} role="tabpanel">
-				<CopyCommand command={setup ? `${INSTALL_COMMANDS[manager]} && warden install` : INSTALL_COMMANDS[manager]} />
+				<CopyCommand
+					command={setup ? `${INSTALL_COMMANDS[manager]} && warden install` : INSTALL_COMMANDS[manager]}
+					manager={manager}
+				/>
 			</div>
 		</div>
 	);

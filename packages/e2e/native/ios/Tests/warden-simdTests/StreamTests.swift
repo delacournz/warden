@@ -306,6 +306,10 @@ final class StreamSlotTests: XCTestCase {
     while await gate.pending() < count { await Task.yield() }
   }
 
+  private func waitForStarts<Value>(_ slot: StreamSlot<Value>, _ count: Int) async {
+    while slot.startsInFlight < count { await Task.yield() }
+  }
+
   func testOverlappingStartsLeaveOnlyTheLatestRunning() async throws {
     let slot = StreamSlot<FakeStream>(stop: { $0.stop() })
     let gate = Gate()
@@ -343,8 +347,10 @@ final class StreamSlotTests: XCTestCase {
     let a = Task { try await slot.start(opener(1)) }
     await waitFor(gate, 1)
     let b = Task { try await slot.start(opener(2)) }
+    // Unstructured tasks start in any order: c must take its generation after b, or b is the latest and c loses.
+    await waitForStarts(slot, 2)
     let c = Task { try await slot.start(opener(3)) }
-    for _ in 0..<50 { await Task.yield() }
+    await waitForStarts(slot, 3)
     let waiting = await gate.pending()
     XCTAssertEqual(waiting, 1)
     await gate.open()

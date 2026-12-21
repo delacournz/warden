@@ -2,7 +2,7 @@ name: ci
 
 # Pull requests into develop are gated on local signoff, not on this workflow: `bun run signoff` runs
 # the checks on the authoring machine and writes the `signoff` commit status branch protection
-# requires (scripts/signoff/, AGENTS.md § Signoff). Running the same checks again on billed macOS
+# requires (scripts/signoff/, .claude/skills/signoff). Running the same checks again on billed macOS
 # runners for every push was the cost this replaced.
 #
 # This is the escape hatch for a machine that cannot run a check (no Mac, no Xcode for `native`).
@@ -19,6 +19,14 @@ name: ci
 # Dispatching needs write access, so a maintainer chooses every run. For a fork PR, review the code
 # first: this checks it out and runs it. The status write lives in its own job that never checks
 # anything out, so only that job holds `statuses: write`.
+#
+# Dependabot pull requests are the one automatic run: Dependabot cannot run `bun run signoff` or
+# dispatch, so without this its pull requests sit blocked on `signoff` until a maintainer dispatches by
+# hand. The `pull_request` trigger fires for every pull request, but `validate` skips (and so every job
+# after it) unless Dependabot opened it from this repo and Dependabot triggered this run: a human's
+# pull request, or a human's push onto a Dependabot branch, still signs off locally. Dependabot runs
+# get Dependabot secrets, not Actions secrets, so `NPM_READ_TOKEN` there is the Dependabot secret of
+# that name (else the job token); the per-job `permissions` below raise Dependabot's read-only token.
 on:
   workflow_dispatch:
     inputs:
@@ -26,6 +34,11 @@ on:
         description: Full commit SHA to test and sign off (the PR head)
         required: true
         type: string
+  pull_request:
+
+# The commit every job tests and signs off: the dispatch input, else the Dependabot pull request's head.
+env:
+  SIGNOFF_SHA: ${{ inputs.signoff-sha || github.event.pull_request.head.sha }}
 
 permissions:
   contents: read
@@ -35,34 +48,59 @@ permissions:
 # One run per branch, newest wins. A signoff binds to a SHA, so once a branch moves on (a second
 # merge into develop re-pushes the version PR head seconds after the first; a maintainer dispatches
 # again after a push) the older run's result is already stale: cancel it instead of paying for two.
-# The cancelled run's `signoff` job still settles its pending status as failure, so the old SHA
+# The cancelled run's `settle` job still settles its pending status as failure, so the old SHA
 # never shows "in progress". Keyed on the ref, not the SHA: two dispatches on one branch with
 # different heads must share a group for the newer to cancel the older.
-# Except develop: a dispatch with `--ref develop` and another PR's SHA is valid (develop's workflow
-# file, the PR's code), so several unrelated PRs can be in flight there at once. Keying develop on
-# the SHA too stops one PR's dispatch from cancelling another's.
+# Except develop: every job skips there (`validate`, below), so a dispatch on develop tests nothing.
+# Keying develop on the SHA too keeps two such skipped runs from cancelling each other.
 concurrency:
   group: ci-${{ github.ref }}${{ github.ref == 'refs/heads/develop' && format('-{0}', inputs.signoff-sha) || '' }}
   cancel-in-progress: true
 
 jobs:
-  # The SHA ends up in API paths and checkout refs; refuse anything but a full hex SHA.
-  # Skipped on develop/main (see the header), which skips every job after it.
+  # The SHA ends up in API paths and checkout refs; refuse anything but a full hex SHA (the whole
+  # value, not one line of it), and then anything that is not the head of an open pull request in
+  # this repo: the statuses this run writes only ever mean something there. Any base: a stacked pull
+  # request (based on another feature branch, retargeted to develop later) keeps its SHA and its
+  # status through the retarget, so it is signed off here too. The open pull requests are listed
+  # rather than looked up by commit: that lookup leaves out a head that lives in a fork.
+  # Skipped on develop/main, and on any pull_request run that is not Dependabot's (see the header),
+  # which skips every job after it.
   validate:
-    if: github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/main'
+    if: >-
+      github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/main' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.user.login == 'dependabot[bot]' &&
+          github.actor == 'dependabot[bot]' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        )
+      )
     runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
     steps:
       - env:
-          SHA: ${{ inputs.signoff-sha }}
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ env.SIGNOFF_SHA }}
         run: |
-          if ! echo "$SHA" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "signoff-sha must be a full 40-char commit SHA, got: $SHA" >&2; exit 1
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "signoff-sha must be a full 40-char commit SHA" >&2; exit 1
           fi
+          # Asked up to five times: a head pushed seconds ago (the version PR's) can take a moment to be listed,
+          # and a lookup that fails (the step runs under `bash -e`) is one more try, not the end of the step.
+          for attempt in 1 2 3 4 5; do
+            heads=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+              --jq ".[] | select(.state == \"open\" and .head.sha == \"$SHA\") | .number") || heads=""
+            if [ -n "$heads" ]; then exit 0; fi
+            if [ "$attempt" != 5 ]; then sleep 5; fi
+          done
+          echo "signoff-sha must be the head of an open pull request: $SHA is not" >&2; exit 1
 
   # A dispatched run is bound to the ref it was started on, so the PR's Checks tab shows nothing
   # until the final status lands and the required `signoff` row reads "waiting for status". Post it
   # as pending straight away, pointing at this run, so the PR shows the check in progress. The
-  # `signoff` job settles it as success or failure. Never checks anything out.
+  # `settle` job settles it as success or failure. Never checks anything out.
   pending:
     needs: validate
     runs-on: ubuntu-24.04
@@ -71,7 +109,7 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.signoff-sha }}
+          SHA: ${{ env.SIGNOFF_SHA }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=pending -f context=signoff \
@@ -83,7 +121,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.signoff-sha }}
+          ref: ${{ env.SIGNOFF_SHA }}
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -103,7 +141,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
-          key: turbo-ci-${{ runner.os }}-${{ runner.arch }}-${{ inputs.signoff-sha }}
+          key: turbo-ci-${{ runner.os }}-${{ runner.arch }}-${{ env.SIGNOFF_SHA }}
           restore-keys: |
             turbo-ci-${{ runner.os }}-${{ runner.arch }}-
 
@@ -114,7 +152,7 @@ jobs:
       # and apps/docs' optional OpenTelemetry packages (Actions read access granted per package).
       - run: bun install --frozen-lockfile
         env:
-          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || github.token }}
+          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
       - run: bun run typecheck
       - run: bun run check
       - run: bun run test
@@ -132,7 +170,7 @@ jobs:
       - id: paths
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.signoff-sha }}
+          SHA: ${{ env.SIGNOFF_SHA }}
         run: |
           # An unreadable compare runs native rather than skipping it.
           files=$(gh api "repos/$GITHUB_REPOSITORY/compare/develop...$SHA" --jq '.files[].filename' 2>/dev/null || printf 'packages/e2e/native/\napps/viewer/\ncrates/warden-rtc/\ncrates/warden-stream/\n')
@@ -163,7 +201,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.signoff-sha }}
+          ref: ${{ env.SIGNOFF_SHA }}
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -199,7 +237,7 @@ jobs:
       # optional OpenTelemetry packages ride on the same token.
       - run: bun install --frozen-lockfile
         env:
-          NPM_TOKEN: ${{ github.token }}
+          NPM_TOKEN: ${{ (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
       - run: bun run --cwd packages/e2e native:deps
       - run: bun run --cwd packages/e2e native:build
       - run: swift test --package-path packages/e2e/native/ios
@@ -211,7 +249,7 @@ jobs:
           WARDEN_RUNNER_BUNDLE_ID=nz.co.delacour.warden.runner.ci
 
   # The viewer's Rust tests (apps/viewer, Tauri). Its TypeScript is covered by the `checks` job. Path-gated,
-  # never a required context: the umbrella still waits on it through the `signoff` job below.
+  # never a required context: the umbrella still waits on it through the `settle` job below.
   viewer:
     needs: native-changes
     if: needs.native-changes.outputs.viewer == 'true'
@@ -219,7 +257,7 @@ jobs:
     steps:
       - uses: namespacelabs/nscloud-checkout-action@66f2dc6f6c42a8ac6c4e53473c4840006822831e # v9.0.1
         with:
-          ref: ${{ inputs.signoff-sha }}
+          ref: ${{ env.SIGNOFF_SHA }}
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -240,7 +278,7 @@ jobs:
       # this repo Actions read access). Only the viewer's closure is installed.
       - run: bun install --frozen-lockfile --filter @delacour/warden-viewer
         env:
-          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || github.token }}
+          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
       - run: bun run --cwd apps/viewer build:frontend
       - run: bun run --cwd apps/viewer test:rust
 
@@ -253,7 +291,7 @@ jobs:
     steps:
       - uses: namespacelabs/nscloud-checkout-action@66f2dc6f6c42a8ac6c4e53473c4840006822831e # v9.0.1
         with:
-          ref: ${{ inputs.signoff-sha }}
+          ref: ${{ env.SIGNOFF_SHA }}
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # v1 (stable toolchain)
@@ -269,13 +307,35 @@ jobs:
       - run: cargo test --manifest-path crates/warden-rtc/Cargo.toml
       - run: cargo test --manifest-path crates/warden-stream/Cargo.toml
 
+  # A shipping change carries a valid changeset (scripts/signoff/changeset-guard.ts). Needs the history to find the
+  # merge base with develop; the script itself passes when nothing shipping changed, so it runs on every dispatch.
+  changeset:
+    needs: validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SIGNOFF_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - run: git fetch --no-tags origin develop:refs/remotes/origin/develop
+      - run: bun scripts/signoff/changeset-guard.ts
+
   # Writes the statuses, sub-contexts first and the required `signoff` umbrella last, only when every
   # applicable check passed. Skipped jobs count as passing for `needs`, so results are checked explicitly.
   # A failed or cancelled check settles the pending `signoff` as failure, so the PR never shows a run
   # that is still "in progress" after it ended. Nothing to settle when validate was skipped (develop,
   # main) or refused the SHA: no pending status was posted.
-  signoff:
-    needs: [validate, pending, checks, native-changes, native, viewer, stream]
+  # Never id or name a job `signoff` (or `signoff/<check>`): this workflow runs on every pull request and
+  # skips this job outside Dependabot, and a skipped check run of that name satisfies the required
+  # `signoff` context, so a human pull request would merge with no signoff.
+  settle:
+    needs: [validate, pending, checks, changeset, native-changes, native, viewer, stream]
     if: always() && needs.validate.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
@@ -283,8 +343,9 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.signoff-sha }}
+          SHA: ${{ env.SIGNOFF_SHA }}
           CHECKS: ${{ needs.checks.result }}
+          CHANGESET: ${{ needs.changeset.result }}
           NATIVE: ${{ needs.native.result }}
           VIEWER: ${{ needs.viewer.result }}
           STREAM: ${{ needs.stream.result }}
@@ -298,6 +359,7 @@ jobs:
             exit 1
           }
           if [ "$CHECKS" != "success" ]; then fail "checks $CHECKS"; fi
+          if [ "$CHANGESET" != "success" ]; then fail "changeset $CHANGESET"; fi
           if [ "$NATIVE_CHANGES" != "success" ]; then fail "native-changes $NATIVE_CHANGES"; fi
           # native is skipped when the commit does not touch packages/e2e/native/**.
           if [ "$NATIVE" != "success" ] && [ "$NATIVE" != "skipped" ]; then fail "native $NATIVE"; fi
@@ -314,6 +376,7 @@ jobs:
           post signoff/typecheck
           post signoff/check
           post signoff/test
+          post signoff/changeset
           if [ "$NATIVE" = "success" ]; then
             post signoff/native
           fi

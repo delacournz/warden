@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { HomeLayout } from "fumadocs-ui/layouts/home";
-import type { ReactElement, ReactNode } from "react";
+import type { ReactElement, ReactNode, SyntheticEvent } from "react";
 import { CopyBlock } from "@/components/copy-block";
 import { InstallCommand } from "@/components/install-command";
 import { ClipTabs } from "@/components/landing/clip-tabs";
@@ -12,6 +12,7 @@ import { RichText } from "@/components/rich-text";
 import { WardenIcon } from "@/components/warden-icon";
 import { ANALYTICS } from "@/lib/analytics/config";
 import { CONSENT_OPEN_EVENT } from "@/lib/analytics/consent";
+import { track } from "@/lib/analytics/track";
 import {
 	BOARD_COPY,
 	CLOSING,
@@ -129,7 +130,10 @@ function Home(): ReactElement {
 	return (
 		<HomeLayout {...baseOptions()} className="bg-ground">
 			<main className="flex flex-1 flex-col pb-24">
-				<section className={`${PAGE} flex flex-col items-center gap-8 pt-16 text-center sm:pt-24`}>
+				<section
+					className={`${PAGE} flex flex-col items-center gap-8 pt-16 text-center sm:pt-24`}
+					data-track-section="hero"
+				>
 					<a
 						className="inline-flex items-center gap-2 rounded-full border border-hairline px-3 py-1 font-mono text-[11px] text-ink-2 transition-colors hover:border-ink hover:text-ink"
 						href={githubUrl}
@@ -158,7 +162,7 @@ function Home(): ReactElement {
 					</div>
 				</section>
 
-				<section className={`${PAGE} flex flex-col items-center gap-6 pt-16 text-center`}>
+				<section className={`${PAGE} flex flex-col items-center gap-6 pt-16 text-center`} data-track-section="used-by">
 					<p className="font-mono text-[11px] text-ink-2 uppercase tracking-[0.18em]">Used by engineers at</p>
 					<ul className="flex flex-wrap items-center justify-center gap-x-12 gap-y-6">
 						<li>
@@ -183,7 +187,10 @@ function Home(): ReactElement {
 					/>
 				</section>
 
-				<section className={`${PAGE} flex flex-col items-center gap-10 pt-28 text-center`}>
+				<section
+					className={`${PAGE} flex flex-col items-center gap-10 pt-28 text-center`}
+					data-track-section="works-with"
+				>
 					<h2 className={`text-[2rem] text-ink leading-none sm:text-[2.5rem] ${DISPLAY}`}>Works with</h2>
 					<ul className="grid w-full max-w-4xl grid-cols-4 gap-y-8 sm:grid-cols-8">
 						{AGENTS.map((agent) => (
@@ -208,7 +215,7 @@ function Home(): ReactElement {
 					</p>
 				</section>
 
-				<Section id="how-it-works" lede={HOW_IT_WORKS.lede} title={HOW_IT_WORKS.title}>
+				<Section id="how-it-works" lede={HOW_IT_WORKS.lede} title={HOW_IT_WORKS.title} track="how-it-works">
 					<ol className="grid grid-cols-1 gap-4 md:grid-cols-3">
 						{HOW_IT_WORKS.steps.map((step) => (
 							<Step key={step.n} step={step} />
@@ -216,15 +223,15 @@ function Home(): ReactElement {
 					</ol>
 				</Section>
 
-				<Section lede={BOARD_COPY.lede} title={BOARD_COPY.title}>
+				<Section lede={BOARD_COPY.lede} title={BOARD_COPY.title} track="board">
 					<LeaseBoard />
 				</Section>
 
-				<Section accent={WHAT_YOU_GET.accent} lede={WHAT_YOU_GET.lede} title={WHAT_YOU_GET.title}>
+				<Section accent={WHAT_YOU_GET.accent} lede={WHAT_YOU_GET.lede} title={WHAT_YOU_GET.title} track="what-you-get">
 					<CardGrid cards={WHAT_YOU_GET.cards} columns="sm:grid-cols-2 lg:grid-cols-4" />
 				</Section>
 
-				<Section lede={ON_THE_DEVICE.lede} title={ON_THE_DEVICE.title}>
+				<Section lede={ON_THE_DEVICE.lede} title={ON_THE_DEVICE.title} track="on-the-device">
 					<div className="flex flex-col gap-20 sm:gap-28">
 						{ON_THE_DEVICE.features.map((feature, i) => (
 							<Feature feature={feature} flip={i % 2 === 1} key={feature.label}>
@@ -244,17 +251,23 @@ function Home(): ReactElement {
 					id="device-control"
 					lede={DEVICE_CONTROL.lede}
 					title={DEVICE_CONTROL.title}
+					track="device-control"
 				>
 					<ClipTabs clips={DEVICE_CONTROL.clips} />
 				</Section>
 
-				<Section accent={SAFE_BY_DEFAULT.accent} lede={SAFE_BY_DEFAULT.lede} title={SAFE_BY_DEFAULT.title}>
+				<Section
+					accent={SAFE_BY_DEFAULT.accent}
+					lede={SAFE_BY_DEFAULT.lede}
+					title={SAFE_BY_DEFAULT.title}
+					track="safe-by-default"
+				>
 					<CardGrid cards={SAFE_BY_DEFAULT.cards} columns="sm:grid-cols-2 lg:grid-cols-4" />
 				</Section>
 
-				<Section lede={FIRST_PROMPT.lede} title={FIRST_PROMPT.title}>
+				<Section lede={FIRST_PROMPT.lede} title={FIRST_PROMPT.title} track="first-prompt">
 					<div className="mx-auto grid w-full max-w-4xl grid-cols-1 gap-4 text-start">
-						<CopyBlock label="prompt" text={FIRST_PROMPT.prompt} />
+						<CopyBlock id="landing-first-prompt" label="prompt" text={FIRST_PROMPT.prompt} />
 						<div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
 							<AgentLink href="/llms.txt" note="every docs page, indexed">
 								/llms.txt
@@ -269,11 +282,11 @@ function Home(): ReactElement {
 					</div>
 				</Section>
 
-				<Section lede={USE_CASES.lede} title={USE_CASES.title}>
+				<Section lede={USE_CASES.lede} title={USE_CASES.title} track="use-cases">
 					<CardGrid cards={USE_CASES.cards} columns="sm:grid-cols-2 lg:grid-cols-3" />
 				</Section>
 
-				<Section lede={FAQ.lede} title={FAQ.title}>
+				<Section lede={FAQ.lede} title={FAQ.title} track="faq">
 					<div className="faq mx-auto flex w-full max-w-3xl flex-col border-hairline border-t text-start">
 						{FAQ.items.map((item) => (
 							<Faq key={item.q} q={item.q}>
@@ -283,7 +296,7 @@ function Home(): ReactElement {
 					</div>
 				</Section>
 
-				<section className={`${PAGE} pt-28 sm:pt-36`}>
+				<section className={`${PAGE} pt-28 sm:pt-36`} data-track-section="closing">
 					<div className="flex flex-col items-center gap-8 rounded-[var(--radius-group)] border border-hairline bg-surface px-6 py-16 text-center sm:py-20">
 						<h2 className={`max-w-3xl text-balance text-[clamp(2.2rem,5vw,4rem)] text-ink leading-[0.95] ${DISPLAY}`}>
 							{CLOSING.title}
@@ -345,23 +358,25 @@ function Home(): ReactElement {
 
 /**
  * A centered section: display heading, its last words in the accent when `accent` is given, one plain sentence under
- * it, then the content. `id` makes it a link target.
+ * it, then the content. `id` makes it a link target; `track` names it as the `placement` of clicks inside it.
  */
 function Section({
 	title,
 	accent,
 	lede,
 	id,
+	track,
 	children,
 }: {
 	title: string;
 	accent?: string;
 	lede: ReactNode;
 	id?: string;
+	track: string;
 	children: ReactNode;
 }): ReactElement {
 	return (
-		<section className={`${PAGE} flex scroll-mt-20 flex-col gap-12 pt-28 sm:pt-36`} id={id}>
+		<section className={`${PAGE} flex scroll-mt-20 flex-col gap-12 pt-28 sm:pt-36`} data-track-section={track} id={id}>
 			<div className="mx-auto flex max-w-3xl flex-col items-center gap-4 text-center">
 				<h2 className={`text-balance text-[clamp(2.2rem,4.6vw,3.6rem)] text-ink leading-[0.98] ${DISPLAY}`}>
 					{title}
@@ -606,9 +621,13 @@ function Card({ card }: { card: Claim }): ReactElement {
 	);
 }
 
+/** One question; opening it is tracked by the question, since which ones get read is what the FAQ is for. */
 function Faq({ q, children }: { q: string; children: ReactNode }): ReactElement {
+	const onToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
+		if (event.currentTarget.open) track({ name: "faq", question: q });
+	};
 	return (
-		<details className="group border-hairline border-b">
+		<details className="group border-hairline border-b" onToggle={onToggle}>
 			<summary className="flex cursor-pointer items-center justify-between gap-6 py-5 text-ink text-lg [font-variation-settings:'wdth'_112,'wght'_600] hover:text-accent-text">
 				{q}
 				<svg aria-hidden="true" className="size-4 shrink-0" fill="none" viewBox="0 0 16 16">

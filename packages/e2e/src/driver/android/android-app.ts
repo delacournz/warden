@@ -1,4 +1,6 @@
+import { abiMismatch } from "@delacour/warden-core/builds/install";
 import type { Exec } from "@delacour/warden-core/exec";
+import { shellCommand } from "@delacour/warden-core/shell-words";
 import type { AppCommands, DriverResult, Logger } from "../driver.types";
 import { driverErr } from "../errors";
 import { noteSpanDetail } from "../span-detail";
@@ -11,7 +13,6 @@ import {
 	pmClearArgv,
 	pmPathArgv,
 	resolveLauncherArgv,
-	shellCommand,
 	startComponentArgv,
 	startUrlArgv,
 	uninstallArgv,
@@ -200,6 +201,9 @@ export function createAppCommands(deps: AppDeps): AppCommands {
 
 	const install: AppCommands["install"] = async (path) => {
 		launchers.clear();
+		// runs where the device is: on a host, this is the host's check of a build a laptop sent (WDN-RHB)
+		const mismatch = await abiMismatch({ exec, adb, serial, apk: path, ...(deps.physical ? { physical: true } : {}) });
+		if (mismatch !== undefined) return driverErr("E_REFUSED", mismatch, { detail: { reason: "abi_mismatch" } });
 		const res = await hostAdb(installArgv(adb, serial, path));
 		return res.ok && res.text.includes("Success")
 			? ok

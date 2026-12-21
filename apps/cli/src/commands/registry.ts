@@ -326,7 +326,7 @@ export const COMMANDS: readonly CommandEntry[] = [
 	{
 		name: "skill",
 		group: "Setup",
-		summary: "the warden agent skill: show (copy/paste) | install (bunx/npx skills add)",
+		summary: "the warden agent skill: show (copy/paste) | install (pinned skills CLI via bunx/npx)",
 		load: async () => (await import("./skill")).skillCommand,
 	},
 	{
@@ -357,7 +357,8 @@ export const COMMANDS: readonly CommandEntry[] = [
 	{
 		name: "mcp",
 		group: "Setup",
-		summary: "MCP server on stdio: Metro logs, app console, network, eval, tree, logpoints, profiles of `warden dev`",
+		summary:
+			"MCP server on stdio: drive a leased simulator / emulator (snapshot, press, fill, scroll, wait) and debug `warden dev` (Metro logs, console, network, eval, logpoints, profiles)",
 		load: async () => (await import("./mcp")).mcpCommand,
 	},
 	{

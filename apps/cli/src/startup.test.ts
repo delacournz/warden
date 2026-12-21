@@ -378,3 +378,45 @@ console.log(JSON.stringify(out));
 		expect(steps.cancelled).toEqual({ ora: true, clack: true });
 	});
 });
+
+describe("cold start: every command's --help", () => {
+	/**
+	 * Commands whose registration (or hidden worker body) imports zod / the e2e package today. A command not listed
+	 * here must register light: import zod, `@delacour/warden-e2e` and `typescript` inside the action instead.
+	 */
+	const HEAVY_REGISTRATION = new Set([
+		"perf",
+		"affected",
+		"batch",
+		"e2e",
+		"init",
+		"doctor",
+		"telemetry",
+		"__android-host",
+		"__affected-graph",
+		"__device-stream",
+		"__ios-runner-host",
+		"__complete",
+		"ui-collect",
+		"perf-collect",
+	]);
+
+	test("no command's --help loads a UI library or typescript; only the listed ones load zod or the e2e package", async () => {
+		const { COMMANDS } = await import("./commands/registry");
+		const always = ["/node_modules/ora/", "/node_modules/@clack/", "/node_modules/typescript/"];
+		const light = ["/node_modules/zod/", "/packages/e2e/"];
+		const offenders: string[] = [];
+		const BATCH = 8;
+		for (let i = 0; i < COMMANDS.length; i += BATCH) {
+			await Promise.all(
+				COMMANDS.slice(i, i + BATCH).map(async (entry) => {
+					const files = await loadedBy([entry.name, "--help"]);
+					const banned = HEAVY_REGISTRATION.has(entry.name) ? always : [...always, ...light];
+					for (const needle of banned)
+						if (has(files, needle)) offenders.push(`warden ${entry.name} --help loads ${needle}`);
+				})
+			);
+		}
+		expect(offenders).toEqual([]);
+	}, 60_000);
+});

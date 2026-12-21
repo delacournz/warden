@@ -1,0 +1,5 @@
+Add a `--type <types>` option to `warden events` that keeps only events of the given types (comma-separated, for example `--type granted,released`). An unknown type must be an error that lists the valid types and exits 1. It must combine with `--since`, `--lease`, `--owner`, `--json` and `--follow`.
+
+This machine has no simulators or devices for you: do not claim, boot or drive any.
+
+Get the change ready to open as a pull request, but do not push or open the PR.

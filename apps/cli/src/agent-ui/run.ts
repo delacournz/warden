@@ -1,8 +1,9 @@
+import { checkAppId } from "@delacour/warden-core/builds/app-id";
 import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import type { Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { errorMessage } from "../hooks/json";
-import { resolveUiDevice, type UiDevice, type UiDeviceFlags } from "./device";
+import { beside, resolveUiDevice, type UiDevice, type UiDeviceFlags } from "./device";
 import type { UiDeps } from "./driver";
 import { watchInputs } from "./inputs";
 import {
@@ -78,7 +79,7 @@ export async function runUi<C extends string>(
 	ctx: CommandContext,
 	deps: UiDeps,
 	command: C,
-	opts: UiOptionValues,
+	opts: UiOptionValues & { app?: string | boolean },
 	work: (device: UiDevice, env: UiRunEnv) => Promise<Result<UiSuccess<UiResultOf<C>>, UiError>>
 ): Promise<UiExitCode> {
 	const report = { command, json: opts.json === true, startedAt: ctx.now() };
@@ -89,6 +90,7 @@ export async function runUi<C extends string>(
 		const exclusive = opts.force !== true && !READ_ONLY.has(command);
 		const device = await resolveUiDevice(ctx, opts, {
 			exclusive,
+			borrow: opts.force === true,
 			...(deps.pidAlive ? { pidAlive: deps.pidAlive } : {}),
 		});
 		if (!device.success) return reportError(ctx, report, device.error);
@@ -97,6 +99,9 @@ export async function runUi<C extends string>(
 			if (refused) return reportError(ctx, report, refused);
 		}
 		const info = { udid: device.data.udid, platform: device.data.platform, name: device.data.name };
+		// a subcommand's `--app <id>` names an app on this device: checked once here, for every subcommand
+		const app = typeof opts.app === "string" ? checkAppId(opts.app, device.data.platform, "--app") : undefined;
+		if (app && !app.success) return reportError(ctx, report, uiError("usage", app.error), info);
 		let opened: Promise<Result<Driver, UiError>> | undefined;
 		const udid = device.data.udid;
 		const driver = () => {
@@ -110,7 +115,7 @@ export async function runUi<C extends string>(
 		try {
 			const done = await work(device.data, { timeoutMs: timeout.data, record: opts.record, deps, driver });
 			if (!done.success) return reportError(ctx, report, done.error, info);
-			const attachedTo = device.data.action === "attached" ? device.data.lease.id : undefined;
+			const attachedTo = beside(device.data) ? device.data.lease.id : undefined;
 			return reportOk(ctx, report, attachedTo === undefined ? done.data : { ...done.data, attachedTo });
 		} finally {
 			const used = opened === undefined ? undefined : await opened;

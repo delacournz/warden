@@ -6,6 +6,7 @@
 	"pages": [
 		"index",
 		"---Agent control---",
+		"ai-agents",
 		"agent-loop",
 		"ui",
 		"dev",

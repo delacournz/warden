@@ -14,3 +14,10 @@ repos:
         entry: bun run typecheck
         pass_filenames: false
         stages: [pre-push]
+
+      - id: changeset-check
+        name: changeset check
+        language: system
+        entry: bun scripts/signoff/changeset-guard.ts --committed
+        pass_filenames: false
+        stages: [pre-push]

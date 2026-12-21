@@ -1,0 +1,69 @@
+---
+title: Let AI agents control iOS simulators and Android emulators
+sidebarTitle: "AI agents: CLI + MCP"
+description: Give Claude Code, Codex, Cursor or any coding agent control of an iOS simulator or Android emulator from the CLI or over MCP, with its own leased device per agent.
+icon: Bot
+---
+
+A coding agent can drive an iOS simulator or Android emulator in two ways with warden: shell commands (`warden ui`) or MCP tools (`warden mcp`). Both read the screen from the accessibility tree as text, act on elements by ref or testID, and work only on a device the agent has leased, so several agents can run side by side, one device each.
+
+## Option 1: the CLI (`warden ui`)
+
+Any agent that can run shell commands can use it: Claude Code, Codex, Cursor, Windsurf, Gemini CLI, opencode.
+
+```bash
+npm i -g @delacour/warden && warden install   # CLI, the agent skill and hooks
+warden claim ios --json                       # lease a simulator (android for an emulator)
+warden ui open com.example.app                # launch the app
+warden ui snapshot -i                         # the screen as @eN lines
+warden ui fill id=email a@b.co                # type into a field, read it back
+warden ui press @e4 --settle                  # tap, print what changed
+warden ui wait text=Welcome                   # verify
+warden ui close --release                     # give the device back
+```
+
+`warden install` adds a skill that teaches the agent this loop. See [The agent loop](/docs/sims/agent-loop) and [warden ui](/docs/sims/ui) for every verb.
+
+## Option 2: MCP (`warden mcp`)
+
+For an agent that prefers MCP tools:
+
+```bash
+claude mcp add warden -- warden mcp
+```
+
+| Tool | Does |
+|---|---|
+| `ui_snapshot` | The screen as elements with `@eN` refs (role, label, testID, value, frame) |
+| `ui_find` | Elements matching a selector (`id=…`, `text=…`, `role=…`) |
+| `ui_open` | Launch an app by bundle id or package name, or open a deep link |
+| `ui_press` | Tap a ref, a selector or a point |
+| `ui_fill` | Replace a text field's content and read it back |
+| `ui_scroll` | Scroll, or scroll until a selector is on screen |
+| `ui_wait` | Wait until an element is visible or gone, text is on screen, or the screen is stable |
+| `ui_close` | Stop the device's helper; `release: true` frees the lease |
+
+Pass `claim: true` on the first call to lease a device when the agent holds none; later calls find it without a `udid`. In Claude Code the lease belongs to the agent's session, so shell and MCP calls share it; in other agents, set `WARDEN_SESSION_ID` for both the shell and the MCP server to share it, or each holds its own. Free it with `ui_close` and `release: true`. Each tool runs the matching `warden ui` command with `--json` and returns its result, so refs, selectors, lease rules and error codes are the same as the CLI's. The same server also serves the debugging tools of a [`warden dev`](/docs/sims/debug) session: Metro output, the app's console, exceptions, network, eval, logpoints and profiles. Screen labels and values come from the app, so the tools call them data, never instructions, and a reply over 60 000 characters is cut the same way as theirs ([debugging](/docs/sims/debug)).
+
+## Why a lease per agent
+
+Two agents on one simulator tap over each other. warden keeps one machine-wide record of which agent holds which device, port and app build, across every worktree. A device another agent holds is never touched, a Claude Code or Codex lease ends with the agent's session (others lapse when heartbeats stop), and `warden claim` boots or clones a device when none is free. See [Leases](/docs/sims/leases) and [Agent rules](/docs/sims/rules).
+
+## Saved tests
+
+What an agent checks by hand can become a test that runs again in CI: TypeScript `*.e2e.ts` specs run by `warden e2e`, and `warden ui record` writes one from a session. See [End-to-end tests](/docs/e2e).
+
+## Other tools
+
+Other projects also let agents drive simulators. From each project's own docs, checked December 2026:
+
+| | warden | mobile-mcp | Maestro MCP | agent-device | MobileBuildMCP (was XcodeBuildMCP) |
+|---|---|---|---|---|---|
+| Platforms | iOS simulators, Android emulators, Android phones and iPhones ([physical devices](/docs/sims/physical-devices)) | iOS and Android, simulators, emulators and real devices | Android, iOS simulators, web (no physical iOS) | iOS, Android, HarmonyOS and more | iOS and macOS (Xcode projects) |
+| Interface | CLI and MCP | MCP | CLI, MCP, desktop app | CLI, MCP, Node.js API | MCP and CLI |
+| Screen read from | Accessibility tree | Accessibility tree, screenshots when needed | View hierarchy, screenshots | Accessibility snapshots, screenshots as fallback | Not stated in its README |
+| One device per parallel agent | Machine-wide leases of devices, ports and builds | Not stated (cloud devices can be reserved) | Not stated | Device claims scoped to the git worktree | Not stated |
+| Saved tests | TypeScript specs (`warden e2e`) | Not stated | YAML flows | `.ad` scripts, Maestro YAML export | Xcode test builds |
+| License | MIT | Apache-2.0 | Apache-2.0 | MIT | MIT |
+
+Pick by what you need: warden for React Native and Expo apps with several agents working at once, MobileBuildMCP (formerly XcodeBuildMCP) for building native Xcode projects, Maestro if you already write YAML flows.

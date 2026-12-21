@@ -40,7 +40,7 @@ The package is a small node shim plus one prebuilt binary per platform (`@delaco
 
 ```bash
 warden install            # binary + skill, rule and hooks for every detected agent
-warden install --claude   # force Claude Code only: skill (via `skills add`) + rule + SessionEnd hook in ~/.claude/settings.json
+warden install --claude   # force Claude Code only: skill + rule + SessionEnd hook in ~/.claude/settings.json
 warden install --codex    # force Codex only: hooks in $CODEX_HOME/hooks.json
 ```
 
@@ -92,7 +92,8 @@ warden view                                 # the Windows viewer, live over WebR
 ```
 
 - `warden host setup` downloads the Mac's binary on the PC. It uses `gh` when it is logged in, and otherwise the public GitHub release over HTTPS. Either way the binary is checked against the release's `checksums.txt`.
-- Under WSL on x64, `warden view` downloads `warden-viewer-win32-x64.tgz` once per version, checks it against `SHA256SUMS`, unpacks it to `%LOCALAPPDATA%\warden\viewer\<version>\` on the Windows drive and launches `warden-viewer.exe` through WSL interop. WSL is detected from `WSL_DISTRO_NAME` / `WSL_INTEROP` or a `microsoft` kernel. `WARDEN_VIEWER_PATH=/mnt/c/…/warden-viewer.exe` overrides the download.
+- Under WSL on x64, `warden view` downloads `warden-viewer-win32-x64.tgz` once per version, checks it against `SHA256SUMS`, unpacks it to `%LOCALAPPDATA%\warden\viewer\<version>\` on the Windows drive and launches `warden-viewer.exe` through WSL interop. WSL is detected from `WSL_DISTRO_NAME` / `WSL_INTEROP` or a `microsoft` kernel. `WARDEN_VIEWER_PATH=/mnt/c/…/warden-viewer.exe` overrides the download. `WARDEN_VIEWER_URL` replaces the release as the place it downloads from (a mirror holding the tarball and `SHA256SUMS`): `https:`, `http://localhost` / `127.0.0.1`, or `file:`; anything else is refused.
+- The viewer tarball is unpacked only when it holds nothing but files, directories and symbolic links that stay inside it, all under its own root, and can be read through to its end. Files keep the modes they were packed with (less setuid, setgid and group / other write), so a signed `.app` keeps its execute bits.
 - The first launch after a download gets 15 s to find a direct path to the Mac, because Windows may scan the new `.exe` or ask about the firewall. After that the limit is 5 s. With no path, you get the screenshot page.
 - WSL on arm64 has no viewer build yet. `warden view --browser` shows the screenshot page.
 

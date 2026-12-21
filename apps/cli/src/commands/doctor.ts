@@ -12,7 +12,7 @@ import { hasWardenHook } from "../hooks/claude-settings";
 import { codexConfigPath, codexHooksPath, codexTomlHasWardenHook } from "../hooks/codex-hooks";
 import { errorMessage } from "../hooks/json";
 import { NPM_PACKAGE } from "../npm/platforms";
-import { emit, plural } from "../output";
+import { emit, plural, reportError, warn } from "../output";
 import { RULE_MD, staleSkillFiles } from "../skill";
 import { SYMBOLS } from "../ui";
 import { type BuildInfo, currentBuild } from "../update/build-info";
@@ -270,6 +270,8 @@ export type DoctorDeps = {
 	leases?: LeaseDoctorDeps;
 	/** `--fetch-helper` may take the latest release's helper when this version has no release (builds from a checkout) */
 	fallbackToLatest?: boolean;
+	/** the sha256 of this version's helper tarball that a release binary carries: `--fetch-helper` accepts no other */
+	pinnedHelperSha256?: string;
 };
 
 /** `fetched`: downloaded into `$WARDEN_HOME/simd/<version>`; `present`: a helper that wins over that one was already there. */
@@ -312,13 +314,19 @@ async function fetchHelperFor(
 		version: deps.helper.version,
 		wardenHome: wardenHome(ctx.env),
 		fallbackToLatest: deps.fallbackToLatest === true,
+		...(deps.pinnedHelperSha256 !== undefined ? { pinnedSha256: deps.pinnedHelperSha256 } : {}),
 	});
 	if (!result.success) return result;
+	if (result.data.checksum === "published") {
+		warn(
+			ctx,
+			"warden doctor: --fetch-helper: this build carries no warden-simd checksum: the download was checked against the SHA256SUMS served with it"
+		);
+	}
 	if (result.data.release === "latest") {
-		ctx.err(
-			ctx.ui.color.yellow(
-				`warden doctor: --fetch-helper: no release v${deps.helper.version} yet, took the latest release's warden-simd`
-			)
+		warn(
+			ctx,
+			`warden doctor: --fetch-helper: no release v${deps.helper.version} yet, took the latest release's warden-simd`
 		);
 	}
 	if (!json) ctx.out(`fetched warden-simd → ${result.data.dir} (${result.data.url})`);
@@ -335,7 +343,7 @@ async function doctor(
 	if (opts.fetchHelper) {
 		const result = await fetchHelperFor(ctx, deps, opts.json);
 		if (!result.success) {
-			ctx.err(color.red(`warden doctor: --fetch-helper: ${result.error}`));
+			reportError(ctx, "doctor", `--fetch-helper: ${result.error}`);
 			return 1;
 		}
 		fetched = result.data;
@@ -376,7 +384,7 @@ export function createDoctorCommand(deps: DoctorDeps): Command {
 				.option("--json", "machine-readable output")
 				.action(async (opts) => {
 					if (opts.fix === true && opts.leases !== true) {
-						ctx.err(ctx.ui.color.red("warden doctor: --fix needs --leases"));
+						reportError(ctx, "doctor", "--fix needs --leases");
 						return done(2);
 					}
 					if (opts.leases === true) {
@@ -394,8 +402,12 @@ export function createDoctorCommand(deps: DoctorDeps): Command {
 	});
 }
 
+const build = currentBuild();
+const pinnedHelperSha256 = build.channel === "release" ? build.helperSha256 : undefined;
+
 export const doctorCommand: Command = createDoctorCommand({
 	helper: realHelperDeps(),
 	fetch: (url) => fetch(url),
-	fallbackToLatest: currentBuild().channel !== "release",
+	fallbackToLatest: build.channel !== "release",
+	...(pinnedHelperSha256 !== undefined ? { pinnedHelperSha256 } : {}),
 });

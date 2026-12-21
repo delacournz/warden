@@ -1,5 +1,6 @@
 import { bundleIdFor } from "@delacour/warden-core/builds/config";
 import type { ProjectContext } from "@delacour/warden-core/builds/ensure";
+import type { EnsureResult } from "@delacour/warden-core/builds/resolve";
 
 import { parseDuration } from "@delacour/warden-core/duration";
 import { readGitFactsSync } from "@delacour/warden-core/git-facts";
@@ -8,6 +9,7 @@ import { claimPorts, parsePortSpec } from "@delacour/warden-core/ports";
 import type { Owner, Platform } from "@delacour/warden-core/types";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
+import type { HostEnsureDeps } from "../hosts/app";
 import type { HostLease } from "../hosts/claim";
 import type { HostDevDeps, HostDevEnd } from "../hosts/dev";
 import { splitCommand } from "../lease-session";
@@ -105,6 +107,36 @@ async function launchOnHost(
 	}
 }
 
+/** What `ensureDevAppOnHost` calls; tests replace them. */
+export type DevAppOnHostDeps = Pick<HostEnsureDeps, "arch" | "install"> & {
+	ensureAppFor?: (ctx: CommandContext) => Promise<Result<EnsureResult>>;
+};
+
+/**
+ * `dev --host`'s app step: the dev build resolved here for the host's device (Android: for the host's ABI,
+ * `WARDEN_ANDROID_ABI` on the env `ensureAppFor` sees), then sent and installed there.
+ */
+export async function ensureDevAppOnHost(
+	ctx: CommandContext,
+	req: Pick<HostDevRequest, "owner" | "platform" | "app">,
+	lease: HostLease,
+	deps: DevAppOnHostDeps = {}
+): Promise<Result<{ source: EnsureResult["source"]; hash: string }>> {
+	const [{ ensureOnHost }, { ensureAppFor, defaultAppDeps }] = await Promise.all([
+		import("../hosts/app"),
+		import("./app"),
+	]);
+	const r = await ensureOnHost(ctx, lease, {
+		resolve: (c) =>
+			deps.ensureAppFor
+				? deps.ensureAppFor(c)
+				: ensureAppFor(c, defaultAppDeps, req.owner, req.platform, undefined, req.app),
+		...(deps.arch ? { arch: deps.arch } : {}),
+		...(deps.install ? { install: deps.install } : {}),
+	});
+	return r.success ? ok({ source: r.data.source, hash: r.data.hash }) : r;
+}
+
 /** The orchestrator's effects for this run: real leases, Metro, ssh and the host's driver. */
 function hostDevDeps(ctx: CommandContext, deps: DevDeps, req: HostDevRequest, bundleId: string): Result<HostDevDeps> {
 	const ttl = req.flags.ttl === undefined ? ok(undefined) : parseDuration(req.flags.ttl);
@@ -169,16 +201,7 @@ function hostDevDeps(ctx: CommandContext, deps: DevDeps, req: HostDevRequest, bu
 			);
 			return r.success ? ok({ url: r.data.url, exited: r.data.proc.exited, stop: r.data.stop }) : r;
 		},
-		ensureApp: async (lease) => {
-			const [{ ensureOnHost }, { ensureAppFor, defaultAppDeps }] = await Promise.all([
-				import("../hosts/app"),
-				import("./app"),
-			]);
-			const r = await ensureOnHost(ctx, lease, {
-				resolve: () => ensureAppFor(ctx, defaultAppDeps, req.owner, req.platform, undefined, req.app),
-			});
-			return r.success ? ok({ source: r.data.source, hash: r.data.hash }) : r;
-		},
+		ensureApp: (lease) => ensureDevAppOnHost(ctx, req, lease),
 		openTunnel: async (port) => (await import("../hosts/tunnel")).openTunnel(ctx, req.host, port),
 		launch: (lease, url) => launchOnHost(ctx, lease, req, bundleId, url),
 		ready: (info) => {

@@ -1,12 +1,16 @@
 import { existsSync, unlinkSync } from "node:fs";
 import net from "node:net";
+import { ensureSocketDir, listenOwnerOnly, restrictSocket, type SocketScope } from "@delacour/warden-core/private-fs";
+import { runnerAuthLine } from "@delacour/warden-e2e/driver/ios/device/runner-protocol";
 import type { Result } from "@delacour/warden-types/result";
 import type { RunnerAddress } from "./types";
 
 /**
  * A unix socket in front of the runner's TCP listener, so the TS side keeps `socketTransport` / `connectSimd`
  * and never learns about tunnel addresses. One upstream TCP connection per client, bytes copied both ways with
- * backpressure (a slow reader pauses the writer instead of buffering a screenshot in memory).
+ * backpressure (a slow reader pauses the writer instead of buffering a screenshot in memory). Each upstream
+ * connection opens with the session's auth line, written here: clients of the socket (owner-only) never hold the
+ * token, and the runner's `ready` event, its answer to the auth line, is the first thing they read.
  */
 export type RunnerProxy = {
 	socketPath: string;
@@ -26,6 +30,8 @@ export type ProxyOptions = {
 	target: () => RunnerAddress | undefined;
 	now: () => number;
 	log?: (line: string) => void;
+	/** where warden's own socket directories are (tests) */
+	socketScope?: SocketScope;
 };
 
 /** Copy `from` to `to`, pausing `from` while `to` is full. */
@@ -73,6 +79,7 @@ export function startProxy(opts: ProxyOptions): Promise<Result<RunnerProxy, stri
 			upstream.destroy();
 		};
 		upstream.once("connect", () => {
+			upstream.write(runnerAuthLine(address.token));
 			forward(client, upstream, touch);
 			forward(upstream, client, touch);
 			client.resume();
@@ -94,29 +101,37 @@ export function startProxy(opts: ProxyOptions): Promise<Result<RunnerProxy, stri
 		server.once("error", (error) =>
 			resolve({ success: false, error: `cannot listen on ${opts.socketPath}: ${error.message}` })
 		);
+		const socketDir = ensureSocketDir(opts.socketPath, opts.socketScope);
+		if (!socketDir.success) {
+			resolve({ success: false, error: socketDir.error });
+			return;
+		}
 		unlinkQuietly(opts.socketPath);
-		server.listen(opts.socketPath, () => {
-			resolve({
-				success: true,
-				data: {
-					socketPath: opts.socketPath,
-					connections: () => clients.size,
-					lastActivity: () => activity,
-					broadcast: async (line) => {
-						await Promise.all(
-							[...clients].map((client) => new Promise<void>((done) => client.write(`${line}\n`, () => done())))
-						);
+		listenOwnerOnly(() =>
+			server.listen(opts.socketPath, () => {
+				restrictSocket(opts.socketPath);
+				resolve({
+					success: true,
+					data: {
+						socketPath: opts.socketPath,
+						connections: () => clients.size,
+						lastActivity: () => activity,
+						broadcast: async (line) => {
+							await Promise.all(
+								[...clients].map((client) => new Promise<void>((done) => client.write(`${line}\n`, () => done())))
+							);
+						},
+						close: () =>
+							new Promise<void>((done) => {
+								for (const client of clients) client.destroy();
+								server.close(() => {
+									unlinkQuietly(opts.socketPath);
+									done();
+								});
+							}),
 					},
-					close: () =>
-						new Promise<void>((done) => {
-							for (const client of clients) client.destroy();
-							server.close(() => {
-								unlinkQuietly(opts.socketPath);
-								done();
-							});
-						}),
-				},
-			});
-		});
+				});
+			})
+		);
 	});
 }

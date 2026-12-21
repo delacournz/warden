@@ -39,9 +39,62 @@ describe("workflow triggers", () => {
 		expect(workflow.on.push?.branches).toBeUndefined();
 	});
 
-	test("ci.yml is workflow_dispatch only", async () => {
+	test("ci.yml runs on workflow_dispatch and (Dependabot-gated) pull_request, never a push", async () => {
 		const { workflow } = await load("ci.yml");
-		expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+		expect(Object.keys(workflow.on).sort()).toEqual(["pull_request", "workflow_dispatch"]);
+	});
+});
+
+type Step = { name?: string; run?: string; uses?: string };
+type Job = {
+	needs?: string | string[];
+	environment?: string;
+	permissions?: Record<string, string>;
+	env?: Record<string, string>;
+	steps: Step[];
+};
+
+describe("release.yml mcp-registry job", () => {
+	async function job(): Promise<Job> {
+		const { text } = await load("release.yml");
+		const jobs = (Bun.YAML.parse(text) as { jobs: Record<string, Job> }).jobs;
+		const found = jobs["mcp-registry"];
+		if (!found) throw new Error("release.yml has no mcp-registry job");
+		return found;
+	}
+	const script = (j: Job) => j.steps.map((step) => step.run ?? "").join("\n");
+
+	test("runs after npm publish, on its own, with only an OIDC token and read access", async () => {
+		const j = await job();
+		expect(j.needs).toEqual(["publish"]);
+		expect(j.permissions).toEqual({ contents: "read", "id-token": "write" });
+		expect(j.environment).toBeUndefined();
+	});
+
+	test("installs a pinned mcp-publisher whose Sigstore bundle verifies, never releases/latest", async () => {
+		const j = await job();
+		expect(j.env?.MCP_PUBLISHER_VERSION).toMatch(/^v\d+\.\d+\.\d+$/);
+		const run = script(j);
+		expect(run).toContain("cosign verify-blob");
+		expect(run).toContain(
+			"https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}"
+		);
+		expect(run).not.toContain("releases/latest");
+	});
+
+	test("publishes the staged server.json over OIDC after checking npm carries its mcpName", async () => {
+		const run = script(await job());
+		expect(run).toContain("dist/npm/server.json");
+		expect(run).toContain("mcpName");
+		expect(run).toContain("login github-oidc");
+		expect(run).toContain("publish");
+		expect(run.indexOf("login github-oidc")).toBeLessThan(run.lastIndexOf("mcp-publisher publish"));
+	});
+
+	test("never checks out or installs the repo: it only reads the build artifact", async () => {
+		const j = await job();
+		expect(j.steps.some((step) => step.uses?.startsWith("actions/checkout"))).toBe(false);
+		expect(script(j)).not.toMatch(/\bbun install\b|\bnpm (ci|install)\b/);
 	});
 });
 
@@ -255,4 +308,29 @@ describe("alpha.yml viewer", () => {
 		expect(release?.run).toContain("viewer-assets/warden-viewer-*.tgz");
 		expect(runs(publish)).toContain("for target in darwin-arm64 darwin-x64 win32-x64");
 	});
+});
+
+describe("build order: the helper tarball is packed before the binaries", () => {
+	type Step = { name?: string; run?: string };
+	async function buildSteps(file: string): Promise<Step[]> {
+		const text = await Bun.file(join(WORKFLOWS, file)).text();
+		const parsed = Bun.YAML.parse(text) as { jobs: { build: { steps: Step[] } } };
+		return parsed.jobs.build.steps;
+	}
+
+	for (const file of ["release.yml", "alpha.yml"]) {
+		test(`${file}: the binaries must carry the helper tarball's sha256`, async () => {
+			const steps = await buildSteps(file);
+			const names = steps.map((step) => step.name ?? "");
+			const helper = names.indexOf("Build warden-simd");
+			const stream = names.indexOf("Build warden-stream");
+			const pack = names.indexOf("Pack warden-simd release asset");
+			const binaries = names.indexOf("Build release binaries");
+			expect(helper).toBeGreaterThanOrEqual(0);
+			expect(pack).toBeGreaterThan(helper);
+			expect(pack).toBeGreaterThan(stream);
+			expect(binaries).toBeGreaterThan(pack);
+			expect(steps[binaries]?.run).toContain("--require-helper-asset");
+		});
+	}
 });

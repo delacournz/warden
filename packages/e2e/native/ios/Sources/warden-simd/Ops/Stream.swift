@@ -94,6 +94,9 @@ final class StreamSlot<Value>: @unchecked Sendable {
 
   var current: Value? { lock.withLock { value } }
 
+  /// Starts that took a generation and are not done with their open yet (tests order racing starts on it).
+  var startsInFlight: Int { lock.withLock { starting } }
+
   func start(_ open: () async throws -> Value) async throws -> Value {
     let (turns, myTurn) = AsyncStream<Void>.makeStream()
     let turnOver = Task { for await _ in turns {} }

@@ -172,6 +172,7 @@ describe("what it ranks for", () => {
 				"Does warden work with Expo?",
 				"How is warden different from Detox or Maestro?",
 				"Can an AI coding agent write and run my E2E tests?",
+				"How do I let Claude Code control an iOS simulator or Android emulator?",
 			])
 		);
 	});

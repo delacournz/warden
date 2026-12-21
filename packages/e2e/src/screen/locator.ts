@@ -1233,7 +1233,13 @@ export function textOf(entry: NodeEntry): string {
 	return normalizeText(entry.name ?? "") || entry.subtreeText;
 }
 
-/** A look that starts this soon after an input, with no earlier look of the same screen, is checked by one more. */
+/**
+ * A look that starts this soon after an input, with no earlier look of the same screen, is checked by one more.
+ * Do not also defer the first look after an input: `driver.tap` returns once the HID press is over and an AX read queues
+ * behind the app's main thread, so a look 0-1 ms after a tap already shows the result. Holding the first check to
+ * `pollMs` and the first `expect` look to 100 ms saved 6 snapshots of 183 per rep and cost +7.7 s on a 53.6 s suite;
+ * it was reverted.
+ */
 const STABLE_INPUT_GAP_MS = 300;
 /** At most this many extra looks wait for a frame to hold still; then the latest one is used. */
 const MAX_STABILITY_LOOKS = 2;

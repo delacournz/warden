@@ -1,6 +1,7 @@
 {
 	"$schema": "https://turbo.build/schema.json",
 	"concurrency": "30",
+	"agentGuidance": false,
 	"tasks": {
 		// Transit node: no package has a `transit` script, so it does no work. It exists so that
 		// `typecheck` / `test` depend on every internal dependency's *files* (hash only) without
@@ -27,7 +28,7 @@
 		// honest if the hash covers everything the task reads. A package's own files and its declared
 		// workspace dependencies (via `transit`) are covered by default. Anything else a task reads MUST
 		// be declared below as a `$TURBO_ROOT$/…` input or a `<pkg>#transit` dependency. A test that reads
-		// outside its workspace without one replays stale greens: AGENTS.md § Signoff.
+		// outside its workspace without one replays stale greens (scripts/signoff/turbo-cache.test.ts).
 		"typecheck": { "dependsOn": ["transit"], "cache": true, "outputs": [] },
 		// Biome only reads its own package plus the shared config; no dependency can change its verdict,
 		// so no `transit` edge. `.gitignore` because the shared config sets `vcs.useIgnoreFile`. The
@@ -117,7 +118,9 @@
 
 		// changeset-config.test imports apps/cli/scripts/release and reads every workspace
 		// package.json, the changeset config and the workflows; workflows.test reads .github/workflows;
-		// e2e-action.test runs .github/actions/e2e/artifacts.sh and reads its action.yml.
+		// e2e-action.test runs .github/actions/e2e/artifacts.sh and reads its action.yml;
+		// repo-hardening.test runs evidence.sh and reads dependabot.yml, CODEOWNERS, SECURITY.md, the
+		// docs Dockerfile, the EAS workflows and the bench's EAS script.
 		"@delacour/warden-release#typecheck": {
 			"dependsOn": ["transit", "@delacour/warden#transit"],
 			"cache": true,
@@ -135,13 +138,27 @@
 				"$TURBO_ROOT$/scripts/*/package.json",
 				"$TURBO_ROOT$/.changeset/config.json",
 				"$TURBO_ROOT$/.github/workflows/**",
-				"$TURBO_ROOT$/.github/actions/**"
+				"$TURBO_ROOT$/.github/actions/**",
+				"$TURBO_ROOT$/.github/dependabot.yml",
+				"$TURBO_ROOT$/.github/CODEOWNERS",
+				"$TURBO_ROOT$/SECURITY.md",
+				"$TURBO_ROOT$/apps/docs/Dockerfile",
+				"$TURBO_ROOT$/apps/example/.eas/workflows/**",
+				"$TURBO_ROOT$/packages/e2e-bench/scripts/eas-bench.sh"
 			]
 		},
 
 		// The drift guard reads .github/workflows/ci.yml; the cpu-guard tests spawn `bun run bench`
 		// from the repo root (root package.json -> packages/e2e-bench and its baselines);
-		// turbo-cache.test.ts reads turbo.jsonc and every workspace package.json.
+		// turbo-cache.test.ts reads turbo.jsonc and every workspace package.json. repo-rules.test.ts
+		// scans workspace biome/tsconfig files, sources, scripts, workflows and the docs Dockerfile.
+		// tsconfig includes .claude/hooks/*.ts (the guard hook and its tests).
+		"@delacour/warden-signoff#typecheck": {
+			"dependsOn": ["transit"],
+			"cache": true,
+			"outputs": [],
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.claude/hooks/*.ts"]
+		},
 		"@delacour/warden-signoff#test": {
 			"dependsOn": ["transit", "@delacour/warden-e2e-bench#transit"],
 			"cache": true,
@@ -153,7 +170,28 @@
 				"$TURBO_ROOT$/apps/*/package.json",
 				"$TURBO_ROOT$/packages/*/package.json",
 				"$TURBO_ROOT$/scripts/*/package.json",
-				"$TURBO_ROOT$/.github/workflows/ci.yml"
+				"$TURBO_ROOT$/.github/workflows/*.yml",
+				"$TURBO_ROOT$/apps/*/biome.jsonc",
+				"$TURBO_ROOT$/packages/*/biome.jsonc",
+				"$TURBO_ROOT$/scripts/*/biome.jsonc",
+				"$TURBO_ROOT$/scripts/*/*.ts",
+				"$TURBO_ROOT$/.claude/hooks/*.ts",
+				"$TURBO_ROOT$/packages/*/tsconfig.json",
+				"$TURBO_ROOT$/apps/*/src/**",
+				"$TURBO_ROOT$/packages/*/src/**",
+				// repo-rules.test.ts's design-system scan also reads these (every tracked .ts/.tsx/.css outside src/)
+				"$TURBO_ROOT$/apps/cli/scripts/**",
+				"$TURBO_ROOT$/apps/example/*.ts",
+				"$TURBO_ROOT$/apps/example/demos/**",
+				"$TURBO_ROOT$/apps/example/e2e/**",
+				"$TURBO_ROOT$/apps/example/modules/*/*.ts",
+				"$TURBO_ROOT$/apps/example/scripts/**",
+				"$TURBO_ROOT$/packages/*/scripts/**",
+				"$TURBO_ROOT$/packages/e2e-bench/suites/**",
+				"$TURBO_ROOT$/packages/e2e/native/scripts/**",
+				"$TURBO_ROOT$/packages/e2e/native/android/scripts/**",
+				"$TURBO_ROOT$/apps/docs/Dockerfile",
+				"$TURBO_ROOT$/apps/docs/vite.config.*"
 			]
 		}
 	}

@@ -5,7 +5,9 @@ import { basename, join } from "node:path";
 import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import { type Exec, execError } from "../exec";
 import { androidTools } from "../providers/android";
+import { adbShellArgv } from "../shell-words";
 import type { Platform } from "../types";
+import { ANDROID_ABIS, WARDEN_ANDROID_ABI_ENV } from "./android-abi";
 import { type DeviceIo, installOnPhone, probePhone, uninstallFromPhone } from "./install-device";
 import type { InstalledApp } from "./resolve";
 
@@ -63,7 +65,7 @@ export type InstallerDeps = {
 	fileDigest?: FileDigest;
 };
 
-/** A device to install onto: iOS simulator udid / Android emulator or phone serial. `physical`: a real phone (ABI check before installing). */
+/** A device to install onto: iOS simulator udid / Android emulator or phone serial. `physical`: a real phone (phone-worded ABI check). */
 export type InstallTarget = { platform: Platform; deviceId: string; physical?: boolean };
 
 const INSTALL_TIMEOUT_MS = 10 * 60_000;
@@ -84,7 +86,7 @@ export function installArgv(target: InstallTarget, appPath: string, env: Install
 export function probeArgv(target: InstallTarget, bundleId: string, env: InstallerDeps["env"]): string[] {
 	return target.platform === "ios"
 		? ["xcrun", "simctl", "get_app_container", target.deviceId, bundleId]
-		: [androidTools(env).adb, "-s", target.deviceId, "shell", "pm", "path", bundleId];
+		: adbShellArgv([androidTools(env).adb, "-s", target.deviceId], ["pm", "path", bundleId]);
 }
 
 /**
@@ -181,7 +183,7 @@ async function androidMatchesArtifact(
 		.find((line) => line.endsWith(".apk"));
 	if (!apk) return ok(false);
 	const [onDevice, cached] = await Promise.all([
-		out(deps, [androidTools(deps.env).adb, "-s", target.deviceId, "shell", "sha256sum", apk]),
+		out(deps, adbShellArgv([androidTools(deps.env).adb, "-s", target.deviceId], ["sha256sum", apk])),
 		(deps.fileDigest ?? nodeFileDigest)(artifactPath),
 	]);
 	const installed = onDevice?.split(/\s+/)[0];
@@ -239,15 +241,25 @@ export function apkAbis(entries: string): string[] {
 	return [...abis];
 }
 
+/** Each of the ABI check's two reads; a slower one lets the install go on. */
+const ABI_CHECK_TIMEOUT_MS = 30_000;
+
+/** What `abiMismatch` reads: an APK, and the device it would go on through `adb`. */
+export type AbiCheck = { exec: Exec; adb: string; serial: string; apk: string; physical?: boolean };
+
 /**
- * A phone only runs the ABIs in `ro.product.cpu.abilist`. An APK whose `lib/<abi>/` folders share none with them
- * installs and then crashes on launch (`warden e2e` defaults to the `simulator` kind, x86_64 on an Intel host),
- * so it is refused here with the way out. Best effort: an APK or ABI list that cannot be read lets the install go on.
+ * A device only runs the ABIs in `ro.product.cpu.abilist`. An APK whose `lib/<abi>/` folders share none with them
+ * installs and then crashes on launch, so it is refused with the way out: a phone needs an arm64 kind (`warden e2e`
+ * defaults to `simulator`, built for this machine's CPU), an emulator a build for its ABI (`WARDEN_ANDROID_ABI`; a
+ * Linux laptop's x86_64 build on an Apple-silicon host's emulator). Best effort: an APK or ABI list that cannot be read
+ * lets the install go on.
  */
-async function abiMismatch(deps: InstallerDeps, target: InstallTarget, appPath: string): Promise<string | undefined> {
+export async function abiMismatch(check: AbiCheck): Promise<string | undefined> {
+	const run = (argv: string[]) =>
+		check.exec(argv, { timeoutMs: ABI_CHECK_TIMEOUT_MS }).catch(() => ({ exitCode: 1, stdout: "", stderr: "" }));
 	const [listing, props] = await Promise.all([
-		deps.exec(["unzip", "-Z1", appPath]),
-		deps.exec([androidTools(deps.env).adb, "-s", target.deviceId, "shell", "getprop", "ro.product.cpu.abilist"]),
+		run(["unzip", "-Z1", check.apk]),
+		run([check.adb, "-s", check.serial, "shell", "getprop", "ro.product.cpu.abilist"]),
 	]);
 	if (listing.exitCode !== 0 || props.exitCode !== 0) return undefined;
 	const wanted = apkAbis(listing.stdout);
@@ -257,9 +269,16 @@ async function abiMismatch(deps: InstallerDeps, target: InstallTarget, appPath: 
 		.map((abi) => abi.trim())
 		.filter((abi) => abi !== "");
 	if (wanted.length === 0 || supported.length === 0 || wanted.some((abi) => supported.includes(abi))) return undefined;
+	if (check.physical === true) {
+		return (
+			`abi_mismatch: ${check.apk} has native code for ${wanted.join(", ")} but ${check.serial} runs ${supported.join(", ")}. ` +
+			"Install an arm64 build instead: use the `dev` or `release` build kind (the `simulator` kind targets the host CPU)"
+		);
+	}
+	const abi = supported.find((a) => (ANDROID_ABIS as readonly string[]).includes(a)) ?? supported[0];
 	return (
-		`abi_mismatch: ${appPath} has native code for ${wanted.join(", ")} but ${target.deviceId} runs ${supported.join(", ")}. ` +
-		"Install an arm64 build instead: use the `dev` or `release` build kind (the `simulator` kind targets the host CPU)"
+		`abi_mismatch: ${check.apk} has native code for ${wanted.join(", ")} but the emulator ${check.serial} runs ${supported.join(", ")}. ` +
+		`Rebuild it for the emulator: ${WARDEN_ANDROID_ABI_ENV}=${abi} (app ensure --lease and dev --host set it from the host)`
 	);
 }
 
@@ -287,8 +306,14 @@ export async function installAndProbe(
 	bundleId: string
 ): AsyncResult<InstalledApp> {
 	if (isPhoneIos(target)) return installOnPhone(phoneDeps(deps), target.deviceId, appPath, bundleId);
-	if (target.platform === "android" && target.physical === true) {
-		const mismatch = await abiMismatch(deps, target, appPath);
+	if (target.platform === "android") {
+		const mismatch = await abiMismatch({
+			exec: deps.exec,
+			adb: androidTools(deps.env).adb,
+			serial: target.deviceId,
+			apk: appPath,
+			...(target.physical === true ? { physical: true } : {}),
+		});
 		if (mismatch !== undefined) return err(mismatch);
 	}
 	const argv = installArgv(target, appPath, deps.env);
@@ -338,7 +363,7 @@ const DATA_SUBDIRS = ["Documents", "Library/Caches", "Library/Preferences", "tmp
 export function resetArgv(target: InstallTarget, bundleId: string, env: InstallerDeps["env"]): string[] {
 	return target.platform === "ios"
 		? ["xcrun", "simctl", "privacy", target.deviceId, "reset", "all", bundleId]
-		: [androidTools(env).adb, "-s", target.deviceId, "shell", "pm", "clear", bundleId];
+		: adbShellArgv([androidTools(env).adb, "-s", target.deviceId], ["pm", "clear", bundleId]);
 }
 
 /** Remove every entry of `dir` except the container metadata plist. */

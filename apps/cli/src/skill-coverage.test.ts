@@ -74,7 +74,7 @@ function options(cmd: CommandUnknownOpts): string[] {
 }
 
 const HINT =
-	"document it in skills/warden (SKILL.md quick reference or the matching references/*.md), or list it in apps/cli/src/skill-coverage.data.ts with why agents never need it — see .claude/rules/skill-sync.md";
+	"document it in skills/warden (SKILL.md quick reference or the matching references/*.md), or list it in apps/cli/src/skill-coverage.data.ts with why agents never need it";
 
 describe("the warden skill covers the CLI", () => {
 	test("every visible command and subcommand is in the skill or deliberately omitted", () => {
@@ -92,7 +92,7 @@ describe("the warden skill covers the CLI", () => {
 	});
 
 	test("every `warden mcp` tool is named in the skill", () => {
-		const missing = wardenTools()
+		const missing = wardenTools({ now: () => 0, ui: async () => ({ exitCode: 0, stdout: "" }) })
 			.map((t) => t.name)
 			.filter((name) => {
 				const family = name.replace(/_[a-z]+$/, "_*");

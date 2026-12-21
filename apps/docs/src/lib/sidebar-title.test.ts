@@ -28,6 +28,11 @@ describe("docsSchema", () => {
 		const parsed = docsSchema.parse({ title: "Write React Native E2E tests", sidebarTitle: "Write specs" });
 		expect(parsed.sidebarTitle).toBe("Write specs");
 	});
+
+	test("rejects a page without a title", () => {
+		expect(() => docsSchema.parse({})).toThrow();
+		expect(() => docsSchema.parse({ sidebarTitle: "Write specs" })).toThrow();
+	});
 });
 
 /**
