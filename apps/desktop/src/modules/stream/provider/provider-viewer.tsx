@@ -96,6 +96,9 @@ export function useProviderSession({ info, showNotice }: SessionArgs<api.Provide
 		requestClose,
 		statusDetail: null,
 		overlays,
+		conditions: null,
+		conditionsRefused: false,
+		answers: null,
 	};
 }
 
