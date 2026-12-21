@@ -78,7 +78,8 @@ export type ConditionSet =
 export type ConditionFrame =
 	| { type: "condition"; id: string; set: ConditionSet }
 	| { type: "conditionsQuery"; id: string }
-	| { type: "conditionsReset"; id: string; area?: ConditionArea };
+	| { type: "conditionsReset"; id: string; area?: ConditionArea }
+	| { type: "conditionsReset"; id: string; area: "permissions"; bundleId: string };
 
 /** The device's answer to every condition frame (and an unsolicited push when it has one). */
 export type DeviceConditions = {

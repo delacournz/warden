@@ -96,15 +96,15 @@ export function PermissionsTile({
 					);
 				})}
 			</ul>
-			{set > 0 && (
+			{set > 0 && bundleId && (
 				<Button
 					size="xs"
 					variant="ghost"
 					disabled={disabled}
-					onClick={() => send({ kind: "reset", area: "permissions" })}
+					onClick={() => send({ kind: "resetPermissions", bundleId })}
 					className="mt-1 text-muted-foreground"
 				>
-					Reset all permissions
+					Reset this app's permissions
 				</Button>
 			)}
 		</ExpandTile>

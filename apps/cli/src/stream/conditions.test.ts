@@ -103,6 +103,20 @@ describe("parseConditionFrame", () => {
 			if (!parsed.success) expect(parsed.error).toEqual({ id: "a", message });
 		}
 	});
+	test("a reset takes a bundle id only with area permissions", () => {
+		expect(parseConditionFrame("conditionsReset", { id: "r", area: "permissions", bundleId: "com.a" })).toEqual({
+			success: true,
+			data: { type: "conditionsReset", id: "r", area: "permissions", bundleId: "com.a" },
+		});
+		const cases: [object, string][] = [
+			[{ id: "r", area: "a11y", bundleId: "com.a" }, "bundleId goes with area permissions"],
+			[{ id: "r", bundleId: "com.a" }, "bundleId goes with area permissions"],
+			[{ id: "r", area: "permissions", bundleId: "../x" }, "bundleId is not a bundle id"],
+		];
+		for (const [frame, message] of cases) {
+			expect(parseConditionFrame("conditionsReset", frame)).toEqual({ success: false, error: { id: "r", message } });
+		}
+	});
 });
 
 describe("viewer conditions", () => {
@@ -156,6 +170,24 @@ describe("viewer conditions", () => {
 		expect(query.bundleId).toBe("com.b");
 		expect(query.permissions).toEqual({});
 		expect(query.changed).toEqual(["permissions"]);
+	});
+	test("a permissions reset with a bundle id resets only that app's grants", async () => {
+		const t = rig();
+		await t.send({
+			type: "condition",
+			id: "1",
+			set: { area: "permissions", grants: { camera: "denied" }, bundleId: "com.a" },
+		});
+		await t.send({
+			type: "condition",
+			id: "2",
+			set: { area: "permissions", grants: { photos: "granted" }, bundleId: "com.b" },
+		});
+		const reset = await t.send({ type: "conditionsReset", id: "r", area: "permissions", bundleId: "com.a" });
+		expect(reset).toMatchObject({ bundleId: "com.a", permissions: {}, changed: ["permissions"] });
+		writeState(t.ctx, "SIM-1", { generation: 0, updatedAt: 0, app: "com.b" });
+		const query = await t.send({ type: "conditionsQuery", id: "q" });
+		expect(query.permissions).toEqual({ photos: "granted" });
 	});
 
 	test("appearance is recorded with its first previous value and reset puts that back", async () => {

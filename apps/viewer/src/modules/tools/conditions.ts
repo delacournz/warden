@@ -21,11 +21,16 @@ import { type Coordinates, LOCATION_PRESETS } from "../interaction/location.ts";
 export type ToolsIntent =
 	| { kind: "set"; set: ConditionSet }
 	| { kind: "reset"; area?: ConditionArea }
+	/** the grants of one app (the Permissions tile's app), leaving other apps' alone */
+	| { kind: "resetPermissions"; bundleId: string }
 	| { kind: "query" };
 
 export function frameFor(intent: ToolsIntent, id: string): ConditionFrame {
 	if (intent.kind === "set") return { type: "condition", id, set: intent.set };
 	if (intent.kind === "query") return { type: "conditionsQuery", id };
+	if (intent.kind === "resetPermissions") {
+		return { type: "conditionsReset", id, area: "permissions", bundleId: intent.bundleId };
+	}
 	return intent.area ? { type: "conditionsReset", id, area: intent.area } : { type: "conditionsReset", id };
 }
 
@@ -270,6 +275,7 @@ export function pendingKeys(intents: readonly ToolsIntent[]): string[] {
 	return intents.flatMap((intent): string[] => {
 		if (intent.kind === "query") return [];
 		if (intent.kind === "reset") return intent.area ? [intent.area] : [...ALL_AREAS];
+		if (intent.kind === "resetPermissions") return ["permissions"];
 		const { set } = intent;
 		if (set.area === "a11y") return Object.keys(set.op).map((k) => `a11y.${k}`);
 		if (set.area === "permissions") return Object.keys(set.grants).map((k) => `permissions.${k}`);

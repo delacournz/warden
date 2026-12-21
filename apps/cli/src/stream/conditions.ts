@@ -82,7 +82,9 @@ export type ConditionSet =
 export type ConditionFrame =
 	| { type: "condition"; id: string; set: ConditionSet }
 	| { type: "conditionsQuery"; id: string }
-	| { type: "conditionsReset"; id: string; area?: ViewerArea };
+	| { type: "conditionsReset"; id: string; area?: ViewerArea }
+	/** one app's grants (the panel's Permissions tile), other apps' left as they are */
+	| { type: "conditionsReset"; id: string; area: "permissions"; bundleId: string };
 
 export const CONDITION_FRAME_TYPES: readonly ConditionFrame["type"][] = [
 	"condition",
@@ -259,6 +261,22 @@ function parseSet(set: unknown): Result<ConditionSet, string> {
 	}
 }
 
+/** A `conditionsReset` frame: every area, one area, or one app's permissions (`bundleId`, only with that area). */
+function parseReset(frame: unknown, id: string): Result<Extract<ConditionFrame, { type: "conditionsReset" }>, string> {
+	const area = field(frame, "area");
+	const bundleId = field(frame, "bundleId");
+	if (bundleId !== undefined) {
+		if (area !== "permissions") return err("bundleId goes with area permissions");
+		if (typeof bundleId !== "string" || !BUNDLE_ID.test(bundleId)) return err("bundleId is not a bundle id");
+		return ok({ type: "conditionsReset", id, area, bundleId });
+	}
+	if (area === undefined) return ok({ type: "conditionsReset", id });
+	const known = VIEWER_AREAS.find((a) => a === area);
+	return known === undefined
+		? err("area is appearance, a11y, permissions or location")
+		: ok({ type: "conditionsReset", id, area: known });
+}
+
 /**
  * A condition frame as typed data, or why it is not one (with its `id` when it has one, so the viewer's pending
  * request still gets its answer). Messages never quote the frame.
@@ -276,12 +294,8 @@ export function parseConditionFrame(type: string, frame: unknown): Result<Condit
 		case "conditionsQuery":
 			return ok({ type, id });
 		case "conditionsReset": {
-			const area = field(frame, "area");
-			if (area === undefined) return ok({ type, id });
-			const known = VIEWER_AREAS.find((a) => a === area);
-			return known === undefined
-				? fail("area is appearance, a11y, permissions or location")
-				: ok({ type, id, area: known });
+			const reset = parseReset(frame, id);
+			return reset.success ? reset : fail(reset.error);
 		}
 		default:
 			return fail(`${type} is not a conditions frame`);
@@ -481,6 +495,9 @@ export function createViewerConditions(host: ViewerConditionsHost): ViewerCondit
 			case "conditionsQuery":
 				return {};
 			case "conditionsReset":
+				if ("bundleId" in frame) {
+					return { ...fromUi(await permissionReset(ctx, deps, device, frame.bundleId)), bundleId: frame.bundleId };
+				}
 				return resetAreas(frame.area);
 		}
 	}

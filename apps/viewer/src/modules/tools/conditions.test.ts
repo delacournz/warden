@@ -87,6 +87,12 @@ describe("frameFor", () => {
 			id: "vt-5",
 			area: "a11y",
 		});
+		expect(frameFor({ kind: "resetPermissions", bundleId: "com.a" }, "vt-6")).toEqual({
+			type: "conditionsReset",
+			id: "vt-6",
+			area: "permissions",
+			bundleId: "com.a",
+		});
 	});
 });
 
@@ -208,6 +214,7 @@ describe("pendingKeys / isPending", () => {
 	test("a reset covers its area, or every area", () => {
 		expect(pendingKeys([{ kind: "reset", area: "location" }])).toEqual(["location"]);
 		expect(pendingKeys([{ kind: "reset" }])).toEqual(["appearance", "a11y", "permissions", "location"]);
+		expect(pendingKeys([{ kind: "resetPermissions", bundleId: "com.a" }])).toEqual(["permissions"]);
 	});
 
 	test("an area key covers its sub-keys", () => {
