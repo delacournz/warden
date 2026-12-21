@@ -14,6 +14,7 @@ import {
 	type ToolsState,
 	toggleTools,
 } from "./tools-events.ts";
+import { canQueryConditions, type ToolsGate, toolsDisabledReason } from "./tools-gate.ts";
 
 /** A frame the device never answers stops counting as pending after this long. */
 const PENDING_MS = 10_000;
@@ -23,10 +24,6 @@ const PENDING_MS = 10_000;
  * can't push their changes; the panel asks instead, while it is open.
  */
 const POLL_MS = 5_000;
-
-export const VIEW_ONLY_REASON = "View-only session: conditions can't be changed here.";
-export const REFUSED_REASON = "The warden running this device can't set conditions from the viewer. Update it there.";
-export const NO_LIVE_REASON = "Waiting for live input.";
 
 type Args = {
 	info: ViewerInfo;
@@ -51,12 +48,18 @@ export type ToolsBridge = {
 	changed: number;
 };
 
+function gateOf(a: Args): ToolsGate {
+	return {
+		scope: a.info.scope,
+		refused: a.refused,
+		unavailable: a.unavailable,
+		liveReady: a.liveReady,
+		hasConditions: a.answers !== null,
+	};
+}
+
 function disabledReason(a: Args): string | null {
-	if (a.info.scope === "view") return VIEW_ONLY_REASON;
-	if (a.refused) return REFUSED_REASON;
-	if (a.unavailable) return a.unavailable;
-	if (!a.liveReady) return NO_LIVE_REASON;
-	return null;
+	return toolsDisabledReason(gateOf(a));
 }
 
 /**
@@ -109,14 +112,15 @@ export function useToolsBridge(args: Args): ToolsBridge {
 			listenEffect(() =>
 				onIntent((intent) => {
 					if (intent.kind !== "query" && disabledReason(latest.current)) return;
-					if (intent.kind === "query" && latest.current.info.scope !== "drive") return;
+					if (intent.kind === "query" && (latest.current.info.scope !== "drive" || latest.current.answers === null))
+						return;
 					send(intent);
 				})
 			),
 		[send]
 	);
 
-	const canQuery = args.liveReady && args.info.scope === "drive" && !args.refused;
+	const canQuery = canQueryConditions(gateOf(args));
 	useEffect(() => {
 		if (canQuery) send({ kind: "query" });
 	}, [canQuery, send]);
