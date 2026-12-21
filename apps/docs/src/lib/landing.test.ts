@@ -2,29 +2,35 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { plainText } from "@/components/rich-text";
-import { type Claim, type Clip, type Faq, LANDING } from "./landing.data";
+import {
+	ANYWHERE,
+	type Claim,
+	type Clip,
+	COMPARE,
+	DRIVE,
+	type Faq,
+	HERO,
+	LANDING,
+	LEASE_FLOW,
+	PARALLEL,
+	type PendingClaim,
+	type WardenCell,
+} from "./landing.data";
+import { driveFinal, flowFinal, hostFinal, raceAt } from "./landing.scripts";
 
 /**
  * The landing is a list of claims about the CLI, and the CLI moves without reading it. These tests hold the copy to
  * the code: each command and flag it names is in the warden skill (which `skill-coverage.test.ts` holds to the real
  * CLI), each number to the constant it quotes, each source and link to a file that exists.
+ *
+ * The copy is read as three corpora, so one rule never has to bend for another:
+ * - **live**: everything warden claims today, scanned for commands, flags and never-say words;
+ * - **pending**: the `pending-remote` claims, held back until the skill and a docs page carry them;
+ * - **matrix**: what other tools say about themselves, allowed to name them and their flags.
  */
 
 const REPO = join(import.meta.dirname, "..", "..", "..", "..");
 const DOCS = join(REPO, "apps", "docs");
-
-const EVERYTHING = plainText(JSON.stringify(LANDING));
-
-/**
- * The text the copy sets as code, where a `warden <word>` is a command and not prose ("warden hands each one…"):
- * backtick spans, sample lines, command chips, the first prompt and the feature points (which name commands bare).
- */
-const CODE = [
-	...[...JSON.stringify(LANDING).matchAll(/`([^`]+)`/g)].map((m) => m[1] as string),
-	...[...JSON.stringify(LANDING).matchAll(/"command":"([^"]+)"/g)].map((m) => m[1] as string),
-	...LANDING.ON_THE_DEVICE.features.flatMap((f) => [...f.points, f.title, f.sample?.code ?? ""]),
-	LANDING.FIRST_PROMPT.prompt,
-].join("\n");
 
 function filesUnder(dir: string): string[] {
 	return readdirSync(dir).flatMap((name) => {
@@ -39,44 +45,69 @@ const SKILL = filesUnder(join(REPO, "skills", "warden"))
 
 const read = (path: string) => readFileSync(join(REPO, path), "utf-8");
 
-const CLAIMS: readonly Claim[] = [
-	...LANDING.WHAT_YOU_GET.cards,
-	...LANDING.SAFE_BY_DEFAULT.cards,
-	...LANDING.USE_CASES.cards,
-];
-const CLIPS: readonly Clip[] = LANDING.DEVICE_CONTROL.clips;
-const FAQS: readonly Faq[] = LANDING.FAQ.items;
+const page = (href: string) =>
+	[`${href}.mdx`, `${href}/index.mdx`].some((file) => existsSync(join(DOCS, "content", "docs", file)));
 
-/** Every `warden <command>` the copy names, command word only (`warden ui press` → `ui`). */
+const WARDEN_CELLS: readonly WardenCell[] = COMPARE.rows.map((row) => row.warden);
+const LIVE_CELLS = WARDEN_CELLS.filter((cell) => cell.mark !== "coming");
+const PENDING: readonly PendingClaim[] = [
+	...ANYWHERE.coming,
+	...WARDEN_CELLS.flatMap((cell) => (cell.mark === "coming" ? [{ text: cell.text, proof: cell.proof }] : [])),
+];
+
+/** Every section but the comparison and the coming rows: what warden says about itself today. */
+const { COMPARE: _matrix, ANYWHERE: anywhere, ...REST } = LANDING;
+const LIVE_JSON = JSON.stringify({
+	...REST,
+	ANYWHERE: { ...anywhere, coming: [] },
+	COMPARE: {
+		title: COMPARE.title,
+		accent: COMPARE.accent,
+		lede: COMPARE.lede,
+		warden: LIVE_CELLS,
+	},
+});
+const LIVE = plainText(LIVE_JSON);
+const PENDING_TEXT = plainText(JSON.stringify(PENDING));
+const MATRIX_TEXT = plainText(JSON.stringify(COMPARE));
+
+/**
+ * The live text the copy sets as code, where a `warden <word>` is a command and not prose ("warden hands each one…"):
+ * backtick spans, command chips, samples, the explainers' typed lines and the first prompt.
+ */
+const CODE = [
+	...[...LIVE_JSON.matchAll(/`([^`]+)`/g)].map((m) => m[1] as string),
+	...[...LIVE_JSON.matchAll(/"command":"([^"]+)"/g)].map((m) => m[1] as string),
+	...LEASE_FLOW.agents.map((agent) => agent.command),
+	LEASE_FLOW.hostCommand,
+	LEASE_FLOW.releaseCommand,
+	DRIVE.sample,
+	DRIVE.mcp,
+	LANDING.KEEP.sample,
+	...ANYWHERE.lines,
+	LANDING.FIRST_PROMPT.prompt,
+].join("\n");
+
+/** Every `warden <command>` the text names, command word only (`warden ui press` → `ui`). */
 function commands(text: string): string[] {
 	return [...new Set([...text.matchAll(/\bwarden ([a-z][a-z0-9-]*)/g)].map((m) => m[1] as string))];
 }
 
-/** Every long flag the copy names. npm's own flags are short, so every `--flag` here is warden's. */
+/** Every long flag the text names. npm's own flags are short, so every `--flag` here is warden's. */
 function flags(text: string): string[] {
 	return [...new Set([...text.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map((m) => m[0]))];
 }
 
-describe("the landing's feature clips", () => {
-	const clips = LANDING.ON_THE_DEVICE.features.flatMap((f) => (f.clip ? [f.clip] : []));
+const ROWS: readonly Claim[] = [...LANDING.CLAIM.rows, LANDING.VERIFY.perf, ...LANDING.REACH.rows];
+const CLIPS: readonly Clip[] = LANDING.VERIFY.clips;
+const FAQS: readonly Faq[] = LANDING.FAQ.items;
 
-	test("there are some, each labelled", () => {
-		expect(clips.length).toBeGreaterThan(0);
-		expect(clips.filter((clip) => !clip.label.trim())).toEqual([]);
-	});
-
-	test("every clip has its mp4 and poster in public/", () => {
-		const missing = clips
-			.flatMap((clip) => [`${clip.src}.mp4`, `${clip.src}.jpg`])
-			.filter((file) => !existsSync(join(DOCS, "public", file)));
-		expect(missing).toEqual([]);
-	});
-});
-
-describe("the landing's claims", () => {
+describe("the live claims", () => {
 	test("the code scan sees the commands and flags (a scan that finds nothing passes everything)", () => {
-		expect(commands(CODE)).toEqual(expect.arrayContaining(["claim", "ui", "e2e", "dev", "golden", "affected"]));
-		expect(flags(CODE)).toEqual(expect.arrayContaining(["--physical", "--adopt", "--json", "--bad"]));
+		expect(commands(CODE)).toEqual(
+			expect.arrayContaining(["claim", "ui", "e2e", "dev", "golden", "affected", "host", "view"])
+		);
+		expect(flags(CODE)).toEqual(expect.arrayContaining(["--physical", "--adopt", "--json", "--host", "--release"]));
 	});
 
 	test("every warden command it names is in the warden skill", () => {
@@ -89,32 +120,156 @@ describe("the landing's claims", () => {
 		expect(missing).toEqual([]);
 	});
 
-	test("every claim's proof is a file in the repo", () => {
-		const sources = [...CLAIMS, ...CLIPS, ...FAQS].flatMap((item) => (item.proof ? [item.proof.source] : []));
+	test("every live proof is a file in the repo", () => {
+		const sources = [
+			...ROWS.map((row) => row.proof),
+			...CLIPS.map((clip) => clip.proof),
+			...HERO.stack.map((job) => job.proof),
+			...FAQS.flatMap((faq) => (faq.proof ? [faq.proof] : [])),
+			...LIVE_CELLS.flatMap((cell) => (cell.mark === "missing" ? [] : [cell.proof])),
+		].map((proof) => proof.source);
+		expect(sources.length).toBeGreaterThan(20);
 		expect(sources.filter((source) => !existsSync(join(REPO, source)))).toEqual([]);
 	});
 
-	test("every Read more goes to a docs page that exists", () => {
+	test("every docs link goes to a page that exists", () => {
 		const hrefs = [
-			...CLAIMS.map((c) => c.href),
-			...CLIPS.map((c) => c.href),
-			...LANDING.ON_THE_DEVICE.features.map((f) => f.link.to),
+			...ROWS.map((row) => row.href),
+			...CLIPS.map((clip) => clip.href),
+			...HERO.stack.map((job) => job.href),
+			...LIVE_CELLS.flatMap((cell) => (cell.mark === "missing" ? [] : [cell.href])),
+			...[ANYWHERE, LANDING.CLAIM, DRIVE, LANDING.KEEP, PARALLEL, COMPARE.bench].map((section) => section.link.to),
+			HERO.primary.to,
 		];
-		const page = (href: string) =>
-			[`${href}.mdx`, `${href}/index.mdx`].some((file) => existsSync(join(DOCS, "content", "docs", file)));
 		expect(hrefs.filter((href) => !page(href))).toEqual([]);
 	});
 
-	test("every clip has its video and poster", () => {
-		const missing = CLIPS.flatMap((clip) => [`${clip.src}.mp4`, `${clip.src}.jpg`]).filter(
-			(file) => !existsSync(join(DOCS, "public", file))
-		);
+	test("every recorded clip has its mp4 and poster in public/", () => {
+		const srcs = [...CLIPS.map((clip) => clip.src), DRIVE.clip.src, LANDING.KEEP.clip.src];
+		const missing = srcs
+			.flatMap((src) => [`${src}.mp4`, `${src}.jpg`])
+			.filter((file) => !existsSync(join(DOCS, "public", file)));
 		expect(missing).toEqual([]);
 	});
 
 	test("clip ids are unique (they key the tabs)", () => {
 		const ids = CLIPS.map((clip) => clip.id);
 		expect(new Set(ids).size).toBe(ids.length);
+	});
+
+	test("every agent mark is a file in public/agents", () => {
+		const missing = LANDING.WORKS_WITH.agents.filter(
+			(agent) => !existsSync(join(DOCS, "public", "agents", `${agent.mark}.svg`))
+		);
+		expect(missing).toEqual([]);
+	});
+
+	test("the MCP sample names real MCP tools", () => {
+		const tools = read("apps/cli/src/mcp/tools.ts");
+		const named = [...DRIVE.mcp.matchAll(/^([a-z]+_[a-z_]+)\s/gm)].map((m) => m[1] as string);
+		expect(named.length).toBeGreaterThan(3);
+		expect(named.filter((name) => !tools.includes(`name: "${name}"`))).toEqual([]);
+	});
+});
+
+describe("the hero's stack strip", () => {
+	test("four jobs, each a command the skill teaches", () => {
+		expect(HERO.stack).toHaveLength(4);
+		const missing = HERO.stack.filter((job) => !SKILL.includes(job.command));
+		expect(missing).toEqual([]);
+	});
+
+	test("its third job is live: remote devices over --host", () => {
+		expect(HERO.stack[2]?.command).toBe("--host");
+		expect(page("sims/hosts")).toBe(true);
+	});
+});
+
+/** Whether a pending claim has shipped: its full command is in the skill and in the docs page it names. */
+function shipped(claim: PendingClaim): boolean {
+	const docs = join(DOCS, claim.proof.docs);
+	return (
+		SKILL.includes(claim.proof.command) && existsSync(docs) && readFileSync(docs, "utf-8").includes(claim.proof.command)
+	);
+}
+
+describe("the pending-remote claims", () => {
+	test("there are three, each tagged in the copy by its full command", () => {
+		const commandsPending = [...new Set(PENDING.map((claim) => claim.proof.command))];
+		expect(commandsPending.sort()).toEqual([
+			"warden claim --remote",
+			"warden claim ios --host auto",
+			"warden host enroll",
+		]);
+		expect(
+			PENDING.filter((claim) => !plainText(claim.text).includes(claim.proof.command.replace(/^warden /, "")))
+		).toEqual([]);
+	});
+
+	test("none is in the live copy", () => {
+		const leaked = ["--host auto", "--remote", "host enroll", "warden login"].filter((word) => LIVE.includes(word));
+		expect(leaked).toEqual([]);
+	});
+
+	for (const claim of PENDING) {
+		test.skipIf(!shipped(claim))(`${claim.proof.command} has shipped: move it to a live claim`, () => {
+			const status: string = claim.proof.status;
+			expect(status).toBe("live");
+		});
+	}
+
+	test("the hero's 'no account' line goes once a hosted claim needs a login", () => {
+		const remote = PENDING.find((claim) => claim.proof.command === "warden claim --remote");
+		if (remote && shipped(remote)) expect(HERO.stackNote).not.toMatch(/no account/i);
+		else expect(HERO.stackNote).toMatch(/no account/i);
+	});
+});
+
+describe("the explainers", () => {
+	test("the lease flow is three agents: two Claude Code sessions and one Codex, on a Mac with two boot slots", () => {
+		expect(LEASE_FLOW.agents.map((agent) => agent.agent)).toEqual(["claude code", "codex", "claude code"]);
+		expect(LEASE_FLOW.local.devices).toHaveLength(2);
+	});
+
+	test("on one Mac, both slots are leased and the third claim takes Codex's simulator after it releases", () => {
+		const still = flowFinal(false);
+		const last = LEASE_FLOW.agents.length - 1;
+		expect(still.devices.filter((device) => device.machine === "local" && device.state !== "free")).toHaveLength(2);
+		expect(still.chips[1]?.command).toBe(LEASE_FLOW.releaseCommand);
+		expect(still.chips[last]?.result).toMatch(/leased/);
+		expect(still.devices.find((device) => device.id === "d1")?.holder).toBe(last);
+		expect(still.rows.map((row) => row.state)).toContain("released");
+	});
+
+	test("with a host, the third claim goes to it over --host", () => {
+		const still = flowFinal(true);
+		const last = LEASE_FLOW.agents.length - 1;
+		expect(still.chips[last]?.command).toBe(LEASE_FLOW.hostCommand);
+		expect(still.devices.find((device) => device.id === "h0")?.state).toBe("leased");
+	});
+
+	test("the drive loop's final frame shows every sample line and the added todo", () => {
+		const still = driveFinal();
+		expect(still.lines).toHaveLength(DRIVE.sample.split("\n").length);
+		expect(still.todos).toContain("Write e2e specs");
+		expect(still.refs).toBe(true);
+	});
+
+	test("the host link's final frame shows the whole session and the viewer", () => {
+		const still = hostFinal();
+		expect(still.lines).toEqual([...ANYWHERE.lines]);
+		expect(still.viewer).toEqual([...ANYWHERE.viewer]);
+	});
+
+	test("the race ends at the measured times", () => {
+		const end = raceAt(PARALLEL.run.serialSeconds);
+		expect(end.lanes.reduce((sum, n) => sum + n, 0)).toBe(PARALLEL.run.specs);
+		expect(end.serial).toBe(PARALLEL.run.specs);
+		expect(end.parallelClock).toBe(PARALLEL.run.parallel);
+		expect(end.serialClock).toBe(PARALLEL.run.serial);
+		const half = raceAt(PARALLEL.run.parallelSeconds);
+		expect(half.lanes.reduce((sum, n) => sum + n, 0)).toBe(PARALLEL.run.specs);
+		expect(half.serial).toBeLessThan(PARALLEL.run.specs);
 	});
 });
 
@@ -132,32 +287,159 @@ const NUMBERS: readonly { copy: string; source: string; code: RegExp }[] = [
 		code: /HEARTBEAT_INTERVAL_MS = 30_000/,
 	},
 	{ copy: "within about 90 s", source: "packages/core/src/liveness.ts", code: /LOST_HEARTBEATS = 3\b/ },
-	{ copy: "leased for 20 min", source: "packages/core/src/config.defaults.ts", code: /DEFAULT_IDLE_MS = 20 \* 60_000/ },
 	{ copy: "--wait 30m", source: "apps/cli/src/claim-flags.ts", code: /DEFAULT_WAIT = "30m"/ },
 	{
-		copy: "3.7 s clone plus 11.9 s boot",
+		copy: "3.7 s plus an 11.9 s boot, against 146–239 s",
 		source: "packages/core/src/golden/golden.ts",
 		code: /146–239 s vs clone 3\.7 s \+ boot 11\.9 s/,
 	},
-	{ copy: "set aside for 24 h", source: "packages/core/src/claim.ts", code: /QUARANTINE_TTL_MS = 24 \* 60 \* 60_000/ },
-	{ copy: "binds loopback", source: "packages/core/src/netproxy/proxy.ts", code: /const LOOPBACK = "127\.0\.0\.1"/ },
+	{ copy: "3m25s", source: "apps/docs/PRODUCT.md", code: /in 3m25s wall time, 37\/37 passing \(one on retry\)/ },
+	{ copy: "13m55s", source: "apps/docs/PRODUCT.md", code: /Serial baseline on one simulator: 13m55s, 36\/37/ },
+	{ copy: "4×", source: "apps/docs/PRODUCT.md", code: /say "4×"/ },
 ];
 
 describe("the numbers it quotes", () => {
 	for (const { copy, source, code } of NUMBERS) {
 		test(`"${copy}" is in the copy and matches ${source}`, () => {
-			expect(EVERYTHING).toContain(copy);
+			expect(LIVE).toContain(copy);
 			expect(read(source)).toMatch(code);
 		});
 	}
+
+	test("the run's numbers agree with each other", () => {
+		const { run } = PARALLEL;
+		expect<number>(run.parallelSeconds).toBe(3 * 60 + 25);
+		expect<number>(run.serialSeconds).toBe(13 * 60 + 55);
+		expect(Math.floor((run.serialSeconds / run.parallelSeconds) * 10) / 10).toBe(4.0);
+	});
+});
+
+type BenchFramework = {
+	framework: string;
+	version: string;
+	suite: { median: number };
+	passRate: number;
+	resources: { sim: { cpuAvgPct: number } };
+	footprint: { loc: number };
+};
+const BENCH_JSON = JSON.parse(read(COMPARE.bench.source)) as {
+	date: string;
+	host: { warden: string };
+	frameworks: BenchFramework[];
+	tests: unknown[];
+	options: { runs: number };
+};
+const framework = (key: string): BenchFramework => {
+	const found = BENCH_JSON.frameworks.find((f) => f.framework === key);
+	if (!found) throw new Error(`no ${key} in the bench`);
+	return found;
+};
+
+describe("the comparison", () => {
+	test("names five other tools, each with its own site", () => {
+		expect(COMPARE.tools.map((tool) => tool.name)).toEqual([
+			"simlock",
+			"DeviceRouter",
+			"agent-device",
+			"argent",
+			"e2e",
+		]);
+	});
+
+	test("every stated cell links to that tool's own site", () => {
+		const offsite = COMPARE.rows.flatMap((row) =>
+			COMPARE.tools.flatMap((tool) => {
+				const cell = row.cells[tool.id];
+				if (cell.kind === "not-stated") return [];
+				return tool.domains.some((domain) => cell.url.startsWith(domain)) ? [] : [`${row.capability}: ${tool.name}`];
+			})
+		);
+		expect(offsite).toEqual([]);
+	});
+
+	test("a cell with no source says 'not stated', never that the tool lacks it", () => {
+		expect(MATRIX_TEXT).not.toMatch(/\bdoesn't\b|\bcan't\b|\blacks\b|\bno support\b/i);
+	});
+
+	test("every warden 'missing' names a gap the page lists", () => {
+		const ids = new Set<string>(COMPARE.gaps.map((gap) => gap.id));
+		const orphans = WARDEN_CELLS.filter((cell) => cell.mark === "missing" && !ids.has(cell.gap));
+		expect(orphans).toEqual([]);
+		expect(WARDEN_CELLS.some((cell) => cell.mark === "missing")).toBe(true);
+	});
+
+	test("warden's 'coming' rows are exactly the pending-remote claims", () => {
+		const coming = WARDEN_CELLS.filter((cell) => cell.mark === "coming");
+		expect(coming.length).toBeGreaterThan(0);
+		expect(coming.every((cell) => cell.proof.status === "pending-remote")).toBe(true);
+	});
+
+	test("it is dated", () => {
+		expect(COMPARE.lede).toContain(COMPARE.asOf);
+	});
+
+	test("the bench bars are the bench file's medians", () => {
+		for (const bar of COMPARE.bench.bars) {
+			const f = framework(bar.key);
+			expect<number>(bar.seconds).toBe(Math.round(f.suite.median / 100) / 10);
+		}
+		expect(COMPARE.bench.bars.map((bar) => bar.seconds)).toEqual(
+			[...COMPARE.bench.bars.map((bar) => bar.seconds)].sort((a, b) => a - b)
+		);
+	});
+
+	test("the bench's e2e bar is e2e.com's runner, labelled with its versions", () => {
+		const bar = COMPARE.bench.bars.find((b) => b.key === "tester-army");
+		expect(bar?.tool).toBe("e2e");
+		expect(bar?.note).toContain(framework("tester-army").version);
+		const pkg = JSON.parse(read("packages/e2e-bench/package.json")) as {
+			dependencies?: Record<string, string>;
+			devDependencies?: Record<string, string>;
+		};
+		const mobile = pkg.dependencies?.["@e2e-dev/mobile"] ?? pkg.devDependencies?.["@e2e-dev/mobile"];
+		expect(mobile).toBeDefined();
+		expect(bar?.note).toContain(`@e2e-dev/mobile ${mobile}`);
+	});
+
+	test("a failing run is said, not hidden", () => {
+		for (const bar of COMPARE.bench.bars) {
+			const f = framework(bar.key);
+			if (f.passRate < 1) {
+				const runs = BENCH_JSON.tests.length * BENCH_JSON.options.runs;
+				const failed = Math.round((1 - f.passRate) * runs);
+				expect(bar.note).toContain(`failed ${failed} of ${runs} test runs`);
+			}
+		}
+	});
+
+	test("the ratios never show without warden's losses, and the losses are the file's", () => {
+		const warden = framework("warden");
+		const others = BENCH_JSON.frameworks.filter((f) => f.framework !== "warden");
+		const lower = Math.min(...others.map((f) => f.footprint.loc));
+		const upper = Math.max(...others.map((f) => f.footprint.loc));
+		const leanest = others.reduce((a, b) => (a.resources.sim.cpuAvgPct < b.resources.sim.cpuAvgPct ? a : b));
+		expect(warden.footprint.loc).toBeGreaterThan(upper);
+		expect(COMPARE.bench.losses).toContain(`${warden.footprint.loc} lines against ${lower}–${upper}`);
+		expect(COMPARE.bench.losses).toContain(
+			`${warden.resources.sim.cpuAvgPct}% against ${leanest.resources.sim.cpuAvgPct}%`
+		);
+		expect(COMPARE.bench.losses).toContain(leanest.framework);
+	});
+
+	test("the Detox and Maestro note is factual, linked, with no figures or put-downs", () => {
+		const note = COMPARE.footnote;
+		expect(note).toMatch(/\[Detox\]\(https:\/\/wix\.github\.io\/Detox\//);
+		expect(note).toMatch(/\[Maestro\]\(https:\/\/[a-z.]*maestro\.dev\//);
+		expect(plainText(note)).not.toMatch(/\d+\s?(x|×|%|s\b|ms)|faster|slower|better|worse|best|worst/i);
+	});
 });
 
 describe("what it ranks for", () => {
 	test("the lede names React Native or Expo and E2E tests", () => {
-		expect(LANDING.HERO.lede).toMatch(/^An AI agent toolkit/);
-		expect(LANDING.HERO.lede).toMatch(/React Native/);
-		expect(LANDING.HERO.lede).toMatch(/Expo/);
-		expect(LANDING.HERO.lede).toMatch(/E2E tests/);
+		expect(HERO.lede).toMatch(/^An AI agent toolkit/);
+		expect(HERO.lede).toMatch(/React Native/);
+		expect(HERO.lede).toMatch(/Expo/);
+		expect(HERO.lede).toMatch(/E2E tests/);
 	});
 
 	test("a section title names React Native E2E tests", () => {
@@ -170,27 +452,45 @@ describe("what it ranks for", () => {
 			expect.arrayContaining([
 				"How do I write end-to-end tests for a React Native app?",
 				"Does warden work with Expo?",
-				"How is warden different from Detox or Maestro?",
 				"Can an AI coding agent write and run my E2E tests?",
 				"How do I let Claude Code control an iOS simulator or Android emulator?",
+				"Can my agent use a simulator on another Mac?",
 			])
 		);
-	});
-
-	test("the Detox and Maestro answer is factual, with no figures or put-downs", () => {
-		const answer = FAQS.find((faq) => /Detox/.test(faq.q))?.a ?? "";
-		expect(answer).toMatch(/Detox/);
-		expect(answer).toMatch(/Maestro/);
-		expect(answer).not.toMatch(/\d+\s?(x|×|%|s\b|ms)|faster|slower|better|worse|best|worst/i);
 	});
 });
 
 describe("what it never says", () => {
-	test("names no other tool the copy was modelled on", () => {
-		expect(EVERYTHING).not.toMatch(/simlock|callstack|agent-device/i);
+	test("names other tools only in the comparison", () => {
+		expect(LIVE).not.toMatch(
+			/simlock|callstack|DeviceRouter|agent-device|argent|e2e\.com|tester\.?army|Detox|Maestro/i
+		);
+		expect(MATRIX_TEXT).toMatch(/simlock/);
 	});
 
-	test("never says warden listens on the network or sandboxes agents", () => {
-		expect(EVERYTHING).not.toMatch(/HTTP API|web console|gateway|sandboxes your/i);
+	test("never says warden listens on the network, sandboxes agents or keeps a pool", () => {
+		expect(LIVE).not.toMatch(/HTTP API|web console|gateway|fleet|sandboxes your|warm pool/i);
+	});
+
+	test("says cloud or relay only in the coming rows", () => {
+		expect(LIVE).not.toMatch(/\bcloud\b|\brelay\b/i);
+		expect(PENDING_TEXT).toMatch(/cloud/);
+	});
+
+	test("shares no line with the page it was once too close to", () => {
+		expect(LIVE).not.toMatch(/look after themselves|for agents that don't wait|only touches|stays yours/i);
+	});
+});
+
+describe("explainer motion", () => {
+	const css = read("apps/docs/src/styles/app.css");
+	const components = readdirSync(join(REPO, "apps/docs/src/components/landing"))
+		.filter((file) => file.endsWith(".tsx"))
+		.map((file) => read(`apps/docs/src/components/landing/${file}`));
+
+	test("entrances use landing-enter, which a paused or reduced explainer drops instead of freezing on its invisible first frame", () => {
+		for (const source of components) expect(source).not.toMatch(/animate-\[landing-in/);
+		expect(css).toMatch(/\.explainer\[data-paused\] \.landing-enter \{\s*animation: none;/);
+		expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.explainer \* \{\s*animation: none !important;/);
 	});
 });

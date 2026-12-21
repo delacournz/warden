@@ -1,10 +1,10 @@
 import { redirect } from "@tanstack/react-router";
 import { createCsrfMiddleware, createMiddleware, createStart } from "@tanstack/react-start";
 import { isMarkdownPreferred } from "fumadocs-core/negotiation";
-import { reportAgentFetch } from "@/lib/analytics/server";
 import { markdownTwinTarget, trailingSlashTarget } from "@/lib/redirects";
 import { docsRoute } from "@/lib/shared";
 import { source } from "@/lib/source";
+import { reportAgentFetch } from "@/lib/usage/server";
 
 /** An agent asking for `Accept: text/markdown` on a docs URL is redirected to that page's `.md` twin. */
 const llmMiddleware = createMiddleware().server(({ next, request }) => {
@@ -34,7 +34,7 @@ const csrfMiddleware = createCsrfMiddleware({
 
 /**
  * Counts reads of the Markdown the site serves to agents, see
- * `src/lib/analytics/server.ts`, once the read has been answered: only a `200`
+ * `src/lib/usage/server.ts`, once the read has been answered: only a `200`
  * for a page the site has is counted. `llmMiddleware`'s `Accept: text/markdown`
  * redirect is not counted here; the `.md` request it redirects to is.
  */

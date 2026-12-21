@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { type ReactElement, useEffect, useState } from "react";
-import { ANALYTICS } from "@/lib/analytics/config";
-import { CONSENT_OPEN_EVENT, type Consent, readConsent, writeConsent } from "@/lib/analytics/consent";
 import { privacyRoute } from "@/lib/shared";
+import { ANALYTICS } from "@/lib/usage/config";
+import { CONSENT_OPEN_EVENT, type Consent, readConsent, writeConsent } from "@/lib/usage/consent";
 
 const BUTTON = "inline-flex h-9 flex-1 items-center justify-center rounded-full px-4 text-sm transition-colors";
 

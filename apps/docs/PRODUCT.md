@@ -30,7 +30,7 @@ Category: **AI agent toolkit for React Native** (and Expo, and native iOS/Androi
 
 Tagline (the h1): **"Every agent gets its own simulator."** The lede under it names the verbs: drive, debug (component tree, Metro logs, network requests), profile, and keep what was checked as E2E tests. Isolation for parallel agents across worktrees (devices, ports, builds) is what makes the toolkit safe to run N at once; testing is one capability, not the headline.
 
-Leasing, agent device control and an e2e test framework in one CLI, on one shared driver (no second tool for device control, no separate lease daemon), made parallel-safe by machine-level leasing. One sqlite lease registry (`~/.warden/warden.db`, `BEGIN IMMEDIATE` as the cross-process mutex) is shared by every agent session, worktree, repo, CI job and user shell on the Mac. `warden ui` and the spec runner use the same driver, so `warden ui record` … `export` turns an exploration into a spec. It never touches devices it didn't create or lease.
+Simulator locking, agent device control, remote devices and an e2e test framework in one CLI (the landing's "one CLI · four jobs" strip: `warden claim`, `warden ui`, `--host`, `warden e2e`), on one shared driver (no second tool for device control, no separate lease daemon), made parallel-safe by machine-level leasing. One sqlite lease registry (`~/.warden/warden.db`, `BEGIN IMMEDIATE` as the cross-process mutex) is shared by every agent session, worktree, repo, CI job and user shell on the Mac. `warden ui` and the spec runner use the same driver, so `warden ui record start` … `record stop` turns an exploration into a spec. It never touches devices it didn't create or lease.
 
 ## Operating Context
 
@@ -48,7 +48,10 @@ Leasing, agent device control and an e2e test framework in one CLI, on one share
 - Leasing: iOS sims, Android emulators, physical Android phones and iPhones (opt-in `--physical`; never booted, shut down or given device conditions; no app install on an iPhone through warden yet), TCP ports; capacity-aware boot queue by host RAM/CPU and priority; golden-image cloning for fast new sims; Expo-fingerprint app build reuse (installed → cache → EAS → local build); `gc`, `doctor`, self-update, tab completion.
 - Only shuts down devices it created or the owner booted; foreign devices are read-only unless `--adopt`.
 - Device conditions on simulators/emulators: network (`set`, `flap`, `fault`), location (`set`, `route`, `gpx`), clock, permissions, biometrics (Face ID / Touch ID on iOS sims, fingerprint on emulators); undone on release.
-- Not built (never claim): HTTP API, auth tokens/roles, published leasing client, web console, remote workers / fleet, MCP lease tools, crash reboot under the same lease, a pre-booted warm pool, auto-delete of idle sims. Tracked in `~/.claude/plans/wdn-next-landing-gaps.md`.
+- Remote hosts (live): another Mac you own over ssh, no warden account. `warden host add|setup|doctor|attach|run|fetch|grant`, `warden claim ios|android --host <name>`, `warden dev --host <name>`, `warden view` (live desktop viewer, local or host lease). Not on a host yet: `warden e2e`, screenshots, network conditions, devtools.
+- Also live: `warden mcp` (debug and profile tools over stdio, not leasing), `events`, `stats`, `perf`, ephemeral sims deleted when idle (default on).
+- Pending remote (claim only as `pending-remote` in `landing.data.ts`, tagged "coming", its test skipped until the skill and a docs page carry the full command): `warden claim ios --host auto` (a free Mac in your team), `warden claim --remote` (a hosted simulator from warden cloud, after `warden login`), `warden host enroll` (a Mac joins with a one-time code). When `claim --remote` ships, "no account" copy goes.
+- Not built (never claim): HTTP API, auth tokens/roles, published leasing client, web console, MCP lease tools, `warden e2e` on a remote host, crash reboot under the same lease, a pre-booted warm pool (opt-in `WARDEN_WARM=1` exists, undocumented). The open list is `COMPARE.gaps` in `src/lib/landing.data.ts`, rendered on the landing beside the comparison.
 - Distribution: published on npm. `npm i -g @delacour/warden && warden install` (or `bunx` / `npx @delacour/warden install`); `@delacour/warden-e2e` as a dev dependency at the same version. macOS for iOS; Linux binary exists; no Windows.
 - Repo is public: github.com/delacournz/warden. MIT.
 - Docs site: Fumadocs + TanStack Start + Tailwind v4 in `apps/docs`; content in `content/docs/**/*.mdx`; every page also served as Markdown.
@@ -57,19 +60,20 @@ Leasing, agent device control and an e2e test framework in one CLI, on one share
 
 - Name is lowercase `warden`, set as code/CLI.
 - Own identity, independent of the Delacour studio brand; Delacour appears at most as a credit and as the npm scope.
-- Voice: short declarative headlines with a hook, some split so the last words carry the accent ("It only touches *what it leased.*"), one plain explanatory sentence under each; the agent is the actor ("your agent claims a simulator…"); verb-first capability lists; mechanism first, then the claim; candid about limits and experimental features; exact nouns and numbers over adjectives; coding agents addressed as a first-class audience ("For coding agents").
-- warden's own runner and driver are named freely. Competitors are named only in comparison/benchmark material, factually.
+- Voice: short declarative headlines with a hook, some split so the last words carry the accent ("Change the world *around the app.*"), one plain explanatory sentence under each; the agent is the actor ("your agent claims a simulator…"); verb-first capability lists; mechanism first, then the claim; candid about limits and experimental features; exact nouns and numbers over adjectives; coding agents addressed as a first-class audience ("For coding agents").
+- warden's own runner and driver are named freely. Competitors are named only in the landing's one comparison section (07 compare) and the bench docs. Every claim about them is what their own site says, linked to that page and dated; a cell with nothing found reads "not found on its site", never "doesn't". warden's gaps and bench losses sit in the same section. `landing.test.ts` fails if a competitor is named anywhere else on the landing.
+- Never borrow another tool's lines, section titles or card order. The landing was rewritten in Dec 2026 where it had drifted close to one.
 
 ## Evidence on Hand
 
 - Parallel e2e run (salient, Oct 2026): 37 offline e2e specs of the Salient app across 5 leased iPhone 17 simulators in 3m25s wall time, 37/37 passing (one on retry), recorded as `public/demos/e2e/batch.*` video. Serial baseline on one simulator: 13m55s, 36/37. 4.1× (say "4×" or the two times, never rounded up). The app may be named.
-- Framework benchmark (`content/docs/e2e/bench/data/ios-2026-10-25.json`, `packages/e2e-bench`): same 8 parity tests, same build, one fresh simulator per framework on EAS Workflows `macos-large`, no LLM. **Decision (2026-10-24): plan a landing section naming competitors with these ratios, but do not build it yet; bench stays in docs.**
+- Framework benchmark (`content/docs/e2e/bench/data/ios-2026-10-25.json`, `packages/e2e-bench`): same 8 parity tests, same build, one fresh simulator per framework on EAS Workflows `macos-large`, no LLM. **Decision (2026-12-21): shown in the landing's compare section with warden's losses beside the wins (longest specs, more simulator CPU than argent, slow `fill`).** The bench's `tester-army` column is e2e.com's runner (`e2e` + `@e2e-dev/mobile`) and is labelled e2e on the landing, with its versions.
 - Golden-image measurements: fresh create + first boot 146–239 s; clone of settled golden + boot 3.7 s + 11.9 s; 3 clones in parallel ~20 s; second boot of a pool device ~6.5 s.
 - Real CLI help output and command surface (`apps/cli`), the skill (`skills/warden/`).
 - Agent support is real for: any agent the `skills` CLI installs into (skill), Claude Code and Codex (skill + SessionEnd hook). Agent logos for a "Works with" strip must be the agents' own marks, not redrawn.
 - Device-condition clips (Oct 2026), real simulator takes in `public/demos/<feature>/<clip>.{mp4,jpg}`: `biometrics/faceid`, `network/offline`, `network/fault`, `location/route`, `clock/trial`. Re-recorded with `bun run demo <feature>/<clip>`, never edited.
 - Every landing claim lives in `src/lib/landing.data.ts` with its proof file; `landing.test.ts` holds commands, flags, numbers, links and clips to the code.
-- No testimonials, users, company logos, stars or blog. Do not fabricate any.
+- No testimonials, users, company logos, stars or blog. Do not fabricate any. One exception: the Lazer Technologies logo ("Used by engineers at"), shown with the company's written permission. Any other logo needs the same.
 
 ## Product Principles
 
@@ -81,4 +85,4 @@ Leasing, agent device control and an e2e test framework in one CLI, on one share
 
 ## Accessibility & Inclusion
 
-WCAG 2.2 AA for the site. Code samples legible and copyable; respect reduced motion (the hero video rests on its poster and offers controls).
+WCAG 2.2 AA for the site. Code samples legible and copyable; respect reduced motion (clips rest on their poster; the four HTML explainers rest on their last frame). Every explainer has a Pause control (WCAG 2.2.2), pauses off screen, and is one `role="img"` with the whole sequence in its label.

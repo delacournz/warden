@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { analyticsConfig } from "./analytics/config";
+import { analyticsConfig } from "./usage/config";
 import {
 	compressResponse,
 	hostRobotsTag,

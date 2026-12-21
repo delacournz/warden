@@ -18,7 +18,7 @@ COPY . .
 # (src/server/otel.ts). Build stage only: the runtime stage below never sees it.
 ARG NPM_TOKEN
 RUN bun install --frozen-lockfile
-# Vite inlines these into the client bundle (src/lib/analytics), so each is an ARG: a Dockerfile
+# Vite inlines these into the client bundle (src/lib/usage), so each is an ARG: a Dockerfile
 # build sees only declared variables. Unset, the site renders no analytics. Declared after the
 # install so changing one rebuilds the app, not the dependency layer.
 #

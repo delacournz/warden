@@ -1,7 +1,7 @@
 import { type ReactElement, type ReactNode, useRef, useState } from "react";
 import { CLIP_CHIP, ExpandClip } from "@/components/landing/expand-clip";
 import { QuietVideo } from "@/components/quiet-video";
-import { track } from "@/lib/analytics/track";
+import { track } from "@/lib/usage/track";
 
 /**
  * A landing feature's media: its recorded clip (muted, looping, at rest on the poster under reduced motion) at the

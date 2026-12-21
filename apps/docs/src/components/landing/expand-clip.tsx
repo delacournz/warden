@@ -1,6 +1,6 @@
 import { type ReactElement, type RefObject, useRef, useState } from "react";
 import { QuietVideo } from "@/components/quiet-video";
-import { track } from "@/lib/analytics/track";
+import { track } from "@/lib/usage/track";
 
 /** iOS Safari's video-only fullscreen, which `requestFullscreen` does not cover on iPhone. */
 interface WebkitFullscreenVideo extends HTMLVideoElement {

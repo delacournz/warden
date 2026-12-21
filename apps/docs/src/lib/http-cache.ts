@@ -1,4 +1,4 @@
-import { httpsOrigin } from "./analytics/origin.ts";
+import { httpsOrigin } from "./usage/origin.ts";
 import { siteUrl } from "./shared.ts";
 
 /** Edge-cacheable page policy: browsers revalidate, Railway's edge may serve a shared copy for 5 min then stale for a day. */
