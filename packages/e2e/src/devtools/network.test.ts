@@ -129,10 +129,17 @@ describe("attachNetwork", () => {
 			ticks.shift()?.();
 			await Bun.sleep(20);
 		};
-		await Bun.sleep(5);
+		const until = async (done: () => boolean) => {
+			const deadline = Date.now() + 5_000;
+			while (!done()) {
+				if (Date.now() > deadline) throw new Error("timed out waiting for the poll loop");
+				await Bun.sleep(1);
+			}
+		};
+		await until(() => ticks.length > 0);
 		state.queue.push(page("https://a.test/polled"));
-		await tick();
-		expect(state.drains).toBeGreaterThanOrEqual(1);
+		ticks.shift()?.();
+		await until(() => state.drains >= 1);
 		capture.stop();
 		const drainsAtStop = state.drains;
 		await tick();

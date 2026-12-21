@@ -269,6 +269,17 @@
         "typescript": "^5.9.3",
       },
     },
+    "scripts/remote-sims-test": {
+      "name": "@delacour/warden-remote-sims-test",
+      "version": "0.1.0",
+      "dependencies": {
+        "@clack/prompts": "^1.8.1",
+      },
+      "devDependencies": {
+        "@delacour/warden-tsconfig": "workspace:*",
+        "typescript": "^5.9.3",
+      },
+    },
     "scripts/signoff": {
       "name": "@delacour/warden-signoff",
       "version": "0.1.0",
@@ -541,6 +552,8 @@
     "@delacour/warden-perf": ["@delacour/warden-perf@workspace:packages/perf"],
 
     "@delacour/warden-release": ["@delacour/warden-release@workspace:scripts/release"],
+
+    "@delacour/warden-remote-sims-test": ["@delacour/warden-remote-sims-test@workspace:scripts/remote-sims-test"],
 
     "@delacour/warden-signoff": ["@delacour/warden-signoff@workspace:scripts/signoff"],
 

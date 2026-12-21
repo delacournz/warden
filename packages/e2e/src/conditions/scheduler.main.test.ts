@@ -45,7 +45,8 @@ describe("scheduler.main.ts", () => {
 			["location", "point"],
 			["location", "point"],
 		]);
-	});
+		// a real bun child plus one bun fake-adb per call: seconds of process start-up on a loaded host
+	}, 30_000);
 
 	test("a flap goes to base at once and SIGTERM stops it cleanly", async () => {
 		const d = fakeDevice([
