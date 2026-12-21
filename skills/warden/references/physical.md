@@ -9,6 +9,7 @@ Real Android phones and iPhones/iPads are leased like sims, but only on request.
 | what warden sees, why one is skipped | `warden devices --physical [ios\|android] [--json]` (rows: `kind`, `transport`, `hint`) |
 | any usable phone | `warden claim android --physical --json` · `warden claim ios --physical --json` |
 | these exact devices | `--serial <adb serial…>` (Android, `ip:port` for wireless) · `--udid <CoreDevice UDID…>` (iOS); each implies `--physical` |
+| run the app (dev client + Metro) | `warden dev ios --physical [--json]` · `warden dev android --physical` · `warden dev ios --udid <CoreDevice UDID>` (see "warden dev on a phone") |
 | drive / test | `warden ui open --claim --physical` · `warden ui … --udid <id>` · `warden e2e <suite> --physical\|--serial\|--udid` (also `run`, `batch`) |
 
 Rejected with `--physical`: `--count --max --slim --headless --runtime --adopt --biometrics --camera` (a real Face ID / fingerprint sensor is never enrolled or matched by warden; `device.biometrics` / `warden ui biometrics` fail `E_UNSUPPORTED` on a phone). `--serial` is Android only, `--udid` iOS only.
@@ -62,6 +63,14 @@ Boot, create, shut down, erase or slim a phone; `release --shutdown` and `gc` le
 - Speed: tap ≈ 0.8 s, snapshot 0.15–0.3 s, launch ≈ 2.5 s. Do not shorten waits to compensate; use `wait`.
 - No app install through warden yet (`--app` fails before leasing): install the app by hand.
 - Needs on the phone: Developer Mode, trusted computer and developer certificate, Enable UI Automation, unlocked while the run starts.
+
+## warden dev on a phone
+
+- `--physical` claims a ready phone (several: picker on a terminal, else `ambiguous_device`); `--physical --udid <id>` claims that one. `--udid <phone>` without `--physical` uses it as held, like a sim. A sim this session already leased is passed over with `--physical`.
+- iPhone: installs the `dev` device build (signed, see suites.md "Device builds"); `--variant` fails. Android phone: the same dev APK, `abi_mismatch` guards it.
+- iPhone: the dev client is relaunched with `xcrun devicectl device process launch --terminate-existing` at `http://<Mac LAN IPv4>:<port>` (`en0`, then other `en*`, VPN / VM bridges last); `REACT_NATIVE_PACKAGER_HOSTNAME` overrides the address. No address → the open fails (troubleshooting 160); phone and Mac must share a network. Android phone: `adb reverse`, so 127.0.0.1 works over USB.
+- Never shown in Simulator / Device Hub, booted, restarted (the dashboard's restart-sim action refuses) or shut down at the end. `--json` `metroUrl` stays the Mac's `127.0.0.1` URL.
+- Rejected with it: `--headless` and the other claim flags above.
 
 ## Android specifics
 

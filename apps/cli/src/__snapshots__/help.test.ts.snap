@@ -326,7 +326,11 @@ Options:
                               camera (\`+cam\` device); iOS: no effect, the
                               simulated camera needs no special device
   --json                      machine-readable output
-  --udid <udid>               use this device instead of claiming one
+  --udid <udid>               use this device instead of claiming one (with
+                              --physical: claim this phone)
+  --physical                  claim a connected physical phone/tablet instead of
+                              a simulator/emulator (never booted, shown or shut
+                              down)
   --lease <id>                use the device of this lease
   --port <from:span>          Metro port range to lease from (default:
                               "8081:100")
@@ -381,6 +385,7 @@ Commands:
 
 Examples:
   warden dev
+  warden dev ios --physical
   warden dev android -- --clear
 
 $ warden dev logs --help
