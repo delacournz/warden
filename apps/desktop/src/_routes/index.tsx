@@ -1,4 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type ReactNode, useEffect, useState } from "react";
 import { type ViewerInfo, viewerInfo } from "../core/api/device.api.ts";
 import { isProviderInfo } from "../modules/stream/provider/provider.api.ts";
@@ -31,9 +32,17 @@ function DeviceHome() {
 
 const TOOLS_DEVICE = toolsDeviceId();
 
+/** The dashboard window's label (`host::DASHBOARD_LABEL`); device windows are `dev-<deviceId>`. */
+const DASHBOARD_LABEL = "dashboard";
+
 /** A device's Tools window renders the panel, fed by its device window; every other window is a device window. */
 function Home() {
 	return TOOLS_DEVICE ? <ToolsWindow deviceId={TOOLS_DEVICE} /> : <DeviceHome />;
 }
 
-export const Route = createFileRoute("/")({ component: Home });
+export const Route = createFileRoute("/")({
+	beforeLoad: () => {
+		if (getCurrentWindow().label === DASHBOARD_LABEL) throw redirect({ to: "/dashboard" });
+	},
+	component: Home,
+});

@@ -4,10 +4,12 @@ mod aspect_macos;
 #[cfg(windows)]
 mod aspect_windows;
 mod commands;
+mod dashboard;
 mod dock;
 mod follow;
 mod host;
 mod ipc;
+mod launch;
 mod provider;
 mod registry;
 mod relay;
@@ -15,7 +17,7 @@ mod session;
 mod tools;
 mod warden;
 
-use host::{Host, WindowOps};
+use host::{Host, WindowOps, DASHBOARD_LABEL};
 use registry::{Registry, Viewer};
 use session::{emit, Event};
 use std::path::PathBuf;
@@ -54,6 +56,18 @@ commands::command_set!(
 );
 
 use warden::commands as warden_commands;
+
+commands::command_set!(
+    DASHBOARD_COMMANDS, dashboard_handler;
+    dashboard_commands::dashboard_status,
+    dashboard_commands::dashboard_leases,
+    dashboard_commands::dashboard_watch,
+    dashboard_commands::dashboard_claim,
+    dashboard_commands::dashboard_view,
+    dashboard_commands::dashboard_release,
+);
+
+use dashboard::commands as dashboard_commands;
 
 /// The windowing side of the host: one undecorated window per device, built at runtime.
 struct TauriWindows {
@@ -98,6 +112,28 @@ impl WindowOps for TauriWindows {
         }
     }
 
+    fn show_dashboard(&self) -> Result<(), String> {
+        if let Some(window) = self.handle.get_webview_window(DASHBOARD_LABEL) {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+            return Ok(());
+        }
+        WebviewWindowBuilder::new(
+            &self.handle,
+            DASHBOARD_LABEL,
+            WebviewUrl::App("index.html".into()),
+        )
+        .title("Warden")
+        .inner_size(960.0, 640.0)
+        .min_inner_size(720.0, 480.0)
+        .center()
+        .focused(true)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
     fn exit(&self) {
         unlink_endpoint(&self.endpoint);
         self.handle.exit(0);
@@ -126,18 +162,18 @@ fn run_host() {
     let (_, endpoint) = match instance_endpoint() {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("warden viewer host: {e}");
+            eprintln!("warden desktop host: {e}");
             std::process::exit(1)
         }
     };
     let listener = match tauri::async_runtime::block_on(ipc::Listener::bind(&endpoint)) {
         Ok(l) => l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            eprintln!("warden viewer host: another host is running");
+            eprintln!("warden desktop host: another host is running");
             std::process::exit(0)
         }
         Err(e) => {
-            eprintln!("warden viewer host: could not listen: {e}");
+            eprintln!("warden desktop host: could not listen: {e}");
             std::process::exit(1)
         }
     };
@@ -145,6 +181,8 @@ fn run_host() {
 
     let core = core_handler();
     let warden = warden_handler();
+    let dashboard_cmds = dashboard_handler();
+    let dashboard_state = Arc::new(dashboard::Dashboard::new());
     let builder = tauri::Builder::default()
         .plugin(
             tauri_plugin_log::Builder::new()
@@ -156,7 +194,8 @@ fn run_host() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
-        .manage(registry.clone());
+        .manage(registry.clone())
+        .manage(dashboard_state);
     let builder = provider::install(builder);
 
     let app = builder
@@ -185,6 +224,11 @@ fn run_host() {
             tools::on_window_event(window, event);
             if let WindowEvent::Destroyed = event {
                 aspect::forget(window.label());
+                if window.label() == DASHBOARD_LABEL {
+                    if let Some(d) = window.app_handle().try_state::<Arc<dashboard::Dashboard>>() {
+                        d.stop();
+                    }
+                }
                 if tools::is_tools(window.label()) {
                     return;
                 }
@@ -198,13 +242,15 @@ fn run_host() {
         .invoke_handler(move |invoke| {
             if WARDEN_COMMANDS.contains(&invoke.message.command()) {
                 warden(invoke)
+            } else if DASHBOARD_COMMANDS.contains(&invoke.message.command()) {
+                dashboard_cmds(invoke)
             } else {
                 provider::route(invoke, &core)
             }
         })
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {
-            eprintln!("warden viewer host: could not start: {e}");
+            eprintln!("warden desktop host: could not start: {e}");
             std::process::exit(1)
         });
 
@@ -214,9 +260,24 @@ fn run_host() {
             code: None, api, ..
         } => api.prevent_exit(),
         RunEvent::Exit => {
+            if let Some(d) = app.try_state::<Arc<dashboard::Dashboard>>() {
+                d.stop();
+            }
             if let Some(host) = app.try_state::<TauriHost>() {
                 for viewer_label in host.registry().labels() {
                     host.registry().remove(&viewer_label);
+                }
+            }
+        }
+        // Dock icon clicked with no window up: show the dashboard.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => {
+            if let Some(host) = app.try_state::<TauriHost>() {
+                if let Err(e) = host.show_dashboard() {
+                    log::warn!("could not open the dashboard: {e}");
                 }
             }
         }
@@ -224,16 +285,18 @@ fn run_host() {
     });
 }
 
-/// Entry point. The CLI spawns the binary with no args: that is a relay. `--host` is internal and
-/// only ever passed by a relay starting the host.
+/// Entry point (`launch::mode`): the CLI's spawn (no args, piped stdin) is a relay; an app launch
+/// (Dock, Finder, `--dashboard`) opens the dashboard; `--host` is internal, passed only when a relay
+/// or an app launch starts the host.
 pub fn run() {
     if cfg!(target_os = "linux") {
-        fail("the warden viewer does not support Linux yet");
+        fail("the Warden desktop app does not support Linux yet");
     }
-    if std::env::args().nth(1).as_deref() == Some("--host") {
-        run_host();
-    } else {
-        relay::run_relay();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match launch::mode(&args, launch::stdin_kind()) {
+        launch::Mode::Host => run_host(),
+        launch::Mode::Relay => relay::run_relay(),
+        launch::Mode::Dashboard => launch::run_dashboard(),
     }
 }
 
@@ -249,6 +312,21 @@ mod tests {
                 "fit_window",
                 "tools_toggle",
                 "tools_fit"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_dashboard_routes_its_own_commands() {
+        assert_eq!(
+            super::DASHBOARD_COMMANDS,
+            [
+                "dashboard_status",
+                "dashboard_leases",
+                "dashboard_watch",
+                "dashboard_claim",
+                "dashboard_view",
+                "dashboard_release"
             ]
         );
     }

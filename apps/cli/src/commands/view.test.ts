@@ -543,3 +543,56 @@ describe("warden view: picks the session kind by lease", () => {
 		expect(h.runs).toEqual([]);
 	});
 });
+
+describe("warden view --release: a lease on this Mac", () => {
+	function local(argv: string[], live: "connect" | "superseded" | "crash") {
+		const h = harness(argv, live);
+		const lease = h.ctx.db.insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "UDID-L", name: "iPhone 17" },
+				owner: { kind: "agent", sessionId: "me", cwd: h.ctx.cwd },
+				ttlMs: 60_000,
+			},
+			h.ctx.now()
+		);
+		h.ctx.argv = [lease.id, ...argv];
+		return { ...h, local: lease };
+	}
+
+	test("closing the window releases it and says so", async () => {
+		const h = local(["--release"], "connect");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.ctx.db.getLease(h.local.id)).toBeUndefined();
+		expect(h.ctx.stdout.join("\n")).toContain("that releases the lease");
+		expect(h.ctx.stderr.join("\n")).toContain(`released ${h.local.id}`);
+	});
+
+	test("without --release it is kept, as before", async () => {
+		const h = local([], "connect");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.ctx.db.getLease(h.local.id)).toBeDefined();
+	});
+
+	test("another view taking over, or a viewer crash, keeps it", async () => {
+		for (const live of ["superseded", "crash"] as const) {
+			const h = local(["--release"], live);
+			await h.cmd.run(h.ctx);
+			expect(h.ctx.db.getLease(h.local.id)).toBeDefined();
+		}
+	});
+
+	test("another owner's lease is never released, even with --release", async () => {
+		const h = local(["--release"], "connect");
+		const other = h.ctx.db.insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "UDID-O", name: "iPhone 17" },
+				owner: { kind: "agent", sessionId: "other", cwd: h.ctx.cwd },
+				ttlMs: 60_000,
+			},
+			h.ctx.now()
+		);
+		h.ctx.argv = [other.id, "--release"];
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.ctx.db.getLease(other.id)).toBeDefined();
+	});
+});

@@ -362,6 +362,12 @@ export const COMMANDS: readonly CommandEntry[] = [
 		load: async () => (await import("./mcp")).mcpCommand,
 	},
 	{
+		name: "desktop",
+		group: "Devices",
+		summary: "open the Warden desktop app's dashboard: every device session here, start / view / release them",
+		load: async () => (await import("./desktop")).desktopCommand,
+	},
+	{
 		name: "view",
 		group: "Devices",
 		summary: "watch and drive a leased device live in the desktop viewer: local, a host's, or hosted",

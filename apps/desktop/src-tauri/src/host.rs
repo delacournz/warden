@@ -11,6 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+/// The one dashboard window's label. Device windows are `dev-<deviceId>`, so the two never clash.
+pub const DASHBOARD_LABEL: &str = "dashboard";
+
 /// What the host needs from the windowing layer.
 pub trait WindowOps: Send + Sync + 'static {
     /// Build the window for a new viewer and start its watchers.
@@ -19,6 +22,8 @@ pub trait WindowOps: Send + Sync + 'static {
     fn take_over(&self, viewer: &Arc<Viewer>);
     /// Close a window the host decided to close (EOF or dropped relay).
     fn close(&self, label: &str);
+    /// Open the dashboard window (label `DASHBOARD_LABEL`), or show and focus it when it is up.
+    fn show_dashboard(&self) -> Result<(), String>;
     /// The host is done: unlink the endpoint and exit the process.
     fn exit(&self);
 }
@@ -56,6 +61,8 @@ pub struct Host<W: WindowOps> {
     registry: Arc<Registry>,
     connections: AtomicUsize,
     exiting: AtomicBool,
+    /// The dashboard window is up: it keeps the host alive like a device window does.
+    dashboard: AtomicBool,
     grace: Duration,
 }
 
@@ -71,6 +78,7 @@ impl<W: WindowOps> Host<W> {
             registry,
             connections: AtomicUsize::new(0),
             exiting: AtomicBool::new(false),
+            dashboard: AtomicBool::new(false),
             grace,
         }
     }
@@ -86,6 +94,7 @@ impl<W: WindowOps> Host<W> {
         tokio::spawn(async move {
             tokio::time::sleep(grace).await;
             if host.registry.is_empty()
+                && !host.dashboard.load(Ordering::SeqCst)
                 && host.connections.load(Ordering::SeqCst) == 0
                 && !host.exiting.swap(true, Ordering::SeqCst)
             {
@@ -97,10 +106,20 @@ impl<W: WindowOps> Host<W> {
 
     /// The user closed a window (or the host destroyed it): tell its relay, drop the session.
     pub fn on_window_closed(self: &Arc<Self>, label: &str) {
+        if label == DASHBOARD_LABEL {
+            self.dashboard.store(false, Ordering::SeqCst);
+        }
         if let Some(viewer) = self.registry.remove(label) {
             viewer.sink().closed(CloseReason::Window);
         }
         self.exit_when_idle(self.grace);
+    }
+
+    /// Open or focus the dashboard (an app launch's frame, or the Dock icon clicked with no window up).
+    pub fn show_dashboard(&self) -> Result<(), String> {
+        self.windows.show_dashboard()?;
+        self.dashboard.store(true, Ordering::SeqCst);
+        Ok(())
     }
 
     /// Serve one relay until it ends.
@@ -140,6 +159,21 @@ impl<W: WindowOps> Host<W> {
                     "viewer protocol {proto} is not {}; reinstall the viewer",
                     ipc::PROTO
                 ))
+            }
+            Ok(Some(ToHost::Dashboard)) => {
+                if self.exiting.load(Ordering::SeqCst) {
+                    let _ = tx.send(ToRelay::Closed {
+                        reason: CloseReason::Shutdown,
+                    });
+                    return None;
+                }
+                return match self.show_dashboard() {
+                    Ok(()) => {
+                        let _ = tx.send(ToRelay::Ready);
+                        None
+                    }
+                    Err(e) => refuse(format!("could not open the dashboard: {e}")),
+                };
             }
             Ok(Some(_)) => return refuse("expected an open frame first".into()),
             Ok(None) => return None,
@@ -201,6 +235,9 @@ impl<W: WindowOps> Host<W> {
                 Ok(Some(ToHost::Open { .. })) => {
                     log::warn!("ignoring a second open frame on one relay")
                 }
+                Ok(Some(ToHost::Dashboard)) => {
+                    log::warn!("ignoring a dashboard frame on a session relay")
+                }
                 Ok(None) => break false,
                 Err(e) => {
                     log::warn!("relay for {} dropped: {e}", viewer.label());
@@ -251,6 +288,7 @@ pub mod testing {
         pub created: Mutex<Vec<String>>,
         pub taken_over: Mutex<Vec<String>>,
         pub closed: Mutex<Vec<String>>,
+        pub dashboards: AtomicUsize,
         pub exited: AtomicBool,
     }
 
@@ -276,9 +314,27 @@ pub mod testing {
         fn close(&self, label: &str) {
             self.0.closed.lock().unwrap().push(label.to_string());
         }
+        fn show_dashboard(&self) -> Result<(), String> {
+            self.0.dashboards.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
         fn exit(&self) {
             self.0.exited.store(true, Ordering::SeqCst);
         }
+    }
+
+    /// An app launch's connection: send `dashboard`, return the host's one reply.
+    pub async fn open_dashboard(host: &Arc<Host<FakeWindows>>) -> Option<ToRelay> {
+        let (launch_side, host_side) = tokio::io::duplex(64 * 1024);
+        let (hr, hw) = tokio::io::split(host_side);
+        let (lr, mut lw) = tokio::io::split(launch_side);
+        tokio::spawn(host.clone().serve(Conn {
+            reader: tokio::io::BufReader::new(Box::new(hr)),
+            writer: Box::new(hw),
+        }));
+        ipc::write_frame(&mut lw, &ToHost::Dashboard).await.unwrap();
+        let mut reader = tokio::io::BufReader::new(lr);
+        ipc::read_frame(&mut reader).await.unwrap()
     }
 
     pub fn start_line(device_id: &str, tag: &str, detached: bool) -> String {
@@ -341,6 +397,39 @@ mod tests {
     use super::*;
     use crate::relay::StdinMsg;
     use crate::session::testing::fake;
+
+    #[tokio::test]
+    async fn a_dashboard_frame_opens_the_dashboard_and_answers_ready() {
+        let (host, rec) = host();
+        assert_eq!(open_dashboard(&host).await, Some(ToRelay::Ready));
+        assert_eq!(rec.dashboards.load(Ordering::SeqCst), 1);
+        assert!(host.registry().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_open_dashboard_keeps_the_host_up_until_it_closes() {
+        let (host, rec) = host();
+        open_dashboard(&host).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(!rec.exited.load(Ordering::SeqCst));
+        host.on_window_closed(DASHBOARD_LABEL);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(rec.exited.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_dashboard_on_an_exiting_host_asks_for_a_retry() {
+        let (host, rec) = host();
+        host.exit_when_idle(Duration::from_millis(1));
+        settle().await;
+        assert_eq!(
+            open_dashboard(&host).await,
+            Some(ToRelay::Closed {
+                reason: CloseReason::Shutdown
+            })
+        );
+        assert_eq!(rec.dashboards.load(Ordering::SeqCst), 0);
+    }
 
     #[tokio::test]
     async fn two_relays_get_two_windows_and_eof_closes_only_its_own() {

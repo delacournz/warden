@@ -1,6 +1,6 @@
 # Viewer `provider` kind (hosted devices, warden cloud)
 
-The viewer's session kind for a hosted device (`warden claim --remote`, `warden view <remote lease>`): warden-api mints a device-scoped `wvt_` token, Revyl serves the stream over WHEP. Core, processes and the `warden` kind: `apps/viewer/AGENTS.md`. Remove this directory, `src/modules/stream/provider/` and their wiring lines (`lib.rs`: `mod provider;`, `provider::install`, `provider::route`; `session.rs`: the `Kind::Provider` arm; `_routes/index.tsx`: the `isProviderInfo` line) and the build carries only the `warden` kind.
+The viewer's session kind for a hosted device (`warden claim --remote`, `warden view <remote lease>`): warden-api mints a device-scoped `wvt_` token, Revyl serves the stream over WHEP. Core, processes and the `warden` kind: `apps/desktop/AGENTS.md`. Remove this directory, `src/modules/stream/provider/` and their wiring lines (`lib.rs`: `mod provider;`, `provider::install`, `provider::route`; `session.rs`: the `Kind::Provider` arm; `_routes/index.tsx`: the `isProviderInfo` line) and the build carries only the `warden` kind.
 
 ## Contract (`kind` missing or `"provider"`)
 

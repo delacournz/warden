@@ -139,8 +139,8 @@
         "typescript": "~6.0.3",
       },
     },
-    "apps/viewer": {
-      "name": "@delacour/warden-viewer",
+    "apps/desktop": {
+      "name": "@delacour/warden-desktop",
       "version": "0.0.0",
       "dependencies": {
         "@phosphor-icons/react": "^2.1.10",
@@ -563,7 +563,7 @@
 
     "@delacour/warden-types": ["@delacour/warden-types@workspace:packages/types"],
 
-    "@delacour/warden-viewer": ["@delacour/warden-viewer@workspace:apps/viewer"],
+    "@delacour/warden-desktop": ["@delacour/warden-desktop@workspace:apps/desktop"],
 
     "@delacournz/apogee": ["@delacournz/apogee@0.1.1", "https://npm.pkg.github.com/download/@delacournz/apogee/0.1.1/293c06a14b9608d2246bda2991798e665498257e", { "dependencies": { "@base-ui/react": "^1.5.0", "@fontsource-variable/geist": "^5.2.8", "@fontsource-variable/inter": "^5.2.8", "@fontsource-variable/jetbrains-mono": "^5.2.8", "@phosphor-icons/react": "^2.1.10", "@tanstack/react-table": "^9.1.1", "@tanstack/react-virtual": "^3.13.23", "class-variance-authority": "^0.7.1", "cn": "^0.4.0", "embla-carousel-react": "^8.6.0", "react-day-picker": "^9.14.0", "react-resizable-panels": "^4.11.2", "recharts": "3.8.0", "shadcn": "^4.10.0", "tw-animate-css": "^1.4.0" }, "peerDependencies": { "@codemirror/language": "^6.12.4", "@codemirror/state": "^6.7.1", "@codemirror/view": "^6.43.8", "@lezer/highlight": "^1.2.1", "@tauri-apps/api": "^2.5.0", "react": "19.2.7", "react-dom": "19.2.7", "tailwindcss": "^4" } }, "sha512-JtZJiEJ07RF0gfqip3RolkFqBsCMyKwZP9CeG71MPffhV7tv0M50UQv2YvZftG6Y9j7rxV2KfNr4Y9U/ED0SPQ=="],
 
@@ -2855,9 +2855,9 @@
 
     "@delacour/warden-example/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
-    "@delacour/warden-viewer/@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
+    "@delacour/warden-desktop/@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 
-    "@delacour/warden-viewer/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+    "@delacour/warden-desktop/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "@delacournz/apogee/cn": ["cn@0.4.0", "", { "bin": { "cn": "bin/cn.mjs" } }, "sha512-qOAeUhPwPzBxx6jaeQdo646XIKliKHc2j1ZF7Ngb1o0pJZKH5gq8FkA0aVdUdPFUDXNXyUCXpCtoJISo6dhizg=="],
 
@@ -3185,7 +3185,7 @@
 
     "@babel/helper-compilation-targets/browserslist/update-browserslist-db": ["update-browserslist-db@1.3.3", "", { "dependencies": { "escalade": "^3.2.0", "picocolors": "^1.1.1" }, "peerDependencies": { "browserslist": ">= 4.21.0" }, "bin": { "update-browserslist-db": "cli.js" } }, "sha512-pJ2sYawQS0R/WI928Gj5GlPhTGzbMelq0+4INtSYNDV9ErKJcX6xjGWkoG/VnB3dpUm00zALaqkrUD77pO5TDQ=="],
 
-    "@delacour/warden-viewer/@types/bun/bun-types": ["bun-types@1.4.4", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-yjrJh5oGX7mMPKGd19YXyIjmEuj4G4zNC30bs7PM9Az7NQ3ndF3j6hbeRdvJTRQEhJ/FYQwW0a2moweEi2hMxQ=="],
+    "@delacour/warden-desktop/@types/bun/bun-types": ["bun-types@1.4.4", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-yjrJh5oGX7mMPKGd19YXyIjmEuj4G4zNC30bs7PM9Az7NQ3ndF3j6hbeRdvJTRQEhJ/FYQwW0a2moweEi2hMxQ=="],
 
     "@dotenvx/dotenvx/execa/get-stream": ["get-stream@6.0.1", "", {}, "sha512-ts6Wi+2j3jQjqi70w5AlN8DFnkSwC+MqmxEzdEALB2qXZYV3X/b1CTfgPLGJNMeAWxdPfU8FO1ms3NUfaHCPYg=="],
 

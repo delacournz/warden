@@ -73,7 +73,7 @@ describe("locateViewer / fetchViewer", () => {
 			extract,
 		});
 		expect(fetched.success && fetched.data.binary).toBe(
-			join(viewerHomeDir(wardenHome, "0.4.0"), "warden viewer.app/Contents/MacOS/warden-viewer")
+			join(viewerHomeDir(wardenHome, "0.4.0"), "Warden.app/Contents/MacOS/warden-viewer")
 		);
 		expect(locateViewer(input)).toBe(fetched.success ? fetched.data.binary : undefined);
 	});
@@ -169,7 +169,7 @@ describe("locateViewer / fetchViewer", () => {
 });
 
 describe("tarExtractViewer", () => {
-	const APP = "warden viewer.app";
+	const APP = "Warden.app";
 	const root = () => {
 		const dir = mkdtempSync(join(tmpdir(), "warden-viewer-extract-"));
 		dirs.push(dir);

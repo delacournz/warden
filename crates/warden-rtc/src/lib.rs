@@ -1,4 +1,4 @@
-//! H.264 over RTP and WebRTC pieces shared by the warden viewer (`apps/viewer`) and the stream publisher.
+//! H.264 over RTP and WebRTC pieces shared by the Warden desktop app (`apps/desktop`) and the stream publisher.
 //!
 //! - [`codec`]: the H.264 codec parameters both ends negotiate.
 //! - [`packetize`]: Annex-B access units into RTP packets.

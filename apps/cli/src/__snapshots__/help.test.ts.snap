@@ -68,6 +68,8 @@ Devices:
   host                          drive another Mac's sims / emulators over ssh:
                                 add, setup, doctor, run, fetch, ls, rm (host
                                 side: grant, revoke)
+  desktop                       open the Warden desktop app's dashboard: every
+                                device session here, start / view / release them
   view [leaseId|remoteId]       watch and drive a leased device live in the
                                 desktop viewer: local, a host's, or hosted
 
@@ -5534,6 +5536,19 @@ Options:
   -h, --help  display help for command"
 `;
 
+exports[`help output warden desktop --help (and nested subcommands) 1`] = `
+"$ warden desktop --help
+Usage: warden desktop [options]
+
+open the Warden desktop app's dashboard: every device session here, start / view
+/ release them
+
+Options:
+  --install   copy Warden.app into ~/Applications (Spotlight, Dock) and open it
+  --json      machine-readable output
+  -h, --help  display help for command"
+`;
+
 exports[`help output warden view --help (and nested subcommands) 1`] = `
 "$ warden view --help
 Usage: warden view [options] [leaseId|remoteId]
@@ -5551,6 +5566,8 @@ Options:
                         viewer
   --keep                keep a host lease when the view closes (default: release
                         it, here and on the host)
+  --release             also release a lease on this Mac when the window closes
+                        (default: kept)
   --no-shutdown         on close, release the host lease but leave its device
                         running (default: shut down one warden created or the
                         claim booted)

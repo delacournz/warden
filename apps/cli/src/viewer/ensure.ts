@@ -4,9 +4,11 @@ import { wardenHome } from "@delacour/warden-core/store";
 import type { AsyncResult } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { isWsl } from "../npm/viewer";
+import { selfCommand } from "../self-command";
 import { withSpinner } from "../spinner-context";
 import { currentBuild } from "../update/build-info";
 import type { Fetch } from "../update/npm-registry";
+import { readDesktopRecord, recordRunnable, toolEnv, writeDesktopRecord } from "./desktop-record";
 import { fetchViewer, locateViewer, tarExtractViewer } from "./locate";
 
 export type EnsureViewerDeps = {
@@ -14,7 +16,29 @@ export type EnsureViewerDeps = {
 	version?: string;
 	/** `/proc/sys/kernel/osrelease` (default: read it, only when `ctx.os` is unset, i.e. the real OS) */
 	osrelease?: () => string;
+	/** argv that runs this warden, recorded for the dashboard (default `selfCommand()`) */
+	self?: () => string[];
 };
+
+/** `warden desktop --install`'s copy, when it came from `version` and is still there. */
+function installedApp(env: Readonly<Record<string, string | undefined>>, version: string): string | undefined {
+	const installed = readDesktopRecord(env)?.installed;
+	if (installed?.version !== version) return undefined;
+	const binary = join(installed.app, "Contents", "MacOS", "warden-viewer");
+	return existsSync(binary) ? binary : undefined;
+}
+
+/**
+ * Best effort: the dashboard can still find the CLI on PATH without it. Only when there is no record or its CLI is
+ * gone: `warden desktop` owns it, so a one-off `warden view` from a worktree never takes it over.
+ */
+function record(ctx: CommandContext, version: string, self: () => string[]): void {
+	const current = readDesktopRecord(ctx.env);
+	if (current && recordRunnable(current)) return;
+	try {
+		writeDesktopRecord(ctx.env, { cli: self(), wardenHome: wardenHome(ctx.env), version, env: toolEnv(ctx.env) });
+	} catch {}
+}
 
 /** The viewer executable, and whether it was downloaded just now (its first launch: give it longer to connect). */
 export type ViewerBinary = { path: string; fresh: boolean };
@@ -64,15 +88,22 @@ export async function ensureViewer(ctx: CommandContext, deps: EnsureViewerDeps =
 		wsl,
 		...(viewerRoot !== undefined ? { viewerRoot } : {}),
 	};
-	const found = locateViewer(input);
-	if (found) return { success: true, data: { path: found, fresh: false } };
-	return withSpinner(ctx, "downloading the warden viewer…", async (sctx, spinner) => {
+	const self = deps.self ?? (() => selfCommand());
+	const installed =
+		!ctx.env.WARDEN_VIEWER_PATH && platform === "darwin" ? installedApp(ctx.env, input.version) : undefined;
+	const found = installed ?? locateViewer(input);
+	if (found) {
+		record(ctx, input.version, self);
+		return { success: true, data: { path: found, fresh: false } };
+	}
+	return withSpinner(ctx, "downloading the Warden desktop app…", async (sctx, spinner) => {
 		const fetched = await fetchViewer({
 			...input,
 			fetch: deps.fetch ?? ((url) => fetch(url)),
 			extract: (target) => tarExtractViewer(sctx.exec, target),
 		});
-		if (fetched.success) spinner.succeed(`downloaded the warden viewer (${fetched.data.url})`);
+		if (fetched.success) record(ctx, input.version, self);
+		if (fetched.success) spinner.succeed(`downloaded the Warden desktop app (${fetched.data.url})`);
 		else spinner.fail("viewer download failed");
 		return fetched.success ? { success: true as const, data: { path: fetched.data.binary, fresh: true } } : fetched;
 	});

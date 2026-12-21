@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { appEnsureSchema } from "./app.schema";
 import { claimSchema } from "./claim.schema";
 import { failureSchema } from "./common.schema";
+import { desktopSchema } from "./desktop.schema";
 import { devSchema } from "./dev.schema";
 import { e2eEventSchema, e2eReportSchema, e2eResultSchema } from "./e2e.schema";
 import { podsInstallSchema } from "./pods.schema";
@@ -57,6 +58,7 @@ export const CONTRACTS: readonly Contract[] = [
 	entry("*", "warden.failure", "warden.failure", failureSchema, "any failed `--json` run that printed nothing else"),
 	entry("claim", "warden.claim", "warden.claim", claimSchema, "the leases claimed"),
 	entry("release", "warden.release", "warden.release", releaseSchema, "what was released, shut down or quarantined"),
+	entry("desktop", "warden.desktop", "warden.desktop", desktopSchema, "the app opened, and whether it was installed"),
 	...UI_VERBS.map((v) =>
 		entry(`ui ${v.command}`, `warden.ui.${v.command}`, "warden.ui", uiCommandSchema(v.command), v.summary)
 	),

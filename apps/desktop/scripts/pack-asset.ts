@@ -2,7 +2,7 @@
 /**
  * Packs a built viewer into the release asset `warden fetchViewer` downloads (see apps/cli/src/npm/viewer.ts):
  *   dist-assets/warden-viewer-<target>.tgz
- * with `warden viewer.app/` (macOS) or `warden-viewer.exe` (Windows) at the archive root. Prints the sha256.
+ * with `Warden.app/` (macOS) or `warden-viewer.exe` (Windows) at the archive root. Prints the sha256.
  *
  *   bun scripts/pack-asset.ts <darwin-arm64|darwin-x64|win32-x64> [--profile release|debug]
  *
@@ -21,7 +21,7 @@ const TRIPLES: Record<ViewerTarget, string> = {
 	"win32-x64": "x86_64-pc-windows-msvc",
 };
 
-const MAC_APP = "warden viewer.app";
+const MAC_APP = "Warden.app";
 const WIN_EXE = "warden-viewer.exe";
 
 export function isViewerTarget(value: string): value is ViewerTarget {
@@ -41,7 +41,7 @@ export function stagedEntry(target: ViewerTarget): string {
 	return target.startsWith("darwin-") ? MAC_APP : WIN_EXE;
 }
 
-/** Built output paths relative to `apps/viewer`, best first: a `--target` build nests under the triple. */
+/** Built output paths relative to `apps/desktop`, best first: a `--target` build nests under the triple. */
 export function bundleCandidates(target: ViewerTarget, profile: string): string[] {
 	const tail = target.startsWith("darwin-") ? `bundle/macos/${MAC_APP}` : WIN_EXE;
 	return [`src-tauri/target/${rustTriple(target)}/${profile}/${tail}`, `src-tauri/target/${profile}/${tail}`];

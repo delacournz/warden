@@ -19,6 +19,6 @@ linker = "hoisted"
 # token, `packages: read`) is passed as NPM_TOKEN. apps/cli depends on `@delacournz/cli-telemetry`,
 # so `bun install` fails with a 401 without it. The OpenTelemetry packages and design systems are
 # optional: alone, they only warn; the docs run untraced (apps/docs/src/server/otel.ts), and only
-# the apps that render a design system (apps/viewer) fail to typecheck or build.
+# the apps that render a design system (apps/desktop) fail to typecheck or build.
 [install.scopes]
 "@delacournz" = { url = "https://npm.pkg.github.com", token = "$NPM_TOKEN" }

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeExec, type TestContext, testContext } from "../testing";
+import { readDesktopRecord, writeDesktopRecord } from "./desktop-record";
 import { ensureViewer } from "./ensure";
 
 let ctx: TestContext | undefined;
@@ -11,6 +12,67 @@ afterEach(() => {
 });
 
 describe("ensureViewer", () => {
+	test("darwin: the ~/Applications copy from this version wins, so warden view and the dashboard share one app", async () => {
+		ctx = testContext([]);
+		ctx.os = "darwin";
+		const app = join(ctx.env.HOME ?? "", "Applications", "Warden.app");
+		mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
+		writeFileSync(join(app, "Contents", "MacOS", "warden-viewer"), "");
+		writeDesktopRecord(ctx.env, {
+			cli: ["/w"],
+			wardenHome: "/h",
+			version: "0.0.1",
+			installed: { app, version: "0.0.1" },
+		});
+		const r = await ensureViewer(ctx, { version: "0.0.1", fetch: () => Promise.reject(new Error("no network")) });
+		expect(r).toEqual({ success: true, data: { path: join(app, "Contents", "MacOS", "warden-viewer"), fresh: false } });
+	});
+
+	test("an installed copy from another version is passed over", async () => {
+		ctx = testContext([]);
+		ctx.os = "darwin";
+		const app = join(ctx.env.HOME ?? "", "Applications", "Warden.app");
+		mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
+		writeFileSync(join(app, "Contents", "MacOS", "warden-viewer"), "");
+		writeDesktopRecord(ctx.env, {
+			cli: ["/w"],
+			wardenHome: "/h",
+			version: "0.0.0",
+			installed: { app, version: "0.0.0" },
+		});
+		const r = await ensureViewer(ctx, { version: "0.0.1", fetch: async () => new Response("", { status: 404 }) });
+		expect(r.success).toBe(false);
+	});
+
+	test("a record whose CLI still exists is left alone: only warden desktop overwrites it", async () => {
+		ctx = testContext([]);
+		ctx.env.WARDEN_VIEWER_PATH = "/dev/viewer";
+		const kept = join(ctx.env.HOME ?? "", "warden-bin");
+		writeFileSync(kept, "");
+		writeDesktopRecord(ctx.env, { cli: [kept], wardenHome: "/h", version: "0.0.0" });
+		await ensureViewer(ctx, { version: "0.0.1", self: () => ["/bin/other"] });
+		expect(readDesktopRecord(ctx.env)?.cli).toEqual([kept]);
+	});
+
+	test("a record whose CLI is gone (deleted worktree) is replaced", async () => {
+		ctx = testContext([]);
+		ctx.env.WARDEN_VIEWER_PATH = "/dev/viewer";
+		writeDesktopRecord(ctx.env, { cli: ["/bun", "/gone/cli.ts"], wardenHome: "/h", version: "0.0.0" });
+		await ensureViewer(ctx, { version: "0.0.1", self: () => ["/bin/warden"] });
+		expect(readDesktopRecord(ctx.env)?.cli).toEqual(["/bin/warden"]);
+	});
+
+	test("a found app records how the dashboard reaches this CLI", async () => {
+		ctx = testContext([]);
+		ctx.env.WARDEN_VIEWER_PATH = "/dev/viewer";
+		await ensureViewer(ctx, { version: "0.0.1", self: () => ["/bin/warden"] });
+		expect(readDesktopRecord(ctx.env)).toMatchObject({
+			cli: ["/bin/warden"],
+			wardenHome: ctx.env.WARDEN_HOME ?? "",
+			version: "0.0.1",
+		});
+	});
+
 	test("WARDEN_VIEWER_PATH wins and nothing is downloaded", async () => {
 		ctx = testContext([]);
 		ctx.env.WARDEN_VIEWER_PATH = "/dev/viewer";

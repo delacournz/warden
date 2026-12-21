@@ -278,7 +278,7 @@ describe("alpha.yml viewer", () => {
 		const targets = (job: Job | undefined) => (job?.strategy?.matrix.include ?? []).map((leg) => leg.target).sort();
 		expect(targets(alpha)).toEqual(targets(release));
 		expect(needs(alpha)).toEqual(["detect"]);
-		expect(runs(alpha)).toContain("bun run --cwd apps/viewer pack:asset");
+		expect(runs(alpha)).toContain("bun run --cwd apps/desktop pack:asset");
 	});
 
 	test("unsigned, with no publish credentials: the signing secrets stay in the release environment", async () => {

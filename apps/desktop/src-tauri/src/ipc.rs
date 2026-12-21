@@ -33,6 +33,9 @@ pub enum ToHost {
     Refresh { line: String },
     /// The CLI closed stdin.
     Eof,
+    /// An app launch (Dock, Finder, `warden desktop`): open or focus the dashboard window, answer `ready`.
+    /// The only frame of its connection.
+    Dashboard,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -667,6 +670,7 @@ mod tests {
             "{\"t\":\"refresh\",\"line\":\"x\"}\n"
         );
         assert_eq!(encode(&ToHost::Eof), "{\"t\":\"eof\"}\n");
+        assert_eq!(encode(&ToHost::Dashboard), "{\"t\":\"dashboard\"}\n");
         assert_eq!(encode(&ToRelay::Ready), "{\"t\":\"ready\"}\n");
         assert_eq!(encode(&ToRelay::Streaming), "{\"t\":\"streaming\"}\n");
         assert_eq!(
@@ -745,10 +749,10 @@ mod tests {
 
     #[test]
     fn instance_key_is_deterministic_and_path_sensitive() {
-        let a = instance_key("0.0.0", Path::new("/Applications/warden viewer.app/x"));
+        let a = instance_key("0.0.0", Path::new("/Applications/Warden.app/x"));
         assert_eq!(
             a,
-            instance_key("0.0.0", Path::new("/Applications/warden viewer.app/x"))
+            instance_key("0.0.0", Path::new("/Applications/Warden.app/x"))
         );
         assert_ne!(a, instance_key("0.0.0", Path::new("/tmp/other/x")));
         let b = a.strip_prefix("0.0.0-").unwrap();

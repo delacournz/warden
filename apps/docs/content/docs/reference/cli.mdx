@@ -192,6 +192,15 @@ A passed gate shuts down the devices warden created (or booted for the run) befo
 
 List leases: resource, state, owner, repo/worktree, age, heartbeat.
 
+### `warden desktop`
+
+Opens the dashboard of the **Warden** desktop app (the same app `warden view` opens): every device lease on this machine, live, whoever took it. A claim or release in any terminal or agent shows up within a second; a host lease, or one that ends without its release being logged, within 10 seconds. macOS only for now. **New iOS / Android session** claims a device and opens its window; closing that window releases the lease (`warden view <id> --release`). **View** opens any lease's window, and **Release** runs `warden release <id>`, asking first when the dashboard didn't take that lease. On macOS, opening `Warden.app` from Finder, Spotlight or the Dock with no device window up opens the dashboard too.
+
+- `--install`: copies `Warden.app` into `~/Applications`, so Spotlight, Launchpad and the Dock can open it. `warden view` then uses that copy while it is from the same warden version, and `warden desktop` refreshes it after an update.
+- `--json`: `{ "schemaVersion": 1, "app": "<path>", "installed": boolean }` ([`warden.desktop`](/schemas/warden.desktop/1.json)).
+
+The app finds the CLI through `~/.warden/desktop.json` (always under `$HOME/.warden`, whatever `WARDEN_HOME` is), which `warden desktop` writes (and `warden view` too, when the file is missing or names a warden that is gone): how to run warden, its `WARDEN_HOME` and the `PATH` / Android SDK variables it needs. Without that file the app looks for `warden` on your login shell's `PATH`.
+
 ### `warden devices [platform]` (alias `list`)
 
 Every simulator / emulator, booted or not, plus Android AVDs — with warden ownership and leases. `--mem` adds each booted iOS sim's real memory in MB (summed `phys_footprint` of its process tree, see [`warden sim measure`](#warden-sim-measure-udid)); `--physical` lists only real phones and tablets. Rows carry a `KIND` (`virtual` or `physical`); a physical device warden cannot use now (Android `unauthorized` / `offline`, an iPhone or iPad that is offline, unpaired or has Developer Mode off) shows that in `STATE` with a hint underneath, and `--json` adds `kind`, `transport` and `hint`. `--json` is machine-readable. See [Physical devices](/docs/sims/physical-devices).

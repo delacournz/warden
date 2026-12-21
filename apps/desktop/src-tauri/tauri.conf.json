@@ -1,6 +1,6 @@
 {
 	"$schema": "https://schema.tauri.app/config/2",
-	"productName": "warden viewer",
+	"productName": "Warden",
 	"version": "0.0.0",
 	"identifier": "nz.co.delacour.warden.viewer",
 	"build": {
