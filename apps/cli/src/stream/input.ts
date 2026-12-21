@@ -210,14 +210,27 @@ export function liveInput(deps: InputDeps): LiveInput {
 		}
 		for (const line of screenshotLines(id, shot.data)) deps.reply(line);
 	};
-	const applyConditions = async (type: string, frame: unknown) => {
-		if (deps.conditions === undefined) return refuse(type, "conditions are not available on this device");
+	/**
+	 * Condition frames (the Tools panel, its 5 s poll included) are checked at once, then answered on their own chain:
+	 * each answer reads the device (a subprocess) and a set can take seconds, so touch and keys never queue behind one,
+	 * while condition frames stay in order among themselves (they read and write the lease's records). A frame without
+	 * an id has nothing to answer to and is refused straight away.
+	 */
+	let conditionChain: Promise<void> = Promise.resolve();
+	const applyConditions = (type: string, frame: unknown) => {
+		const handler = deps.conditions;
+		if (handler === undefined) return refuse(type, "conditions are not available on this device");
 		const parsed = parseConditionFrame(type, frame);
-		if (parsed.success) return deps.conditions.run(parsed.data);
-		const { id, message } = parsed.error;
-		if (id === undefined) return refuse(type, message);
-		log(`input: ${type} not applied: ${message}`);
-		await deps.conditions.reject(id, message);
+		if (!parsed.success && parsed.error.id === undefined) return refuse(type, parsed.error.message);
+		const answer = async () => {
+			if (parsed.success) return handler.run(parsed.data);
+			const { id, message } = parsed.error;
+			log(`input: ${type} not applied: ${message}`);
+			if (id !== undefined) await handler.reject(id, message);
+		};
+		conditionChain = conditionChain
+			.then(answer)
+			.catch((error: unknown) => log(`input: ${type} threw: ${error instanceof Error ? error.message : "unknown"}`));
 	};
 	const applyOther = async (type: string, frame: unknown) => {
 		if (isConditionFrameType(type)) return applyConditions(type, frame);

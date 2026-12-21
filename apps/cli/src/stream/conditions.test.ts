@@ -246,6 +246,11 @@ describe("viewer conditions", () => {
 	});
 });
 
+/** Condition frames answer off the input chain: wait (bounded) until `done` holds. */
+async function until(done: () => boolean): Promise<void> {
+	for (let i = 0; i < 200 && !done(); i++) await Bun.sleep(1);
+}
+
 describe("liveInput with conditions", () => {
 	const base = {
 		driver: {} as never,
@@ -265,6 +270,7 @@ describe("liveInput with conditions", () => {
 		await input.apply('{"type":"conditionsQuery","id":"a"}');
 		await input.apply('{"type":"condition","id":"b","set":{"area":"x"}}');
 		await input.apply('{"type":"conditionsQuery"}');
+		await until(() => t.lines.length === 2);
 		expect(t.lines.map((l) => [l.id, l.error?.code])).toEqual([
 			["a", undefined],
 			["b", "E_BAD_FRAME"],
