@@ -3,6 +3,7 @@ import type { DeviceConditions } from "../../core/api/conditions.types.ts";
 import type { ViewerInfo } from "../../core/api/device.api.ts";
 import type { LiveInput } from "../interaction/device-actions.ts";
 import type { StreamStatus } from "../stream/stream-session.ts";
+import type { Answers } from "./answers.ts";
 import { frameFor, pendingKeys, type ToolsIntent, withOverlay } from "./conditions.ts";
 import {
 	listenEffect,
@@ -37,6 +38,8 @@ type Args = {
 	conditions: DeviceConditions | null;
 	/** the device stream refused a condition frame: its warden predates them */
 	refused: boolean;
+	/** every `conditions` line as it arrives: each answer settles its frame, however many land before a render */
+	answers: Answers | null;
 	pinned: boolean;
 	onError: (message: string) => void;
 };
@@ -61,7 +64,8 @@ function disabledReason(a: Args): string | null {
  * condition frames on the live input channel, asks for the device's conditions when live input comes up and every
  * `POLL_MS` while the panel is open, and keeps the panel fed with `ToolsState` while it is open. Reads are not
  * tracked as pending. The device's answer is the only source of truth: each
- * frame's set is laid over it until that frame's answer (or `PENDING_MS`), then the device's line shows as is.
+ * frame's set is laid over it until that frame's answer (or `PENDING_MS`), then the device's line shows as is. Answers
+ * settle from `answers`, line by line, never from the rendered `conditions` (which keeps only the last of a burst).
  */
 export function useToolsBridge(args: Args): ToolsBridge {
 	const [open, setOpen] = useState(false);
@@ -124,10 +128,14 @@ export function useToolsBridge(args: Args): ToolsBridge {
 		return () => clearInterval(timer);
 	}, [open, canQuery, send]);
 
-	const answered = args.conditions?.id;
-	useEffect(() => {
-		if (answered) settle(answered);
-	}, [answered, settle]);
+	const { answers } = args;
+	useEffect(
+		() =>
+			answers?.subscribe((line) => {
+				if (line.id) settle(line.id);
+			}),
+		[answers, settle]
+	);
 
 	const reason = disabledReason(args);
 	const { info, status, conditions, pinned } = args;

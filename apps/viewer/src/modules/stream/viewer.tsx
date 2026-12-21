@@ -115,6 +115,7 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 		unavailable: availability.reason,
 		conditions: session.conditions,
 		refused: session.conditionsRefused,
+		answers: session.answers,
 		pinned,
 		onError: showNotice,
 	});

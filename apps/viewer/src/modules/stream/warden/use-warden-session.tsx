@@ -4,6 +4,7 @@ import type { DeviceConditions } from "../../../core/api/conditions.types.ts";
 import { DeviceError, type InputFrame, type ViewerInfo } from "../../../core/api/device.api.ts";
 import type { LiveInput } from "../../interaction/device-actions.ts";
 import type { Size } from "../../interaction/geometry.ts";
+import { type Answers, createAnswers } from "../../tools/answers.ts";
 import type { SessionArgs, SessionUi } from "../session-ui.ts";
 import type { SessionHooks, StartSession } from "../stream-session.ts";
 import { useDeviceStream } from "../use-device-stream.ts";
@@ -55,6 +56,7 @@ type Callbacks = {
 	setLiveReady: (ready: boolean) => void;
 	screenshots: ScreenshotRequests;
 	setConditions: (c: DeviceConditions) => void;
+	answers: Answers;
 	setRefused: (refused: boolean) => void;
 };
 
@@ -84,6 +86,7 @@ function onLine(line: Inbound, cb: Callbacks) {
 		case "conditions":
 			cb.setRefused(false);
 			cb.setConditions(line.conditions);
+			cb.answers.publish(line.conditions);
 			return;
 		case "input-error":
 			if (CONDITION_FRAMES.has(line.type)) cb.setRefused(true);
@@ -110,6 +113,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 	const [stats, setStats] = useState<PublisherStats | null>(null);
 	const [decoded, setDecoded] = useState<number | undefined>(undefined);
 	const [conditions, setConditions] = useState<DeviceConditions | null>(null);
+	const [answers] = useState(createAnswers);
 	const [refused, setRefused] = useState(false);
 	const [screenshots] = useState(() =>
 		createScreenshotRequests({
@@ -120,8 +124,26 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 			},
 		})
 	);
-	const callbacks = useRef({ showNotice, setStats, setLiveReady, setDecoded, screenshots, setConditions, setRefused });
-	callbacks.current = { showNotice, setStats, setLiveReady, setDecoded, screenshots, setConditions, setRefused };
+	const callbacks = useRef({
+		showNotice,
+		setStats,
+		setLiveReady,
+		setDecoded,
+		screenshots,
+		setConditions,
+		setRefused,
+		answers,
+	});
+	callbacks.current = {
+		showNotice,
+		setStats,
+		setLiveReady,
+		setDecoded,
+		screenshots,
+		setConditions,
+		setRefused,
+		answers,
+	};
 
 	const start: StartSession = useCallback(
 		(video, hooks) => {
@@ -238,6 +260,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 		overlays: null,
 		conditions,
 		conditionsRefused: refused,
+		answers,
 		saveRecording,
 	};
 }

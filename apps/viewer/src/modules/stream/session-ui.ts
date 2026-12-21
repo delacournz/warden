@@ -3,6 +3,7 @@ import type { DeviceConditions } from "../../core/api/conditions.types.ts";
 import type { ViewerInfo } from "../../core/api/device.api.ts";
 import type { DeviceApi, LiveInput } from "../interaction/device-actions.ts";
 import type { Size } from "../interaction/geometry.ts";
+import type { Answers } from "../tools/answers.ts";
 import type { DeviceStream } from "./use-device-stream.ts";
 
 /**
@@ -32,6 +33,8 @@ export type SessionUi = {
 	conditions: DeviceConditions | null;
 	/** The device stream refused a condition frame (its warden predates them). */
 	conditionsRefused: boolean;
+	/** Every `conditions` line as it arrives (`conditions` keeps only the last one rendered); null for a kind without. */
+	answers: Answers | null;
 	/** Ask where to save a screen recording and write it; the path, or null when cancelled. Absent: no Record. */
 	saveRecording?: (bytes: Uint8Array, name: string) => Promise<string | null>;
 };
