@@ -14,6 +14,7 @@ import {
 	type TouchScreen,
 	viewerFrameToTouch,
 } from "@delacour/warden-e2e/driver/live-touch";
+import { isConditionFrameType, parseConditionFrame, type ViewerConditions } from "./conditions";
 
 /**
  * How the viewer's frames (device points, portrait as the stream shows it) map onto the driver: iOS drivers take
@@ -112,6 +113,11 @@ type InputDeps = {
 	 * never holds the frame's text.
 	 */
 	refuse?: (type: string, message: string) => void;
+	/**
+	 * The viewer's Tools panel (`condition` / `conditionsQuery` / `conditionsReset`): each is answered by one
+	 * `conditions` line, never an `input-error` (but for a frame with no id to answer to).
+	 */
+	conditions?: ViewerConditions;
 	/** `warden view --watch`: every frame is refused (moves quietly) */
 	watch?: boolean;
 };
@@ -165,8 +171,9 @@ function callFor(driver: InputDriver, type: string, frame: unknown): Call {
 
 /**
  * The viewer's input frames on the leased device: `touch` / `multiTouch` → live touch (`LiveTouch`); `goHome`,
- * `shake`, `openUrl`, `key`, `input`, `location` and `orientation` → driver calls (`callFor`); `screenshot` (also in
- * watch mode: it changes nothing) → the native-resolution PNG back as `screenshot` lines, or one with `error`. A frame that can't be
+ * `shake`, `openUrl`, `key`, `input`, `location` and `orientation` → driver calls (`callFor`); `condition*` → the
+ * Tools panel (`conditions.ts`); `screenshot` (also in watch mode: it changes nothing) → the native-resolution PNG back
+ * as `screenshot` lines, or one with `error`. A frame that can't be
  * applied (unknown, malformed, unsupported, or the driver failed) goes to `refuse` by type, never with its text, and is
  * logged the same way. A driver without live touch refuses touches (once). `watch` refuses everything.
  */
@@ -203,7 +210,17 @@ export function liveInput(deps: InputDeps): LiveInput {
 		}
 		for (const line of screenshotLines(id, shot.data)) deps.reply(line);
 	};
+	const applyConditions = async (type: string, frame: unknown) => {
+		if (deps.conditions === undefined) return refuse(type, "conditions are not available on this device");
+		const parsed = parseConditionFrame(type, frame);
+		if (parsed.success) return deps.conditions.run(parsed.data);
+		const { id, message } = parsed.error;
+		if (id === undefined) return refuse(type, message);
+		log(`input: ${type} not applied: ${message}`);
+		await deps.conditions.reject(id, message);
+	};
 	const applyOther = async (type: string, frame: unknown) => {
+		if (isConditionFrameType(type)) return applyConditions(type, frame);
 		const call = callFor(deps.driver, type, frame);
 		if ("refused" in call) return refuse(type, call.refused);
 		const done = await call.run();

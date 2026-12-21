@@ -502,7 +502,7 @@ function locationSuccess(
 }
 
 /** Android: the ticker plays moving locations (the emulator console has no player); iOS hands them to simctl. */
-async function moveLocation(
+export async function moveLocation(
 	ctx: CommandContext,
 	env: UiRunEnv,
 	deps: Required<ConditionsDeps>,
@@ -560,7 +560,7 @@ async function moveLocation(
 	});
 }
 
-async function setPoint(
+export async function setPoint(
 	ctx: CommandContext,
 	env: UiRunEnv,
 	deps: Required<ConditionsDeps>,
@@ -584,7 +584,7 @@ async function setPoint(
 	});
 }
 
-async function clearLocation(
+export async function clearLocation(
 	ctx: CommandContext,
 	env: UiRunEnv,
 	deps: Required<ConditionsDeps>,

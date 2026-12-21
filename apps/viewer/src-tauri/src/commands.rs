@@ -48,7 +48,7 @@ pub type CmdResult<T> = Result<T, ApiError>;
 /// The calling window's viewer, or `NO_SESSION` when the window has none (closing, or unknown).
 pub(crate) fn viewer_for(registry: &Registry, label: &str) -> CmdResult<Arc<Viewer>> {
     registry
-        .get(label)
+        .get(&crate::tools::session_label(label))
         .ok_or_else(|| ApiError::new("NO_SESSION", "this window has no session"))
 }
 
@@ -77,10 +77,22 @@ pub async fn save_png(
     name: String,
     bytes: Vec<u8>,
 ) -> CmdResult<Option<String>> {
+    save_file(app, name, bytes, "PNG image", &["png"]).await
+}
+
+/// Ask where to save `bytes` (the panel filters on `exts`) and write them. Returns the path, or
+/// None when the panel was cancelled.
+pub async fn save_file(
+    app: &tauri::AppHandle,
+    name: String,
+    bytes: Vec<u8>,
+    filter_label: &str,
+    exts: &[&str],
+) -> CmdResult<Option<String>> {
     let (picked_tx, picked_rx) = tokio::sync::oneshot::channel();
     app.dialog()
         .file()
-        .add_filter("PNG image", &["png"])
+        .add_filter(filter_label, exts)
         .set_file_name(name)
         .save_file(move |picked| {
             let _ = picked_tx.send(picked);
@@ -214,6 +226,21 @@ mod tests {
         )));
         assert!(viewer_for(&reg, "dev-d1").is_ok());
         assert_eq!(viewer_for(&reg, "dev-d2").err().unwrap().code, "NO_SESSION");
+    }
+
+    #[test]
+    fn a_tools_window_resolves_its_devices_session() {
+        let reg = Registry::new();
+        reg.insert(Arc::new(Viewer::new(
+            "dev-d1",
+            crate::session::testing::session("d1", "a"),
+            Arc::new(crate::registry::testing::RecordingSink::default()),
+        )));
+        assert_eq!(viewer_for(&reg, "tools-d1").unwrap().label(), "dev-d1");
+        assert_eq!(
+            viewer_for(&reg, "tools-d2").err().unwrap().code,
+            "NO_SESSION"
+        );
     }
 
     #[test]

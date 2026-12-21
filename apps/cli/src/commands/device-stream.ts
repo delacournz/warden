@@ -6,6 +6,7 @@ import { driverError } from "@delacour/warden-e2e/driver/errors";
 import { locateHelper } from "@delacour/warden-e2e/driver/ios/locate-helper";
 import type { StreamService } from "@delacour/warden-e2e/driver/remote/remote-server";
 import { ok, type Result } from "@delacour/warden-types/result";
+import type { ConditionsDeps } from "../agent-ui/conditions-types";
 import type { UiDevice } from "../agent-ui/device";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
@@ -37,6 +38,8 @@ export type DeviceStreamDeps = {
 	input?: () => ReadableStream<Uint8Array>;
 	/** our stdout (default: flushed per line) */
 	write?: (bytes: Uint8Array) => void;
+	/** how the viewer's Tools panel opens condition ports and spawns an Android route ticker (default: real) */
+	conditions?: ConditionsDeps;
 	/** `stream.ice` of the nearest `warden.config.ts` */
 	config?: (ctx: CommandContext) => Promise<IceMode | undefined>;
 };
@@ -301,6 +304,36 @@ async function screenshotPng(driver: Driver): DriverResult<Uint8Array> {
  */
 const STOP_SIGNALS = ["SIGTERM", "SIGHUP", "SIGINT"] as const;
 
+/** The Tools panel's handler: `warden ui`'s recorded paths on this stream's lease (`stream/conditions.ts`). */
+async function viewerConditions(
+	ctx: CommandContext,
+	deps: DeviceStreamDeps,
+	device: UiDevice,
+	driver: Driver,
+	line: (message: object) => void,
+	log: (line: string) => void
+) {
+	const { createViewerConditions } = await import("../stream/conditions");
+	const { resolveDeps } = await import("../agent-ui/conditions");
+	const { defaultUiDeps } = await import("../agent-ui/driver");
+	const { DEFAULT_UI_TIMEOUT_MS } = await import("../agent-ui/ui-options");
+	const uiDeps = { ...defaultUiDeps, ...(deps.conditions === undefined ? {} : { conditions: deps.conditions }) };
+	return createViewerConditions({
+		ctx,
+		device,
+		driver,
+		deps: await resolveDeps(uiDeps),
+		env: {
+			timeoutMs: DEFAULT_UI_TIMEOUT_MS,
+			record: false,
+			deps: uiDeps,
+			driver: async () => ({ success: true, data: driver }),
+		},
+		reply: line,
+		log,
+	});
+}
+
 async function relay(
 	ctx: CommandContext,
 	deps: DeviceStreamDeps,
@@ -348,6 +381,7 @@ async function relay(
 		live: health.success && canLiveTouch(run.driver) ? run.driver : undefined,
 		screen,
 		log,
+		conditions: await viewerConditions(ctx, deps, run.device, run.driver, line, log),
 		refuse: (type, message) => line({ t: "input-error", type, message }),
 		screenshot: () => screenshotPng(run.driver),
 		reply: line,

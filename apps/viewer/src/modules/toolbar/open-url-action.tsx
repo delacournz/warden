@@ -21,7 +21,7 @@ export function OpenUrlAction({ onOpenUrl, disabledReason }: OpenUrlActionProps)
 
 	if (disabledReason) {
 		return (
-			<IconButton label="Open URL on device" onClick={() => undefined} disabledReason={disabledReason}>
+			<IconButton label="Open URL on device" onClick={() => undefined} disabledReason={disabledReason} round>
 				<Link />
 			</IconButton>
 		);

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { DeviceConditions } from "../../core/api/conditions.types.ts";
 import type { ViewerInfo } from "../../core/api/device.api.ts";
 import type { DeviceApi, LiveInput } from "../interaction/device-actions.ts";
 import type { Size } from "../interaction/geometry.ts";
@@ -27,6 +28,12 @@ export type SessionUi = {
 	statusDetail: string | null;
 	/** The kind's overlays on the screen, above the stream state and below the notice. */
 	overlays: ReactNode;
+	/** The device's last `conditions` line (Tools panel); null until one arrives or for a kind without them. */
+	conditions: DeviceConditions | null;
+	/** The device stream refused a condition frame (its warden predates them). */
+	conditionsRefused: boolean;
+	/** Ask where to save a screen recording and write it; the path, or null when cancelled. Absent: no Record. */
+	saveRecording?: (bytes: Uint8Array, name: string) => Promise<string | null>;
 };
 
 export type SessionArgs<I extends ViewerInfo> = { info: I; showNotice: (text: string) => void };

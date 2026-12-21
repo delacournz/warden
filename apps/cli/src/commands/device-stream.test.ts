@@ -406,4 +406,44 @@ describe("warden __device-stream: the relay", () => {
 			{ t: "input-error", type: "touch", message: "watch only (warden view --watch)" },
 		]);
 	});
+
+	test("a condition frame is applied, recorded on the lease and answered with one conditions line", async () => {
+		const ctx = context();
+		const lease = leaseFor(ctx);
+		ctx.argv = ["--lease", lease.id];
+		const frame = (data: object) => JSON.stringify({ t: "input", channel: "input", data: JSON.stringify(data) });
+		const w = wire([
+			frame({ type: "condition", id: "c1", set: { area: "a11y", op: { reduceMotion: true } } }),
+			frame({ type: "conditionsQuery", id: "q1" }),
+		]);
+		const port = Object.create(w.driver, { close: { value: async () => undefined } });
+		w.deps.conditions = { open: async () => ok(port) };
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		await Bun.sleep(200);
+		w.stdin.end();
+		expect(await run).toBe(0);
+		const out = lines(w.stdout);
+		expect(out.filter((l) => l.t === "conditions").map((l) => [l.id, l.changed])).toEqual([
+			["c1", ["a11y"]],
+			["q1", ["a11y"]],
+		]);
+		expect(out.filter((l) => l.t === "input-error")).toEqual([]);
+		expect(ctx.db.getLease(lease.id)).toBeDefined();
+	});
+
+	test("--watch refuses condition frames as input-error", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id, "--watch"];
+		const w = wire([
+			JSON.stringify({ t: "input", channel: "input", data: JSON.stringify({ type: "conditionsQuery", id: "q" }) }),
+		]);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		await Bun.sleep(50);
+		w.stdin.end();
+		expect(await run).toBe(0);
+		expect(lines(w.stdout).filter((l) => l.t === "conditions")).toEqual([]);
+		expect(lines(w.stdout).filter((l) => l.t === "input-error")).toEqual([
+			{ t: "input-error", type: "conditionsQuery", message: "watch only (warden view --watch)" },
+		]);
+	});
 });

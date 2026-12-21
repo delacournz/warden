@@ -112,7 +112,7 @@ Every action accepts `--settle [ms]`: wait for a quiet screen afterwards (defaul
 | `alert accept\|dismiss\|get` | answer the system alert or sheet on top, or read its title, message and buttons. With no alert showing, `get` succeeds with an empty `buttons` list (`--json`: `present: false`) and `accept` / `dismiss` fail with `no_alert` |
 | `home` · `back` | the home button; back is Android only |
 | `screen rotate [orientation]` | `portrait`, `portrait-upside-down`, `landscape-left`, `landscape-right`; without an argument it reads the current one |
-| `screen appearance [light\|dark]` | set or read light / dark mode |
+| `screen appearance [light\|dark]` | set or read light / dark mode; a change is recorded on your lease and put back on release |
 | `biometrics [status\|enroll\|unenroll\|reenroll\|match\|fail]` | simulated Face ID / Touch ID / fingerprint, see [Biometrics](/docs/sims/conditions/biometrics) |
 | `a11y set\|reset\|status` | display settings (`--text-size`, `--bold`, `--reduce-motion`, `--screen-reader`, ... each also `--no-`), recorded on your lease and undone on release, see [Accessibility](/docs/e2e/accessibility) |
 | `a11y audit\|order\|speak\|announcements\|spoken\|focus` | audit the screen, the simulated reading order and wording, announcements, real TalkBack output and focus; `audit` exits 1 when an issue is at or above `--min-severity` (default `error`), see [Accessibility](/docs/e2e/accessibility) |

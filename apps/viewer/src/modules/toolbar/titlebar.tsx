@@ -32,7 +32,7 @@ type TitlebarProps = {
  * and show a grab cursor, while the buttons keep the default one. Layout: device title, connection
  * dot and label (hover or focus it for the kind's connection detail, e.g. fps, round trip, bitrate and path, kept
  * off the picture), a quiet low-balance badge (click to top up) when the session kind reports one, then
- * the window controls (keep on top, minimize, close). The device actions live in `ActionBar`, under
+ * the window controls (keep on top, minimize, close). The device actions live in `Dock`, under
  * the screen.
  */
 export function Titlebar({

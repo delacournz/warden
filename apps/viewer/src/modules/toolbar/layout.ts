@@ -1,7 +1,7 @@
 /** Logical pixels. The window is resized from these, so they must match the markup. */
 export const TITLEBAR_HEIGHT = 36;
-/** The device action bar under the screen. */
-export const ACTIONBAR_HEIGHT = 40;
+/** The dock under the screen: 34 px glass capsules with 6 px above and below. */
+export const ACTIONBAR_HEIGHT = 46;
 export const SCREEN_INSET = 6;
 
 /**

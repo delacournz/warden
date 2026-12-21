@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LOCATION_PRESETS, parseLocation } from "./location.ts";
+import { LOCATION_PRESETS, parseLatLon, parseLocation } from "./location.ts";
 
 describe("parseLocation", () => {
 	test("accepts valid coordinates", () => {
@@ -14,5 +14,20 @@ describe("parseLocation", () => {
 	test("presets are all valid", () => {
 		expect(LOCATION_PRESETS).toHaveLength(6);
 		for (const p of LOCATION_PRESETS) expect(parseLocation(String(p.latitude), String(p.longitude))).not.toBeNull();
+	});
+});
+
+describe("parseLatLon", () => {
+	test("reads a pasted pair", () => {
+		expect(parseLatLon("-36.8485, 174.7633")).toEqual({ latitude: -36.8485, longitude: 174.7633 });
+		expect(parseLatLon("  51.5 -0.12 ")).toEqual({ latitude: 51.5, longitude: -0.12 });
+	});
+
+	test("refuses anything else", () => {
+		expect(parseLatLon("")).toBeNull();
+		expect(parseLatLon("51.5")).toBeNull();
+		expect(parseLatLon("91, 0")).toBeNull();
+		expect(parseLatLon("a, b")).toBeNull();
+		expect(parseLatLon("1, 2, 3")).toBeNull();
 	});
 });

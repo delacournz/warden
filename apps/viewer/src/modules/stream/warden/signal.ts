@@ -1,3 +1,5 @@
+import type { DeviceConditions } from "../../../core/api/conditions.types.ts";
+import { parseConditions } from "../../tools/conditions.ts";
 import type { ScreenshotChunk } from "./screenshot.ts";
 
 /**
@@ -25,6 +27,7 @@ export type Inbound =
 	| { t: "screen"; width: number; height: number }
 	| { t: "input-error"; type: string; message: string }
 	| ScreenshotChunk
+	| { t: "conditions"; conditions: DeviceConditions }
 	| { t: "error"; code: string; message: string };
 
 /** What the window sends back to the publisher. */
@@ -83,6 +86,10 @@ const READERS: Readonly<Record<string, Reader>> = {
 		return num(o.seq) && typeof o.last === "boolean" && str(o.data)
 			? { t: "screenshot", id: o.id, seq: o.seq, last: o.last, data: o.data }
 			: undefined;
+	},
+	conditions: (o) => {
+		const conditions = parseConditions(o);
+		return conditions ? { t: "conditions", conditions } : undefined;
 	},
 	error: (o) => (str(o.message) ? { t: "error", code: str(o.code) ? o.code : "ERROR", message: o.message } : undefined),
 };

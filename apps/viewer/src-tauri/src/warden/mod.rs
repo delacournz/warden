@@ -20,9 +20,10 @@ use std::sync::{Arc, Mutex};
 const MAX_LOG: usize = 512;
 
 /// Never replayed: `stats` (only the latest matters, every second), `input-error` (a notice
-/// for input already gone; a failing live touch refuses every move at ~60 Hz) and `screenshot`
-/// (an answer to one request, megabytes of base64 a reload must not see again).
-const NOT_LOGGED: &[&str] = &["stats", "input-error", "screenshot"];
+/// for input already gone; a failing live touch refuses every move at ~60 Hz), `screenshot`
+/// (an answer to one request, megabytes of base64 a reload must not see again) and `conditions`
+/// (answers to one tools-window request; the viewer re-queries on every subscribe).
+const NOT_LOGGED: &[&str] = &["stats", "input-error", "screenshot", "conditions"];
 
 /// The window's outbound types: the only lines `warden_signal` passes on.
 pub const OUTBOUND: &[&str] = &["answer", "candidate", "end-of-candidates", "close"];
@@ -305,6 +306,18 @@ mod tests {
         s.subscribe(sub);
         s.apply_line(r#"{"t":"screenshot","id":"s1","seq":0,"last":true,"data":"AQID"}"#)
             .unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let (again, seen_again) = recorder();
+        s.subscribe(again);
+        assert!(seen_again.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_conditions_line_is_live_only_never_replayed() {
+        let s = session(LINE);
+        let (sub, seen) = recorder();
+        s.subscribe(sub);
+        s.apply_line(r#"{"t":"conditions","id":"c1"}"#).unwrap();
         assert_eq!(seen.lock().unwrap().len(), 1);
         let (again, seen_again) = recorder();
         s.subscribe(again);

@@ -60,6 +60,32 @@ describe("parseInbound", () => {
 		expect(parseInbound({ t: "stats", fps: 1, bitrate: 2 })).toEqual({ t: "stats", fps: 1, bitrate: 2 });
 	});
 
+	test("reads __device-stream's conditions line", () => {
+		expect(
+			parseInbound({
+				t: "conditions",
+				id: "vt-1",
+				platform: "ios",
+				appearance: "dark",
+				a11y: {},
+				permissions: {},
+				changed: ["appearance"],
+			})
+		).toEqual({
+			t: "conditions",
+			conditions: {
+				id: "vt-1",
+				platform: "ios",
+				appearance: "dark",
+				a11y: {},
+				permissions: {},
+				changed: ["appearance"],
+				skipped: [],
+			},
+		});
+		expect(parseInbound({ t: "conditions" })).toBeUndefined();
+	});
+
 	test("anything else is ignored", () => {
 		expect(parseInbound({ t: "keyframe-request", reason: "pli" })).toBeUndefined();
 		expect(parseInbound({ t: "offer" })).toBeUndefined();

@@ -23,3 +23,10 @@ export function parseLocation(latitude: string, longitude: string): Coordinates 
 	const lng = parseIn(longitude, 180);
 	return lat === null || lng === null ? null : { latitude: lat, longitude: lng };
 }
+
+/** A pasted `lat, lon` (comma or space separated), or null. */
+export function parseLatLon(text: string): Coordinates | null {
+	const parts = text.trim().split(/[\s,]+/);
+	if (parts.length !== 2) return null;
+	return parseLocation(parts[0] ?? "", parts[1] ?? "");
+}

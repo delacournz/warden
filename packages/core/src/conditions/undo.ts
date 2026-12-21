@@ -57,10 +57,21 @@ function resetCommands(
 ): string[][] {
 	if (platform === "ios") {
 		switch (record.area) {
+			case "appearance":
+				return [["xcrun", "simctl", "ui", serial, "appearance", record.value.previous]];
 			case "location":
 				return [["xcrun", "simctl", "location", serial, "clear"]];
 			case "permission":
-				return [["xcrun", "simctl", "privacy", serial, "reset", "all"]];
+				// `reset all` without a bundle id leaves app rows in place, so reset each app the lease granted to.
+				return [...new Set(record.value.grants.map((g) => g.bundleId))].map((bundleId) => [
+					"xcrun",
+					"simctl",
+					"privacy",
+					serial,
+					"reset",
+					"all",
+					bundleId,
+				]);
 			case "a11y": {
 				const written = iosDefaultsFields(record.value);
 				return [
@@ -78,6 +89,8 @@ function resetCommands(
 	const { adb } = androidTools(deps.env);
 	const base = [adb, "-s", serial];
 	switch (record.area) {
+		case "appearance":
+			return [[...base, "shell", "cmd", "uimode", "night", record.value.previous === "dark" ? "yes" : "no"]];
 		case "network":
 			return [
 				[...base, "emu", "network", "speed", "full"],

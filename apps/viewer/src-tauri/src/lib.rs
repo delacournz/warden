@@ -4,11 +4,14 @@ mod aspect_macos;
 #[cfg(windows)]
 mod aspect_windows;
 mod commands;
+mod dock;
+mod follow;
 mod host;
 mod ipc;
 mod registry;
 mod relay;
 mod session;
+mod tools;
 mod warden;
 
 use host::{Host, WindowOps};
@@ -37,6 +40,8 @@ commands::command_set!(
     commands::viewer_info,
     commands::viewer_streaming,
     commands::fit_window,
+    tools::tools_toggle,
+    tools::tools_fit,
 );
 
 commands::command_set!(
@@ -44,6 +49,7 @@ commands::command_set!(
     warden_commands::warden_subscribe,
     warden_commands::warden_signal,
     warden_commands::warden_save_screenshot,
+    warden_commands::warden_save_recording,
 );
 
 use warden::commands as warden_commands;
@@ -172,8 +178,12 @@ fn run_host() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            tools::on_window_event(window, event);
             if let WindowEvent::Destroyed = event {
                 aspect::forget(window.label());
+                if tools::is_tools(window.label()) {
+                    return;
+                }
                 if let Some(host) = window.app_handle().try_state::<TauriHost>() {
                     let host = host.inner().clone();
                     let label = window.label().to_string();
@@ -229,7 +239,13 @@ mod tests {
     fn the_core_registers_its_own_commands() {
         assert_eq!(
             super::CORE_COMMANDS,
-            ["viewer_info", "viewer_streaming", "fit_window"]
+            [
+                "viewer_info",
+                "viewer_streaming",
+                "fit_window",
+                "tools_toggle",
+                "tools_fit"
+            ]
         );
     }
 
@@ -240,7 +256,8 @@ mod tests {
             [
                 "warden_subscribe",
                 "warden_signal",
-                "warden_save_screenshot"
+                "warden_save_screenshot",
+                "warden_save_recording"
             ]
         );
     }

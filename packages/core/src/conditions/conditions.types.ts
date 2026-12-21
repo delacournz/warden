@@ -196,8 +196,12 @@ export type PasskeyProviderSettings = {
  */
 export type PasskeyCondition = { mode: PasskeyMode; uv: PasskeyUv; previousProvider?: PasskeyProviderSettings };
 
+/** `previous`: the appearance before the first change in this lease; release puts it back. */
+export type AppearanceCondition = { value: "light" | "dark"; previous: "light" | "dark" };
+
 /** Everything a lease can have set on its device, one slot per area. */
 export type ConditionValues = {
+	appearance: AppearanceCondition;
 	network: NetworkCondition;
 	location: LocationCondition;
 	clock: ClockCondition;
@@ -214,6 +218,7 @@ export type ConditionArea = keyof ConditionValues;
 
 /** Display/iteration order; also the order undo resets areas in. */
 export const CONDITION_AREAS: readonly ConditionArea[] = [
+	"appearance",
 	"network",
 	"location",
 	"clock",

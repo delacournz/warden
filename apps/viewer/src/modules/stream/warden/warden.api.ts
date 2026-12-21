@@ -13,13 +13,26 @@ export function subscribe(onLine: (line: unknown) => void): Promise<{ iceServers
 
 export const signal = (data: Outbound) => call<void>("warden_signal", { data });
 
+function toDeviceError(e: unknown): DeviceError {
+	const code = typeof e === "object" && e !== null && "code" in e ? String(e.code) : "UNKNOWN";
+	const message = typeof e === "object" && e !== null && "message" in e ? String(e.message) : String(e);
+	return new DeviceError(code, message);
+}
+
+/** Ask where to save a screen recording (raw body, `.mp4` / `.webm` name in a header) and write it. */
+export async function saveRecording(video: Uint8Array, name: string): Promise<string | null> {
+	try {
+		return await invoke<string | null>("warden_save_recording", video, { headers: { "x-name": name } });
+	} catch (e) {
+		throw toDeviceError(e);
+	}
+}
+
 /** Ask where to save `png` (raw body, name in a header) and write it. The path, or null when cancelled. */
 export async function saveScreenshot(png: Uint8Array, name: string): Promise<string | null> {
 	try {
 		return await invoke<string | null>("warden_save_screenshot", png, { headers: { "x-name": name } });
 	} catch (e) {
-		const code = typeof e === "object" && e !== null && "code" in e ? String(e.code) : "UNKNOWN";
-		const message = typeof e === "object" && e !== null && "message" in e ? String(e.message) : String(e);
-		throw new DeviceError(code, message);
+		throw toDeviceError(e);
 	}
 }

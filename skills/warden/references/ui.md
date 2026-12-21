@@ -119,7 +119,7 @@ Line: `@eN [role] "name" id=<testID> value="..." placeholder="..." <states> (x,y
 | `back` | `[--settle]` | Android only |
 | `biometrics` | `[status\|enroll\|unenroll\|reenroll\|match\|fail] [--settle]` | simulated Face ID / Touch ID / fingerprint; no op = `status`; `reenroll` = a new enrolment (unenroll + enroll); answers `result.biometrics: { enrolled, modality: "face"\|"fingerprint", generation? }` (`generation`: after `reenroll` with the Keychain ACL shim on); bad op = `usage`; not recorded by `record`. See "Biometrics" below |
 | `screen rotate` | `[portrait\|portrait-upside-down\|landscape-left\|landscape-right]` | device orientation; no arg reads it |
-| `screen appearance` | `[light\|dark]` | no arg reads it |
+| `screen appearance` | `[light\|dark]` | no arg reads it; setting is recorded on your lease (the first value is kept) and put back on release |
 | `screen screenshot` | `[path]` | default `$WARDEN_HOME/ui/<udid>/shots/NNN.png` |
 | `screen video` | `start [path]` / `stop` | 3 min device limit |
 | `gesture swipe` | `up\|down\|left\|right \| x1 y1 x2 y2 [--from <target>] [--settle]` | finger direction: `gesture swipe up` reveals what is below |
@@ -198,7 +198,7 @@ Every change prints one line (`--json`: `result.action` is `net`, `net-flap`, `n
 
 ## Device settings (`permission`, `timezone`, `locale`, `a11y`, `battery`, `keyboard`, `memory-warning`, `push`)
 
-Each is its own verb (like `location` / `clock`) so its flags show in `--help`. They act on your lease, record what they set and **release / gc undo it** (iOS: privacy reset, text size `large`, contrast off, status bar cleared, staged launch settings removed; Android: permissions reset, `font_scale 1.0`, bold off, timezone back to what it was, app locale cleared, battery reset). A spec sets the same through `device.permissions` / `timezone` / `locale` / `a11y` / `battery` / `memoryWarning` / `push` (`specs.md`). `--app <bundle>` names the app; default is the one `open` launched.
+Each is its own verb (like `location` / `clock`) so its flags show in `--help`. They act on your lease, record what they set and **release / gc undo it** (iOS: each granted app's privacy reset, text size `large`, contrast off, status bar cleared, staged launch settings removed; Android: permissions reset, `font_scale 1.0`, bold off, timezone back to what it was, app locale cleared, battery reset). A spec sets the same through `device.permissions` / `timezone` / `locale` / `a11y` / `battery` / `memoryWarning` / `push` (`specs.md`). `--app <bundle>` names the app; default is the one `open` launched.
 
 | Command | Args | Does |
 |---|---|---|

@@ -4,11 +4,12 @@ import * as core from "../../core/api/device.api.ts";
 import { createDeviceActions, type Orientation } from "../interaction/device-actions.ts";
 import type { Size } from "../interaction/geometry.ts";
 import { InteractionLayer } from "../interaction/interaction-layer.tsx";
-import { ActionBar } from "../toolbar/action-bar.tsx";
 import { actionAvailability } from "../toolbar/availability.ts";
-import { DeviceControls } from "../toolbar/device-controls.tsx";
+import { Dock } from "../toolbar/dock.tsx";
 import { CHROME_HEIGHT, CHROME_WIDTH, screenPadding } from "../toolbar/layout.ts";
 import { Titlebar } from "../toolbar/titlebar.tsx";
+import { useRecorder } from "../toolbar/use-recorder.ts";
+import { useToolsBridge } from "../tools/use-tools-bridge.ts";
 import { DemoOrbHint } from "./demo-orb-hint.tsx";
 import { PICTURE_CONTAINER_STYLE, pictureStyle, SCREEN_AREA_STYLE, screenBoxStyle } from "./picture-style.ts";
 import type { UseSessionUi } from "./session-ui.ts";
@@ -20,20 +21,24 @@ const NOTICE_VISIBLE_MS = 4000;
 /** Screen corner radius that echoes the platform's hardware. */
 const SCREEN_RADIUS = { ios: "rounded-[26px]", android: "rounded-[16px]" } as const;
 
-/** Cmd/Ctrl+W closes and Cmd/Ctrl+M minimizes, since an undecorated window has no native menu. */
-function useWindowShortcuts(close: () => void, minimize: () => void) {
+/**
+ * Cmd/Ctrl+W closes and Cmd/Ctrl+M minimizes, since an undecorated window has no native menu; Cmd/Ctrl+I shows or
+ * hides the Tools panel.
+ */
+function useWindowShortcuts(close: () => void, minimize: () => void, tools: () => void) {
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
 			const key = event.key.toLowerCase();
 			if (key === "w") close();
 			else if (key === "m") minimize();
+			else if (key === "i") tools();
 			else return;
 			event.preventDefault();
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [close, minimize]);
+	}, [close, minimize, tools]);
 }
 
 function message(e: unknown): string {
@@ -41,8 +46,8 @@ function message(e: unknown): string {
 }
 
 /**
- * The whole window: a rounded surface holding the titlebar, the device screen and the action bar
- * under it. The first frame
+ * The whole window: a rounded surface holding the titlebar, the device screen and the dock of glass
+ * capsules under it (`Dock`); the Tools panel is its own window beside this one (`useToolsBridge`). The first frame
  * resizes the window to the device aspect (again on rotation; Rust then holds that ratio through
  * user resizes) and tells the CLI the stream is up. With a view-scope
  * session, or the toggle on watch, the screen is inert; in drive mode it gets a ring, a pointer
@@ -99,7 +104,38 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 	const close = session.requestClose;
 	const minimize = useCallback(() => void getCurrentWindow().minimize(), []);
 
-	useWindowShortcuts(close, minimize);
+	const unreachable = error?.code === "UNREACHABLE";
+	const availability = actionAvailability(status, unreachable);
+
+	const tools = useToolsBridge({
+		info,
+		live: session.live,
+		liveReady: session.liveReady,
+		status,
+		unavailable: availability.reason,
+		conditions: session.conditions,
+		refused: session.conditionsRefused,
+		pinned,
+		onError: showNotice,
+	});
+
+	const pictureStream = useCallback(() => {
+		if (demo) {
+			const canvas = canvasRef.current;
+			return canvas ? { stream: canvas.captureStream(30), owned: true } : null;
+		}
+		const source = videoRef.current?.srcObject;
+		return source instanceof MediaStream ? { stream: source, owned: false } : null;
+	}, [demo, canvasRef, videoRef]);
+
+	const recorder = useRecorder({
+		deviceId: info.deviceId,
+		stream: pictureStream,
+		save: session.saveRecording,
+		onNotice: showNotice,
+	});
+
+	useWindowShortcuts(close, minimize, tools.toggle);
 
 	const run = (action: Promise<unknown>) => action.catch((e: unknown) => showNotice(message(e)));
 
@@ -108,8 +144,6 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 		void run(getCurrentWindow().setAlwaysOnTop(next));
 	};
 
-	const unreachable = error?.code === "UNREACHABLE";
-	const availability = actionAvailability(status, unreachable);
 	const ring = canDrive ? "ring-1 ring-primary/50" : "ring-1 ring-border";
 
 	return (
@@ -169,22 +203,19 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 					</InteractionLayer>
 				</div>
 			</div>
-			<ActionBar
+			<Dock
 				scope={info.scope}
 				driving={driving}
 				onDrivingChange={setDriving}
 				availability={availability}
+				actions={actions}
+				canRotate={session.liveReady}
+				orientation={orientation}
+				onOrientationChange={setOrientation}
 				onOpenUrl={(url) => void run(device.openUrl(url))}
 				onScreenshot={() => void run(device.screenshot())}
-				deviceControls={
-					<DeviceControls
-						actions={actions}
-						disabledReason={availability.reason}
-						canRotate={session.liveReady}
-						orientation={orientation}
-						onOrientationChange={setOrientation}
-					/>
-				}
+				recorder={recorder}
+				tools={tools}
 			/>
 		</div>
 	);
