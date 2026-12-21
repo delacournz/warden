@@ -4,6 +4,8 @@ import { type ViewerInfo, viewerInfo } from "../core/api/device.api.ts";
 import { isProviderInfo } from "../modules/stream/provider/provider.api.ts";
 import { ProviderViewer } from "../modules/stream/provider/provider-viewer.tsx";
 import { WardenWindow } from "../modules/stream/warden/warden-window.tsx";
+import { toolsDeviceId } from "../modules/tools/tools-events.ts";
+import { ToolsWindow } from "../modules/tools/tools-window.tsx";
 
 /** The window for the session's kind. Rust refuses kinds this build does not carry. */
 function windowFor(info: ViewerInfo): ReactNode {
@@ -17,7 +19,7 @@ function windowFor(info: ViewerInfo): ReactNode {
  * Loads the session info from Rust once, then mounts the window for its kind. Each kind's module
  * owns its session states (an expiry, say).
  */
-function Home() {
+function DeviceHome() {
 	const [info, setInfo] = useState<ViewerInfo | null>(null);
 
 	useEffect(() => {
@@ -25,6 +27,13 @@ function Home() {
 	}, []);
 
 	return info ? windowFor(info) : null;
+}
+
+const TOOLS_DEVICE = toolsDeviceId();
+
+/** A device's Tools window renders the panel, fed by its device window; every other window is a device window. */
+function Home() {
+	return TOOLS_DEVICE ? <ToolsWindow deviceId={TOOLS_DEVICE} /> : <DeviceHome />;
 }
 
 export const Route = createFileRoute("/")({ component: Home });

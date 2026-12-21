@@ -215,7 +215,10 @@ export function uiAppearance(
 		}
 		const driver = await env.driver();
 		if (!driver.success) return driver;
-		const now = fromDriver(await driver.data.appearance(raw));
+		const now =
+			raw === undefined
+				? fromDriver(await driver.data.appearance())
+				: await (await import("./settings")).appearanceApply(ctx, device, driver.data, raw);
 		if (!now.success) return now;
 		return finishAction(ctx, deps, env, device, driver.data, settle.data, {
 			action: "screen-appearance",

@@ -1,8 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useMemo, useRef, useState } from "react";
+import type { DeviceConditions } from "../../../core/api/conditions.types.ts";
 import { DeviceError, type InputFrame, type ViewerInfo } from "../../../core/api/device.api.ts";
 import type { LiveInput } from "../../interaction/device-actions.ts";
 import type { Size } from "../../interaction/geometry.ts";
+import { type Answers, createAnswers } from "../../tools/answers.ts";
 import type { SessionArgs, SessionUi } from "../session-ui.ts";
 import type { SessionHooks, StartSession } from "../stream-session.ts";
 import { useDeviceStream } from "../use-device-stream.ts";
@@ -11,9 +13,12 @@ import { decodedRate, hudLine } from "./hud.ts";
 import { createWardenPeer, type WardenPeer } from "./peer.ts";
 import { createScreenshotRequests, type ScreenshotRequests, screenshotName } from "./screenshot.ts";
 import { type Inbound, type PublisherStats, parseInbound } from "./signal.ts";
-import { saveScreenshot, signal, subscribe } from "./warden.api.ts";
+import { saveRecording, saveScreenshot, signal, subscribe } from "./warden.api.ts";
 
 const STATS_MS = 1000;
+
+/** Frame types an older `__device-stream` refuses as "not an input this device takes". */
+const CONDITION_FRAMES: ReadonlySet<string> = new Set(["condition", "conditionsQuery", "conditionsReset"]);
 
 /** Everything one page load's stream shares with the hook: the peer, the picture and the device's size. */
 type Live = {
@@ -50,6 +55,9 @@ type Callbacks = {
 	setStats: (s: PublisherStats) => void;
 	setLiveReady: (ready: boolean) => void;
 	screenshots: ScreenshotRequests;
+	setConditions: (c: DeviceConditions) => void;
+	answers: Answers;
+	setRefused: (refused: boolean) => void;
 };
 
 /** One line from the publisher (or `__device-stream`), on the window. */
@@ -75,8 +83,14 @@ function onLine(line: Inbound, cb: Callbacks) {
 		case "screen":
 			live.setScreen({ width: line.width, height: line.height });
 			return;
+		case "conditions":
+			cb.setRefused(false);
+			cb.setConditions(line.conditions);
+			cb.answers.publish(line.conditions);
+			return;
 		case "input-error":
-			cb.showNotice(`${line.type}: ${line.message}`);
+			if (CONDITION_FRAMES.has(line.type)) cb.setRefused(true);
+			else cb.showNotice(`${line.type}: ${line.message}`);
 			return;
 		case "screenshot":
 			cb.screenshots.accept(line);
@@ -98,6 +112,9 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 	const [liveReady, setLiveReady] = useState(false);
 	const [stats, setStats] = useState<PublisherStats | null>(null);
 	const [decoded, setDecoded] = useState<number | undefined>(undefined);
+	const [conditions, setConditions] = useState<DeviceConditions | null>(null);
+	const [answers] = useState(createAnswers);
+	const [refused, setRefused] = useState(false);
 	const [screenshots] = useState(() =>
 		createScreenshotRequests({
 			send: async (id) => {
@@ -107,8 +124,26 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 			},
 		})
 	);
-	const callbacks = useRef({ showNotice, setStats, setLiveReady, setDecoded, screenshots });
-	callbacks.current = { showNotice, setStats, setLiveReady, setDecoded, screenshots };
+	const callbacks = useRef({
+		showNotice,
+		setStats,
+		setLiveReady,
+		setDecoded,
+		screenshots,
+		setConditions,
+		setRefused,
+		answers,
+	});
+	callbacks.current = {
+		showNotice,
+		setStats,
+		setLiveReady,
+		setDecoded,
+		screenshots,
+		setConditions,
+		setRefused,
+		answers,
+	};
 
 	const start: StartSession = useCallback(
 		(video, hooks) => {
@@ -223,5 +258,9 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 		requestClose,
 		statusDetail: stats && stream.status === "streaming" ? hudLine(stats, decoded) : null,
 		overlays: null,
+		conditions,
+		conditionsRefused: refused,
+		answers,
+		saveRecording,
 	};
 }

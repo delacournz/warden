@@ -5,6 +5,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@delacournz/apogee/tool
 import { Link } from "@phosphor-icons/react";
 import { type FormEvent, useContext, useState } from "react";
 import { HintSideContext, IconButton } from "./icon-button.tsx";
+import { iconButtonClass } from "./icon-class.ts";
 import { normalizeUrl } from "./url.ts";
 
 type OpenUrlActionProps = {
@@ -12,7 +13,10 @@ type OpenUrlActionProps = {
 	disabledReason: string | null;
 };
 
-/** The open-URL button and its popover. Disabled, it is a plain disabled icon button with the reason. */
+/**
+ * The open-URL button and its popover, round like the rest of the dock. Disabled, it is a plain disabled
+ * icon button with the reason.
+ */
 export function OpenUrlAction({ onOpenUrl, disabledReason }: OpenUrlActionProps) {
 	const [url, setUrl] = useState("");
 	const [open, setOpen] = useState(false);
@@ -21,7 +25,7 @@ export function OpenUrlAction({ onOpenUrl, disabledReason }: OpenUrlActionProps)
 
 	if (disabledReason) {
 		return (
-			<IconButton label="Open URL on device" onClick={() => undefined} disabledReason={disabledReason}>
+			<IconButton label="Open URL on device" onClick={() => undefined} disabledReason={disabledReason} round>
 				<Link />
 			</IconButton>
 		);
@@ -46,7 +50,7 @@ export function OpenUrlAction({ onOpenUrl, disabledReason }: OpenUrlActionProps)
 									variant="ghost"
 									size="icon-xs"
 									aria-label="Open URL on device"
-									className="text-muted-foreground hover:text-foreground"
+									className={iconButtonClass({ round: true })}
 								/>
 							}
 						/>

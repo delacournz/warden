@@ -2,7 +2,7 @@
 //! save a screenshot the page grabbed from the `<video>`.
 
 use super::WardenSession;
-use crate::commands::{save_png, viewer_for, ApiError, CmdResult};
+use crate::commands::{save_file, save_png, viewer_for, ApiError, CmdResult};
 use crate::registry::Registry;
 use crate::session::Event;
 use serde::Serialize;
@@ -76,4 +76,51 @@ pub async fn warden_save_screenshot(
         .unwrap_or("screenshot.png")
         .to_string();
     save_png(&app, name, bytes.clone()).await
+}
+
+/// The extension of a recording name when it is one we save (`mp4` / `webm`), lower-cased.
+fn recording_ext(name: &str) -> Option<&'static str> {
+    match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "mp4" => Some("mp4"),
+        "webm" => Some("webm"),
+        _ => None,
+    }
+}
+
+/// The video bytes are the raw request body, its file name the `x-name` header (`.mp4` or
+/// `.webm`, else `BAD_NAME`). Returns the saved path, or null when the save panel was cancelled.
+#[tauri::command]
+pub async fn warden_save_recording(
+    app: tauri::AppHandle,
+    request: Request<'_>,
+) -> CmdResult<Option<String>> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err(ApiError::new(
+            "BAD_BODY",
+            "expected the video bytes as the body",
+        ));
+    };
+    let name = request
+        .headers()
+        .get("x-name")
+        .and_then(|v| v.to_str().ok())
+        .filter(|n| !n.is_empty() && !n.contains(['/', '\\']))
+        .ok_or_else(|| ApiError::new("BAD_NAME", "x-name must be a plain file name"))?
+        .to_string();
+    let ext = recording_ext(&name)
+        .ok_or_else(|| ApiError::new("BAD_NAME", "recordings are saved as .mp4 or .webm"))?;
+    save_file(&app, name, bytes.clone(), "Video", &[ext]).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recording_ext;
+
+    #[test]
+    fn only_mp4_and_webm_names_are_recordings() {
+        assert_eq!(recording_ext("d1-1.mp4"), Some("mp4"));
+        assert_eq!(recording_ext("d1-1.WEBM"), Some("webm"));
+        assert_eq!(recording_ext("d1-1.png"), None);
+        assert_eq!(recording_ext("mp4"), None);
+    }
 }

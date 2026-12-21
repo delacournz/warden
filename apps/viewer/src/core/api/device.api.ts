@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ConditionFrame } from "./conditions.types.ts";
 
 export type Scope = "view" | "drive";
 export type Platform = "ios" | "android";
@@ -56,7 +57,7 @@ export type PinchGesture = "zoom_in" | "zoom_out";
 export type Orientation = "portrait" | "landscape";
 export type TouchPoint = { id: number; x: number; y: number };
 
-/** One input frame (the live input vocabulary every kind's frame transport carries). `id` is echoed in acks. */
+/** One input frame (the live input vocabulary every kind's frame transport carries; condition frames ride it too). `id` is echoed in acks. */
 export type InputFrame =
 	| { type: "touch"; id?: string; phase: TouchPhase; x: number; y: number; durationMs?: number; gesture?: TouchGesture }
 	| { type: "multiTouch"; id?: string; phase: TouchPhase; touches: TouchPoint[]; gesture?: PinchGesture }
@@ -67,4 +68,5 @@ export type InputFrame =
 	| { type: "location"; id?: string; latitude: number; longitude: number }
 	| { type: "input"; id?: string; text: string; clearFirst?: boolean; paste?: boolean }
 	| { type: "key"; id?: string; key: DeviceKey }
-	| { type: "screenshot"; id: string };
+	| { type: "screenshot"; id: string }
+	| ConditionFrame;

@@ -228,6 +228,60 @@ describe("liveInput", () => {
 		expect(replies).toEqual([{ t: "screenshot", id: "s1", seq: 0, last: true, data: "AQ==" }]);
 	});
 
+	test("a slow condition frame never holds up the input after it; condition frames stay in order", async () => {
+		const t = target();
+		const started: string[] = [];
+		const finish: Array<() => void> = [];
+		const input = liveInput({
+			driver: t.driver,
+			live: t.live,
+			screen: portrait,
+			log: () => undefined,
+			conditions: {
+				run: (frame) =>
+					new Promise<void>((resolve) => {
+						started.push(frame.id);
+						finish.push(resolve);
+					}),
+				reject: async () => undefined,
+			},
+		});
+		await input.apply('{"type":"conditionsQuery","id":"c1"}');
+		await input.apply('{"type":"conditionsQuery","id":"c2"}');
+		await input.apply('{"type":"touch","phase":"down","x":10,"y":20}');
+		await input.apply('{"type":"goHome"}');
+		expect(t.calls).toEqual(["down 10,20#0", "button home"]);
+		expect(started).toEqual(["c1"]);
+		finish[0]?.();
+		await Bun.sleep(0);
+		expect(started).toEqual(["c1", "c2"]);
+		finish[1]?.();
+	});
+
+	test("a condition frame that throws is logged and the next one still runs", async () => {
+		const t = target();
+		const logs: string[] = [];
+		const ran: string[] = [];
+		const input = liveInput({
+			driver: t.driver,
+			live: t.live,
+			screen: portrait,
+			log: (line) => logs.push(line),
+			conditions: {
+				run: async (frame) => {
+					ran.push(frame.id);
+					if (frame.id === "c1") throw new Error("boom");
+				},
+				reject: async () => undefined,
+			},
+		});
+		await input.apply('{"type":"conditionsQuery","id":"c1"}');
+		await input.apply('{"type":"conditionsQuery","id":"c2"}');
+		await Bun.sleep(0);
+		expect(ran).toEqual(["c1", "c2"]);
+		expect(logs.some((line) => line.includes("conditionsQuery") && line.includes("threw"))).toBe(true);
+	});
+
 	test("a failed screenshot replies with the error; no id or no source never reaches the driver", async () => {
 		const t = target();
 		const replies: ScreenshotLine[] = [];

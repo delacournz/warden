@@ -18,6 +18,7 @@ import {
 import { appliedA11y, resolveTextSize } from "@delacour/warden-core/conditions/text-size";
 import { androidTools } from "@delacour/warden-core/providers/android";
 import { adbShellArgv } from "@delacour/warden-core/shell-words";
+import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import type { A11yVerbOptions } from "./a11y";
@@ -89,6 +90,48 @@ function unexpected(action: string, rest: readonly string[], verb: string): { su
 	return fail("usage", `unexpected argument "${rest[0] ?? ""}" for ${verb} ${action}`);
 }
 
+// ---------- appearance ----------
+
+type AppearanceDriver = Pick<Driver, "appearance">;
+
+/**
+ * Sets the appearance and records it on the lease; `previous` is what the device had before the first change in
+ * this lease (kept when recorded again), so release puts it back. Shared by `warden ui screen appearance` and the
+ * viewer's Tools panel.
+ */
+export async function appearanceApply(
+	ctx: CommandContext,
+	device: UiDevice,
+	driver: AppearanceDriver,
+	value: "light" | "dark"
+): Promise<Result<"light" | "dark", UiError>> {
+	const recorded = recordOf(ctx, device.lease.id, "appearance")?.value;
+	let previous = recorded?.previous;
+	if (previous === undefined) {
+		const before = fromDriver(await driver.appearance());
+		if (!before.success) return before;
+		previous = before.data;
+	}
+	const now = fromDriver(await driver.appearance(value));
+	if (!now.success) return now;
+	const saved = save(ctx, device, "appearance", { value: now.data, previous });
+	return saved.success ? ok(now.data) : saved;
+}
+
+/** Puts the recorded appearance back and forgets it; nothing recorded = nothing changed. */
+export async function appearanceReset(
+	ctx: CommandContext,
+	device: UiDevice,
+	driver: AppearanceDriver
+): Promise<Result<{ changed: boolean }, UiError>> {
+	const recorded = recordOf(ctx, device.lease.id, "appearance")?.value;
+	if (recorded === undefined) return ok({ changed: false });
+	const back = fromDriver(await driver.appearance(recorded.previous));
+	if (!back.success) return back;
+	forget(ctx, device, "appearance");
+	return ok({ changed: true });
+}
+
 // ---------- permission ----------
 
 const grantText = (c: PermissionCondition | undefined): string =>
@@ -117,8 +160,22 @@ async function permissionSet(
 ): Promise<Result<UiSuccess, UiError>> {
 	const grants = parsePermissionPairs(rest);
 	if (!grants.success) return fail("usage", grants.error);
+	return permissionApply(ctx, deps, device, grants.data, opts.app);
+}
+
+/**
+ * Applies `grants` to `app` (else the app `warden ui open` last launched, else the driver's default) and records
+ * them on the lease. Shared by `warden ui permission set` and the viewer's Tools panel (`stream/conditions.ts`).
+ */
+export async function permissionApply(
+	ctx: CommandContext,
+	deps: Deps,
+	device: UiDevice,
+	grants: Parameters<ConditionsPort["permissions"]>[0],
+	app: string | undefined
+): Promise<Result<UiSuccess, UiError>> {
 	return withPort<UiSuccess>(ctx, deps, device, async (port) => {
-		const applied = fromDriver(await port.permissions(grants.data, appOf(ctx, device, opts.app)));
+		const applied = fromDriver(await port.permissions(grants, appOf(ctx, device, app)));
 		if (!applied.success) return applied;
 		const state = applied.data;
 		const previous = recordOf(ctx, device.lease.id, "permission")?.value;
@@ -163,18 +220,19 @@ function keepGrants(ctx: CommandContext, device: UiDevice, rest: Grants): Result
 	return save(ctx, device, "permission", { grants: rest });
 }
 
-async function permissionReset(
+/** Puts the recorded permissions of `app` (every app when omitted) back to `unset` and forgets them. */
+export async function permissionReset(
 	ctx: CommandContext,
 	deps: Deps,
 	device: UiDevice,
-	opts: AppOptionValues
+	app: string | undefined
 ): Promise<Result<UiSuccess, UiError>> {
 	const record = recordOf(ctx, device.lease.id, "permission");
 	if (record === undefined || record.value.grants.length === 0) {
 		return success(device, "permission-reset", "no permissions were changed", { changed: false });
 	}
 	const bundles = [...new Set(record.value.grants.map((g) => g.bundleId))].filter(
-		(b) => opts.app === undefined || b === opts.app
+		(b) => app === undefined || b === app
 	);
 	return withPort<UiSuccess>(ctx, deps, device, async (port) => {
 		const reset = await resetBundleGrants(port, record.value.grants, bundles);
@@ -206,7 +264,7 @@ export function uiPermission(
 			case "set":
 				return permissionSet(ctx, real, device, rest, opts);
 			case "reset":
-				return rest.length > 0 ? unexpected(action, rest, "permission") : permissionReset(ctx, real, device, opts);
+				return rest.length > 0 ? unexpected(action, rest, "permission") : permissionReset(ctx, real, device, opts.app);
 			case "status": {
 				const record = recordOf(ctx, device.lease.id, "permission");
 				return success(device, "permission-status", `permissions  ${grantText(record?.value)}`, {
@@ -414,18 +472,28 @@ async function a11ySet(
 ): Promise<Result<UiSuccess, UiError>> {
 	const op = a11yOpOf(opts);
 	if (!op.success) return op;
+	return a11yApply(ctx, deps, device, op.data);
+}
+
+/** Applies `op` and records it on the lease. Shared by `warden ui a11y set` and the viewer's Tools panel. */
+export async function a11yApply(
+	ctx: CommandContext,
+	deps: Deps,
+	device: UiDevice,
+	op: NonNullable<A11yCondition>
+): Promise<Result<UiSuccess, UiError>> {
 	return withPort<UiSuccess>(ctx, deps, device, async (port) => {
-		const applied = fromDriver(await port.a11y(op.data));
+		const applied = fromDriver(await port.a11y(op));
 		if (!applied.success) return applied;
-		const resolved = op.data.textSize === undefined ? undefined : resolveTextSize(op.data.textSize);
+		const resolved = op.textSize === undefined ? undefined : resolveTextSize(op.textSize);
 		const previous = recordOf(ctx, device.lease.id, "a11y")?.value ?? {};
 		const next = withScreenReaderRecord(
 			{
 				...previous,
-				...appliedA11y(op.data, applied.data.applied),
+				...appliedA11y(op, applied.data.applied),
 				...(resolved?.success ? { fontScale: resolved.data.scale } : {}),
 			},
-			op.data,
+			op,
 			applied.data.screenReaderPrevious
 		);
 		const saved = save(ctx, device, "a11y", next);
@@ -448,7 +516,11 @@ async function a11ySet(
 	});
 }
 
-async function a11yReset(ctx: CommandContext, deps: Deps, device: UiDevice): Promise<Result<UiSuccess, UiError>> {
+export async function a11yReset(
+	ctx: CommandContext,
+	deps: Deps,
+	device: UiDevice
+): Promise<Result<UiSuccess, UiError>> {
 	const recorded = recordOf(ctx, device.lease.id, "a11y")?.value;
 	if (recorded === undefined) {
 		return success(device, "a11y-reset", "a11y was not changed", { changed: false });

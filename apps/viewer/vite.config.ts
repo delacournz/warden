@@ -4,7 +4,9 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-	resolve: { tsconfigPaths: true },
+	// One React for the whole bundle: apogee pins its react peer exactly, so a version skew makes bun nest a second
+	// copy under it, and an apogee component calling a hook (Slider's useMemo) then sees no dispatcher.
+	resolve: { tsconfigPaths: true, dedupe: ["react", "react-dom"] },
 	plugins: [
 		tailwindcss(),
 		tanstackRouter({

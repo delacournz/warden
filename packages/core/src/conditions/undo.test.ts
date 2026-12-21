@@ -134,6 +134,18 @@ describe("undoConditions", () => {
 		]);
 	});
 
+	test("appearance goes back to what the device had, on both platforms", async () => {
+		const ios = lease("ios", UDID);
+		recordCondition(store, ios.id, "appearance", { value: "dark", previous: "light" }, 1);
+		const droid = lease("android", "emulator-5554");
+		recordCondition(store, droid.id, "appearance", { value: "light", previous: "dark" }, 1);
+		await undoConditions(deps(), ios);
+		await undoConditions(deps(), droid);
+		expect(calls).toContainEqual(["xcrun", "simctl", "ui", UDID, "appearance", "light"]);
+		expect(calls).toContainEqual([...ADB, "shell", "cmd", "uimode", "night", "yes"]);
+		expect(activeConditions(store, ios.id)).toEqual([]);
+	});
+
 	test("android battery, a11y and clock resets", async () => {
 		const l = lease("android", "emulator-5554");
 		recordCondition(store, l.id, "battery", { level: 5 }, 1);
@@ -466,17 +478,26 @@ describe("undoConditions", () => {
 		expect(existsSync(injectStatePath(home, UDID))).toBe(false);
 	});
 
-	test("ios permission resets all privacy grants", async () => {
+	test("ios permission resets every service of each granted app (a bare `reset all` skips app grants)", async () => {
 		const l = lease("ios", UDID);
 		recordCondition(
 			store,
 			l.id,
 			"permission",
-			{ grants: [{ bundleId: "x.y", permission: "location", state: "denied" }] },
+			{
+				grants: [
+					{ bundleId: "x.y", permission: "location", state: "denied" },
+					{ bundleId: "x.y", permission: "photos", state: "granted" },
+					{ bundleId: "a.b", permission: "camera", state: "denied" },
+				],
+			},
 			1
 		);
 		await undoConditions(deps(), l);
-		expect(calls).toEqual([["xcrun", "simctl", "privacy", UDID, "reset", "all"]]);
+		expect(calls).toEqual([
+			["xcrun", "simctl", "privacy", UDID, "reset", "all", "x.y"],
+			["xcrun", "simctl", "privacy", UDID, "reset", "all", "a.b"],
+		]);
 	});
 });
 

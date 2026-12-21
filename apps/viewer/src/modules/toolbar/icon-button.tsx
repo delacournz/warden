@@ -2,14 +2,12 @@ import { Button } from "@delacournz/apogee/button";
 import { Toggle } from "@delacournz/apogee/toggle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@delacournz/apogee/tooltip";
 import { cloneElement, createContext, type ReactElement, type ReactNode, useContext } from "react";
+import { iconButtonClass, QUIET, ROUND } from "./icon-class.ts";
 
 export type HintSide = "top" | "bottom";
 
 /** Which side of a control its tooltip opens on: below in the titlebar, above in the bottom bar. */
 export const HintSideContext = createContext<HintSide>("bottom");
-
-const QUIET =
-	"text-muted-foreground hover:text-foreground focus-visible:text-foreground disabled:border-transparent! disabled:bg-transparent! disabled:opacity-40 disabled:shadow-none! disabled:before:hidden";
 
 type HintProps = {
 	label: string;
@@ -46,11 +44,21 @@ type IconButtonProps = {
 	children: ReactNode;
 	destructive?: boolean;
 	disabledReason?: string | null;
+	round?: boolean;
+	className?: string;
 };
 
 /** A small ghost icon button with an accessible name and a tooltip; `disabledReason` disables it. */
-export function IconButton({ label, onClick, children, destructive = false, disabledReason = null }: IconButtonProps) {
-	const style = destructive ? `${QUIET} hover:bg-destructive/15 hover:text-destructive` : QUIET;
+export function IconButton({
+	label,
+	onClick,
+	children,
+	destructive = false,
+	disabledReason = null,
+	round = false,
+	className = "",
+}: IconButtonProps) {
+	const style = `${iconButtonClass({ destructive, round })} ${className}`;
 	const control = (
 		<Button
 			variant="ghost"
@@ -74,10 +82,21 @@ type IconToggleProps = {
 	onPressedChange: (pressed: boolean) => void;
 	children: ReactNode;
 	disabledReason?: string | null;
+	round?: boolean;
 };
 
 /** An icon toggle with an accessible name and a tooltip; the pressed state is the accent. */
-export function IconToggle({ label, pressed, onPressedChange, children, disabledReason = null }: IconToggleProps) {
+export function IconToggle({
+	label,
+	pressed,
+	onPressedChange,
+	children,
+	disabledReason = null,
+	round = false,
+}: IconToggleProps) {
+	const shape = round
+		? `size-7 ${ROUND} data-pressed:bg-white/12 data-pressed:text-foreground`
+		: "size-6 data-pressed:text-primary";
 	const control = (
 		<Toggle
 			size="sm"
@@ -85,7 +104,7 @@ export function IconToggle({ label, pressed, onPressedChange, children, disabled
 			pressed={pressed}
 			onPressedChange={onPressedChange}
 			disabled={disabledReason !== null}
-			className={`size-6 min-h-0 min-w-0 p-0 ${QUIET} data-pressed:text-primary`}
+			className={`min-h-0 min-w-0 p-0 ${QUIET} ${shape}`}
 		/>
 	);
 	return (

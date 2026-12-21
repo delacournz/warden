@@ -1000,12 +1000,14 @@ describe("device controls", () => {
 		expect(await h.run("screen", "rotate", "sideways", "--json")).toBe(1);
 	});
 
-	test("appearance sets (and reads) light / dark", async () => {
+	test("appearance sets (and reads) light / dark; the first set reads the old one so release can put it back", async () => {
 		const h = harness([snapshotOf(LOGIN)]);
 		expect(await h.run("screen", "appearance", "dark", "--json")).toBe(0);
-		expect(h.driver.callsOf("appearance")).toEqual([{ method: "appearance", set: "dark" }]);
+		expect(h.driver.callsOf("appearance")).toEqual([{ method: "appearance" }, { method: "appearance", set: "dark" }]);
 		expect(await h.run("screen", "appearance", "--json")).toBe(0);
 		expect(doc(h.c).result.appearance).toBe("dark");
+		expect(await h.run("screen", "appearance", "light", "--json")).toBe(0);
+		expect(h.driver.callsOf("appearance").slice(3)).toEqual([{ method: "appearance", set: "light" }]);
 		expect(await h.run("screen", "appearance", "blue", "--json")).toBe(1);
 	});
 
