@@ -8,8 +8,9 @@
 //! `Moved` that is not one of our own `set_position`s is checked again `SETTLE_MS` after the last
 //! move: still off its offset, it is torn off (unglued, floating), and a panel within
 //! `SNAP_DISTANCE` of a dock spot snaps back and re-glues. The tools window never has a session:
-//! its commands resolve the device window's (`session_label`), and closing it never closes the
-//! device session.
+//! session commands refuse it (`NO_SESSION`), it talks to its device window by events only, its
+//! own capability (`capabilities/tools.json`) is events, drag, close and keep-on-top, and closing it
+//! never closes the device session.
 
 use crate::commands::{viewer_for, ApiError, CmdResult};
 use crate::dock::{
@@ -48,11 +49,6 @@ pub fn dev_label(tools_label: &str) -> Option<String> {
     tools_label
         .strip_prefix(TOOLS_PREFIX)
         .map(|id| format!("{DEV_PREFIX}{id}"))
-}
-
-/// The label whose session a command called from `label` uses: a tools window uses its device's.
-pub fn session_label(label: &str) -> String {
-    dev_label(label).unwrap_or_else(|| label.to_string())
 }
 
 #[derive(Debug)]
@@ -463,8 +459,6 @@ mod tests {
         assert_eq!(tools_label("dev-d1").as_deref(), Some("tools-d1"));
         assert_eq!(dev_label("tools-d1").as_deref(), Some("dev-d1"));
         assert_eq!(tools_label("tools-d1"), None);
-        assert_eq!(session_label("tools-d_1"), "dev-d_1");
-        assert_eq!(session_label("dev-d1"), "dev-d1");
         assert!(is_tools("tools-d1") && !is_tools("dev-d1"));
     }
 

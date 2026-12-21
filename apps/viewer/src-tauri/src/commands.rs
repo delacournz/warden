@@ -45,10 +45,11 @@ impl ApiError {
 
 pub type CmdResult<T> = Result<T, ApiError>;
 
-/// The calling window's viewer, or `NO_SESSION` when the window has none (closing, or unknown).
+/// The calling window's viewer, or `NO_SESSION` when the window has none (closing, unknown, or a
+/// tools window: the panel talks to its device window by events, never to the session).
 pub(crate) fn viewer_for(registry: &Registry, label: &str) -> CmdResult<Arc<Viewer>> {
     registry
-        .get(&crate::tools::session_label(label))
+        .get(label)
         .ok_or_else(|| ApiError::new("NO_SESSION", "this window has no session"))
 }
 
@@ -229,16 +230,15 @@ mod tests {
     }
 
     #[test]
-    fn a_tools_window_resolves_its_devices_session() {
+    fn a_tools_window_has_no_session_so_session_commands_refuse_it() {
         let reg = Registry::new();
         reg.insert(Arc::new(Viewer::new(
             "dev-d1",
             crate::session::testing::session("d1", "a"),
             Arc::new(crate::registry::testing::RecordingSink::default()),
         )));
-        assert_eq!(viewer_for(&reg, "tools-d1").unwrap().label(), "dev-d1");
         assert_eq!(
-            viewer_for(&reg, "tools-d2").err().unwrap().code,
+            viewer_for(&reg, "tools-d1").err().unwrap().code,
             "NO_SESSION"
         );
     }
