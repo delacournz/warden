@@ -163,6 +163,7 @@ const LOCAL_ONLY: Record<string, string> = {
 	"apps/cli/src/commands/release.ts": "only the interactive picker, which --json (required on a host) never reaches",
 	"apps/cli/src/e2e/warm-connect.ts": "`e2e` is not on the host allowlist",
 	"apps/cli/src/agent-ui/status.ts": "`ui status` runs on the laptop",
+	"apps/cli/src/agent-ui/close.ts": "`ui close` runs on the laptop; only a local caller borrows a lease",
 	"apps/cli/src/agent-ui/device.ts": "describes a host lease on the laptop that holds it",
 };
 
