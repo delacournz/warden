@@ -110,20 +110,21 @@ export const MEASURE_WINDOW = 3;
 export type RollingAverage = { push(sample: number | null): number | null; value(): number | null };
 
 /**
- * Mean of the last `size` readings. A null sample (no reading) is skipped rather than counted as 0, so one failed
- * `vm_stat` neither lifts nor drops the average; the value is null until the first reading.
+ * Mean of the readings among the last `size` samples. A null sample (no reading) takes a slot in the window but is
+ * not counted as 0, so one failed `vm_stat` neither lifts nor drops the average, yet it still ages out the oldest
+ * reading: `size` nulls in a row bring the value back to null instead of holding a stale figure. Null until the
+ * first reading.
  */
 export function rollingAverage(size: number = MEASURE_WINDOW): RollingAverage {
-	const window: number[] = [];
-	const value = (): number | null =>
-		window.length === 0 ? null : window.reduce((sum, n) => sum + n, 0) / window.length;
+	const window: (number | null)[] = [];
+	const value = (): number | null => {
+		const readings = window.filter((n): n is number => n !== null);
+		return readings.length === 0 ? null : readings.reduce((sum, n) => sum + n, 0) / readings.length;
+	};
 	return {
 		push(sample) {
-			const pct = clampPct(sample);
-			if (pct !== null) {
-				window.push(pct);
-				if (window.length > size) window.shift();
-			}
+			window.push(clampPct(sample));
+			if (window.length > size) window.shift();
 			return value();
 		},
 		value,

@@ -204,15 +204,27 @@ describe("createCpuSampler", () => {
 });
 
 describe("rollingAverage", () => {
-	test("mean of the last 3 readings; null until the first reading; a null sample is skipped", () => {
+	test("mean of the readings among the last 3 samples; null until the first reading; a null is not counted as 0", () => {
 		const avg = rollingAverage(3);
 		expect(avg.push(null)).toBeNull();
 		expect(avg.push(30)).toBe(30);
 		expect(avg.push(60)).toBe(45);
 		expect(avg.push(null)).toBe(45);
-		expect(avg.push(90)).toBe(60);
-		expect(avg.push(0)).toBe(50);
-		expect(avg.value()).toBe(50);
+		expect(avg.push(90)).toBe(75);
+		expect(avg.push(0)).toBe(45);
+		expect(avg.value()).toBe(45);
+	});
+
+	test("a null sample ages out the oldest reading; 3 nulls in a row bring the average back to null", () => {
+		const avg = rollingAverage(3);
+		avg.push(30);
+		avg.push(60);
+		avg.push(90);
+		expect(avg.push(null)).toBe(75);
+		expect(avg.push(null)).toBe(90);
+		expect(avg.push(null)).toBeNull();
+		expect(avg.value()).toBeNull();
+		expect(avg.push(40)).toBe(40);
 	});
 });
 
