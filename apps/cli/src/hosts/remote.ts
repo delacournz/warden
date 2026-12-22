@@ -286,30 +286,54 @@ export async function resolveHost(ctx: CommandContext, name: string): Promise<Re
 	return recorded.success ? ok({ host: recorded.data }) : recorded;
 }
 
-export type AutoHostError = { message: string; exit: number };
+/** Why `--host auto` found no runner: `HOST_UNKNOWN` (not signed in, runners not listed, as for `--host <name>`), `NO_CAPACITY` (none can take the device), else uncoded. */
+export type AutoHostError = { message: string; code?: "HOST_UNKNOWN" | "NO_CAPACITY" };
+
+/** The runner-side hints (`NO_CAPACITY`'s and `HOST_UNKNOWN`'s own are about one host). */
+const AUTO_HINT: Record<NonNullable<AutoHostError["code"]>, string> = {
+	HOST_UNKNOWN: "sign in with warden login; warden host ls lists the runners you can use",
+	NO_CAPACITY: "warden host ls shows each runner's status: start or resume one, or retry once devices free up",
+};
+
+/** Print a `--host auto` failure (`--json`: its code, `capacityReason` `no-runner`, hint) and return its exit code. */
+export function reportAutoHostFailure(ctx: CommandContext, scope: string, error: AutoHostError): number {
+	if (error.code === undefined) {
+		reportError(ctx, scope, error.message);
+		return 1;
+	}
+	const hint = AUTO_HINT[error.code];
+	reportError(
+		ctx,
+		scope,
+		error.message,
+		error.code === "NO_CAPACITY" ? { code: error.code, capacityReason: "no-runner", hint } : { code: error.code, hint }
+	);
+	note(ctx, hint);
+	return CLAIM_ERRORS[error.code].exit;
+}
 
 /**
  * `--host auto`: the best online runner for `platform` (`hosts/cloud.ts` `pickAutoRunner`), recorded under its name
- * (or `<name>.relay` when a local ssh host holds the name). Nothing usable: why for each runner, with
- * `NO_CAPACITY`'s exit code.
+ * (or `<name>.relay` when a local ssh host holds the name). Nothing usable: why for each runner, as `NO_CAPACITY`.
  */
 export async function resolveAutoHost(
 	ctx: CommandContext,
 	platform: Platform
 ): Promise<Result<ResolvedHost, AutoHostError>> {
-	const fail = (message: string, exit = 1): ErrorResult<AutoHostError> => ({
+	const fail = (message: string, code?: AutoHostError["code"]): ErrorResult<AutoHostError> => ({
 		success: false,
-		error: { message, exit },
+		error: code === undefined ? { message } : { message, code },
 	});
 	const authed = await signedIn(ctx);
-	if (!authed.success) return fail(`--host ${AUTO_HOST} picks one of your organization's runners: ${authed.error}`);
+	if (!authed.success)
+		return fail(`--host ${AUTO_HOST} picks one of your organization's runners: ${authed.error}`, "HOST_UNKNOWN");
 	const runners = await listRunners(authed.data);
-	if (!runners.success) return fail(runners.error);
+	if (!runners.success) return fail(runners.error, "HOST_UNKNOWN");
 	const picked = pickAutoRunner(runners.data, platform);
 	if (picked.kind === "none") {
-		if (picked.reasons.length === 0) return fail(runnerList([]), CLAIM_ERRORS.NO_CAPACITY.exit);
+		if (picked.reasons.length === 0) return fail(runnerList([]), "NO_CAPACITY");
 		const why = picked.reasons.map((r) => `${r.name}: ${r.why}`).join("; ");
-		return fail(`no runner can take an ${platform} device now: ${why}`, CLAIM_ERRORS.NO_CAPACITY.exit);
+		return fail(`no runner can take an ${platform} device now: ${why}`, "NO_CAPACITY");
 	}
 	const runner = picked.host;
 	const store = ctx.store();

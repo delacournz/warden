@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { getHost, putHost } from "@delacour/warden-core/hosts/registry";
+import { expectContract } from "../contracts/contracts.testing";
 import { relayFailureLine } from "../hosts/relay-dial";
 import { type FakeServer, fakeServer } from "../remote/api.testing";
 import { type TestContext, testContext } from "../testing";
@@ -125,7 +126,32 @@ describe("claim --host auto", () => {
 		);
 		expect(await claimCommand.run(ctx)).toBe(7);
 		expect(ctx.stderr.join("\n")).toContain("gone: offline; held: paused by an organization admin");
+		expect(ctx.stderr.join("\n")).toContain("warden host ls shows each runner's status");
 		expect(argvs).toEqual([]);
+	});
+
+	test("nothing usable, --json: the envelope carries NO_CAPACITY (capacityReason no-runner) and a hint", async () => {
+		for (const hosts of [[runner("gone", { status: "offline" })], []]) {
+			const { ctx } = setup(["ios", "--host", "auto", "--json"], hosts);
+			expect(await claimCommand.run(ctx)).toBe(7);
+			const doc = JSON.parse(ctx.stdout.join(""));
+			expectContract("warden.failure", doc);
+			expect(doc.error).toMatchObject({
+				code: "NO_CAPACITY",
+				capacityReason: "no-runner",
+				hint: expect.stringContaining("warden host ls"),
+			});
+		}
+	});
+
+	test("not signed in: the warden login message with HOST_UNKNOWN, exit 15, like --host <name>", async () => {
+		const { ctx } = setup(["ios", "--host", "auto", "--json"], [runner("mini")]);
+		ctx.env = { ...ctx.env, WARDEN_TOKEN: undefined };
+		expect(await claimCommand.run(ctx)).toBe(15);
+		const doc = JSON.parse(ctx.stdout.join(""));
+		// validated first: toMatchObject writes its asymmetric matchers into the received object
+		expectContract("warden.failure", doc);
+		expect(doc.error).toMatchObject({ code: "HOST_UNKNOWN", message: expect.stringContaining("run warden login") });
 	});
 });
 

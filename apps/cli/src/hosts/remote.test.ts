@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { CLAIM_ERRORS } from "@delacour/warden-core/claim-errors";
 import { getHost, type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import { type FakeServer, fakeServer } from "../remote/api.testing";
 import { fakeExec, type TestContext, testContext } from "../testing";
@@ -153,7 +152,7 @@ describe("resolveAutoHost", () => {
 		const r = await resolveAutoHost(ctx, "ios");
 		expect(r.success).toBe(false);
 		if (r.success) return;
-		expect(r.error.exit).toBe(CLAIM_ERRORS.NO_CAPACITY.exit);
+		expect(r.error.code).toBe("NO_CAPACITY");
 		expect(r.error.message).toBe(
 			"no runner can take an ios device now: off: offline; held: paused by an organization admin"
 		);
@@ -162,10 +161,16 @@ describe("resolveAutoHost", () => {
 	test("no runners at all, and not signed in", async () => {
 		const { ctx } = setup([]);
 		const none = await resolveAutoHost(ctx, "ios");
-		expect(!none.success && none.error.message).toContain("no runners you can use");
+		expect(!none.success && none.error).toMatchObject({
+			code: "NO_CAPACITY",
+			message: expect.stringContaining("no runners you can use"),
+		});
 		ctx.env = { ...ctx.env, WARDEN_TOKEN: undefined };
 		const out = await resolveAutoHost(ctx, "ios");
-		expect(!out.success && out.error.message).toContain("run warden login");
+		expect(!out.success && out.error).toMatchObject({
+			code: "HOST_UNKNOWN",
+			message: expect.stringContaining("run warden login"),
+		});
 	});
 });
 

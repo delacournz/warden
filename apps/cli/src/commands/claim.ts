@@ -308,13 +308,10 @@ async function hostFor(
 	platform: Platform
 ): Promise<{ ok: true; name: string } | { ok: false; code: number }> {
 	const { AUTO_HOST } = await import("../hosts/cloud");
-	const { reportHostFailure, resolveAutoHost, resolveHost } = await import("../hosts/remote");
+	const { reportAutoHostFailure, reportHostFailure, resolveAutoHost, resolveHost } = await import("../hosts/remote");
 	if (name === AUTO_HOST) {
 		const auto = await resolveAutoHost(ctx, platform);
-		if (!auto.success) {
-			reportError(ctx, "claim", auto.error.message);
-			return { ok: false, code: auto.error.exit };
-		}
+		if (!auto.success) return { ok: false, code: reportAutoHostFailure(ctx, "claim", auto.error) };
 		if (auto.data.note !== undefined) note(ctx, auto.data.note);
 		return { ok: true, name: auto.data.host.name };
 	}

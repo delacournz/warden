@@ -101,7 +101,8 @@
 								"ram-budget",
 								"cpu-budget",
 								"memory-pressure",
-								"host-load"
+								"host-load",
+								"no-runner"
 							]
 						},
 						"hint": {

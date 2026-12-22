@@ -7,6 +7,12 @@
 /** Why the host has no room for the boots a claim needs. */
 export type CapacityReason = "ram-budget" | "cpu-budget" | "memory-pressure" | "host-load";
 
+/**
+ * A `NO_CAPACITY` claim error's reason: a host's (`CapacityReason`), or `no-runner` when `claim --host auto` found no
+ * organization runner that can take the device. Never a queue reason: nothing waits on it.
+ */
+export type ClaimCapacityReason = CapacityReason | "no-runner";
+
 export type ClaimErrorCode =
 	| "QUEUE_TIMEOUT"
 	| "NO_CAPACITY"
@@ -22,7 +28,7 @@ export type ClaimErrorCode =
 
 /** What a claim error says: its code, and for `NO_CAPACITY` which resource ran out. */
 export type ClaimErrorKind =
-	| { code: "NO_CAPACITY"; capacityReason: CapacityReason }
+	| { code: "NO_CAPACITY"; capacityReason: ClaimCapacityReason }
 	| { code: Exclude<ClaimErrorCode, "NO_CAPACITY"> };
 
 export type ClaimErrorEntry = { exit: number; hint: string };
@@ -79,9 +85,15 @@ export const CLAIM_ERRORS: Record<ClaimErrorCode, ClaimErrorEntry> = {
 };
 
 const CODES = new Set<string>(Object.keys(CLAIM_ERRORS));
-const CAPACITY_REASONS = new Set<string>(["ram-budget", "cpu-budget", "memory-pressure", "host-load"]);
+const CAPACITY_REASONS = new Set<string>([
+	"ram-budget",
+	"cpu-budget",
+	"memory-pressure",
+	"host-load",
+	"no-runner",
+] satisfies ClaimCapacityReason[]);
 const isCode = (s: string): s is ClaimErrorCode => CODES.has(s);
-const isCapacityReason = (s: string): s is CapacityReason => CAPACITY_REASONS.has(s);
+const isCapacityReason = (s: string): s is ClaimCapacityReason => CAPACITY_REASONS.has(s);
 
 /** `NO_DEVICE: <message>` / `NO_CAPACITY[ram-budget]: <message>`. */
 export function claimError(kind: ClaimErrorKind, message: string): string {
