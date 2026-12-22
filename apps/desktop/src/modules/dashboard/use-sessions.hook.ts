@@ -58,20 +58,31 @@ export function useSessions(): { state: SessionsState; refresh: () => void } {
 				if (!cancelled) resubscribe = setTimeout(subscribe, RESUBSCRIBE_MS);
 			});
 		};
-		dashboardStatus().then(
-			(status) => {
-				if (cancelled) return;
-				pid.current = status.pid;
-				if (!status.found) {
-					setState({ kind: "no-cli" });
-					return;
+		// Until a `warden` is found, every poll asks again: installing the CLI (then `warden desktop`) while the
+		// window is open must start the event watch too, not just the 10 s `ls`.
+		let subscribed = false;
+		const connect = () =>
+			dashboardStatus().then(
+				(status) => {
+					if (cancelled || subscribed) return;
+					pid.current = status.pid;
+					if (!status.found) {
+						setState({ kind: "no-cli" });
+						return;
+					}
+					subscribed = true;
+					void load();
+					subscribe();
+				},
+				(e: unknown) => {
+					if (!cancelled) setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
 				}
-				void load();
-				subscribe();
-			},
-			(e: unknown) => setState({ kind: "error", message: e instanceof Error ? e.message : String(e) })
-		);
-		const poll = setInterval(() => void load(), POLL_MS);
+			);
+		void connect();
+		const poll = setInterval(() => {
+			if (subscribed) void load();
+			else void connect();
+		}, POLL_MS);
 		return () => {
 			cancelled = true;
 			clearInterval(poll);
