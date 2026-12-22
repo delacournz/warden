@@ -1,5 +1,6 @@
 import type { Command as Commander } from "@commander-js/extra-typings";
 import { formatDuration } from "@delacour/warden-core/duration";
+import { ownerViewOf } from "@delacour/warden-core/owner-view";
 import { parseDuration } from "@delacour/warden-perf/metrics/duration";
 import { HARD_MAX_DURATION_MS, MAX_TEXT_LINES } from "@delacour/warden-perf/shared/caps";
 import { DEV_BUILD_BANNER, renderMarkdown, SIMULATOR_BANNER } from "@delacour/warden-perf/shared/render-md";
@@ -117,7 +118,7 @@ export function perfReact(
 				sleep: js.sleep,
 				now: ctx.now,
 			});
-			if (!captured.success) return { success: false, error: reactUiError(captured.error) };
+			if (!captured.success) return { success: false, error: reactUiError(captured.error, ownerViewOf(ctx.env)) };
 			return ok(stoppedSuccess(ctx, target, app, out, captured.data));
 		} finally {
 			session.close();
@@ -138,7 +139,7 @@ export function perfReactStart(
 		const { session, app } = connected.data;
 		try {
 			const started = await startReactCapture(session, { owner: await reactOwner(ctx), force: opts.takeOver === true });
-			if (!started.success) return { success: false, error: reactUiError(started.error) };
+			if (!started.success) return { success: false, error: reactUiError(started.error, ownerViewOf(ctx.env)) };
 			const next = ["warden perf react stop   (after the interaction; max 5m before the marker goes stale)"];
 			const s = started.data;
 			return ok({
@@ -177,7 +178,7 @@ export function perfReactStop(
 				owner: await reactOwner(ctx),
 				force: opts.takeOver === true,
 			});
-			if (!stopped.success) return { success: false, error: reactUiError(stopped.error) };
+			if (!stopped.success) return { success: false, error: reactUiError(stopped.error, ownerViewOf(ctx.env)) };
 			return ok(stoppedSuccess(ctx, target, app, out, stopped.data));
 		} finally {
 			session.close();

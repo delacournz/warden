@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type OwnerView, ownerKeyFor } from "@delacour/warden-core/owner-view";
 import { type CpuProfile, cpuProfileSchema } from "@delacour/warden-perf/js/cpu-profile";
 import type { Hotspots } from "@delacour/warden-perf/js/hotspots";
 import type { JsCdp } from "@delacour/warden-perf/js/js.types";
@@ -25,8 +26,19 @@ import { defaultSourceDeps, resolveSources, type SourceDeps } from "./react-sour
 
 const NAMES_TO_LOCATE = 40;
 
-/** A React profiling failure as a `warden perf` error. The runtime's three typed causes keep their code in the message and `details.react`. */
-export function reactUiError(error: ReactError): UiError {
+/**
+ * A React profiling failure as `view` may read it: the app's runtime names the profile's holder by owner key, which a
+ * caller through a host sees only as `other <hash>`. Every place that prints or logs a `ReactError` goes through this.
+ */
+export function viewReactError(error: ReactError, view: OwnerView): ReactError {
+	if (error.owner === undefined) return error;
+	const owner = ownerKeyFor(error.owner, view);
+	return { ...error, owner, message: error.message.split(error.owner).join(owner) };
+}
+
+/** A React profiling failure as a `warden perf` error for `view`. The runtime's three typed causes keep their code in the message and `details.react`. */
+export function reactUiError(raw: ReactError, view: OwnerView): UiError {
+	const error = viewReactError(raw, view);
 	const extra = { ...(error.hint === undefined ? {} : { hint: error.hint }), details: { react: error.code } };
 	switch (error.code) {
 		case "rn_too_old":

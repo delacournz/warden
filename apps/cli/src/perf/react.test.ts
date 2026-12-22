@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
+import { HOST_OWNER_ENV, hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
+import { ownerKey, ownerTag } from "@delacour/warden-core/store";
+import type { HostOwner } from "@delacour/warden-core/types";
 import { jsOk } from "@delacour/warden-perf/js/js.types";
 import { startReactProfile } from "@delacour/warden-perf/react/profiler";
 import { fakeGlobal, fakeHook, fakeRenderer, runtimeCdp } from "@delacour/warden-perf/react/react.testing";
@@ -165,5 +168,50 @@ describe("warden perf react start / stop", () => {
 		await startReactProfile(runtimeCdp(s.g), { owner: "agent:other" });
 		expect(await perfReactStart(s.c, s.deps, opts(), s.js)).toBe(1);
 		expect(doc(s).error.code).toBe("session_active");
+	});
+});
+
+describe("another owner's live profile, as a caller through a host sees it", () => {
+	const alice: HostOwner = { kind: "host", machineId: "mach-alice", user: "user-alice", org: "org-alice" };
+	const bob: HostOwner = { kind: "host", machineId: "mach-bob", user: "user-bob", org: "org-bob" };
+	const commands = [
+		["react", perfReact],
+		["react start", perfReactStart],
+		["react stop", perfReactStop],
+	] as const;
+
+	for (const [name, command] of commands) {
+		test(`${name}: the holder is only a hash, in the message and in details.owner`, async () => {
+			const s = setup();
+			await startReactProfile(runtimeCdp(s.g), { owner: ownerKey(bob) });
+			s.c.env[HOST_OWNER_ENV] = hostOwnerEnv(alice);
+			expect(await command(s.c, s.deps, opts(), s.js)).toBe(1);
+			expect(doc(s).error).toMatchObject({
+				code: "session_active",
+				message: `React profiling is already held by other ${ownerTag(bob)}`,
+				details: { owner: `other ${ownerTag(bob)}` },
+			});
+			const all = [...s.c.stdout, ...s.c.stderr].join("\n");
+			for (const raw of ["mach-bob", "user-bob", "org-bob"]) expect(all).not.toContain(raw);
+		});
+	}
+
+	test("a caller that cannot be read sees the hash too (fail closed)", async () => {
+		const s = setup();
+		await startReactProfile(runtimeCdp(s.g), { owner: ownerKey(bob) });
+		s.c.env[HOST_OWNER_ENV] = "not json";
+		expect(await perfReact(s.c, s.deps, opts(), s.js)).toBe(1);
+		expect(doc(s).error.details.owner).toBe(`other ${ownerTag(bob)}`);
+		expect(s.c.stdout.join("\n")).not.toContain("user-bob");
+	});
+
+	test("on the host itself the holder is shown in full", async () => {
+		const s = setup();
+		await startReactProfile(runtimeCdp(s.g), { owner: ownerKey(bob) });
+		expect(await perfReact(s.c, s.deps, opts(), s.js)).toBe(1);
+		expect(doc(s).error).toMatchObject({
+			message: `React profiling is already held by ${ownerKey(bob)}`,
+			details: { owner: ownerKey(bob) },
+		});
 	});
 });

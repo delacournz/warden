@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { ownerViewOf } from "@delacour/warden-core/owner-view";
 import type { Capturer } from "@delacour/warden-perf/shared/session.schema";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { UiError } from "../agent-ui/output";
@@ -15,7 +16,7 @@ import { defaultLogDeps, type LogDeps, runLogCapture } from "./logs";
 import { SAMPLES_FILE } from "./metrics-out";
 import { sessionDir } from "./paths";
 import { type PerfPlan, readPlan } from "./plan";
-import { reactOwner, startReactCapture, stopReactCapture } from "./react-capture";
+import { reactOwner, startReactCapture, stopReactCapture, viewReactError } from "./react-capture";
 import type { PerfDeps } from "./run";
 import { readSession, updateSession } from "./session";
 
@@ -141,7 +142,7 @@ async function startReact(
 ): Promise<number | undefined> {
 	const started = await startReactCapture(cdp, { owner });
 	if (!started.success) {
-		e.deps.log(`react: ${started.error.message}`);
+		e.deps.log(`react: ${viewReactError(started.error, ownerViewOf(e.ctx.env)).message}`);
 		e.set("react", { state: "failed" });
 		return undefined;
 	}
@@ -182,7 +183,7 @@ async function stopReact(
 		owner,
 		hostWallMs,
 	});
-	if (!stopped.success) e.deps.log(`react: ${stopped.error.message}`);
+	if (!stopped.success) e.deps.log(`react: ${viewReactError(stopped.error, ownerViewOf(e.ctx.env)).message}`);
 	e.set("react", { state: stopped.success ? "stopped" : "failed" });
 }
 

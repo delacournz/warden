@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { HOST_OWNER_ENV, hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
+import { ownerKey, ownerTag } from "@delacour/warden-core/store";
+import type { HostOwner } from "@delacour/warden-core/types";
 import { buildProfile, buildSourceMap, type FakeCdp, fakeCdp } from "@delacour/warden-perf/js/js.testing";
 import { jsOk } from "@delacour/warden-perf/js/js.types";
 import type { LogStream } from "@delacour/warden-perf/logs/pid-follow";
 import { decodeSamples } from "@delacour/warden-perf/metrics/series";
+import { startReactProfile } from "@delacour/warden-perf/react/profiler";
+import { fakeGlobal, fakeHook, fakeRenderer, runtimeCdp } from "@delacour/warden-perf/react/react.testing";
 import { ok } from "@delacour/warden-types/result";
 import { type TestContext, testContext } from "../testing";
 import { type CollectorDeps, runSessionCollector } from "./collector";
@@ -293,6 +298,19 @@ describe("runSessionCollector", () => {
 			state: "stopped",
 			out: dir,
 		});
+	});
+
+	test("another owner's live React profile is logged only by hash for a caller through a host", async () => {
+		const bob: HostOwner = { kind: "host", machineId: "mach-bob", user: "user-bob", org: "org-bob" };
+		const h = setup({ plan: { react: true }, maxDurationMs: 1_000 });
+		h.c.env[HOST_OWNER_ENV] = hostOwnerEnv({ kind: "host", machineId: "mach-alice", user: "user-alice" });
+		const runtime = runtimeCdp(fakeGlobal(fakeHook([fakeRenderer()])));
+		await startReactProfile(runtime, { owner: ownerKey(bob) });
+		h.deps.js.open = async () => ok({ ...runtime, close: () => undefined });
+		await runSessionCollector(h.c, h.perfDeps, h.deps, h.id, new AbortController().signal);
+		expect(states(h)).toMatchObject({ react: "failed" });
+		expect(h.log).toContain(`react: React profiling is already held by other ${ownerTag(bob)}`);
+		expect(h.log.join("\n")).not.toContain("user-bob");
 	});
 
 	test("no Metro target: js and react are failed, metrics still run, the socket is never opened", async () => {
