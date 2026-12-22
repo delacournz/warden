@@ -51,9 +51,10 @@ function context(
 	return ctx;
 }
 
-function deps(secret?: string, prompts: string[] = []): HostDeps {
+function deps(secret?: string, prompts: string[] = [], stdinTty = false): HostDeps {
 	return {
 		enroll: {
+			stdinTty,
 			uid: 501,
 			self: ["/usr/local/bin/warden"],
 			readSecret: async (message) => {
@@ -132,7 +133,7 @@ describe("warden host enroll", () => {
 			interactive: true,
 			exec: fakeExec([], launchctl),
 		});
-		expect(await run(ctx, deps(CODE, prompts))).toBe(0);
+		expect(await run(ctx, deps(CODE, prompts, true))).toBe(0);
 		expect(prompts).toHaveLength(1);
 		expect(existsSync(servicePaths(ctx.env).plist)).toBe(false);
 		expect(launchctl.filter((c) => c[0] === "launchctl")).toEqual([]);
@@ -140,6 +141,20 @@ describe("warden host enroll", () => {
 		expect(printed(ctx)).toContain("warden host uplink");
 		expect(printed(ctx)).not.toContain(CODE);
 		expect(printed(ctx)).not.toContain(CREDENTIAL);
+	});
+
+	test("stderr redirected on a terminal: still the hidden prompt, never an echoing stdin read", async () => {
+		const prompts: string[] = [];
+		const ctx = context(["enroll", "--api", API, "--no-service"], { interactive: false });
+		let stdinReads = 0;
+		ctx.readStdin = async () => {
+			stdinReads++;
+			return CODE;
+		};
+		expect(await run(ctx, deps(CODE, prompts, true))).toBe(0);
+		expect(prompts).toHaveLength(1);
+		expect(stdinReads).toBe(0);
+		expect(printed(ctx)).not.toContain(CODE);
 	});
 
 	test("--token-file reads the code from a file", async () => {

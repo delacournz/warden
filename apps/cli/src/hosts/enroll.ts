@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { openSync, readFileSync } from "node:fs";
+import { WriteStream } from "node:tty";
 import { readHostFacts } from "@delacour/warden-core/host";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
@@ -35,8 +36,10 @@ import {
  * goes through `redact` first.
  */
 
-/** What enrol / service reach beyond the context; tests inject all three. */
+/** What enrol / service reach beyond the context; tests inject all four. */
 export type EnrollDeps = {
+	/** a person types on stdin (default `process.stdin.isTTY`); `ctx.ui.interactive` also needs stderr to be a TTY */
+	stdinTty?: boolean;
 	/** hidden one-line prompt; undefined = cancelled */
 	readSecret?: (message: string) => Promise<string | undefined>;
 	/** the GUI session's user id (default `process.getuid()`) */
@@ -93,13 +96,24 @@ export function enrollApi(env: Record<string, string | undefined>, api: string |
 	return err(`--api ${url.protocol}//${url.host}: must be https:// (http:// only for localhost)`);
 }
 
+/** The terminal itself, for a prompt that must stay visible while stderr goes to a file; undefined = none. */
+function openTerminal(): WriteStream | undefined {
+	try {
+		return new WriteStream(openSync("/dev/tty", "w"));
+	} catch {
+		return undefined;
+	}
+}
+
 const defaultReadSecret = async (message: string): Promise<string | undefined> => {
 	const { password, isCancel } = await import("@clack/prompts");
-	const value = await password({ message, mask: "•", output: process.stderr });
+	// never closed here: clack still writes to it after it resolves, and the process ends soon after
+	const output = process.stderr.isTTY === true ? process.stderr : (openTerminal() ?? process.stderr);
+	const value = await password({ message, mask: "•", output });
 	return isCancel(value) ? undefined : value;
 };
 
-/** The code: `--token-file`, else a hidden prompt on a terminal, else piped stdin. */
+/** The code: `--token-file`, else a hidden prompt when stdin is a terminal (it would echo), else piped stdin. */
 async function readCode(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDeps): Promise<Result<string>> {
 	let raw: string;
 	if (flags.tokenFile !== undefined) {
@@ -109,7 +123,7 @@ async function readCode(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDep
 			const why = e instanceof Error && "code" in e ? String(e.code) : "unreadable";
 			return err(`--token-file ${flags.tokenFile}: ${why}`);
 		}
-	} else if (ctx.ui.interactive) {
+	} else if (deps.stdinTty ?? process.stdin.isTTY === true) {
 		const typed = await (deps.readSecret ?? defaultReadSecret)("Enrolment code (wre_…, from Runners → Add runner)");
 		if (typed === undefined) return err("cancelled");
 		raw = typed;
