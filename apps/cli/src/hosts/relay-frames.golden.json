@@ -349,6 +349,10 @@
 			"text": "{\"t\":\"open\",\"ch\":3,\"cmd\":[\"ls\"],\"owner\":{\"machineId\":\"0f1e2d3c4b5a6978\",\"user\":\"user_example01\",\"org\":7}}"
 		},
 		{
+			"name": "open.org-null",
+			"text": "{\"t\":\"open\",\"ch\":3,\"cmd\":[\"ls\"],\"owner\":{\"machineId\":\"0f1e2d3c4b5a6978\",\"user\":\"user_example01\",\"org\":null}}"
+		},
+		{
 			"name": "open.negative-ch",
 			"text": "{\"t\":\"open\",\"ch\":-1,\"cmd\":[\"ls\"]}"
 		},
