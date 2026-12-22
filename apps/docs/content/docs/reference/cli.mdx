@@ -808,6 +808,10 @@ On an enrolled runner Mac: keep the outbound connection to the relay that member
 
 Local hosts, then, when signed in, your organization's runners (`RUNNER`, `VIA`, `STATUS` `pending|online|offline|paused`, `WARDEN`, `HERE AS`). `--json`: `{ hosts, runners, runnersUnavailable? }`. Logged out or the API down: local hosts only, exit 0.
 
+### `warden host add <name> --cloud [--host-id <id>]`
+
+On a laptop, signed in: record one of your organization's runners under a local name, for a runner whose name a host you added over ssh already uses. `--host-id <id>` picks the runner (ids are in `warden host ls --json`); without it, the runner named `<name>`. Reads its warden version if it is online. Can't go with `--ssh`, `--identity`, `--proxy-command`, `--jump`, `--host-key` or `--granted`. `--json`: `{ host, warden }`. Not needed otherwise: `--host <name>` finds a runner by its name on first use.
+
 ### `warden host doctor [name]`
 
 With a name: check that host (reachable, key accepted, same warden version, lease drift there); a runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns) and, on macOS, the LaunchAgent running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for sleep, automatic login off and Remote Login on. `--json`.
