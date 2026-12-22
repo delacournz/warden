@@ -77,8 +77,10 @@ describe("warden host uplink ↔ host add --cloud (fake warden-api relay)", () =
 		});
 		cleanups.push(() => relay.stop());
 		const hostHome = enrolledHome(relay.relayUrl, "host-token");
+		// PATH holds only bun: no xcrun, adb, vm_stat or sysctl, so the first `stat` does not wait on this machine's
+		// simulator and emulator inventory (a cold `xcrun simctl list` on a CI Mac outlasts the wait below)
 		const uplink = Bun.spawn([process.execPath, CLI, "host", "uplink"], {
-			env: env(hostHome, {}),
+			env: env(hostHome, { PATH: dirname(process.execPath) }),
 			stdout: "ignore",
 			stderr: "pipe",
 			stdin: "ignore",
