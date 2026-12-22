@@ -7,9 +7,9 @@ import {
 	type LeaseFinding,
 } from "@delacour/warden-core/lease-doctor";
 import { type PidAlive, processAlive } from "@delacour/warden-core/liveness";
-import { type OwnerView, ownerKeyFor, ownerViewOf } from "@delacour/warden-core/owner-view";
+import { type OwnerView, ownerKeyFor, ownerViewOf, seesOwner } from "@delacour/warden-core/owner-view";
 import { type MarkerFs, realMarkerFs } from "@delacour/warden-core/ownership";
-import type { InventoryDevice, Platform } from "@delacour/warden-core/types";
+import type { InventoryDevice, Owner, Platform } from "@delacour/warden-core/types";
 import type { AsyncResult } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
@@ -35,9 +35,18 @@ const PLATFORMS: readonly Platform[] = ["ios", "android"];
 
 type Row = LeaseFinding & { severity: "drift" | "info"; fixable: boolean; message: string; fixed: boolean };
 
-/** A finding as `view` sees it: run through `__host-serve`, another owner's key is hashed (the host admin sees it raw). */
-function viewFinding(f: LeaseFinding, view: OwnerView): LeaseFinding {
-	return f.kind === "stale_claim_key" ? { ...f, ownerKey: ownerKeyFor(f.ownerKey, view) } : f;
+/**
+ * A finding as `view` sees it: run through `__host-serve`, another owner's key is hashed and another owner's queue
+ * row loses its pid, as in `queue` (the host admin sees both raw). `queueOwners` are the queue rows' owners, read
+ * before `--fix` deletes any; a row whose owner is unknown is treated as another owner's.
+ */
+function viewFinding(f: LeaseFinding, view: OwnerView, queueOwners: ReadonlyMap<string, Owner>): LeaseFinding {
+	if (f.kind === "stale_claim_key") return { ...f, ownerKey: ownerKeyFor(f.ownerKey, view) };
+	if (f.kind !== "dead_queue_row" || view.kind === "local") return f;
+	const owner = queueOwners.get(f.queueId);
+	if (owner !== undefined && seesOwner(owner, view)) return f;
+	const { pid: _pid, ...rest } = f;
+	return rest;
 }
 
 /**
@@ -69,11 +78,12 @@ export async function doctorLeases(
 		env: ctx.env,
 		markerFs: deps.markerFs,
 	});
+	const queueOwners = new Map(store.listQueue().map((e) => [e.id, e.owner]));
 	const outcome = opts.fix ? applyLeaseFixes(store, found, now, deps.pidAlive) : { fixed: [], unfixed: found };
 	const fixedSet = new Set<LeaseFinding>(outcome.fixed);
 	const view = ownerViewOf(ctx.env);
 	const rows: Row[] = found.map((f) => {
-		const shown = viewFinding(f, view);
+		const shown = viewFinding(f, view, queueOwners);
 		return {
 			...shown,
 			severity: findingSeverity(f),
