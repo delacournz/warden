@@ -131,7 +131,9 @@ describe("warden ls served over __host-serve", () => {
 		}
 		expect(byPort.get(101)?.owner).toEqual({ kind: "other", id: ownerTag(bob) });
 		expect(byPort.get(102)?.owner).toEqual({ kind: "other", id: ownerTag(aliceSsh) });
-		const foreign = JSON.stringify(others);
+		// Lease ids and owner hashes are random hex, which can contain "abc" or "4242" by chance; the owner
+		// hashes are pinned above, so scan everything else for the raw owner fields.
+		const foreign = JSON.stringify(others.map((lease) => ({ ...lease, id: undefined, owner: undefined })));
 		for (const raw of ["bob", "alice", "m1", "o1", "abc", "salient", "cowrie", "/w", "/home/x", "4242"]) {
 			expect(foreign).not.toContain(raw);
 		}
