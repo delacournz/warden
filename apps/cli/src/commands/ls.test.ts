@@ -145,7 +145,9 @@ describe("warden ls served over __host-serve", () => {
 		const text = ctx.stdout.join("\n");
 		expect(text).toContain("host alice@m1");
 		expect(text).toContain(ownerTag(bob));
-		for (const raw of ["bob", "abc", "salient", "/home/x", "pid 4242"]) expect(text).not.toContain(raw);
+		// Lease ids are random hex, which can contain "abc" by chance.
+		const withoutIds = text.replaceAll(/\bl_[0-9a-f]{12}\b/g, "");
+		for (const raw of ["bob", "abc", "salient", "/home/x", "pid 4242"]) expect(withoutIds).not.toContain(raw);
 	});
 
 	test("a host owner value that does not parse still redacts every owner (fail closed)", async () => {
