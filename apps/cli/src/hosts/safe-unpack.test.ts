@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { err, ok } from "@delacour/warden-types/result";
-import { type SafeUnpackOptions, safeUnpack } from "./safe-unpack";
+import { type SafeUnpackOptions, safeUnpack, TarInspector } from "./safe-unpack";
 import { streamOf, type TarEntry, tarOf } from "./safe-unpack.testing";
 
 const dirs: string[] = [];
@@ -164,6 +164,50 @@ describe("safeUnpack", () => {
 			expectRefusedClean(await run(entries), why);
 		});
 	}
+
+	describe("pax records are read by byte length, as tar reads them", () => {
+		const inspect = (entries: TarEntry[]): (() => void) => {
+			const inspector = new TarInspector({ expectName: "Example.app", maxBytes: 1 << 20, maxEntries: 100 });
+			return () => inspector.push(tarOf(entries));
+		};
+
+		test("a multi-byte record does not hide the path record after it", async () => {
+			const entries: TarEntry[] = [
+				...APP,
+				{ type: "pax", records: { comment: "é".repeat(40), path: "Other.app/evil" } },
+				{ type: "file", name: "Example.app/ok", body: "x" },
+			];
+			expect(inspect(entries)).toThrow("the archive holds Other.app, not Example.app");
+			expectRefusedClean(await run(entries), "Other.app");
+		});
+
+		test("the path after a multi-byte record is the one tar extracts", async () => {
+			const r = await run([
+				...APP,
+				{ type: "pax", records: { comment: "é".repeat(40), path: "Example.app/renamed" } },
+				{ type: "file", name: "Example.app/ok", body: "x" },
+			]);
+			expect(r.result).toEqual(ok(r.final));
+			expect(readFileSync(join(r.final, "renamed"), "utf8")).toBe("x");
+		});
+
+		test("several binary xattrs with multi-byte values are not refused", async () => {
+			const r = await run([
+				...APP,
+				{
+					type: "pax",
+					records: {
+						"SCHILY.xattr.com.apple.provenance": new Uint8Array([0x01, 0x02, 0xc3, 0xa9, 0xe2, 0x82, 0xac, 0xff]),
+						"SCHILY.xattr.com.apple.quarantine": new Uint8Array([0xf0, 0x9f, 0x98, 0x80, 0x00, 0x80]),
+						"SCHILY.xattr.user.note": "ünïcödé",
+					},
+				},
+				{ type: "file", name: "Example.app/ok", body: "x" },
+			]);
+			expect(r.result).toEqual(ok(r.final));
+			expect(readFileSync(join(r.final, "ok"), "utf8")).toBe("x");
+		});
+	});
 
 	test("an archive over the byte cap fails without leaving files", async () => {
 		const big = [...APP, { type: "file" as const, name: "Example.app/big", body: "z".repeat(64 * 1024) }];

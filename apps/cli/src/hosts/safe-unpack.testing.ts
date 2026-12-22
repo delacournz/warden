@@ -6,7 +6,8 @@ export type TarEntry =
 	| { type: "symlink"; name: string; target: string }
 	| { type: "hardlink"; name: string; target: string }
 	| { type: "fifo"; name: string }
-	| { type: "pax"; records: Record<string, string> }
+	/** a value given as bytes is written raw, as macOS libarchive writes `SCHILY.xattr.*` values */
+	| { type: "pax"; records: Record<string, string | Uint8Array> }
 	| { type: "longname"; name: string };
 
 const BLOCK = 512;
@@ -42,15 +43,25 @@ function padded(data: Uint8Array): Uint8Array[] {
 	return [data, new Uint8Array(pad)];
 }
 
-function paxBody(records: Record<string, string>): Uint8Array {
-	let out = "";
+/** Each record is `<len> <key>=<value>\n`, where `len` counts the record's encoded bytes, its own digits included. */
+function paxBody(records: Record<string, string | Uint8Array>): Uint8Array {
+	const encoder = new TextEncoder();
+	const parts: Uint8Array[] = [];
 	for (const [key, value] of Object.entries(records)) {
-		const rest = ` ${key}=${value}\n`;
-		let len = rest.length + 1;
-		while (`${len}${rest}`.length !== len) len = `${len}${rest}`.length;
-		out += `${len}${rest}`;
+		const raw = typeof value === "string" ? encoder.encode(value) : value;
+		const head = encoder.encode(` ${key}=`);
+		const restBytes = head.length + raw.length + 1;
+		let len = restBytes + 1;
+		while (`${len}`.length + restBytes !== len) len = `${len}`.length + restBytes;
+		parts.push(encoder.encode(`${len}`), head, raw, encoder.encode("\n"));
 	}
-	return new TextEncoder().encode(out);
+	const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+	let at = 0;
+	for (const p of parts) {
+		out.set(p, at);
+		at += p.length;
+	}
+	return out;
 }
 
 /** The archive's bytes, with the two zero blocks that end it. */

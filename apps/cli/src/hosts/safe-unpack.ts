@@ -57,19 +57,28 @@ function checksumOk(block: Uint8Array): boolean {
 	return sum === numeric(block.subarray(148, 156));
 }
 
+/**
+ * Records are `<len> <key>=<value>\n`, where `len` counts bytes, so they are split on the bytes: a value may be
+ * multi-byte UTF-8, or raw bytes (macOS libarchive writes `SCHILY.xattr.*` values so). Only a key and its value are
+ * decoded, so a value's encoding can never move where the next record starts.
+ */
 function paxRecords(data: Uint8Array): Map<string, string> {
 	const out = new Map<string, string>();
-	const text = new TextDecoder().decode(data);
+	const decoder = new TextDecoder();
 	let at = 0;
-	while (at < text.length) {
-		const space = text.indexOf(" ", at);
+	while (at < data.length) {
+		const space = data.indexOf(0x20, at);
 		if (space < 0) break;
-		const len = Number.parseInt(text.slice(at, space), 10);
-		if (!Number.isFinite(len) || len <= 0) throw new Refused("not a tar archive (bad pax record)");
-		const record = text.slice(space + 1, at + len - 1);
-		const eq = record.indexOf("=");
-		if (eq > 0) out.set(record.slice(0, eq), record.slice(eq + 1));
-		at += len;
+		const digits = decoder.decode(data.subarray(at, space));
+		const len = /^\d+$/.test(digits) ? Number.parseInt(digits, 10) : Number.NaN;
+		const end = at + len;
+		if (!Number.isFinite(len) || end <= space + 1 || end > data.length || data[end - 1] !== 0x0a) {
+			throw new Refused("not a tar archive (bad pax record)");
+		}
+		const record = data.subarray(space + 1, end - 1);
+		const eq = record.indexOf(0x3d);
+		if (eq > 0) out.set(decoder.decode(record.subarray(0, eq)), decoder.decode(record.subarray(eq + 1)));
+		at = end;
 	}
 	return out;
 }
