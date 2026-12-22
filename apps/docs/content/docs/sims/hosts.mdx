@@ -185,7 +185,7 @@ warden claim ios --host mac --json
 
 The host's warden does the claim: its own boot queue, capacity and golden images. The laptop records one lease per device it got, and `warden ls` shows them with a `HOST` column (`warden ls --hosts` for just those). `warden heartbeat` and `warden release` (with `--shutdown`) are passed on to the host.
 
-The host's lease is short (`WARDEN_REMOTE_TTL` on the host, 90 s by default; a `--ttl` the laptop sends is kept between 60 s and `WARDEN_REMOTE_TTL_MAX`, 10 minutes by default) and a background keepalive renews it every 30 s while your local lease lives. If the laptop sleeps, crashes or loses the network, the host frees the device within that TTL.
+The host's lease is short (90 s by default; set `WARDEN_REMOTE_TTL` on the laptop to change it, and the host keeps it between 60 s and its own `WARDEN_REMOTE_TTL_MAX`, 10 minutes by default) and a background keepalive renews it every 30 s while your local lease lives. If the laptop sleeps, crashes or loses the network, the host frees the device within that TTL.
 
 A claim that can't reach the host is tried three times with the same idempotency key, so a claim that landed before the link dropped is returned rather than made twice.
 
