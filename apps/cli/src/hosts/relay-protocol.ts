@@ -46,7 +46,7 @@ export const STAT_JITTER = 0.2;
 export const STAT_MISSED_OFFLINE = 4;
 
 /**
- * WebSocket close codes the relay sends that mean "don't come back" (`uplink.ts` `UPLINK_FINAL_CODES`):
+ * WebSocket close codes the relay sends that mean "don't come back" (`uplink.ts` stops redialling on any of them):
  * the token was refused (4401) or revoked (4403), another uplink for this host took over (4409: the newest wins,
  * so two never fight), or the hosted session ended (4410).
  */
@@ -63,7 +63,8 @@ export type Stream = (typeof STREAM)[keyof typeof STREAM];
 
 /**
  * Who the relay says the laptop is (from the user's API session, never from the laptop): opaque ids the relay
- * sets. `org` is optional only because a proto 1 relay never sends it; a decoder never invents one.
+ * sets. `org` is optional only because a proto 1 relay never sends it; a decoder never invents one. A user with no
+ * org gets the key left out, never `null`: `"org": null` refuses the whole frame (`open.org-null` in the golden file).
  */
 export type RelayOwner = { machineId: string; user: string; org?: string };
 

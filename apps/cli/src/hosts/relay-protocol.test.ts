@@ -16,7 +16,6 @@ import {
 	STREAM,
 	type Stream,
 } from "./relay-protocol";
-import { UPLINK_FINAL_CODES } from "./uplink";
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
 const unhex = (s: string): Uint8Array => new Uint8Array(Buffer.from(s, "hex"));
@@ -172,7 +171,5 @@ describe("relay constants", () => {
 
 	test("close codes keep the meanings the uplink already gives them", () => {
 		expect(RELAY_CLOSE).toEqual({ tokenRefused: 4401, tokenRevoked: 4403, replaced: 4409, sessionEnded: 4410 });
-		const codes: number[] = Object.values(RELAY_CLOSE);
-		expect(codes.sort()).toEqual([...UPLINK_FINAL_CODES].sort());
 	});
 });

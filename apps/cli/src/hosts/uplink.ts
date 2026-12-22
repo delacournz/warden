@@ -1,5 +1,13 @@
 import { selfCommand } from "../self-command";
-import { decodeControl, decodeData, encodeData, type RelayControl, type RelayOwner, STREAM } from "./relay-protocol";
+import {
+	decodeControl,
+	decodeData,
+	encodeData,
+	RELAY_CLOSE,
+	type RelayControl,
+	type RelayOwner,
+	STREAM,
+} from "./relay-protocol";
 import { shellQuote } from "./ssh";
 
 /**
@@ -116,11 +124,8 @@ export function serveUplink(o: UplinkOptions): Promise<number> {
 	});
 }
 
-/**
- * close codes that mean "don't come back": the token was refused (4401) or revoked (4403), another uplink for this
- * host took over (4409: the newest wins, so two never fight), or the hosted session ended (4410)
- */
-export const UPLINK_FINAL_CODES: readonly number[] = [4401, 4403, 4409, 4410];
+/** close codes that mean "don't come back": `RELAY_CLOSE`, the one copy */
+export const UPLINK_FINAL_CODES: readonly number[] = Object.values(RELAY_CLOSE);
 
 /** Redial with backoff (1 s doubling to 30 s, reset after a minute up) until aborted or a final close code. */
 export async function runUplink(
