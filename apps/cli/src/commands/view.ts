@@ -209,9 +209,17 @@ async function releaseClosed(
 ): Promise<string> {
 	const { isHostLease, releaseViewedLease } = await import("../hosts/view-run");
 	if (isHostLease(lease)) return await (deps.release ?? releaseViewedLease)(ctx, lease, { shutdown });
-	const { releaseDevices } = await import("../device-lease");
-	await releaseDevices(ctx, [lease.id]);
-	return `released ${lease.id}; ${lease.resource.name} left running`;
+	const [{ releaseDevices }, { releaseAfter }, { resolveReclaim }] = await Promise.all([
+		import("../device-lease"),
+		import("../perf/release-after"),
+		import("@delacour/warden-core/reclaim"),
+	]);
+	// what `warden release` does without --shutdown: stop the device's perf session, apply WARDEN_RECLAIM
+	await releaseDevices(ctx, [lease.id], { after: releaseAfter(ctx, { helper: false }) });
+	const reclaim = resolveReclaim({ env: ctx.env });
+	return reclaim === "none"
+		? `released ${lease.id}; ${lease.resource.name} left running`
+		: `released ${lease.id}; WARDEN_RECLAIM=${reclaim} applies to ${lease.resource.name}`;
 }
 
 /**
@@ -249,7 +257,7 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 	const json = opts.json === true;
 	const releaseOnClose = releasesOnClose(ctx, lease, opts.keep === true, opts.release === true);
 	// `--no-shutdown` keeps the host's device running for a quick re-claim; the host decides which it may shut down.
-	// A lease on this Mac (`--release`) leaves its device running.
+	// A lease on this Mac (`--release`) is released as `warden release` would: running, unless WARDEN_RECLAIM says otherwise.
 	const shutdownOnClose = releaseOnClose && isHostLease(lease) && opts.shutdown !== false;
 	// set when the view ended without the user closing it (another view took the device): nothing to release
 	let kept = false;
