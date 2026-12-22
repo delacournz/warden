@@ -267,7 +267,7 @@ export const SERVED_FLAGS = {
 	}),
 	"perf crashes": perfDevice({ "--since": value({ kind: "text", max: 32 }), "--symbolicate": SWITCH }, ["--dsym"]),
 	"perf doctor": perfDevice({}),
-	/** session reads: an explicit session id whose device the caller leases (`__host-serve` checks the lease) */
+	/** session reads: an explicit id of a session the caller started here (`__host-serve` checks its recorded owner) */
 	"perf report": {
 		json: "optional",
 		flags: { "--json": SWITCH, "--full": SWITCH, "--rebuild": SWITCH },
