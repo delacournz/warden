@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { HOST_OWNER_ENV, hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
 import { readState } from "../agent-ui/state";
 import { type TestContext, testContext } from "../testing";
 import {
@@ -88,6 +89,17 @@ describe("createSession", () => {
 		if (again.success || !first.success) return;
 		expect(again.error.code).toBe("session_active");
 		expect(again.error.details).toMatchObject({ sessionId: first.data.id });
+	});
+
+	test("a live session with no holder hash (older warden) names no holder to a caller through a host", () => {
+		const { c } = setup();
+		const deps = fakeDeps();
+		const held = { ...input, target: { udid: "U1", holder: "host user-bob@mach-bob", ownedByCaller: false } };
+		createSession(c, deps, held);
+		c.env[HOST_OWNER_ENV] = hostOwnerEnv({ kind: "host", machineId: "mach-alice", user: "user-alice" });
+		const again = createSession(c, deps, held);
+		expect(again).toMatchObject({ success: false, error: { code: "session_active", details: { owner: null } } });
+		expect(JSON.stringify(again)).not.toContain("user-bob");
 	});
 
 	test("another device is independent", () => {

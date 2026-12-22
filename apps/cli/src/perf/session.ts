@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type PidAlive, processAlive } from "@delacour/warden-core/liveness";
+import { type OwnerView, ownerViewOf } from "@delacour/warden-core/owner-view";
+import { ownerTag } from "@delacour/warden-core/store";
 import { overCap } from "@delacour/warden-perf/shared/caps";
 import {
 	formatSessionId,
@@ -215,6 +217,18 @@ export function runningSessionFor(ctx: SessionHost, udid: string): PerfSession |
 }
 
 /**
+ * Who held the device of a stored session, as `view` may read it: the session keeps the text its starter saw, so a
+ * caller through a host who is not that holder gets `other <hash>` (null when an older warden recorded no hash).
+ */
+function holderFor(target: PerfSession["target"], view: OwnerView): string | null {
+	const { holder, holderTag } = target;
+	if (holder === undefined) return null;
+	if (view.kind === "local") return holder;
+	if (holderTag === undefined) return null;
+	return view.caller !== undefined && ownerTag(view.caller) === holderTag ? holder : `other ${holderTag}`;
+}
+
+/**
  * Open a session on the device. One per device, whoever owns the lease: a live one is `session_active` (naming it),
  * a dead or overdue one is swept first. The device's `state.json` records the id so `mark` and `stop` find it.
  */
@@ -230,7 +244,7 @@ export function createSession(ctx: SessionHost, deps: SessionDeps, input: NewSes
 				success: false,
 				error: uiError("session_active", `perf session ${live.id} is already running on ${udid}`, {
 					hint: "warden perf start --join attaches read-only to it; warden perf stop ends it",
-					details: { sessionId: live.id, owner: live.target.holder ?? null },
+					details: { sessionId: live.id, owner: holderFor(live.target, ownerViewOf(ctx.env)) },
 				}),
 			};
 		}

@@ -1,6 +1,6 @@
 import { isLeaseAlive, type PidAlive, processAlive } from "@delacour/warden-core/liveness";
 import { describeOwnerFor, ownerViewFor } from "@delacour/warden-core/owner-view";
-import { wardenHome } from "@delacour/warden-core/store";
+import { ownerTag, wardenHome } from "@delacour/warden-core/store";
 import { type Lease, type Owner, type Platform, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { UiDeviceFlags, UiDeviceSource } from "../agent-ui/device";
@@ -28,6 +28,8 @@ export type PerfDeviceFlags = UiDeviceFlags & {
 export type PerfTarget = UiDeviceInfo & {
 	/** who holds the device now (live lease), when not the caller */
 	holder?: string;
+	/** `ownerTag` of that holder */
+	holderTag?: string;
 	ownedByCaller: boolean;
 	/** the caller's lease, when `mutate` took or kept one */
 	lease?: Lease;
@@ -302,7 +304,7 @@ export async function resolvePerfDevice(
 		udid: device.id,
 		platform: device.platform,
 		name: device.name,
-		...(holder !== undefined ? { holder } : {}),
+		...(lease !== undefined && holder !== undefined ? { holder, holderTag: ownerTag(lease.owner) } : {}),
 		source: picked.data.source,
 		mode,
 	} as const;
