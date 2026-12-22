@@ -75,6 +75,8 @@ function rig(o: { maxQueued?: number; maxLineBytes?: number; hang?: Promise<neve
 		pathRoots: roots,
 		...(o.maxQueued !== undefined ? { maxQueued: o.maxQueued } : {}),
 		...(o.maxLineBytes !== undefined ? { maxLineBytes: o.maxLineBytes } : {}),
+		// a hung op never settles: stop() must not wait out its 5 s default, which is also bun's hook timeout
+		...(o.hang !== undefined ? { stopWaitMs: 50 } : {}),
 		input: toServer.readable,
 		write: (bytes) => {
 			void serverOut.write(bytes);
