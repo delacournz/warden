@@ -89,6 +89,26 @@ describe("warden host ls", () => {
 		expect(await hostCommand.run(ctx)).toBe(0);
 		expect(ctx.stdout.join("\n")).toContain("lab");
 	});
+
+	test("signed in through warden login (saved credentials, no WARDEN_TOKEN): an API failure says why runners are missing", async () => {
+		const { writeCredentials } = await import("../remote/credentials");
+		const { ctx, server } = setup(["ls"], false);
+		writeCredentials(ctx.env, {
+			apiUrl: "https://api.warden.test",
+			token: server.token,
+			user: { id: "u1", email: "a@b.test" },
+			savedAt: 1,
+		});
+		server.hosts = "not a list" as unknown as unknown[];
+		expect(await hostCommand.run(ctx)).toBe(0);
+		expect(ctx.stderr.join("\n")).toContain("your organization's runners:");
+	});
+
+	test("logged out, text mode: no note about runners (local hosts only)", async () => {
+		const { ctx } = setup(["ls"], false);
+		expect(await hostCommand.run(ctx)).toBe(0);
+		expect(ctx.stderr.join("\n")).not.toContain("your organization's runners");
+	});
 });
 
 describe("host doctor on a relayed runner", () => {

@@ -205,18 +205,20 @@ const RUNNERS_TIMEOUT_MS = 5000;
 async function orgRunners(
 	ctx: CommandContext,
 	hosts: readonly HostRecord[]
-): Promise<{ runners: RunnerRow[]; unavailable?: string }> {
+): Promise<{ runners: RunnerRow[]; signedIn: boolean; unavailable?: string }> {
 	const { authedApi } = await import("../remote/session");
 	const authed = authedApi(ctx);
-	if (!authed.success) return { runners: [], unavailable: `your organization's runners: ${authed.error}` };
+	if (!authed.success)
+		return { runners: [], signedIn: false, unavailable: `your organization's runners: ${authed.error}` };
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timeout = new Promise<"timeout">((resolve) => {
 		timer = setTimeout(() => resolve("timeout"), RUNNERS_TIMEOUT_MS);
 	});
 	const listed = await Promise.race([authed.data.api.listHosts(), timeout]);
 	clearTimeout(timer);
-	if (listed === "timeout") return { runners: [], unavailable: "your organization's runners: the API did not answer" };
-	if (!listed.success) return { runners: [], unavailable: `your organization's runners: ${listed.error.message}` };
+	const failed = (why: string) => ({ runners: [], signedIn: true, unavailable: `your organization's runners: ${why}` });
+	if (listed === "timeout") return failed("the API did not answer");
+	if (!listed.success) return failed(listed.error.message);
 	const runners = listed.data.map((r): RunnerRow => {
 		const local = hosts.find((h) => h.relay?.hostId === r.id)?.name;
 		return {
@@ -228,13 +230,13 @@ async function orgRunners(
 			...(local !== undefined ? { local } : {}),
 		};
 	});
-	return { runners };
+	return { runners, signedIn: true };
 }
 
 /** Local hosts (ssh and relayed), then the organization's runners the signed-in member may use, with their status. */
 async function ls(ctx: CommandContext, opts: { json?: true }): Promise<number> {
 	const hosts = listHosts(ctx.store());
-	const { runners, unavailable } = await orgRunners(ctx, hosts);
+	const { runners, signedIn, unavailable } = await orgRunners(ctx, hosts);
 	const local =
 		hosts.length === 0
 			? "no hosts (warden host add <name> --ssh user@host)"
@@ -247,7 +249,8 @@ async function ls(ctx: CommandContext, opts: { json?: true }): Promise<number> {
 					["RUNNER", "VIA", "STATUS", "WARDEN", "HERE AS"],
 					runners.map((r) => [r.name, "relayed", r.status, r.version ?? "-", r.local ?? "-"])
 				)}`;
-	if (unavailable !== undefined && !opts.json && ctx.env.WARDEN_TOKEN !== undefined) note(ctx, unavailable);
+	// a signed-in member (WARDEN_TOKEN or warden login) is told why the runners are missing; logged out, ls stays local
+	if (unavailable !== undefined && !opts.json && signedIn) note(ctx, unavailable);
 	emit(
 		ctx,
 		opts.json === true,
