@@ -496,7 +496,7 @@ export function mapWireError(wire: WireError): DriverError {
 
 // ---------- framing ----------
 
-/** the longest line a splitter holds (8 MiB of UTF-8): past it the line is dropped and reported, never buffered */
+/** the request-line cap a served driver passes to its splitter (8 MiB of UTF-8); a splitter has no cap unless given one */
 export const MAX_LINE_BYTES = 8 * 1024 * 1024;
 
 export type LineSplitter = {
@@ -509,19 +509,21 @@ export type LineSplitter = {
 };
 
 export type LineSplitterOptions = {
-	/** default {@link MAX_LINE_BYTES} */
+	/** longest line held, in UTF-8 bytes; absent = unbounded (a reply from warden's own helper may be a large inline screenshot) */
 	maxLineBytes?: number;
 	/** called for each line past the cap (it is dropped); `push` never throws, so a socket callback stays safe */
 	onOverflow?: (error: Error) => void;
 };
 
 /**
- * Newline framing that is safe against chunk boundaries inside a line or a UTF-8 sequence. A line longer than
- * `maxLineBytes` is not buffered: what was held is dropped, the rest of that line is skipped up to its newline,
- * and `onOverflow` is told. Callers without `onOverflow` just lose that one line.
+ * Newline framing that is safe against chunk boundaries inside a line or a UTF-8 sequence. With `maxLineBytes`
+ * set, a line longer than it is not buffered: what was held is dropped, the rest of that line is skipped up to its
+ * newline, and `onOverflow` is told. Callers without `onOverflow` just lose that one line. Without it, nothing is
+ * dropped: the helper clients read replies that can be large (an inline screenshot), and only the served driver
+ * caps what a client sends it.
  */
 export function createLineSplitter(options: LineSplitterOptions = {}): LineSplitter {
-	const max = options.maxLineBytes ?? MAX_LINE_BYTES;
+	const max = options.maxLineBytes ?? Number.POSITIVE_INFINITY;
 	const decoder = new TextDecoder("utf-8");
 	let buffer = "";
 	let skipping = false;

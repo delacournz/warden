@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { el, type FakeDriver, fakeDriver, snapshotOf } from "../driver.testing";
+import { MAX_LINE_BYTES } from "../ios/simd-protocol";
 import { APP_OPS, DRIVER_OPS, OPTIONAL_OPS, STREAM_OPS } from "./remote-protocol";
 import {
 	ARG_POLICY,
@@ -370,6 +371,13 @@ describe("served driver limits", () => {
 		const r = rig({ maxLineBytes: 64 });
 		r.raw(`${"x".repeat(200)}\n`);
 		const after = await Promise.race([r.request("snapshot", []), Bun.sleep(200).then(() => "dropped" as const)]);
+		expect(after).toBe("dropped");
+	});
+
+	test("with no maxLineBytes the cap is MAX_LINE_BYTES", async () => {
+		const r = rig();
+		r.raw(`${"x".repeat(MAX_LINE_BYTES + 1)}\n`);
+		const after = await Promise.race([r.request("snapshot", []), Bun.sleep(500).then(() => "dropped" as const)]);
 		expect(after).toBe("dropped");
 	});
 });

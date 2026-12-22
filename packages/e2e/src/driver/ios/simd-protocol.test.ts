@@ -98,7 +98,14 @@ describe("createLineSplitter", () => {
 		expect(errors).toHaveLength(1);
 	});
 
-	test("the default cap is 8 MiB, counted in UTF-8 bytes", () => {
+	test("unbounded by default: a line past MAX_LINE_BYTES is kept unless a cap is asked for", () => {
+		const big = "x".repeat(MAX_LINE_BYTES + 1);
+		const splitter = createLineSplitter();
+		expect(splitter.push(bytes(`${big}\nok\n`))).toEqual([big, "ok"]);
+		expect(splitter.overflowed()).toBe(false);
+	});
+
+	test("MAX_LINE_BYTES is 8 MiB, and a cap counts UTF-8 bytes", () => {
 		expect(MAX_LINE_BYTES).toBe(8 * 1024 * 1024);
 		const errors: Error[] = [];
 		const splitter = createLineSplitter({ maxLineBytes: 4, onOverflow: (e) => errors.push(e) });

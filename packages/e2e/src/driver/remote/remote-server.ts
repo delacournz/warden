@@ -6,7 +6,7 @@ import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { Driver, DriverError, DriverResult, Logger } from "../driver.types";
 import { driverError } from "../errors";
-import { createLineSplitter } from "../ios/simd-protocol";
+import { createLineSplitter, MAX_LINE_BYTES } from "../ios/simd-protocol";
 import {
 	APP_OPS,
 	type AppOp,
@@ -49,7 +49,7 @@ type ServiceOptions = {
 	pathRoots?: PathRoots;
 	/** driver ops queued or running past which a request is refused at once (default {@link MAX_QUEUED_OPS}) */
 	maxQueued?: number;
-	/** longest request line; past it the client is dropped (default the splitter's 8 MiB) */
+	/** longest request line; past it the client is dropped (default {@link MAX_LINE_BYTES}, 8 MiB) */
 	maxLineBytes?: number;
 	log?: Logger;
 };
@@ -625,7 +625,7 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 			splitters.set(
 				conn,
 				createLineSplitter({
-					...(options.maxLineBytes !== undefined ? { maxLineBytes: options.maxLineBytes } : {}),
+					maxLineBytes: options.maxLineBytes ?? MAX_LINE_BYTES,
 					onOverflow: () => {
 						log?.("remote: a request line past the size cap; dropping that client");
 						conns.delete(conn);
