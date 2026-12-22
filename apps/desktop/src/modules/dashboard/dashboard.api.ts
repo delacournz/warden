@@ -20,6 +20,10 @@ export function watchEvents(onEvent: (event: unknown) => void): Promise<void> {
 /** Claim one device and open it with `warden view --release`: closing its window releases it. */
 export const startSession = (platform: Platform) => call<unknown>("dashboard_claim", { platform });
 
-export const viewSession = (leaseId: string) => call<void>("dashboard_view", { leaseId });
+/**
+ * Open (or focus) a lease's window. `release` for a session the dashboard took: the new view takes over the one
+ * `startSession` opened, so it must keep closing-releases-the-lease or the lease outlives its window.
+ */
+export const viewSession = (leaseId: string, release: boolean) => call<void>("dashboard_view", { leaseId, release });
 
 export const releaseSession = (leaseId: string) => call<unknown>("dashboard_release", { leaseId });

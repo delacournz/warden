@@ -182,12 +182,15 @@ pub async fn dashboard_claim(
     .await
 }
 
-/// `warden view <id>`: opens (or focuses) that device's window in this app.
+/// `warden view <id>`: opens (or focuses) that device's window in this app. `release` (a lease the dashboard
+/// took) adds `--release`: this view takes over the one `dashboard_claim` opened, and a taken-over view keeps
+/// the lease, so without it closing the window would no longer release it.
 #[tauri::command]
 pub async fn dashboard_view(
     window: tauri::WebviewWindow,
     state: DashboardState<'_>,
     lease_id: String,
+    release: bool,
 ) -> CmdResult<()> {
     only_dashboard(&window)?;
     if !valid_lease_id(&lease_id) {
@@ -195,7 +198,7 @@ pub async fn dashboard_view(
     }
     let state = state.inner().clone();
     blocking(&state.clone(), move || {
-        spawn_view(&state, &cli_of(&state)?, &lease_id, false)
+        spawn_view(&state, &cli_of(&state)?, &lease_id, release)
     })
     .await
 }

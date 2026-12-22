@@ -163,7 +163,7 @@ export function Dashboard() {
 	};
 
 	const start = (platform: Platform) => run(`new-${platform}`, () => startSession(platform));
-	const view = (s: Session) => run(s.id, () => viewSession(s.id));
+	const view = (s: Session) => run(s.id, () => viewSession(s.id, s.mine));
 	const release = (s: Session) => run(s.id, () => releaseSession(s.id));
 	const askRelease = (s: Session) => (s.mine ? void release(s) : setConfirm(s));
 	const canStart = state.kind === "ready";
