@@ -802,7 +802,7 @@ On the runner Mac: the uplink LaunchAgent (`~/Library/LaunchAgents/nz.co.warden.
 
 ### `warden host uplink`
 
-On an enrolled runner Mac: keep the outbound connection to the relay that members' commands arrive through. The LaunchAgent runs it; run it by hand only with `--no-service`. `--token-file <file>` (default: the credential `host enroll` saved). Not enrolled, or a credential the relay refused or revoked: one line saying why and exit 0, so launchd does not restart it.
+On an enrolled runner Mac: keep the outbound connection to the relay that members' commands arrive through. The LaunchAgent runs it; run it by hand only with `--no-service`. `--token-file <file>` (default: the credential `host enroll` saved). Not enrolled, a credential the relay refused or revoked, another uplink for this runner taking over, or a hosted session ending: one line saying why and exit 0, so launchd does not restart it.
 
 ### `warden host ls`
 
