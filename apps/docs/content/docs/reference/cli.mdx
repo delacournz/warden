@@ -810,7 +810,7 @@ Local hosts, then, when signed in, your organization's runners (`RUNNER`, `VIA`,
 
 ### `warden host add <name> --cloud [--host-id <id>]`
 
-On a laptop, signed in: record one of your organization's runners under a local name, for a runner whose name a host you added over ssh already uses. `--host-id <id>` picks the runner (ids are in `warden host ls --json`); without it, the runner named `<name>`. Reads its warden version if it is online. Can't go with `--ssh`, `--identity`, `--proxy-command`, `--jump`, `--host-key` or `--granted`. `--json`: `{ host, warden }`. Not needed otherwise: `--host <name>` finds a runner by its name on first use.
+On a laptop, signed in: record one of your organization's runners under a local name, for a runner whose name a host you added over ssh already uses. `<name>` must be a new local name: a host already called `<name>`, ssh or not, is replaced without a warning. So for that case pass `--host-id <id>` (ids are in `warden host ls --json`) with another name, `warden host add <other-name> --cloud --host-id <id>`; without `--host-id` it picks the runner named `<name>`. Reads its warden version if it is online. Can't go with `--ssh`, `--identity`, `--proxy-command`, `--jump`, `--host-key` or `--granted`. `--json`: `{ host, warden }`. Not needed otherwise: `--host <name>` finds a runner by its name on first use.
 
 ### `warden host doctor [name]`
 
