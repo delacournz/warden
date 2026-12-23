@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { HOST_OWNER_ENV, hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
 import { readState } from "../agent-ui/state";
 import { type TestContext, testContext } from "../testing";
 import {
@@ -82,12 +83,26 @@ describe("createSession", () => {
 		const first = createSession(c, deps, input);
 		const again = createSession(c, deps, {
 			...input,
-			target: { udid: "U1", holder: "agent x", ownedByCaller: false },
+			target: { udid: "U1", ownedByCaller: false },
 		});
 		expect(again.success).toBe(false);
 		if (again.success || !first.success) return;
 		expect(again.error.code).toBe("session_active");
 		expect(again.error.details).toMatchObject({ sessionId: first.data.id });
+	});
+
+	test("a live session an older warden wrote (a name, no hash) names no holder", () => {
+		const { c } = setup();
+		const deps = fakeDeps();
+		const first = createSession(c, deps, input);
+		if (!first.success) throw new Error("first");
+		const file = join(sessionDir(c, first.data.id), "session.json");
+		const target = { udid: "U1", holder: "host user-bob@mach-bob", ownedByCaller: false };
+		writeFileSync(file, JSON.stringify({ ...first.data, target }));
+		c.env[HOST_OWNER_ENV] = hostOwnerEnv({ kind: "host", machineId: "mach-alice", user: "user-alice" });
+		const again = createSession(c, deps, input);
+		expect(again).toMatchObject({ success: false, error: { code: "session_active", details: { owner: null } } });
+		expect(JSON.stringify(again)).not.toContain("user-bob");
 	});
 
 	test("another device is independent", () => {

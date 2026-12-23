@@ -1,5 +1,5 @@
 import { appendFileSync } from "node:fs";
-import { getGrant, HOST_OWNER_ENV, parseHostOwner } from "@delacour/warden-core/hosts/registry";
+import { getGrant, HOST_OWNER_ENV, hostOwnerEnv, parseHostOwner } from "@delacour/warden-core/hosts/registry";
 import { type HostOwner, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
@@ -103,7 +103,7 @@ const refuse = (message: string, exit: number): Result<HostOwner, Refused> => ({
 function callerOwner(ctx: CommandContext, opts: ServeOpts): Result<HostOwner, Refused> {
 	if (opts.relayOwner !== undefined) {
 		const owner = opts.key === undefined ? parseHostOwner(opts.relayOwner) : undefined;
-		return owner ? ok(owner) : refuse("--relay-owner: not a {machineId, user} owner", 1);
+		return owner ? ok(owner) : refuse("--relay-owner: not a {machineId, user, org?} owner", 1);
 	}
 	if (opts.key === undefined) return refuse("--key is required", 1);
 	const grant = getGrant(ctx.store(), opts.key);
@@ -159,14 +159,14 @@ async function serve(ctx: CommandContext, deps: HostServeDeps, opts: ServeOpts):
 	const env: Record<string, string | undefined> = { ...ctx.env };
 	for (const key of OWNER_ENV) delete env[key];
 	delete env[SERVE_LOG_ENV];
-	env[HOST_OWNER_ENV] = JSON.stringify({ machineId: owner.machineId, user: owner.user });
+	env[HOST_OWNER_ENV] = hostOwnerEnv(owner);
 	return (deps.spawn ?? bunSpawn)([...(deps.self ?? selfCommand()), ...argv], env);
 }
 
 /**
  * `warden __host-serve --key <fingerprint>`: the forced command a `warden host grant` writes into
  * `~/.ssh/authorized_keys`. It runs the one allowed warden command in `SSH_ORIGINAL_COMMAND` (`hosts/allowlist.ts`)
- * as the grant's host owner (`WARDEN_HOST_OWNER`, owner key `host:<machineId>`), stdio passed through. Exit 2 =
+ * as the grant's host owner (`WARDEN_HOST_OWNER`: machine id + user, + org from a relay), stdio passed through. Exit 2 =
  * refused (no grant, a command or flag not allowed, another owner's lease); otherwise the command's own exit code.
  */
 export function createHostServeCommand(deps: HostServeDeps = {}) {

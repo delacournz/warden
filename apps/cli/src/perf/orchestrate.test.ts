@@ -2,15 +2,19 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExecResult } from "@delacour/warden-core/exec";
-import type { Owner } from "@delacour/warden-core/types";
+import { HOST_OWNER_ENV, hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
+import { ownerTag } from "@delacour/warden-core/store";
+import type { HostOwner, Owner } from "@delacour/warden-core/types";
 import { ok } from "@delacour/warden-types/result";
+import { packPerfSession, perfSendRefusal, unpackInto } from "../hosts/evidence";
 import { type TestContext, testContext } from "../testing";
-import type { PerfTarget } from "./device";
+import { type PerfTarget, resolvePerfDevice } from "./device";
 import type { NativeProfiler } from "./native-types";
 import { chooseCapturers, finalizeSession, type SessionKit, type StartOptions, startPerf } from "./orchestrate";
 import { readPlan } from "./plan";
 import { perfRecord } from "./record";
-import { listSessions, readSession, sessionDir, updateSession } from "./session";
+import { perfReport } from "./report";
+import { listSessions, readSession, sessionDir, stopSession, updateSession } from "./session";
 import { perfStart } from "./start";
 import { perfStop } from "./stop";
 import { asMe, fakePerfDeps } from "./testing";
@@ -188,6 +192,107 @@ describe("startPerf", () => {
 		await startPerf(c, deps, kit, target(), startOpts({ app: APP, metrics: true }));
 		const again = await startPerf(c, deps, kit, target(), startOpts({ app: APP, metrics: true }));
 		expect(again).toMatchObject({ success: false, error: { code: "session_active" } });
+	});
+
+	describe("session_active on a session the host's own user started while bob held the device", () => {
+		const alice: HostOwner = { kind: "host", machineId: "mach-alice", user: "user-alice", org: "org-alice" };
+		const bob: HostOwner = { kind: "host", machineId: "mach-bob", user: "user-bob", org: "org-bob" };
+
+		/** `perf start` again as `env` (undefined = on the host itself); returns the refusal's details.owner. */
+		async function refusedAs(env: string | undefined) {
+			const { c, deps, kit } = setup();
+			c.db.insertLease(
+				{ resource: { kind: "device", platform: "android", id: EMU, name: "pixel" }, owner: bob, ttlMs: 60_000 },
+				c.now()
+			);
+			const start = async () => {
+				const at = await resolvePerfDevice(c, { udid: EMU }, "observe", deps.device);
+				if (!at.success) throw new Error(at.error.message);
+				return startPerf(c, deps, kit, at.data, startOpts({ app: APP, metrics: true }));
+			};
+			const first = await start();
+			if (!first.success) throw new Error(first.error.message);
+			if (env !== undefined) c.env[HOST_OWNER_ENV] = env;
+			const again = await start();
+			if (again.success) throw new Error("the second start was not refused");
+			expect(again.error).toMatchObject({ code: "session_active", details: { sessionId: first.data.session.id } });
+			return { owner: again.error.details?.owner, text: JSON.stringify(again.error) };
+		}
+
+		test("another owner through a host reads bob only as a hash", async () => {
+			const { owner, text } = await refusedAs(hostOwnerEnv(alice));
+			expect(text).not.toContain("user-bob");
+			expect(text).not.toContain("mach-bob");
+			expect(owner).toBe(`other ${ownerTag(bob)}`);
+		});
+
+		test("a caller that cannot be read sees the hash too (fail closed)", async () => {
+			const { owner, text } = await refusedAs("not json");
+			expect(text).not.toContain("user-bob");
+			expect(owner).toBe(`other ${ownerTag(bob)}`);
+		});
+
+		test("bob, and the host's own user, see bob in full", async () => {
+			expect((await refusedAs(hostOwnerEnv(bob))).owner).toBe("host user-bob@mach-bob");
+			ctx?.cleanup();
+			expect((await refusedAs(undefined)).owner).toBe("host user-bob@mach-bob");
+		});
+	});
+
+	describe("a session the host's own user started while bob held the device, fetched by the next holder", () => {
+		const alice: HostOwner = { kind: "host", machineId: "mach-alice", user: "user-alice", org: "org-alice" };
+		const bob: HostOwner = { kind: "host", machineId: "mach-bob", user: "user-bob", org: "org-bob" };
+		const resource = { kind: "device", platform: "android", id: EMU, name: "pixel" } as const;
+
+		/** Start on the host under bob's lease, stop, hand the device to alice, and act as alice from there on. */
+		async function handedToAlice() {
+			const { c, deps, kit } = setup();
+			const held = c.db.insertLease({ resource, owner: bob, ttlMs: 60_000 }, c.now());
+			const at = await resolvePerfDevice(c, { udid: EMU }, "observe", deps.device);
+			if (!at.success) throw new Error(at.error.message);
+			const started = await startPerf(c, deps, kit, at.data, startOpts({ app: APP, metrics: true }));
+			if (!started.success) throw new Error(started.error.message);
+			const id = started.data.session.id;
+			stopSession(c, deps.session, id, "user");
+			c.db.deleteLeases([held.id]);
+			c.db.insertLease({ resource, owner: alice, ttlMs: 60_000 }, c.now());
+			c.env[HOST_OWNER_ENV] = hostOwnerEnv(alice);
+			return { c, deps, id };
+		}
+
+		test("the bytes __host-send streams never hold bob's name, only his hash", async () => {
+			const { c, id } = await handedToAlice();
+			expect(perfSendRefusal(c, id)).toBeUndefined();
+			const bytes = await new Response(packPerfSession(c, id)).text();
+			expect(bytes).toContain(ownerTag(bob));
+			for (const raw of ["user-bob", "mach-bob", "org-bob"]) expect(bytes).not.toContain(raw);
+		});
+
+		test("a session an older warden wrote with the raw holder is sent without it", async () => {
+			const { c, id } = await handedToAlice();
+			const file = join(sessionDir(c, id), "session.json");
+			const stored = JSON.parse(readFileSync(file, "utf8"));
+			writeFileSync(
+				file,
+				JSON.stringify({ ...stored, target: { ...stored.target, holder: "host user-bob@mach-bob" } })
+			);
+			const bytes = await new Response(packPerfSession(c, id)).text();
+			for (const raw of ["user-bob", "mach-bob"]) expect(bytes).not.toContain(raw);
+			expect(JSON.parse(readFileSync(file, "utf8")).id).toBe(id);
+		});
+
+		test("warden perf report still reads the session on the receiving side", async () => {
+			const { c, deps, id } = await handedToAlice();
+			const laptop = testContext([]);
+			try {
+				const got = await unpackInto(join(laptop.env.WARDEN_HOME ?? "", "perf"), id, packPerfSession(c, id));
+				expect(got.success).toBe(true);
+				expect(await perfReport(laptop, deps, id, { json: true })).toBe(0);
+				expect(JSON.parse(laptop.stdout.join("\n"))).toMatchObject({ ok: true, result: { sessionId: id } });
+			} finally {
+				laptop.cleanup();
+			}
+		});
 	});
 
 	test("js/react without Metro fail those capturers with a warning, not the session", async () => {

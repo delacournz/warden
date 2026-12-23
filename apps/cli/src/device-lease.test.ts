@@ -6,7 +6,7 @@ import { activeConditions, recordCondition } from "@delacour/warden-core/conditi
 import { injectStatePath } from "@delacour/warden-core/conditions/inject-state";
 import { DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
 import { handlePath, writeHandleFile } from "@delacour/warden-core/netproxy/handle-file";
-import { openStore, type Store } from "@delacour/warden-core/store";
+import { openStore, ownerTag, type Store } from "@delacour/warden-core/store";
 import type { DeviceResource, Owner } from "@delacour/warden-core/types";
 import { blockMessage, busyMessage, ensureCallerLease, releaseDevices } from "./device-lease";
 
@@ -50,6 +50,16 @@ describe("ensureCallerLease", () => {
 			error: { code: "device_foreign", message: blockMessage(UDID, "ios", other) },
 		});
 		expect(blockMessage(UDID, "ios", other)).toContain("leased by agent other (r/wt)");
+	});
+
+	test("a remote caller (host owner) refused a device another owner holds reads only the hash, never their ids", () => {
+		const alice: Owner = { kind: "host", machineId: "mach-a", user: "user-a", org: "org-1" };
+		store.insertLease({ resource, owner: other, ttlMs: DEFAULT_TTL_MS }, now);
+		const res = ensureCallerLease(store, alice, "ios", UDID, opts(true));
+		expect(!res.success && res.error.code).toBe("device_foreign");
+		const message = res.success ? "" : res.error.message;
+		expect(message).toContain(`other ${ownerTag(other)}`);
+		for (const raw of ["agent other", "r/wt"]) expect(message).not.toContain(raw);
 	});
 
 	test("none: device_not_leased without claim, leased with claim", () => {
@@ -241,6 +251,18 @@ describe("ensureCallerLease", () => {
 				borrowable: true,
 				leaseId: held.id,
 			});
+		});
+
+		test("a remote caller (host owner) never borrows and is not told the lease id", () => {
+			const remote: Owner = { kind: "host", machineId: "mach-r", user: "user-r", org: "org-1" };
+			store.insertLease({ resource, owner: shell, ttlMs: DEFAULT_TTL_MS, pid: 17759 }, now);
+			alive = true;
+			const res = ensureCallerLease(store, remote, "ios", UDID, { ...opts(false), borrow: true });
+			expect(!res.success && res.error).toEqual({
+				code: "device_foreign",
+				message: blockMessage(UDID, "ios", shell, { kind: "remote", caller: remote }),
+			});
+			expect(store.listLeases()).toHaveLength(1);
 		});
 	});
 

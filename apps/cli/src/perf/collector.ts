@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { OwnerView } from "@delacour/warden-core/owner-view";
 import type { Capturer } from "@delacour/warden-perf/shared/session.schema";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { UiError } from "../agent-ui/output";
@@ -15,7 +16,7 @@ import { defaultLogDeps, type LogDeps, runLogCapture } from "./logs";
 import { SAMPLES_FILE } from "./metrics-out";
 import { sessionDir } from "./paths";
 import { type PerfPlan, readPlan } from "./plan";
-import { reactOwner, startReactCapture, stopReactCapture } from "./react-capture";
+import { reactOwner, startReactCapture, stopReactCapture, viewReactError } from "./react-capture";
 import type { PerfDeps } from "./run";
 import { readSession, updateSession } from "./session";
 
@@ -131,6 +132,12 @@ async function attach(e: Env) {
 	}
 }
 
+/**
+ * The collector's log is a file in the session's directory, which is sent to whoever holds the device later: it names
+ * no owner, wherever the session was started.
+ */
+const LOG_VIEW: OwnerView = { kind: "remote" };
+
 type Cdp = Parameters<typeof startReactCapture>[0];
 
 /** Start the React profile over `cdp`; returns the host wall clock when it began, or undefined when it failed. */
@@ -141,7 +148,7 @@ async function startReact(
 ): Promise<number | undefined> {
 	const started = await startReactCapture(cdp, { owner });
 	if (!started.success) {
-		e.deps.log(`react: ${started.error.message}`);
+		e.deps.log(`react: ${viewReactError(started.error, LOG_VIEW).message}`);
 		e.set("react", { state: "failed" });
 		return undefined;
 	}
@@ -182,7 +189,7 @@ async function stopReact(
 		owner,
 		hostWallMs,
 	});
-	if (!stopped.success) e.deps.log(`react: ${stopped.error.message}`);
+	if (!stopped.success) e.deps.log(`react: ${viewReactError(stopped.error, LOG_VIEW).message}`);
 	e.set("react", { state: stopped.success ? "stopped" : "failed" });
 }
 

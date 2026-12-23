@@ -1,13 +1,20 @@
 import { formatDuration } from "@delacour/warden-core/duration";
 import { processAlive } from "@delacour/warden-core/liveness";
 import {
+	describeOwnerFor,
+	type OwnerView,
+	ownerLocationFor,
+	ownerViewOf,
+	seesOwner,
+} from "@delacour/warden-core/owner-view";
+import {
 	effectivePriority,
 	isDeviceWaitReason,
 	priorityName,
 	queueOrder,
 	type WaitReason,
 } from "@delacour/warden-core/queue";
-import { describeOwner, ownerLocation, type Platform } from "@delacour/warden-core/types";
+import type { Platform } from "@delacour/warden-core/types";
 import { capacityEnabled } from "../capacity-deps";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
@@ -38,7 +45,9 @@ export type QueueRow = {
 type QueueEntry = ReturnType<CommandContext["store"]> extends { listQueue(): (infer E)[] } ? E : never;
 
 /** One queued claim as a row; `gated` (the boot-queue order) gives its position, a claim polling for a device has none. */
-function queueRow(e: QueueEntry, gated: readonly QueueEntry[], now: number): QueueRow {
+function queueRow(e: QueueEntry, gated: readonly QueueEntry[], now: number, view: OwnerView): QueueRow {
+	const where = ownerLocationFor(e.owner, view);
+	const pid = seesOwner(e.owner, view) ? e.pid : undefined;
 	return {
 		...(isDeviceWaitReason(e.reason) ? {} : { position: gated.indexOf(e) + 1 }),
 		...(e.reason !== undefined ? { reason: e.reason } : {}),
@@ -50,11 +59,11 @@ function queueRow(e: QueueEntry, gated: readonly QueueEntry[], now: number): Que
 		platform: e.platform,
 		profile: e.profile,
 		units: e.units,
-		owner: describeOwner(e.owner),
-		...(ownerLocation(e.owner) !== undefined ? { where: ownerLocation(e.owner) } : {}),
+		owner: describeOwnerFor(e.owner, view),
+		...(where !== undefined ? { where } : {}),
 		...(e.label !== undefined ? { label: e.label } : {}),
-		...(e.pid !== undefined ? { pid: e.pid } : {}),
-		...(e.pid !== undefined && !processAlive(e.pid) ? { stale: true as const } : {}),
+		...(pid !== undefined ? { pid } : {}),
+		...(pid !== undefined && !processAlive(pid) ? { stale: true as const } : {}),
 	};
 }
 
@@ -70,7 +79,8 @@ function queue(ctx: CommandContext, json: boolean): number {
 	const ordered = queueOrder(ctx.store().listQueue(), now);
 	const gated = ordered.filter((e) => !isDeviceWaitReason(e.reason));
 	const waiting = ordered.filter((e) => isDeviceWaitReason(e.reason));
-	const rows: QueueRow[] = [...gated, ...waiting].map((e) => queueRow(e, gated, now));
+	const view = ownerViewOf(ctx.env);
+	const rows: QueueRow[] = [...gated, ...waiting].map((e) => queueRow(e, gated, now, view));
 	const { color } = ctx.ui;
 	const enforced = capacityEnabled(ctx.env);
 	const note = color.dim(

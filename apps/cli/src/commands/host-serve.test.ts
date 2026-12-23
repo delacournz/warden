@@ -140,6 +140,33 @@ describe("warden __host-serve", () => {
 		expect(both.spawned).toHaveLength(0);
 	});
 
+	test("a relay owner keeps its org on the way to the command, and acts only on its own leases", async () => {
+		const alice = { kind: "host", machineId: "m1", user: "alice", org: "o1" } as const;
+		const asRelay = (owner: string, line: string) => {
+			const h = setup(line, { grant: false });
+			h.ctx.argv = ["--relay-owner", owner];
+			return h;
+		};
+		const own = asRelay('{"machineId":"m1","user":"alice","org":"o1"}', "warden ls --json");
+		expect(await own.run()).toBe(0);
+		expect(own.spawned[0]?.env.WARDEN_HOST_OWNER).toBe('{"machineId":"m1","user":"alice","org":"o1"}');
+		for (const caller of [
+			'{"machineId":"m1","user":"bob","org":"o1"}',
+			'{"machineId":"m1","user":"alice","org":"o2"}',
+			'{"machineId":"m1","user":"alice"}',
+		]) {
+			const h = asRelay(caller, "");
+			const lease = h.ctx.db.insertLease({ resource: { kind: "port", port: 9100 }, owner: alice, ttlMs: 60_000 }, 0);
+			h.ctx.env.SSH_ORIGINAL_COMMAND = `warden release ${lease.id} --json`;
+			expect(await h.run()).toBe(2);
+			expect(h.spawned).toHaveLength(0);
+		}
+		const same = asRelay('{"machineId":"m1","user":"alice","org":"o1"}', "");
+		const lease = same.ctx.db.insertLease({ resource: { kind: "port", port: 9100 }, owner: alice, ttlMs: 60_000 }, 0);
+		same.ctx.env.SSH_ORIGINAL_COMMAND = `warden release ${lease.id} --json`;
+		expect(await same.run()).toBe(0);
+	});
+
 	test("perf with --lease given twice (either form) is refused: the last one is the one perf uses", async () => {
 		const h = setup(undefined);
 		const device = (id: string, owner: Owner) =>

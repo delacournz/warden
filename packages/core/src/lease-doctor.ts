@@ -19,8 +19,8 @@ export type LeaseFinding =
 	| { kind: "untracked_booted"; platform: Platform; deviceId: string; name: string }
 	/** a `pending:` create placeholder older than the ready timeout whose holder is gone */
 	| { kind: "stale_placeholder"; leaseId: string; name: string; ageMs: number }
-	/** a boot-queue row whose waiter process is dead */
-	| { kind: "dead_queue_row"; queueId: string; pid: number }
+	/** a boot-queue row whose waiter process is dead (`pid` left out when another owner's row is shown through a host) */
+	| { kind: "dead_queue_row"; queueId: string; pid?: number }
 	/** a recorded iOS sim that is neither in the inventory nor on disk */
 	| { kind: "device_missing"; platform: Platform; deviceId: string; name: string }
 	/** the sim's ownership marker names another warden instance (`found` = its id, or `unreadable`) */
@@ -70,7 +70,9 @@ export function describeFinding(f: LeaseFinding): string {
 		case "stale_placeholder":
 			return `create placeholder ${f.leaseId} (${f.name}) is ${Math.round(f.ageMs / 60_000)}m old and its holder is gone`;
 		case "dead_queue_row":
-			return `queue row ${f.queueId} waits on dead pid ${f.pid}`;
+			return f.pid === undefined
+				? `queue row ${f.queueId} waits on a dead process`
+				: `queue row ${f.queueId} waits on dead pid ${f.pid}`;
 		case "device_missing":
 			return `recorded device ${f.name} (${f.deviceId}) is gone from the machine`;
 		case "marker_mismatch":

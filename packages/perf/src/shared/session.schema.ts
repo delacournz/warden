@@ -37,8 +37,15 @@ export const sessionSchema = z.object({
 	version: z.literal(1),
 	id: z.string().regex(SESSION_ID),
 	device: z.object({ udid: z.string(), platform: z.enum(["ios", "android"]), name: z.string().optional() }),
-	/** who held the device when the session began: what the report says about observe vs mutate */
-	target: z.object({ udid: z.string(), holder: z.string().optional(), ownedByCaller: z.boolean() }),
+	/**
+	 * who held the device when the session began, when not the starter: only the holder's short hash (`ownerTag`),
+	 * never a name, because the session's directory is sent to whoever holds the device later.
+	 */
+	target: z.object({
+		udid: z.string(),
+		holderTag: z.string().optional(),
+		ownedByCaller: z.boolean(),
+	}),
 	app: z.object({ id: z.string(), source: z.enum(["flag", "foreground", "config"]) }).optional(),
 	/** `wallMs` host clock at start; `deviceWallMs` the device clock read at the same moment (alignment anchor) */
 	startedAt: z.object({ wallMs: z.number(), deviceWallMs: z.number().optional() }),

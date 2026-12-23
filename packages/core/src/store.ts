@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { wardenHome } from "./home";
@@ -15,7 +15,7 @@ import {
 import { isLeaseAlive, type PidAlive } from "./liveness";
 import { ensurePrivateDir, restrictFile } from "./private-fs";
 import { isWaitReason, type WaitReason } from "./queue";
-import type { Lease, Owner, Platform, QueueEntry, Resource } from "./types";
+import type { HostOwner, Lease, Owner, Platform, QueueEntry, Resource } from "./types";
 import { resourceKey } from "./types";
 
 export { wardenHome };
@@ -44,6 +44,15 @@ type ClaimKeyRow = {
 	count: number;
 	ready: number;
 };
+
+/** Marks the migration that re-keys host owners (tests find it by this). */
+export const HOST_OWNER_KEY_MIGRATION = "-- host owner key: machine id + user (+ org)";
+
+/** SQL for `ownerKey` of the host owner JSON in `column`; must equal the TS `hostOwnerKey` byte for byte. */
+function hostKeySql(column: string): string {
+	const id = `json_extract(${column}, '$.machineId'), json_extract(${column}, '$.user')`;
+	return `'host:' || CASE WHEN json_type(${column}, '$.org') = 'text' THEN json_array(${id}, json_extract(${column}, '$.org')) ELSE json_array(${id}) END`;
+}
 
 /**
  * Ordered schema migrations; index + 1 = `PRAGMA user_version` after applying. Append only — never
@@ -229,6 +238,22 @@ export const MIGRATIONS: readonly string[] = [
 		xcode_version TEXT NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS pods_cache_last_used ON pods_cache(last_used_at);`,
+	// Host owner keys were `host:<machineId>`; now `ownerKey` (machine id + user, + org from a relay). Live rows are
+	// re-keyed from the owner JSON they store (so a row keeps working for that owner and nobody else), an idempotency
+	// key follows its claim's row, one whose claim is gone is dropped, and history (`lease_events`) is re-keyed only
+	// while its lease is live.
+	`${HOST_OWNER_KEY_MIGRATION}
+	UPDATE leases SET owner_key = ${hostKeySql("owner")} WHERE json_extract(owner, '$.kind') = 'host';
+	UPDATE boot_queue SET owner_key = ${hostKeySql("owner")} WHERE json_extract(owner, '$.kind') = 'host';
+	UPDATE claim_keys SET owner_key = COALESCE(
+		(SELECT l.owner_key FROM leases l WHERE l.claim_id = claim_keys.claim_id AND json_extract(l.owner, '$.kind') = 'host' LIMIT 1),
+		(SELECT q.owner_key FROM boot_queue q WHERE q.claim_id = claim_keys.claim_id AND json_extract(q.owner, '$.kind') = 'host' LIMIT 1),
+		owner_key
+	) WHERE owner_key LIKE 'host:%' AND owner_key NOT LIKE 'host:[%';
+	DELETE FROM claim_keys WHERE owner_key LIKE 'host:%' AND owner_key NOT LIKE 'host:[%';
+	UPDATE lease_events SET owner_key = (SELECT l.owner_key FROM leases l WHERE l.id = lease_events.lease_id)
+	WHERE owner_key LIKE 'host:%' AND owner_key NOT LIKE 'host:[%'
+		AND lease_id IN (SELECT id FROM leases WHERE json_extract(owner, '$.kind') = 'host');`,
 ];
 
 /** A queued claim that has not refreshed within this long is dead (its waiter polls every few seconds). */
@@ -243,8 +268,30 @@ export function ownerKey(owner: Owner): string {
 		case "ci":
 			return `ci:${owner.runId}`;
 		case "host":
-			return `host:${owner.machineId}`;
+			return hostOwnerKey(owner);
 	}
+}
+
+/**
+ * `host:["<machineId>","<user>"]`, plus `"<org>"` for a relay owner that has one: a JSON array, so no id can contain
+ * the separator, and never equal to an old `host:<machineId>` key.
+ */
+function hostOwnerKey(owner: HostOwner): string {
+	const fields = owner.org !== undefined ? [owner.machineId, owner.user, owner.org] : [owner.machineId, owner.user];
+	return `host:${JSON.stringify(fields)}`;
+}
+
+/**
+ * A short, stable stand-in for an owner (12 hex chars of the owner key's sha256): what `ls --json` over
+ * `__host-serve` shows in place of another owner's ids.
+ */
+export function ownerTag(owner: Owner): string {
+	return ownerKeyTag(ownerKey(owner));
+}
+
+/** `ownerTag` from an owner key already in hand (a `claim_keys` or `lease_events` row). */
+export function ownerKeyTag(key: string): string {
+	return createHash("sha256").update(`warden-owner:${key}`).digest("hex").slice(0, 12);
 }
 
 /** Why leases are being deleted when it is history worth logging (see `Store.deleteLeases`). */

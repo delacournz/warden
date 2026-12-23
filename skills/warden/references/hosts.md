@@ -96,7 +96,7 @@ The Warden desktop app also has a dashboard: `warden desktop [--install] [--json
 
 `warden e2e` / `warden batch` are not run this way (they would run code on the host).
 
-Evidence back: `warden host fetch <name> perf <session id> [--out <dir>] [--json]` copies the session's directory (report, metrics, traces) into this machine's perf dir (`$WARDEN_HOME/perf/<id>`, so `warden perf report <id>` / `query` / `diff` read it here) or `--out`. Fetch before you release: the host sends a session only to whoever holds its device → `{ host, session, dir }`.
+Evidence back: `warden host fetch <name> perf <session id> [--out <dir>] [--json]` copies the session's directory (report, metrics, traces) into this machine's perf dir (`$WARDEN_HOME/perf/<id>`, so `warden perf report <id>` / `query` / `diff` read it here) or `--out`. Fetch before you release: the host sends a session only to whoever holds its device → `{ host, session, dir }`. The session names whoever held the device when it began only by hash (`target.holderTag`).
 
 A spec process reaches a host's device the same way when `WARDEN_HOST` (its name) and `WARDEN_HOST_DRIVER` (JSON argv of the ssh command that serves the driver) are set.
 
@@ -117,7 +117,9 @@ The grant is a forced command in the host's `~/.ssh/authorized_keys`: `command="
 | `__host-send --perf <id>` | a perf session's files as a tar, only to the holder of its device (`host fetch`) |
 | `__host-tunnel … --json` | the far end of `dev --host`'s `ssh -R`: checks Metro answers through it, holds the caller's port lease until the ssh closes, then releases it |
 
-Anything else exits 2 (`refused: …` on stderr). The owner on the host is `{kind: "host", machineId, user}` from the grant (owner key `host:<machineId>`), never from a flag or env the laptop sends: every session on that laptop is one owner there, so `WARDEN_MAX_PER_OWNER` counts per laptop. Host leases carry no pid: they live by heartbeat + TTL only.
+Anything else exits 2 (`refused: …` on stderr). The owner on the host is `{kind: "host", machineId, user}` from the grant, or `{kind: "host", machineId, user, org}` from the identity the relay vouches for, never from a flag or env the laptop sends. Two owners are the same only when every field matches: same machine id with another user, or another org, is another owner, and an owner without `org` (an ssh grant, an older relay) never matches one with it. Every session of one user on one laptop is one owner there, so `WARDEN_MAX_PER_OWNER` counts per laptop and user. Host leases carry no pid: they live by heartbeat + TTL only. Leases taken before this rule keep working for the owner that took them and nobody else.
+
+`ls --json` over `warden host` marks each lease `mine: true|false`; another owner's lease shows `owner: {kind: "other", id: "<12 hex>"}` (a short hash that stays the same for that owner) and no `pid`, never their user, machine or org id. Every other message or `--json` field that names another owner through `warden host` (`device_foreign`, a port leased by someone else, a build lock wait, `queue`, `port ls`, `doctor --leases`, the holder in a `perf react` or `perf start` `session_active`) uses the same `other <hash>`, and `queue` and `doctor --leases` (a `dead_queue_row` finding) leave out the pid of another owner's queue row; run on the host itself, they show the full owner and pid.
 
 On the host (a person): `warden host grant --key <pub line | .pub file> [--machine <id> --user <name>] [--authorized-keys <file>] [--warden <path>] [--replace] [--json]` (one key per machine id: another key for a granted id exits 1 unless `--replace`, which revokes the old key; `host setup` and `host attach` replace) · `warden host revoke --key <SHA256:… | pub | .pub>` · `warden host grants [--json]`.
 

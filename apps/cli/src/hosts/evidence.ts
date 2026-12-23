@@ -5,6 +5,8 @@ import { wardenHome } from "@delacour/warden-core/store";
 import { sameOwner } from "@delacour/warden-core/types";
 import { isSessionId } from "@delacour/warden-perf/shared/session.schema";
 import { err, ok, type Result } from "@delacour/warden-types/result";
+import { z } from "zod";
+import { writeFileAtomic } from "../agent-ui/state";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
 import { lookupHost, wardenArgv } from "./remote";
@@ -41,8 +43,22 @@ export function perfSendRefusal(ctx: CommandContext, id: string): string | undef
 	return holds ? undefined : `no lease of yours on ${udid}, the device of ${id} (fetch before you release it)`;
 }
 
-/** On the host: the session's directory as a tar stream (`<id>/…`). */
+const storedHolderSchema = z.looseObject({ target: z.looseObject({ holder: z.unknown() }) });
+
+/** Drop the holder's name an older warden wrote into `session.json` (nothing reads it; newer sessions keep a hash). */
+function forgetStoredHolder(ctx: CommandContext, id: string): void {
+	const file = join(perfRoot(ctx), id, "session.json");
+	ctx.store().transaction(() => {
+		const stored = storedHolderSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+		if (!stored.success || stored.data.target.holder === undefined) return;
+		const { holder: _holder, ...target } = stored.data.target;
+		writeFileAtomic(file, `${JSON.stringify({ ...stored.data, target }, null, 2)}\n`);
+	});
+}
+
+/** On the host: the session's directory as a tar stream (`<id>/…`), with no other owner's name in `session.json`. */
 export function packPerfSession(ctx: CommandContext, id: string): ReadableStream<Uint8Array> {
+	forgetStoredHolder(ctx, id);
 	const proc = Bun.spawn(["tar", "-c", "-f", "-", "-C", perfRoot(ctx), id], { stdout: "pipe", stderr: "ignore" });
 	return proc.stdout;
 }

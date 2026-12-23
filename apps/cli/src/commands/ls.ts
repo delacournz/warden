@@ -1,6 +1,7 @@
 import { formatDuration } from "@delacour/warden-core/duration";
 import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
-import { describeOwner, type Lease, ownerLocation, type Resource } from "@delacour/warden-core/types";
+import { describeViewed, locationOfViewed, ownerViewOf, viewLease } from "@delacour/warden-core/owner-view";
+import type { Lease, Resource } from "@delacour/warden-core/types";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { emit, plural, table } from "../output";
@@ -41,10 +42,11 @@ async function list(ctx: CommandContext, json: boolean, hostsOnly: boolean): Pro
 		.filter((l) => !hostsOnly || l.resource.kind === "host-device");
 	const showHost = stored.some((l) => l.resource.kind === "host-device");
 	const reasons = await stopReasons(ctx, stored);
+	const view = ownerViewOf(ctx.env);
 	const leases = stored.map((lease) => {
 		const stopReason = lease.resource.kind === "remote-device" ? reasons[lease.resource.id] : undefined;
 		return {
-			...lease,
+			...viewLease(lease, view),
 			state: isLeaseAlive(lease, now, processAlive) ? "alive" : "stale",
 			...(stopReason ? { stopReason } : {}),
 		};
@@ -58,8 +60,8 @@ async function list(ctx: CommandContext, json: boolean, hostsOnly: boolean): Pro
 			: l.state === "alive"
 				? color.green(l.state)
 				: color.yellow(l.state),
-		describeOwner(l.owner),
-		ownerLocation(l.owner) ?? "",
+		describeViewed(l.owner),
+		locationOfViewed(l.owner) ?? "",
 		l.label ?? "",
 		formatDuration(now - l.acquiredAt),
 		`${formatDuration(now - l.heartbeatAt)} ago`,

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { InventoryDevice, Owner } from "@delacour/warden-core/types";
+import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
+import type { InventoryDevice, Owner, QueueEntry } from "@delacour/warden-core/types";
 import { err, ok } from "@delacour/warden-types/result";
 import { type TestContext, testContext } from "../testing";
 import { createDoctorCommand } from "./doctor";
@@ -108,6 +109,57 @@ describe("warden doctor --leases", () => {
 		);
 		expect(await command.run(c)).toBe(0);
 		expect(json(c).skipped[0]).toContain("android: inventory unavailable");
+	});
+
+	describe("a dead queue row through __host-serve", () => {
+		const ME: Owner = { kind: "host", machineId: "m1", user: "me" };
+		const THEM: Owner = { kind: "host", machineId: "m2", user: "them" };
+		const row = (id: string, owner: Owner, pid: number): QueueEntry => ({
+			id,
+			platform: "ios",
+			profile: "p",
+			units: 1,
+			priority: 0,
+			enqueuedAt: 0,
+			heartbeatAt: 0,
+			owner,
+			pid,
+		});
+
+		test("shows the caller its own row's pid and hides another owner's", async () => {
+			const { c, command } = run(["--leases", "--json"], deps({ ios: [], android: [] }));
+			c.env[HOST_OWNER_ENV] = JSON.stringify({ machineId: "m1", user: "me" });
+			c.db.enqueue(row("mine", ME, 111));
+			c.db.enqueue(row("theirs", THEM, 222));
+			expect(await command.run(c)).toBe(1);
+			const findings = json(c).findings;
+			const mine = findings.find((f: { queueId?: string }) => f.queueId === "mine");
+			const theirs = findings.find((f: { queueId?: string }) => f.queueId === "theirs");
+			expect(mine).toMatchObject({ kind: "dead_queue_row", pid: 111 });
+			expect(mine.message).toContain("111");
+			expect(theirs.kind).toBe("dead_queue_row");
+			expect(theirs).not.toHaveProperty("pid");
+			expect(theirs.message).not.toContain("222");
+			expect(c.stdout.join("\n")).not.toContain("222");
+		});
+
+		test("hides every pid when the caller cannot be read, and still fixes the row", async () => {
+			const { c, command } = run(["--leases", "--fix", "--json"], deps({ ios: [], android: [] }));
+			c.env[HOST_OWNER_ENV] = "not json";
+			c.db.enqueue(row("theirs", THEM, 222));
+			expect(await command.run(c)).toBe(0);
+			const [finding] = json(c).findings;
+			expect(finding).toMatchObject({ kind: "dead_queue_row", queueId: "theirs", fixed: true });
+			expect(finding).not.toHaveProperty("pid");
+			expect(c.stdout.join("\n")).not.toContain("222");
+		});
+
+		test("on the host itself every pid is shown", async () => {
+			const { c, command } = run(["--leases", "--json"], deps({ ios: [], android: [] }));
+			c.db.enqueue(row("theirs", THEM, 222));
+			expect(await command.run(c)).toBe(1);
+			expect(json(c).findings[0]).toMatchObject({ kind: "dead_queue_row", pid: 222 });
+		});
 	});
 
 	test("--fix without --leases is a usage error", async () => {
