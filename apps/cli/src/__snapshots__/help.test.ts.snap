@@ -65,9 +65,10 @@ Devices:
   golden                        golden iOS images / Android snapshots new
                                 devices start from (fast boots): ensure | ls |
                                 prune | key | export | import
-  host                          drive another Mac's sims / emulators over ssh:
-                                add, setup, doctor, run, fetch, ls, rm (host
-                                side: enroll, service, grant, revoke)
+  host                          drive sims / emulators on other Macs (ssh hosts
+                                and your organization's runners): add, setup,
+                                doctor, run, fetch, ls, rm (runner side: enroll,
+                                service, grant, revoke)
   desktop                       open the Warden desktop app's dashboard: every
                                 device session here, start / view / release them
   view [leaseId|remoteId]       watch and drive a leased device live in the
@@ -87,8 +88,8 @@ Builds:
                                 install, list, remove, prune
 
 Account:
-  login                         log in to warden cloud (remote simulators) in
-                                the browser
+  login                         log in to warden cloud (remote simulators, your
+                                organization's runners) in the browser
   logout                        log out of warden cloud and forget the saved
                                 token
   account                       list warden cloud accounts, pick the default, or
@@ -2114,8 +2115,9 @@ exports[`help output warden host --help (and nested subcommands) 1`] = `
 "$ warden host --help
 Usage: warden host [options] [command]
 
-drive another Mac's sims / emulators over ssh: add, setup, doctor, run, fetch,
-ls, rm (host side: enroll, service, grant, revoke)
+drive sims / emulators on other Macs (ssh hosts and your organization's
+runners): add, setup, doctor, run, fetch, ls, rm (runner side: enroll, service,
+grant, revoke)
 
 Options:
   -h, --help                display help for command
@@ -2144,7 +2146,7 @@ Commands:
                             golden ls/ensure, builds ls, capacity, queue)
   fetch <name> <kind> <id>  copy a perf session's files back from the host (into
                             this machine's perf dir)
-  ls                        list hosts
+  ls                        list hosts and your organization's runners
   rm <name>                 forget a host
   grant                     on the host: let a laptop key in, through the forced
                             warden __host-serve
@@ -2171,8 +2173,8 @@ Options:
                          trusting the first one seen
   --granted              the host already grants this laptop's key (host
                          attach): use it, no setup
-  --cloud                reach it through warden-api (warden host uplink there,
-                         or a hosted Mac), not ssh
+  --cloud                reach your organization's runner through the relay (its
+                         background service, or a hosted Mac), not ssh
   --host-id <id>         with --cloud: which of the account's hosts (default:
                          the one named <name>)
   --json                 machine-readable output
@@ -2231,7 +2233,7 @@ on the runner Mac: join an org with a one-time code from the web app, then run
 the uplink as a LaunchAgent
 
 Options:
-  --token-file <file>  read the enrolment code from this file (default: hidden
+  --token-file <file>  read the enrollment code from this file (default: hidden
                        prompt, or stdin)
   --api <url>          warden-api (default: $WARDEN_API_URL, else the hosted
                        one)
@@ -2261,7 +2263,7 @@ Options:
 Commands:
   status          show whether the uplink LaunchAgent is installed and running
                   (exit 1 when not running)
-  start           install (from the enrolment) and start the uplink LaunchAgent
+  start           install (from the enrollment) and start the uplink LaunchAgent
   stop            stop the uplink LaunchAgent until the next login or service
                   start
   help [command]  display help for command
@@ -2279,7 +2281,7 @@ Options:
 $ warden host service start --help
 Usage: warden host service start [options]
 
-install (from the enrolment) and start the uplink LaunchAgent
+install (from the enrollment) and start the uplink LaunchAgent
 
 Options:
   --json      machine-readable output
@@ -2363,7 +2365,7 @@ Options:
 $ warden host ls --help
 Usage: warden host ls [options]
 
-list hosts
+list hosts and your organization's runners
 
 Options:
   --json      machine-readable output
@@ -2497,7 +2499,7 @@ Commands:
   back                            press back (Android only)
   biometrics [op]                 simulated Face ID / Touch ID / fingerprint:
                                   status (default), enroll, unenroll, reenroll
-                                  (a new enrolment), match, fail
+                                  (a new enrollment), match, fail
   screen                          the device screen: orientation, appearance,
                                   screenshot, video
   gesture                         touch gestures: swipe, longpress, pinch,
@@ -3029,7 +3031,7 @@ $ warden ui biometrics --help
 Usage: warden ui biometrics [options] [op]
 
 simulated Face ID / Touch ID / fingerprint: status (default), enroll, unenroll,
-reenroll (a new enrolment), match, fail
+reenroll (a new enrollment), match, fail
 
 Arguments:
   op                     status | enroll | unenroll | reenroll | match | fail
@@ -5120,7 +5122,7 @@ exports[`help output warden __relay-dial --help (and nested subcommands) 1`] = `
 "$ warden __relay-dial --help
 Usage: warden __relay-dial [options] [cmd...]
 
-run one command on a relayed host through warden-api, like ssh would (internal)
+run one command on a relayed host through the relay, like ssh would (internal)
 
 Options:
   --api <url>
@@ -5665,7 +5667,8 @@ exports[`help output warden login --help (and nested subcommands) 1`] = `
 "$ warden login --help
 Usage: warden login [options]
 
-log in to warden cloud (remote simulators) in the browser
+log in to warden cloud (remote simulators, your organization's runners) in the
+browser
 
 Options:
   --account <name>  save this login as a named account (default: default)
