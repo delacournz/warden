@@ -72,7 +72,7 @@ jobs:
       # open the PR. The token is revoked when the job ends.
       - id: app
         if: steps.detect.outputs.skip == 'false'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -87,7 +87,7 @@ jobs:
       # The changesets CLI bin runs on node (`#!/usr/bin/env node`) and needs Node 22+
       # (module.enableCompileCache); the runner image ships Node 20. Same pin as release.yml.
       - if: steps.detect.outputs.skip == 'false'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -135,7 +135,7 @@ jobs:
       # the GitHub API (verified, attributed to the App), so no git identity is configured.
       - id: changesets
         if: steps.detect.outputs.skip == 'false'
-        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           github-token: ${{ steps.app.outputs.token }}
           version-script: bun run version
