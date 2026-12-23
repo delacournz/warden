@@ -2,10 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { getHost, putHost } from "@delacour/warden-core/hosts/registry";
 import { openStore } from "@delacour/warden-core/store";
 import { ENROLLMENT_META, uplinkTokenPath } from "../hosts/enroll-store";
 import { POLICY_META } from "../hosts/policy";
-import { startFakeRelay } from "../hosts/relay.testing";
+import { startFakeHostsApi, startFakeRelay } from "../hosts/relay.testing";
 
 const CLI = join(import.meta.dir, "..", "cli.ts");
 
@@ -122,7 +123,7 @@ describe("warden host uplink ↔ host add --cloud (fake warden-api relay)", () =
 			env(home(), { WARDEN_TOKEN: "user-token", WARDEN_API_URL: relay.url })
 		);
 		expect(r.code).toBe(0);
-		expect(r.stderr).toContain("offline: run warden host uplink there");
+		expect(r.stderr).toContain("offline: start its background service on that Mac (warden host service start)");
 	});
 
 	test("--cloud with ssh flags is refused, naming them", async () => {
@@ -130,4 +131,134 @@ describe("warden host uplink ↔ host add --cloud (fake warden-api relay)", () =
 		expect(r.code).toBe(1);
 		expect(r.stderr).toContain("drop --ssh");
 	});
+
+	test("the API and the relay on different origins: an unknown name is found, an old record is looked up again", async () => {
+		const relay = startFakeRelay({ hostToken: "host-token", userToken: "user-token", name: "ci" });
+		cleanups.push(() => relay.stop());
+		const api = startFakeHostsApi({
+			userToken: "user-token",
+			hosts: () => [{ id: "h1", name: "ci", status: "online", version: null, relayUrl: relay.relayUrl }],
+		});
+		cleanups.push(() => api.stop());
+		const hostHome = enrolledHome(relay.relayUrl, "host-token");
+		const uplink = Bun.spawn([process.execPath, CLI, "host", "uplink"], {
+			env: env(hostHome, {}),
+			stdout: "ignore",
+			stderr: "pipe",
+			stdin: "ignore",
+		});
+		cleanups.push(async () => {
+			uplink.kill("SIGTERM");
+			await uplink.exited;
+		});
+		await online(relay.url);
+
+		const laptopHome = home();
+		const laptop = env(laptopHome, { WARDEN_TOKEN: "user-token", WARDEN_API_URL: api.url });
+		const found = await warden(["host", "run", "ci", "--", "ls", "--json"], laptop);
+		expect(found.stderr).toBe("");
+		expect(found.code).toBe(0);
+		expect(JSON.parse(found.stdout)).toMatchObject({ leases: [] });
+		const readRecord = () => {
+			const store = openStore(join(laptopHome, "warden.db"));
+			const record = getHost(store, "ci");
+			store.close();
+			return record;
+		};
+		expect(readRecord()?.relay).toMatchObject({ apiUrl: api.url, hostId: "h1", relayUrl: relay.relayUrl });
+
+		const store = openStore(join(laptopHome, "warden.db"));
+		putHost(store, { name: "ci", ssh: { hostname: "relay" }, relay: { apiUrl: api.url, hostId: "h1" }, addedAt: 1 });
+		store.close();
+		const before = api.calls;
+		const old = await warden(["host", "run", "ci", "--", "ls", "--json"], laptop);
+		expect(old.code).toBe(0);
+		expect(api.calls).toBe(before + 1);
+		expect(readRecord()?.relay?.relayUrl).toBe(relay.relayUrl);
+
+		const again = await warden(["host", "run", "ci", "--", "ls", "--json"], laptop);
+		expect(again.code).toBe(0);
+		expect(api.calls).toBe(before + 1);
+
+		// the viewer's stream command (`__device-stream`) crosses the relay like any other: doctor's `stream` check
+		const doctor = await warden(["host", "doctor", "ci", "--json"], laptop);
+		const checks = (JSON.parse(doctor.stdout) as { checks: Array<{ name: string; detail: string }> }).checks;
+		expect(checks.map((c) => c.name)).toEqual(["warden", "leases", "stream"]);
+		expect(relay.dials.some((cmd) => cmd.includes("__device-stream") && cmd.includes("--check"))).toBe(true);
+	}, 60_000);
+});
+
+describe("relay failures on host run, host fetch and host doctor (fake relay refusing dials)", () => {
+	type Refusal = { code: string; message: string };
+	const kinds: Array<{ name: string; refuse: Refusal | "down"; exit: number; line: string }> = [
+		{
+			name: "no such runner",
+			refuse: { code: "HOST_UNKNOWN", message: "no such host, or you may not use it" },
+			exit: 15,
+			line: "no such runner, or you do not have access",
+		},
+		{
+			name: "access removed",
+			refuse: { code: "HOST_ACCESS_REMOVED", message: "your access to this host was removed" },
+			exit: 15,
+			line: "no such runner, or you do not have access",
+		},
+		{
+			name: "session expired",
+			refuse: { code: "HOST_AUTH", message: "your session is not valid" },
+			exit: 13,
+			line: "your session has expired: run warden login",
+		},
+		{
+			name: "offline",
+			refuse: { code: "HOST_OFFLINE", message: "the host is offline" },
+			exit: 12,
+			line: "the runner is offline",
+		},
+		{
+			name: "paused",
+			refuse: { code: "HOST_PAUSED", message: "the host is paused by an organization admin" },
+			exit: 12,
+			line: "the runner is paused by an organization admin",
+		},
+		{ name: "relay unreachable", refuse: "down", exit: 12, line: "cannot reach the relay" },
+	];
+	const commands: Array<[string, string[]]> = [
+		["host run", ["host", "run", "ci", "--", "version", "--json"]],
+		["host fetch", ["host", "fetch", "ci", "perf", "20261220-120000-abcdef"]],
+		["host doctor", ["host", "doctor", "ci"]],
+	];
+
+	for (const kind of kinds) {
+		test(`${kind.name}: exit ${kind.exit}, the relay's line, never an ssh hint`, async () => {
+			const relay = startFakeRelay({
+				hostToken: "host-token",
+				userToken: "user-token",
+				name: "ci",
+				...(kind.refuse === "down"
+					? {}
+					: { refuseDials: { t: "error" as const, code: kind.refuse.code as "RELAY", message: kind.refuse.message } }),
+			});
+			const relayUrl = relay.relayUrl;
+			if (kind.refuse === "down") relay.stop();
+			else cleanups.push(() => relay.stop());
+			const dir = home();
+			const store = openStore(join(dir, "warden.db"));
+			putHost(store, {
+				name: "ci",
+				ssh: { hostname: "relay" },
+				relay: { apiUrl: relay.url, hostId: "h1", relayUrl },
+				addedAt: 1,
+			});
+			store.close();
+			const laptop = env(dir, { WARDEN_TOKEN: "user-token", WARDEN_API_URL: relay.url });
+			for (const [label, args] of commands) {
+				const r = await warden(args, laptop);
+				expect({ label, code: r.code }).toEqual({ label, code: kind.exit });
+				expect(r.stderr).toContain(kind.line);
+				expect(r.stderr).not.toContain("ssh");
+				expect(r.stderr).not.toContain("sshd");
+			}
+		}, 60_000);
+	}
 });

@@ -1,4 +1,4 @@
-import { type CapacityReason, CLAIM_ERRORS, type ClaimErrorCode } from "@delacour/warden-core/claim-errors";
+import { CLAIM_ERRORS, type ClaimCapacityReason, type ClaimErrorCode } from "@delacour/warden-core/claim-errors";
 import { z } from "zod";
 import { UI_ERROR_EXIT, type UiErrorCode } from "../agent-ui/output";
 import { SCHEMA_VERSIONS, type SchemaName } from "./versions";
@@ -14,10 +14,13 @@ export const rectSchema = z.strictObject({ x: z.number(), y: z.number(), width: 
 export const pointSchema = z.strictObject({ x: z.number(), y: z.number() });
 
 const CLAIM_CODES = Object.keys(CLAIM_ERRORS) as [ClaimErrorCode, ...ClaimErrorCode[]];
-const CAPACITY_REASONS = ["ram-budget", "cpu-budget", "memory-pressure", "host-load"] as const satisfies readonly [
-	CapacityReason,
-	...CapacityReason[],
-];
+const CAPACITY_REASONS = [
+	"ram-budget",
+	"cpu-budget",
+	"memory-pressure",
+	"host-load",
+	"no-runner",
+] as const satisfies readonly [ClaimCapacityReason, ...ClaimCapacityReason[]];
 const UI_ERROR_CODES = Object.keys(UI_ERROR_EXIT) as [UiErrorCode, ...UiErrorCode[]];
 
 /** A lease as `claim` (and `run`) report it. */

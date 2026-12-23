@@ -22,14 +22,16 @@ const SCOPE = "host uplink";
 export function hostToken(tokenFile: string): Result<string> {
 	try {
 		const token = readFileSync(tokenFile, "utf8").trim();
-		return token ? ok(token) : err(`the credential file ${tokenFile} is empty: enrol again (warden host enroll)`);
+		return token
+			? ok(token)
+			: err(`the credential file ${tokenFile} is empty: warden host unenroll, then warden host enroll`);
 	} catch (e) {
 		const code = e instanceof Error && "code" in e ? String(e.code) : "unreadable";
-		return err(`cannot read the credential file ${tokenFile} (${code}): enrol again (warden host enroll)`);
+		return err(`cannot read the credential file ${tokenFile} (${code}): warden host unenroll, then warden host enroll`);
 	}
 }
 
-/** What the uplink dials with: the enrolment's relay, org and credential. */
+/** What the uplink dials with: the enrollment's relay, org and credential. */
 export type UplinkTarget = { relayUrl: string; organizationId: string; hostToken: string };
 
 export function uplinkTarget(ctx: CommandContext, flags: UplinkFlags): Result<UplinkTarget> {
@@ -66,7 +68,7 @@ export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
 export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promise<number> {
 	const target = uplinkTarget(ctx, flags);
 	if (!target.success) {
-		// exit 0: a restart cannot fix a missing enrolment or credential, so the LaunchAgent (SuccessfulExit false) stops here
+		// exit 0: a restart cannot fix a missing enrollment or credential, so the LaunchAgent (SuccessfulExit false) stops here
 		reportError(ctx, SCOPE, `not starting: ${target.error}`);
 		return 0;
 	}

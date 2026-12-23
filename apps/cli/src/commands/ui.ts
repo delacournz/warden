@@ -187,7 +187,7 @@ export function createUiCommand(deps: UiDeps): Command {
 				cmd
 					.command("biometrics")
 					.description(
-						"simulated Face ID / Touch ID / fingerprint: status (default), enroll, unenroll, reenroll (a new enrolment), match, fail"
+						"simulated Face ID / Touch ID / fingerprint: status (default), enroll, unenroll, reenroll (a new enrollment), match, fail"
 					)
 					.argument("[op]", "status | enroll | unenroll | reenroll | match | fail")
 					.option("--settle [ms]", SETTLE)

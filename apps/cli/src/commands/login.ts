@@ -226,7 +226,7 @@ async function login(ctx: CommandContext, opts: LoginOpts): Promise<number> {
 export const loginCommand = defineCommand({
 	name: "login",
 	group: "Account",
-	summary: "log in to warden cloud (remote simulators) in the browser",
+	summary: "log in to warden cloud (remote simulators, your organization's runners) in the browser",
 	register: (cmd, ctx, done) => {
 		cmd
 			.option("--account <name>", `save this login as a named account (default: ${DEFAULT_ACCOUNT})`)

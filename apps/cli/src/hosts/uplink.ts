@@ -23,7 +23,7 @@ import { nextStatDelayMs } from "./stat";
 
 /**
  * Host side of a relayed runner: `warden host uplink` keeps one outbound WebSocket to the relay named in the
- * enrolment (`<relayUrl>/v1/hosts/uplink`, Bearer = the host credential). It says `hello` (protocol v2), sends a
+ * enrollment (`<relayUrl>/v1/hosts/uplink`, Bearer = the host credential). It says `hello` (protocol v2), sends a
  * `stat` every 15 s ± 20 %, hands each `policy` to its owner to store, and runs each channel the relay opens as
  * `__host-serve --relay-owner <owner>` with the channel's command line in `SSH_ORIGINAL_COMMAND`, so the allowlist,
  * the owner rules and the TTL leases are the ssh path's, unchanged.
@@ -135,10 +135,10 @@ const realSchedule: Schedule = (fn, ms) => {
 };
 
 export type UplinkOptions = {
-	/** the enrolment's relay base (`wss://…`, validated) */
+	/** the enrollment's relay base (`wss://…`, validated) */
 	relayUrl: string;
 	hostToken: string;
-	/** the enrolment's org: every `open` must carry exactly this `owner.org` */
+	/** the enrollment's org: every `open` must carry exactly this `owner.org` */
 	organizationId: string;
 	env: Record<string, string | undefined>;
 	/** what `hello` says about this host */
@@ -417,9 +417,10 @@ export const UPLINK_FINAL_CODES: readonly number[] = Object.values(RELAY_CLOSE);
 
 /** What each final close code tells the person running the uplink, naming the fix. */
 export const FINAL_CLOSE_MESSAGES: Record<RelayCloseCode, string> = {
-	[RELAY_CLOSE.tokenRefused]: "the relay refused this runner's credential: enrol it again (warden host enroll)",
+	[RELAY_CLOSE.tokenRefused]:
+		"the relay refused this runner's credential: warden host unenroll, then warden host enroll with a new code from the web app",
 	[RELAY_CLOSE.tokenRevoked]:
-		"this runner's credential was revoked: run warden host unenroll, then enrol again (warden host enroll)",
+		"this runner's credential was revoked: warden host unenroll, then warden host enroll with a new code from the web app",
 	[RELAY_CLOSE.replaced]: "another uplink for this runner took over (is it enrolled on another Mac too?)",
 	[RELAY_CLOSE.sessionEnded]: "the hosted session ended",
 };

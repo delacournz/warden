@@ -110,7 +110,7 @@ export function readEnrollmentPin(ctx: PinContext): EnrollmentPin | undefined {
 	return parsePin(ctx.store().getMeta(ENROLLMENT_META));
 }
 
-/** The host's enrolment for the uplink: `{hostId, organizationId, apiUrl, relayUrl, tokenFile}`, or undefined. */
+/** The host's enrollment for the uplink: `{hostId, organizationId, apiUrl, relayUrl, tokenFile}`, or undefined. */
 export function readEnrollment(ctx: PinContext): Enrollment | undefined {
 	const pin = readEnrollmentPin(ctx);
 	if (pin === undefined) return undefined;

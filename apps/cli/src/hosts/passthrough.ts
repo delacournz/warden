@@ -1,5 +1,4 @@
 import { mkdirSync } from "node:fs";
-import { claimError } from "@delacour/warden-core/claim-errors";
 import { wardenHome } from "@delacour/warden-core/store";
 import type { Owner } from "@delacour/warden-core/types";
 import { sameOwner } from "@delacour/warden-core/types";
@@ -7,8 +6,9 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { reportClaimFailure } from "../physical-lock";
 import { type HostLease, hostLeases } from "./claim";
-import { lookupHost, wardenArgv } from "./remote";
-import { classifySshFailure, hostControlDir, sshArgv } from "./ssh";
+import { parseRelayFailureLine } from "./relay-dial";
+import { hostTransportFailure, lookupHost, reportHostFailure, wardenArgv } from "./remote";
+import { hostControlDir, sshArgv } from "./ssh";
 
 /**
  * `warden host run <name> -- <cmd…>` (`warden --host <name> <cmd…>`): one allowed warden command run on the host
@@ -59,17 +59,71 @@ export function passthroughArgs(
 	return err(`${there.length} devices of yours on ${hostName}: pass --lease <id> (warden ls --hosts)`);
 }
 
-export type PassthroughSpawn = (argv: readonly string[]) => Promise<{ exitCode: number; stderr: string }>;
+export type PassthroughSpawnOptions = {
+	/** a relayed host: the dial's own `relay[<kind>]:` line is kept (for `hostTransportFailure`) but not shown */
+	holdRelayLines?: boolean;
+};
+
+export type PassthroughSpawn = (
+	argv: readonly string[],
+	opts?: PassthroughSpawnOptions
+) => Promise<{ exitCode: number; stderr: string }>;
+
+const RELAY_MARK = "relay[";
+
+/**
+ * stderr text → `write`, minus any whole `relay[<kind>]: …` line (`parseRelayFailureLine`): those are printed once,
+ * formatted, by `reportHostFailure`. Only a line that could still become one is held until its newline; the rest is
+ * written as it comes (progress output keeps streaming).
+ */
+export function relayLineFilter(write: (text: string) => void): { push: (text: string) => void; end: () => void } {
+	let held = "";
+	let passing = false;
+	const couldBeRelayLine = (start: string) => RELAY_MARK.startsWith(start) || start.startsWith(RELAY_MARK);
+	/** one piece of a line (`ends` = it carries the newline) */
+	const piece = (text: string, ends: boolean) => {
+		if (passing) write(text);
+		else {
+			held += text;
+			if (ends) {
+				if (parseRelayFailureLine(held) === undefined) write(held);
+				held = "";
+			} else if (!couldBeRelayLine(held)) {
+				write(held);
+				held = "";
+				passing = true;
+			}
+		}
+		if (ends) passing = false;
+	};
+	return {
+		push(text) {
+			const parts = text.split("\n");
+			parts.forEach((part, i) => {
+				const ends = i < parts.length - 1;
+				if (ends || part !== "") piece(ends ? `${part}\n` : part, ends);
+			});
+		},
+		end() {
+			if (held !== "" && parseRelayFailureLine(held) === undefined) write(held);
+			held = "";
+		},
+	};
+}
 
 /** stdin and stdout are the terminal's; stderr is shown as it comes and kept, to tell ssh's own failure apart. */
-const spawnPassthrough: PassthroughSpawn = async (argv) => {
+const spawnPassthrough: PassthroughSpawn = async (argv, opts) => {
 	const proc = Bun.spawn([...argv], { stdin: "inherit", stdout: "inherit", stderr: "pipe" });
 	let stderr = "";
 	const decoder = new TextDecoder();
+	const shown = opts?.holdRelayLines ? relayLineFilter((text) => process.stderr.write(text)) : undefined;
 	for await (const chunk of proc.stderr) {
-		process.stderr.write(chunk);
-		stderr += decoder.decode(chunk, { stream: true });
+		const text = decoder.decode(chunk, { stream: true });
+		if (shown === undefined) process.stderr.write(chunk);
+		else shown.push(text);
+		stderr += text;
 	}
+	shown?.end();
 	return { exitCode: await proc.exited, stderr };
 };
 
@@ -93,9 +147,7 @@ export async function runPassthrough(
 		home,
 		...(deps.tty ? { forwards: ["-t"] } : {}),
 	});
-	const ran = await (deps.spawn ?? spawnPassthrough)(argv);
-	const failure = classifySshFailure(ran.exitCode, ran.stderr);
-	if (failure === undefined) return ran.exitCode;
-	const why = ran.stderr.trim().split("\n").at(-1) || `ssh exited ${ran.exitCode}`;
-	return reportClaimFailure(ctx, "host run", claimError({ code: failure }, `${hostName}: ${why}`));
+	const ran = await (deps.spawn ?? spawnPassthrough)(argv, { holdRelayLines: host.data.relay !== undefined });
+	const failure = hostTransportFailure(host.data, ran.exitCode, ran.stderr, 1);
+	return failure === undefined ? ran.exitCode : reportHostFailure(ctx, "host run", failure);
 }

@@ -224,7 +224,7 @@ const open = (h: Harness, ch: number, cmd: string[] = ["ls", "--json"], owner: o
 	h.control({ t: "open", ch, cmd, ...(owner ? { owner } : {}) });
 
 describe("uplinkUrl", () => {
-	test("the enrolment's relay base + /v1/hosts/uplink", () => {
+	test("the enrollment's relay base + /v1/hosts/uplink", () => {
 		expect(uplinkUrl("wss://relay.example")).toBe("wss://relay.example/v1/hosts/uplink");
 		expect(uplinkUrl("ws://127.0.0.1:9000")).toBe("ws://127.0.0.1:9000/v1/hosts/uplink");
 	});
@@ -596,8 +596,10 @@ describe("runUplink", () => {
 
 	test("messages name the fix and never delete the credential", async () => {
 		const { FINAL_CLOSE_MESSAGES } = await import("./uplink");
-		expect(FINAL_CLOSE_MESSAGES[RELAY_CLOSE.tokenRefused]).toContain("warden host enroll");
-		expect(FINAL_CLOSE_MESSAGES[RELAY_CLOSE.tokenRevoked]).toContain("warden host unenroll");
+		// enroll refuses while the old enrollment is here, so both say unenroll first
+		for (const code of [RELAY_CLOSE.tokenRefused, RELAY_CLOSE.tokenRevoked]) {
+			expect(FINAL_CLOSE_MESSAGES[code]).toContain("warden host unenroll, then warden host enroll");
+		}
 		expect(FINAL_CLOSE_MESSAGES[RELAY_CLOSE.replaced]).toContain("another");
 		expect(FINAL_CLOSE_MESSAGES[RELAY_CLOSE.sessionEnded]).toContain("session");
 	});

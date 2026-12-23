@@ -10,14 +10,16 @@ import type { HostOwner } from "../types";
 export type SshTarget = { user?: string; hostname: string; port?: number };
 
 /**
- * A host reached through warden-api's relay instead of ssh (`warden host add --cloud`): the API, the host's id there,
- * and the `warden login` account (and org) whose session dials it.
+ * A host reached through the relay instead of ssh (`warden host add --cloud`, or found in the organization's runners):
+ * the API that lists it, the host's id there, the relay service that carries its dials (`relayUrl`, from the API's
+ * listing; a record written before it existed has none and is looked up again), and the `warden login` account (and
+ * org) whose session dials it.
  */
-export type HostRelay = { apiUrl: string; hostId: string; account?: string; organization?: string };
+export type HostRelay = { apiUrl: string; hostId: string; relayUrl?: string; account?: string; organization?: string };
 
 /**
  * A Mac this laptop drives. `identity` is the key `ssh` uses; `hostKey` the pinned `known_hosts` key, once seen.
- * With `relay`, calls go through warden-api instead and the ssh fields are unused.
+ * With `relay`, calls go through the relay instead and the ssh fields are unused.
  */
 export type HostRecord = {
 	name: string;

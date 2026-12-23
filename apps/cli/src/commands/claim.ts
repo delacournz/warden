@@ -27,6 +27,7 @@ import { emit, heading, note, reportError, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import { canPrompt, pickPhysical, reportPick } from "../physical-pick";
 import { withSpinner } from "../spinner-context";
+import type { ViewDeps } from "./view";
 
 /** how long `--remote` waits for the hosted device to boot when `--wait` / `--no-wait` don't say */
 const REMOTE_BOOT_WAIT_MS = 5 * 60_000;
@@ -63,12 +64,19 @@ function idempotencyKeyOf(ctx: CommandContext, opts: ClaimOpts): string | undefi
 	return key === "" ? undefined : key;
 }
 
-/** Flags that can't go together: `--host` is its own kind of claim, and only hosted devices have a viewer. */
+/** Flags that can't go together: `--host` is its own kind of claim; `--view` needs a hosted or a host's device. */
 function conflictingFlags(opts: ClaimOpts): string | undefined {
-	if (opts.host !== undefined && (opts.remote || opts.view || opts.physical || opts.serial || opts.udid)) {
-		return "--host claims on a warden host; it can't be combined with --remote, --view, --physical, --serial or --udid";
+	if (opts.host !== undefined && (opts.remote || opts.physical || opts.serial || opts.udid)) {
+		return "--host claims on a warden host; it can't be combined with --remote, --physical, --serial or --udid";
 	}
-	if (opts.view && !opts.remote) return "--view needs --remote (only hosted devices have a viewer)";
+	if (opts.view && !opts.remote && opts.host === undefined) {
+		return "--view needs --remote or --host (a hosted device or a host's device)";
+	}
+	if (opts.view && opts.host !== undefined) {
+		if (opts.json)
+			return "--host … --view stays in the viewer; drop --json (or claim with --json, then warden view <leaseId>)";
+		if (opts.count !== undefined && opts.count !== "1") return "--host … --view shows one device: drop --count";
+	}
 	return undefined;
 }
 
@@ -98,7 +106,12 @@ function claimFailed(ctx: CommandContext, relay: RelayAdmission | undefined, err
 }
 
 /** Lease, then boot / create as needed; a spinner covers the (possibly minutes-long) boot. */
-async function claim(ctx: CommandContext, platformArg: string | undefined, opts: ClaimOpts): Promise<number> {
+async function claim(
+	ctx: CommandContext,
+	platformArg: string | undefined,
+	opts: ClaimOpts,
+	deps: ClaimDeps = {}
+): Promise<number> {
 	const { color } = ctx.ui;
 	const conflict = conflictingFlags(opts);
 	if (conflict !== undefined) {
@@ -118,7 +131,7 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 		return 1;
 	}
 	if (opts.remote) return claimRemoteCommand(ctx, platform.data, flags.data, owner, opts, shortLived);
-	if (opts.host !== undefined) return claimHostCommand(ctx, opts.host, platform.data, flags.data, owner, opts);
+	if (opts.host !== undefined) return claimHostCommand(ctx, opts.host, platform.data, flags.data, owner, opts, deps);
 	// before the spinner and any lease: several usable phones are asked about, or refused (ambiguous_device, exit 2)
 	const picked = await pickPhysical(ctx, owner, [flags.data], { prompt: canPrompt(ctx, { json: opts.json }) });
 	if (picked.kind !== "ok") return reportPick(ctx, "claim", picked);
@@ -282,21 +295,53 @@ async function claimRemoteCommand(
 	return attachViewer(ctx, "claim", lease, { scope: "drive", detach: false, json: opts.json === true, report: false });
 }
 
+/** What `claim` reaches beyond the context; tests inject the viewer. */
+export type ClaimDeps = { view?: ViewDeps };
+
 /**
- * `claim --host <name>`: the host's warden claims (allocation, boot and capacity are the host's), each device it
+ * The host `--host` names: `auto` picks one of the organization's runners (`resolveAutoHost`); any other name is a
+ * local host, else the organization's runner of that name (`resolveHost`). Undefined after printing why not.
+ */
+async function hostFor(
+	ctx: CommandContext,
+	name: string,
+	platform: Platform
+): Promise<{ ok: true; name: string } | { ok: false; code: number }> {
+	const { AUTO_HOST } = await import("../hosts/cloud");
+	const { reportAutoHostFailure, reportHostFailure, resolveAutoHost, resolveHost } = await import("../hosts/remote");
+	if (name === AUTO_HOST) {
+		const auto = await resolveAutoHost(ctx, platform);
+		if (!auto.success) return { ok: false, code: reportAutoHostFailure(ctx, "claim", auto.error) };
+		if (auto.data.note !== undefined) note(ctx, auto.data.note);
+		return { ok: true, name: auto.data.host.name };
+	}
+	const resolved = await resolveHost(ctx, name);
+	if (!resolved.success) return { ok: false, code: reportHostFailure(ctx, "claim", resolved.error) };
+	if (resolved.data.note !== undefined) note(ctx, resolved.data.note);
+	return { ok: true, name: resolved.data.host.name };
+}
+
+/**
+ * `claim --host <name|auto>`: the host's warden claims (allocation, boot and capacity are the host's), each device it
  * leased is a local `host-device` lease, and a keepalive renews the host's short leases while the local ones live.
+ * With `--view`, the device then opens in the viewer (`warden view`) and closing it releases the lease, here and there.
  */
 async function claimHostCommand(
 	ctx: CommandContext,
-	hostName: string,
+	hostArg: string,
 	platform: Platform,
 	flags: ClaimFlags,
 	owner: Owner,
-	opts: ClaimOpts
+	opts: ClaimOpts,
+	deps: ClaimDeps
 ): Promise<number> {
 	const { color } = ctx.ui;
+	const host = await hostFor(ctx, hostArg, platform);
+	if (!host.ok) return host.code;
+	const hostName = host.name;
 	if (!opts.json) heading(ctx, "claim", `${platform} · host ${hostName}`);
 	const { claimOnHost, hostClaimArgs } = await import("../hosts/claim");
+	const { reportHostFailure } = await import("../hosts/remote");
 	const idempotencyKey = idempotencyKeyOf(ctx, opts);
 	const pid = leasePidFor(owner);
 	const outcome = await withSpinner(ctx, `claiming on ${hostName}…`, async (sctx, spinner) => {
@@ -316,7 +361,7 @@ async function claimHostCommand(
 		else spinner.fail("claim failed");
 		return result;
 	});
-	if (!outcome.success) return reportClaimFailure(ctx, "claim", outcome.error);
+	if (!outcome.success) return reportHostFailure(ctx, "claim", outcome.error);
 	(await import("../hosts/keepalive")).ensureKeepalive(ctx, hostName);
 	const leases = outcome.data.claimed.map(({ lease, action }) => ({
 		leaseId: lease.id,
@@ -340,24 +385,41 @@ async function claimHostCommand(
 			leases.map((l) => [l.leaseId, l.host, color.bold(l.udid), l.name, color.dim(l.action)])
 		)
 	);
-	return 0;
+	const [first] = leases;
+	if (!opts.view || first === undefined) return 0;
+	const { viewLease } = await import("./view");
+	const code = await viewLease(ctx, first.leaseId, deps.view ?? {});
+	if (code !== 0 && ctx.store().getLease(first.leaseId) !== undefined)
+		warn(ctx, `the view ended early; lease ${first.leaseId} is still held: warden release ${first.leaseId}`);
+	return code;
 }
 
-export const claimCommand = defineCommand({
-	name: "claim",
-	group: "Lease",
-	summary: "lease iOS sims / Android emulators (reuse, boot or create), booted and ready",
-	register: (cmd, ctx, done) => {
-		withPhysicalOptions(
-			withClaimOptions(cmd.argument("[platform]", "ios | android (asked for when omitted in a terminal)"))
-		)
-			.option("--remote", "lease a hosted device from warden cloud (warden login first)")
-			.option("--view", "with --remote: open the device in the warden viewer and stay until it closes")
-			.option("--host <name>", "claim on a warden host (warden host add) over ssh; the host allocates and boots")
-			.option(
-				"--idempotency-key <key>",
-				"a repeat claim with this key (same owner, leases alive) returns the same leases (env WARDEN_IDEMPOTENCY_KEY)"
+/** `claim`, with what it reaches beyond the context injected (tests). */
+export function createClaimCommand(deps: ClaimDeps = {}) {
+	return defineCommand({
+		name: "claim",
+		group: "Lease",
+		summary: "lease iOS sims / Android emulators (reuse, boot or create), booted and ready",
+		register: (cmd, ctx, done) => {
+			withPhysicalOptions(
+				withClaimOptions(cmd.argument("[platform]", "ios | android (asked for when omitted in a terminal)"))
 			)
-			.action(async (platform, opts) => done(await claim(ctx, platform, opts)));
-	},
-});
+				.option("--remote", "lease a hosted device from warden cloud (warden login first)")
+				.option(
+					"--view",
+					"with --remote or --host: open the device in the warden viewer and stay until it closes (closing releases it)"
+				)
+				.option(
+					"--host <name>",
+					"claim on a warden host: one you added (warden host add), your organization's runner of that name, or auto (the least busy online runner)"
+				)
+				.option(
+					"--idempotency-key <key>",
+					"a repeat claim with this key (same owner, leases alive) returns the same leases (env WARDEN_IDEMPOTENCY_KEY)"
+				)
+				.action(async (platform, opts) => done(await claim(ctx, platform, opts, deps)));
+		},
+	});
+}
+
+export const claimCommand = createClaimCommand();

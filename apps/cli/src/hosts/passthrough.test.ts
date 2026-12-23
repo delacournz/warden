@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import type { Owner } from "@delacour/warden-core/types";
 import { type TestContext, testContext } from "../testing";
-import { passthroughArgs, runPassthrough } from "./passthrough";
+import { passthroughArgs, relayLineFilter, runPassthrough } from "./passthrough";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -100,5 +100,63 @@ describe("runPassthrough", () => {
 		expect(down).toBe(12);
 		expect(ctx.stderr.join("\n")).toContain("ssh could not reach the host");
 		expect(await runPassthrough(ctx, "nope", ["golden", "ls"], {})).toBe(15);
+	});
+
+	test("a relayed host: the dial's relay[<kind>] line is held back from the terminal (one formatted line only)", async () => {
+		const { ctx } = context();
+		putHost(ctx.db, {
+			name: "mini",
+			ssh: { hostname: "relay" },
+			relay: { apiUrl: "https://api.warden.test", hostId: "h-mini", relayUrl: "wss://relay.warden.test" },
+			addedAt: 2,
+		});
+		const held: (boolean | undefined)[] = [];
+		const code = await runPassthrough(ctx, "mini", ["golden", "ls"], {
+			spawn: async (_argv, opts) => {
+				held.push(opts?.holdRelayLines);
+				return { exitCode: 255, stderr: "relay[paused]: the runner is paused by an organization admin\n" };
+			},
+		});
+		expect(code).toBe(12);
+		expect(held).toEqual([true]);
+		expect(ctx.stderr.join("\n")).toContain("mini: the runner is paused by an organization admin");
+		expect(ctx.stderr.join("\n")).not.toContain("relay[");
+		await runPassthrough(ctx, "mac", ["golden", "ls"], {
+			spawn: async (_argv, opts) => {
+				held.push(opts?.holdRelayLines);
+				return { exitCode: 0, stderr: "" };
+			},
+		});
+		expect(held).toEqual([true, false]);
+	});
+});
+
+describe("relayLineFilter", () => {
+	function run(chunks: string[]): string {
+		let out = "";
+		const filter = relayLineFilter((text) => {
+			out += text;
+		});
+		for (const c of chunks) filter.push(c);
+		filter.end();
+		return out;
+	}
+
+	test("drops a relay[<kind>]: line, even split across chunks, and passes every other line", () => {
+		expect(run(["building…\nrelay[paused]: the runner is paused\n"])).toBe("building…\n");
+		expect(run(["rel", "ay[offl", "ine]: the runner is offline\nafter\n"])).toBe("after\n");
+		expect(run(["relay[nope]: not a kind\n"])).toBe("relay[nope]: not a kind\n");
+		expect(run(["relayed fine\n", "re"])).toBe("relayed fine\nre");
+	});
+
+	test("a line that cannot be a relay line is written as it comes, before its newline", () => {
+		let out = "";
+		const filter = relayLineFilter((text) => {
+			out += text;
+		});
+		filter.push("progress 50%");
+		expect(out).toBe("progress 50%");
+		filter.push("\rprogress 100%\n");
+		expect(out).toBe("progress 50%\rprogress 100%\n");
 	});
 });

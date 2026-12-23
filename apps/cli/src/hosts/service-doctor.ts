@@ -5,11 +5,12 @@ import { emit } from "../output";
 import type { EnrollDeps } from "./enroll";
 import { readEnrollment } from "./enroll-store";
 import { readStatSent } from "./policy";
-import { describeService, serviceStatus } from "./service";
+import { STAT_INTERVAL_MS, STAT_MISSED_OFFLINE } from "./relay-protocol";
+import { describeService, type ServiceState, serviceStatus } from "./service";
 
 /**
- * `warden host doctor` with no name, on an enrolled runner Mac: the enrolment and the uplink service (either
- * failing = exit 1), plus warnings for what takes a runner offline unseen (the Mac sleeps; no auto-login, so a
+ * `warden host doctor` with no name, on an enrolled runner: the enrollment, the uplink (its last stat) and, on macOS,
+ * the LaunchAgent (any failing = exit 1; not installed is only a warning: `enroll --no-service`), plus warnings for what takes a runner offline unseen (the Mac sleeps; no auto-login, so a
  * restart leaves no GUI session for the LaunchAgent) and for Remote Login left on (an enrolled runner needs no
  * inbound ssh). Warnings never fail the doctor.
  */
@@ -54,16 +55,44 @@ export function remoteLoginCheck(r: ExecResult): DoctorCheck {
 }
 
 function tokenFileProblem(path: string): string | undefined {
-	if (!existsSync(path)) return `credential file missing (${path}): warden host unenroll, then enroll again`;
+	if (!existsSync(path)) return `credential file missing (${path}): warden host unenroll, then warden host enroll`;
 	const mode = statSync(path).mode & 0o777;
 	return mode & 0o077 ? `credential file ${path} is mode ${mode.toString(8)}, not 600: chmod 600 it` : undefined;
 }
 
-/** When the uplink last sent a `stat` (it stores the time after each one). */
-function lastStat(ctx: CommandContext): string {
-	const at = readStatSent(ctx.store());
-	if (at === undefined) return "no stat sent yet";
-	return `last stat sent ${Math.max(0, Math.round((ctx.now() - at) / 1000))}s ago`;
+/** A stat older than this and the relay already shows the runner offline (`STAT_MISSED_OFFLINE` missed stats). */
+const STAT_STALE_MS = STAT_MISSED_OFFLINE * STAT_INTERVAL_MS;
+
+/**
+ * The uplink, read from when it last sent a `stat` (it stores the time after each one), however it runs: the
+ * LaunchAgent, or `warden host uplink` by hand (`enroll --no-service`, any runner off macOS). Stale = fail.
+ */
+export function uplinkCheck(sentAt: number | undefined, now: number): DoctorCheck {
+	if (sentAt === undefined) {
+		return warning(
+			"uplink",
+			"no stat sent yet: warden host service start (or warden host uplink, if this runner was enrolled with --no-service)"
+		);
+	}
+	const ago = Math.max(0, Math.round((now - sentAt) / 1000));
+	if (now - sentAt <= STAT_STALE_MS) return { name: "uplink", ok: true, detail: `last stat sent ${ago}s ago` };
+	return {
+		name: "uplink",
+		ok: false,
+		detail: `last stat sent ${ago}s ago, so the runner shows offline: warden host service start (or warden host uplink, if this runner was enrolled with --no-service)`,
+	};
+}
+
+/** The LaunchAgent. Not installed is a supported setup (`enroll --no-service`, the uplink run by hand): a warning. */
+function serviceCheck(state: ServiceState): DoctorCheck {
+	if (state.kind === "running") return { name: "service", ok: true, detail: describeService(state) };
+	if (state.kind === "not-installed") {
+		return warning(
+			"service",
+			"not installed: fine when you run warden host uplink yourself (enrolled with --no-service); else warden host service start"
+		);
+	}
+	return { name: "service", ok: false, detail: describeService(state) };
 }
 
 export async function hostLocalDoctor(
@@ -91,12 +120,11 @@ export async function hostLocalDoctor(
 					}
 		);
 	}
+	if (enrollment !== undefined) checks.push(uplinkCheck(readStatSent(ctx.store()), ctx.now()));
 	if ((ctx.os ?? process.platform) === "darwin") {
 		if (enrollment !== undefined) {
 			const state = await serviceStatus({ env: ctx.env, exec: ctx.exec, uid: deps.uid ?? process.getuid?.() ?? 0 });
-			const running = state.kind === "running";
-			const detail = running ? `${describeService(state)}, ${lastStat(ctx)}` : describeService(state);
-			checks.push({ name: "service", ok: running, detail });
+			checks.push(serviceCheck(state));
 		}
 		const [pmset, autoLogin, disabled] = await Promise.all([
 			ctx.exec(["pmset", "-g"]),

@@ -211,7 +211,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "So a live view works across strict NAT and firewalls. WebRTC encrypts the stream end to end, so the relay passes it on without being able to read it. `warden view --ice lan` makes no such request, and logged out `warden view` never asks for TURN.",
 			},
 			{
-				what: "When you enroll a Mac as your organization's runner with `warden host enroll`: the one-time enrolment code, the warden version, the operating system and processor type (such as `darwin`, `arm64`), and the Mac's total memory and number of performance and efficiency cores. Nothing else about the Mac, its user or its files",
+				what: "When you enroll a Mac as your organization's runner with `warden host enroll`: the one-time enrollment code, the warden version, the operating system and processor type (such as `darwin`, `arm64`), and the Mac's total memory and number of performance and efficiency cores. Nothing else about the Mac, its user or its files",
 				to: "Our own server, hosted by Railway",
 				why: "To add the Mac to your organization and size how many devices it can run. The server answers with a host credential, saved on that Mac in `~/.warden/hosts/uplink.token`, readable by you only, and never printed. The code works once and expires after 15 minutes. `warden host unenroll` deletes the credential on the Mac; an organization admin removes the runner in the web app.",
 			},

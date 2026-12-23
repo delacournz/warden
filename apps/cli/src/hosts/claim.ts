@@ -14,7 +14,7 @@ import {
 } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
-import { lookupHost, remoteFailure, wardenJson } from "./remote";
+import { hostRefused, isRetryableHostFailure, lookupHost, remoteFailure, wardenJson } from "./remote";
 
 /** How long a lease on the host lives without a renewal: short, so a laptop that vanishes frees the device soon. */
 export function remoteTtl(env: Record<string, string | undefined>): string {
@@ -105,10 +105,13 @@ function parseClaimed(json: unknown): RemoteClaimed[] | undefined {
 const isClaimCode = (s: string): s is ClaimErrorCode => Object.hasOwn(CLAIM_ERRORS, s);
 
 /** The host's `--json` failure as a local claim error: a coded one keeps its code (so its exit), prefixed with the host. */
-function hostClaimFailure(host: string, json: unknown, exitCode: number): string {
+function hostClaimFailure(host: HostRecord, json: unknown, exitCode: number): string {
 	const failure = remoteFailure(json);
-	const message = `${host}: ${failure?.message ?? `warden claim exited ${exitCode}`}`;
+	const message = `${host.name}: ${failure?.message ?? `warden claim exited ${exitCode}`}`;
 	const code = failure?.code;
+	// a relayed runner's own refusal with no claim code (its policy's `exclusive`): exit 2 here too
+	if (host.relay !== undefined && exitCode === 2 && (code === undefined || !isClaimCode(code)))
+		return hostRefused(message);
 	if (code === undefined || !isClaimCode(code)) return message;
 	if (code !== "NO_CAPACITY") return claimError({ code }, message);
 	const error: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "error") : undefined;
@@ -134,7 +137,7 @@ function localTtl(host: HostRecord, ttlMs: number, now: number): number {
 	return host.expiresAt === undefined ? ttlMs : Math.min(ttlMs, host.expiresAt - now);
 }
 
-/** The host's claim, tried again (same argv, so the same key) while the host can't be reached. */
+/** The host's claim, tried again (same argv, so the same key) while the host or its relay can't be reached. */
 async function claimWithRetries(
 	ctx: CommandContext,
 	host: HostRecord,
@@ -145,8 +148,12 @@ async function claimWithRetries(
 	const sleep = deps.sleep ?? ctx.sleep ?? ((ms: number) => Bun.sleep(ms));
 	const onLine = waitLines(input.onWait);
 	for (let attempt = 1; ; attempt++) {
-		const ran = await wardenJson(ctx, host, args, { timeoutMs: 30 * 60_000, ...(onLine ? { onLine } : {}) });
-		if (ran.success || !ran.error.startsWith("HOST_UNREACHABLE:") || attempt >= CLAIM_TRIES) return ran;
+		const ran = await wardenJson(ctx, host, args, {
+			timeoutMs: 30 * 60_000,
+			passRefusal: true,
+			...(onLine ? { onLine } : {}),
+		});
+		if (ran.success || !isRetryableHostFailure(ran.error) || attempt >= CLAIM_TRIES) return ran;
 		await sleep(deps.retryDelayMs ?? RETRY_DELAY_MS);
 	}
 }
@@ -184,7 +191,7 @@ export async function claimOnHost(
 	if (!ran.success) return ran;
 	const { exitCode, json } = ran.data;
 	const remote = exitCode === 0 ? parseClaimed(json) : undefined;
-	if (remote === undefined) return err(hostClaimFailure(host.name, json, exitCode));
+	if (remote === undefined) return err(hostClaimFailure(host, json, exitCode));
 	const store = ctx.store();
 	const fresh = remote.filter((r) => store.findLeaseByResource(hostResource(host, r)) === undefined);
 	const recorded = recordClaimed(ctx, host, input, remote);

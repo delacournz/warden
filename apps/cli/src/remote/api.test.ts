@@ -441,3 +441,59 @@ describe("warden cloud rtc", () => {
 		expect(!bad.success && bad.error.kind).toBe("invalid_response");
 	});
 });
+
+describe("warden cloud runners (GET /v1/hosts)", () => {
+	const authed = (routes: Record<string, () => Response>) =>
+		createWardenApi({ baseUrl: "https://api.test", token: "tok", fetch: fakeFetch(routes) });
+	const stat = {
+		enforced: true,
+		host: { totalMemGb: 32, perfCores: 8, effCores: 4 },
+		budget: { memMb: 20000, cpu: 4.8, maxUnits: null },
+		usage: { memMb: 4000, units: 1, ios: { booted: 1 }, android: { booted: 0 } },
+		pressure: "normal",
+		blocked: { ios: null, android: "ram-budget" },
+		queue: { depth: 0, byReason: {} },
+		measured: { memUsedPct: 41.5, cpuUsedPct: 12 },
+		activeOwners: 1,
+	};
+	const policy = { maxDevices: 4, maxMemPct: null, maxCpuPct: null, exclusive: false };
+
+	test("every status, the relay URL, the last stat, the policy and the version", async () => {
+		const api = authed({
+			"GET /v1/hosts": () =>
+				Response.json([
+					{
+						id: "h1",
+						name: "mini",
+						status: "online",
+						capacity: stat,
+						policy,
+						version: "1.2.3",
+						lastSeenAt: "2026-12-20T00:00:00.000Z",
+						relayUrl: "wss://relay.test",
+					},
+					{ id: "h2", name: "studio", status: "paused", policy, version: null, relayUrl: "wss://relay.test" },
+					{ id: "h3", name: "new", status: "pending", policy, version: null, relayUrl: "wss://relay.test" },
+				]),
+		});
+		const r = await api.listHosts();
+		expect(r.success).toBe(true);
+		if (!r.success) return;
+		expect(r.data.map((h) => h.status)).toEqual(["online", "paused", "pending"]);
+		expect(r.data[0]).toMatchObject({ relayUrl: "wss://relay.test", version: "1.2.3", policy, capacity: stat });
+		expect(r.data[1]?.capacity).toBeUndefined();
+		expect(r.data[1]?.version).toBeUndefined();
+	});
+
+	test("a malformed stat is no stat, not a failed list; an unknown status drops only that runner", async () => {
+		const api = authed({
+			"GET /v1/hosts": () =>
+				Response.json([
+					{ id: "h1", name: "mini", status: "online", capacity: { enforced: "yes" }, relayUrl: "wss://relay.test" },
+					{ id: "h2", name: "gone", status: "revoked", relayUrl: "wss://relay.test" },
+				]),
+		});
+		const r = await api.listHosts();
+		expect(r.success && r.data.map((h) => [h.id, h.capacity])).toEqual([["h1", undefined]]);
+	});
+});

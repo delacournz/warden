@@ -29,14 +29,14 @@ import {
 } from "./service";
 
 /**
- * `warden host enroll`: trade a one-time enrolment code (`wre_…`, made in the web app) for a host credential
- * (`whc_…`), keep it in a 0600 file, pin the enrolment and start the uplink LaunchAgent. The code is read from a
+ * `warden host enroll`: trade a one-time enrollment code (`wre_…`, made in the web app) for a host credential
+ * (`whc_…`), keep it in a 0600 file, pin the enrollment and start the uplink LaunchAgent. The code is read from a
  * hidden prompt, `--token-file` or piped stdin, never argv (argv shows in `ps` and shell history). Neither the code
  * nor the credential is ever printed, logged or put in `--json`; every message that carries text from elsewhere
  * goes through `redact` first.
  */
 
-/** What enrol / service reach beyond the context; tests inject all four. */
+/** What enroll / service reach beyond the context; tests inject all four. */
 export type EnrollDeps = {
 	/** a person types on stdin (default `process.stdin.isTTY`); `ctx.ui.interactive` also needs stderr to be a TTY */
 	stdinTty?: boolean;
@@ -63,7 +63,7 @@ const SECRET = /\bw(?:re|hc)_[A-Za-z0-9_-]+/g;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const REQUEST_TIMEOUT_MS = 30_000;
 
-/** Strip anything shaped like an enrolment code or host credential (and the given secrets) from a message. */
+/** Strip anything shaped like an enrollment code or host credential (and the given secrets) from a message. */
 export function redact(text: string, secrets: readonly string[] = []): string {
 	let out = text;
 	for (const s of secrets) if (s !== "") out = out.split(s).join("[redacted]");
@@ -124,7 +124,7 @@ async function readCode(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDep
 			return err(`--token-file ${flags.tokenFile}: ${why}`);
 		}
 	} else if (deps.stdinTty ?? process.stdin.isTTY === true) {
-		const typed = await (deps.readSecret ?? defaultReadSecret)("Enrolment code (wre_…, from Runners → Add runner)");
+		const typed = await (deps.readSecret ?? defaultReadSecret)("Enrollment code (wre_…, from Runners → Add runner)");
 		if (typed === undefined) return err("cancelled");
 		raw = typed;
 	} else {
@@ -132,10 +132,10 @@ async function readCode(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDep
 	}
 	const code = raw.trim();
 	if (code === "") {
-		return err("no enrolment code: paste it at the prompt, pipe it on stdin or pass --token-file <file>");
+		return err("no enrollment code: paste it at the prompt, pipe it on stdin or pass --token-file <file>");
 	}
 	if (!CODE.test(code))
-		return err("that is not an enrolment code (they start with wre_): copy it again from the web app");
+		return err("that is not an enrollment code (they start with wre_): copy it again from the web app");
 	return ok(code);
 }
 
@@ -145,7 +145,7 @@ const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 function parseReply(value: unknown): Result<EnrollReply> {
 	const bad: Result<EnrollReply> = err(
-		"warden-api sent an unexpected reply to the enrolment (no host id, credential or relay)"
+		"warden-api sent an unexpected reply to the enrollment (no host id, credential or relay)"
 	);
 	if (typeof value !== "object" || value === null) return bad;
 	const hostId: unknown = Reflect.get(value, "hostId");
@@ -172,11 +172,11 @@ async function serverMessage(res: Response, secrets: readonly string[]): Promise
 }
 
 function httpError(status: number, api: string, detail: string): string {
-	if (status === 501) return `warden-api at ${api} does not support host enrolment yet (HTTP 501)`;
+	if (status === 501) return `warden-api at ${api} does not support host enrollment yet (HTTP 501)`;
 	if (status === 429)
-		return `warden-api is limiting enrolment attempts (HTTP 429${detail}): wait a minute and try again`;
+		return `warden-api is limiting enrollment attempts (HTTP 429${detail}): wait a minute and try again`;
 	if (status >= 400 && status < 500) {
-		return `warden-api refused the enrolment code (HTTP ${status}${detail}): codes are single-use and expire 15 minutes after they are made; ask an org owner or admin for a new one (Runners → Add runner)`;
+		return `warden-api refused the enrollment code (HTTP ${status}${detail}): codes are single-use and expire 15 minutes after they are made; ask an org owner or admin for a new one (Runners → Add runner)`;
 	}
 	return `warden-api failed (HTTP ${status}${detail}): try again shortly`;
 }
@@ -212,14 +212,14 @@ async function requestEnroll(ctx: CommandContext, api: string, code: string): Pr
 	try {
 		json = await res.json();
 	} catch {
-		return err("warden-api sent an unexpected reply to the enrolment (not JSON)");
+		return err("warden-api sent an unexpected reply to the enrollment (not JSON)");
 	}
 	return parseReply(json);
 }
 
 export type EnrollDoc = Enrollment & { service: ServiceState | null };
 
-/** Why enrolment cannot start here, before any code is read. */
+/** Why enrollment cannot start here, before any code is read. */
 function enrollBlocker(ctx: CommandContext, flags: EnrollFlags): string | undefined {
 	if (flags.service !== false && !isMac(ctx)) {
 		return "the background service is macOS only: pass --no-service and run warden host uplink yourself";
@@ -231,7 +231,7 @@ function enrollBlocker(ctx: CommandContext, flags: EnrollFlags): string | undefi
 	return undefined;
 }
 
-/** Write the plist from this enrolment and load it. */
+/** Write the plist from this enrollment and load it. */
 async function installAndStart(ctx: CommandContext, deps: EnrollDeps): Promise<Result<ServiceState>> {
 	const s = serviceEnv(ctx, deps);
 	installService(s, deps.self ?? selfCommand());
@@ -306,7 +306,7 @@ export async function unenrollHost(
 	return 0;
 }
 
-/** Unenrol is local: no route revokes the credential, so the runner stays in the org until removed there. */
+/** Unenroll is local: no route revokes the credential, so the runner stays in the org until removed there. */
 export const STILL_LISTED =
 	"this Mac only: the runner stays listed in the web app until an org owner or admin removes it there";
 
@@ -324,7 +324,7 @@ async function runServiceAction(
 	return installAndStart(ctx, deps);
 }
 
-/** `warden host service status|start|stop`. `start` rewrites the plist from the enrolment first. */
+/** `warden host service status|start|stop`. `start` rewrites the plist from the enrollment first. */
 export async function hostService(
 	ctx: CommandContext,
 	action: ServiceAction,

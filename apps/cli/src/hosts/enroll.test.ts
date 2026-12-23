@@ -190,7 +190,7 @@ describe("warden host enroll", () => {
 		expect(printed(ctx)).toContain("unknown option '--name'");
 	});
 
-	test("something that is not an enrolment code is refused before any request", async () => {
+	test("something that is not an enrollment code is refused before any request", async () => {
 		const calls: Call[] = [];
 		const ctx = context(["enroll", "--api", API], { stdin: "whc_oops\n", fetch: fakeApi(200, REPLY, calls) });
 		expect(await run(ctx)).toBe(1);
@@ -249,7 +249,7 @@ describe("warden host enroll", () => {
 	test("the server route not built yet (HTTP 501) says so", async () => {
 		const ctx = context(["enroll", "--api", API], { stdin: CODE, fetch: fakeApi(501, { error: "not implemented" }) });
 		expect(await run(ctx)).toBe(1);
-		expect(printed(ctx)).toContain("does not support host enrolment yet");
+		expect(printed(ctx)).toContain("does not support host enrollment yet");
 	});
 
 	test("a network failure never echoes the code", async () => {
@@ -290,7 +290,7 @@ describe("warden host enroll", () => {
 		expect(printed(again)).toContain("warden host unenroll");
 	});
 
-	test("the service is macOS only: elsewhere enrolment needs --no-service", async () => {
+	test("the service is macOS only: elsewhere enrollment needs --no-service", async () => {
 		const calls: Call[] = [];
 		const ctx = context(["enroll", "--api", API], { stdin: CODE, fetch: fakeApi(200, REPLY, calls) });
 		ctx.os = "linux";

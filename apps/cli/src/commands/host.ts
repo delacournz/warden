@@ -6,7 +6,7 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import type { AttachFlags } from "../hosts/attach-run";
-import type { RelayPin } from "../hosts/cloud";
+import { AUTO_HOST, type RelayPin } from "../hosts/cloud";
 import type { EnrollDeps, EnrollFlags, ServiceAction } from "../hosts/enroll";
 import type { FetchSpawn } from "../hosts/evidence";
 import { grantKey, revokeKey } from "../hosts/grant";
@@ -17,6 +17,8 @@ import {
 	lookupHost,
 	parseJsonOutput,
 	remoteFailure,
+	reportHostFailure,
+	resolveHost,
 	runOnHost,
 	wardenArgv,
 	wardenJson,
@@ -47,7 +49,7 @@ type AddOpts = {
 	hostKey?: string;
 	/** the host already grants this laptop's key (`warden host attach --grant`): use it, no setup */
 	granted?: true;
-	/** reach it through warden-api's relay (`warden host uplink` there), not ssh */
+	/** reach the runner through the relay (its background service, or a hosted Mac), not ssh */
 	cloud?: true;
 	hostId?: string;
 	json?: true;
@@ -65,7 +67,7 @@ const SSH_ONLY: ReadonlyArray<[keyof AddOpts, string]> = [
 /** `host add --cloud`: find the host on warden-api, record the relay and the session that dials it, say hello. */
 async function addCloud(ctx: CommandContext, name: string, opts: AddOpts): Promise<number> {
 	const clash = SSH_ONLY.filter(([k]) => opts[k] !== undefined).map(([, flag]) => flag);
-	if (clash.length > 0) return fail(ctx, `--cloud goes through warden-api, not ssh: drop ${clash.join(", ")}`);
+	if (clash.length > 0) return fail(ctx, `--cloud goes through the relay, not ssh: drop ${clash.join(", ")}`);
 	if (!NAME.test(name)) return fail(ctx, `bad host name ${name}: letters, digits, . _ -`);
 	const [{ authedApi, pinOf }, { cloudRecord, pickRelayHost }] = await Promise.all([
 		import("../remote/session"),
@@ -80,7 +82,7 @@ async function addCloud(ctx: CommandContext, name: string, opts: AddOpts): Promi
 	const record = cloudRecord(name, picked.data, relayPin(authed.data.apiUrl, pinOf(authed.data)), ctx.now());
 	const version = picked.data.status === "online" ? await hostVersion(ctx, record, { allowSkew: true }) : undefined;
 	if (version !== undefined && !version.success && /HOST_AUTH/.test(version.error)) {
-		return reportClaimFailure(ctx, SCOPE, version.error);
+		return reportHostFailure(ctx, SCOPE, version.error);
 	}
 	const recorded: HostRecord = { ...record, ...(version?.success ? { version: version.data } : {}) };
 	putHost(ctx.store(), recorded);
@@ -101,7 +103,13 @@ function relayPin(apiUrl: string, pin: AuthPin): RelayPin {
 function cloudAddedText(name: string, hostId: string, warden: string | undefined): string {
 	return warden !== undefined
 		? `added ${name} (relay ${hostId}, warden ${warden}); next: warden host doctor ${name}`
-		: `added ${name} (relay ${hostId}); it is offline: run warden host uplink there`;
+		: `added ${name} (relay ${hostId}); it is offline: start its background service on that Mac (warden host service start)`;
+}
+
+/** A local host, else the organization's runner of that name (recorded on first use; `hosts/remote.ts` `resolveHost`). */
+async function resolveHostRecord(ctx: CommandContext, name: string): Promise<Result<HostRecord>> {
+	const resolved = await resolveHost(ctx, name);
+	return resolved.success ? ok(resolved.data.host) : resolved;
 }
 
 function fail(ctx: CommandContext, message: string): number {
@@ -153,6 +161,9 @@ function addedText(name: string, host: HostRecord, version: Result<string>, gran
 
 /** Record a host and make first contact (pins its host key; reads its warden version when one is installed). */
 async function add(ctx: CommandContext, name: string, opts: AddOpts): Promise<number> {
+	if (name === AUTO_HOST) {
+		return fail(ctx, `${AUTO_HOST} is reserved: claim --host ${AUTO_HOST} picks one of your organization's runners`);
+	}
 	if (opts.cloud) return addCloud(ctx, name, opts);
 	if (opts.hostId !== undefined) return fail(ctx, "--host-id goes with --cloud");
 	const host = hostFromFlags(ctx, name, opts);
@@ -176,7 +187,7 @@ async function add(ctx: CommandContext, name: string, opts: AddOpts): Promise<nu
 function hostRows(hosts: readonly HostRecord[]): string[][] {
 	return hosts.map((h) => [
 		h.name,
-		formatSshTarget(h.ssh),
+		h.relay !== undefined ? "relayed" : formatSshTarget(h.ssh),
 		h.version ?? "-",
 		h.wardenPath !== undefined ? "yes" : "no",
 		[h.jump !== undefined ? `jump ${h.jump}` : "", h.proxyCommand !== undefined ? "proxy" : ""]
@@ -185,16 +196,67 @@ function hostRows(hosts: readonly HostRecord[]): string[][] {
 	]);
 }
 
-function ls(ctx: CommandContext, opts: { json?: true }): number {
+/** A runner in `host ls --json`: no relay address, no credential; `local` = the local host record that dials it. */
+type RunnerRow = { id: string; name: string; status: string; relayed: true; version: string | null; local?: string };
+
+const RUNNERS_TIMEOUT_MS = 5000;
+
+/** The organization's runners for `host ls`, or why they are not shown. Never fails `ls`. */
+async function orgRunners(
+	ctx: CommandContext,
+	hosts: readonly HostRecord[]
+): Promise<{ runners: RunnerRow[]; signedIn: boolean; unavailable?: string }> {
+	const { authedApi } = await import("../remote/session");
+	const authed = authedApi(ctx);
+	if (!authed.success)
+		return { runners: [], signedIn: false, unavailable: `your organization's runners: ${authed.error}` };
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<"timeout">((resolve) => {
+		timer = setTimeout(() => resolve("timeout"), RUNNERS_TIMEOUT_MS);
+	});
+	const listed = await Promise.race([authed.data.api.listHosts(), timeout]);
+	clearTimeout(timer);
+	const failed = (why: string) => ({ runners: [], signedIn: true, unavailable: `your organization's runners: ${why}` });
+	if (listed === "timeout") return failed("the API did not answer");
+	if (!listed.success) return failed(listed.error.message);
+	const runners = listed.data.map((r): RunnerRow => {
+		const local = hosts.find((h) => h.relay?.hostId === r.id)?.name;
+		return {
+			id: r.id,
+			name: r.name,
+			status: r.status,
+			relayed: true,
+			version: r.version ?? null,
+			...(local !== undefined ? { local } : {}),
+		};
+	});
+	return { runners, signedIn: true };
+}
+
+/** Local hosts (ssh and relayed), then the organization's runners the signed-in member may use, with their status. */
+async function ls(ctx: CommandContext, opts: { json?: true }): Promise<number> {
 	const hosts = listHosts(ctx.store());
+	const { runners, signedIn, unavailable } = await orgRunners(ctx, hosts);
+	const local =
+		hosts.length === 0
+			? "no hosts (warden host add <name> --ssh user@host)"
+			: table(ctx, ["NAME", "SSH", "WARDEN", "SET UP", "VIA"], hostRows(hosts));
+	const org =
+		runners.length === 0
+			? ""
+			: `\n${table(
+					ctx,
+					["RUNNER", "VIA", "STATUS", "WARDEN", "HERE AS"],
+					runners.map((r) => [r.name, "relayed", r.status, r.version ?? "-", r.local ?? "-"])
+				)}`;
+	// a signed-in member (WARDEN_TOKEN or warden login) is told why the runners are missing; logged out, ls stays local
+	if (unavailable !== undefined && !opts.json && signedIn) note(ctx, unavailable);
 	emit(
 		ctx,
 		opts.json === true,
-		{ hosts },
-		hosts.length === 0
-			? "no hosts (warden host add <name> --ssh user@host)"
-			: table(ctx, ["NAME", "SSH", "WARDEN", "SET UP", "VIA"], hostRows(hosts)),
-		{ scope: SCOPE, detail: `${hosts.length} host(s)` }
+		{ hosts, runners, ...(unavailable !== undefined ? { runnersUnavailable: unavailable } : {}) },
+		`${local}${org}`,
+		{ scope: SCOPE, detail: `${hosts.length} host(s), ${runners.length} runner(s)` }
 	);
 	return 0;
 }
@@ -284,8 +346,8 @@ async function streamCheck(ctx: CommandContext, host: HostRecord): Promise<Check
  * Exit 1 only for the link; drift on the host is a `warn` line.
  */
 async function doctor(ctx: CommandContext, name: string, opts: { json?: true }): Promise<number> {
-	const host = lookupHost(ctx, name);
-	if (!host.success) return reportClaimFailure(ctx, SCOPE, host.error);
+	const host = await resolveHostRecord(ctx, name);
+	if (!host.success) return reportHostFailure(ctx, SCOPE, host.error);
 	const checks: Check[] = [];
 	const version = await hostVersion(ctx, host.data);
 	checks.push({ name: "warden", ok: version.success, detail: version.success ? version.data : version.error });
@@ -306,7 +368,7 @@ async function doctor(ctx: CommandContext, name: string, opts: { json?: true }):
 		checks.map((c) => `${label(c)} ${c.name}: ${c.detail}`).join("\n"),
 		{ scope: SCOPE, detail: name }
 	);
-	if (!version.success) return reportClaimFailure(ctx, SCOPE, version.error);
+	if (!version.success) return reportHostFailure(ctx, SCOPE, version.error);
 	return okAll ? 0 : 1;
 }
 
@@ -428,6 +490,8 @@ async function run(ctx: CommandContext, deps: HostDeps, name: string, args: stri
 		reportError(ctx, "host run", "nothing to run: warden host run <name> -- <warden command…>");
 		return 1;
 	}
+	const resolved = await resolveHostRecord(ctx, name);
+	if (!resolved.success) return reportHostFailure(ctx, "host run", resolved.error);
 	const { runPassthrough } = await import("../hosts/passthrough");
 	return runPassthrough(ctx, name, args, {
 		tty: ctx.ui.interactive,
@@ -447,9 +511,11 @@ async function fetchEvidence(
 		reportError(ctx, "host fetch", `${kind}: only perf sessions can be fetched (warden host fetch <name> perf <id>)`);
 		return 1;
 	}
+	const resolved = await resolveHostRecord(ctx, name);
+	if (!resolved.success) return reportHostFailure(ctx, "host fetch", resolved.error);
 	const { fetchPerfFromHost } = await import("../hosts/evidence");
 	const got = await fetchPerfFromHost(ctx, name, id, opts.out, deps.fetch ? { spawn: deps.fetch } : {});
-	if (!got.success) return reportClaimFailure(ctx, "host fetch", got.error);
+	if (!got.success) return reportHostFailure(ctx, "host fetch", got.error);
 	emit(ctx, opts.json === true, { host: name, session: id, dir: got.data }, got.data);
 	return 0;
 }
@@ -479,7 +545,7 @@ async function enroll(
 		reportError(
 			ctx,
 			"host enroll",
-			"the enrolment code is read from the prompt, --token-file or stdin, never as an argument (argv shows in ps and shell history): if you typed it, it is in your shell history now, so ask for a new one"
+			"the enrollment code is read from the prompt, --token-file or stdin, never as an argument (argv shows in ps and shell history): if you typed it, it is in your shell history now, so ask for a new one"
 		);
 		return 1;
 	}
@@ -508,7 +574,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 		name: "host",
 		group: "Devices",
 		summary:
-			"drive another Mac's sims / emulators over ssh: add, setup, doctor, run, fetch, ls, rm (host side: enroll, service, grant, revoke)",
+			"drive sims / emulators on other Macs (ssh hosts and your organization's runners): add, setup, doctor, run, fetch, ls, rm (runner side: enroll, service, grant, revoke)",
 		register: (cmd, ctx, done) => {
 			cmd
 				.command("add")
@@ -520,7 +586,10 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.option("--jump <host>", "ssh jump host (ProxyJump), for a host with no inbound")
 				.option("--host-key <key>", "pin this host key (`ssh-ed25519 AAAA…`) instead of trusting the first one seen")
 				.option("--granted", "the host already grants this laptop's key (host attach): use it, no setup")
-				.option("--cloud", "reach it through warden-api (warden host uplink there, or a hosted Mac), not ssh")
+				.option(
+					"--cloud",
+					"reach your organization's runner through the relay (its background service, or a hosted Mac), not ssh"
+				)
 				.option("--host-id <id>", "with --cloud: which of the account's hosts (default: the one named <name>)")
 				.option("--json", "machine-readable output")
 				.action(async (name, opts) => done(await add(ctx, name, opts)));
@@ -559,7 +628,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.description(
 					"on the runner Mac: join an org with a one-time code from the web app, then run the uplink as a LaunchAgent"
 				)
-				.option("--token-file <file>", "read the enrolment code from this file (default: hidden prompt, or stdin)")
+				.option("--token-file <file>", "read the enrollment code from this file (default: hidden prompt, or stdin)")
 				.option("--api <url>", "warden-api (default: $WARDEN_API_URL, else the hosted one)")
 				.option("--no-service", "do not install or start the LaunchAgent (run warden host uplink yourself)")
 				.option("--json", "machine-readable output")
@@ -573,7 +642,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 			const svc = cmd.command("service").description("on the runner Mac: the uplink LaunchAgent");
 			for (const [action, about] of [
 				["status", "show whether the uplink LaunchAgent is installed and running (exit 1 when not running)"],
-				["start", "install (from the enrolment) and start the uplink LaunchAgent"],
+				["start", "install (from the enrollment) and start the uplink LaunchAgent"],
 				["stop", "stop the uplink LaunchAgent until the next login or service start"],
 			] as const) {
 				svc
@@ -625,9 +694,9 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.action(async (name, kind, id, opts) => done(await fetchEvidence(ctx, deps, name, kind, id, opts)));
 			cmd
 				.command("ls")
-				.description("list hosts")
+				.description("list hosts and your organization's runners")
 				.option("--json", "machine-readable output")
-				.action((opts) => done(ls(ctx, opts)));
+				.action(async (opts) => done(await ls(ctx, opts)));
 			cmd
 				.command("rm")
 				.description("forget a host")

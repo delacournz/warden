@@ -1,0 +1,220 @@
+import { describe, expect, test } from "bun:test";
+import {
+	dialRelay,
+	dialUrl,
+	parseRelayFailureLine,
+	RELAY_FAILED,
+	type RelayFailure,
+	relayFailureCopy,
+	relayFailureFromError,
+	relayFailureLine,
+	relayFailureOfFrame,
+} from "./relay-dial";
+
+/** A WebSocket stand-in the test drives by hand: records what was sent, fires the handlers it is told to. */
+class FakeSocket {
+	static OPEN = 1;
+	readyState = 0;
+	binaryType = "blob";
+	sent: string[] = [];
+	onopen: (() => void) | null = null;
+	onmessage: ((e: { data: unknown }) => void) | null = null;
+	onerror: (() => void) | null = null;
+	onclose: ((e: { code: number }) => void) | null = null;
+	send(data: string | Uint8Array) {
+		if (typeof data === "string") this.sent.push(data);
+	}
+	close() {
+		this.readyState = 3;
+	}
+	open() {
+		this.readyState = 1;
+		this.onopen?.();
+	}
+}
+
+function dialWith(socket: FakeSocket | FakeSocket[], url = "wss://relay.test/v1/hosts/h1/dial") {
+	const sockets = Array.isArray(socket) ? [...socket] : [socket];
+	const err: string[] = [];
+	const decoder = new TextDecoder();
+	const connects: string[] = [];
+	const done = dialRelay({
+		url,
+		token: "user-token",
+		machine: "m1",
+		cmd: ["version", "--json"],
+		out: () => {},
+		err: (c) => err.push(decoder.decode(c)),
+		restartRetryMs: 1,
+		connect: (u) => {
+			connects.push(u);
+			return sockets.shift() as unknown as WebSocket;
+		},
+	});
+	return { done, err, connects };
+}
+
+describe("dialUrl", () => {
+	test("built from the runner's relayUrl, never the API's", () => {
+		expect(dialUrl("wss://relay.warden.test", "h1")).toEqual({
+			success: true,
+			data: "wss://relay.warden.test/v1/hosts/h1/dial",
+		});
+		expect(dialUrl("ws://127.0.0.1:4100", "a b")).toEqual({
+			success: true,
+			data: "ws://127.0.0.1:4100/v1/hosts/a%20b/dial",
+		});
+		expect(dialUrl("ws://localhost:4100/", "h1")).toEqual({
+			success: true,
+			data: "ws://localhost:4100/v1/hosts/h1/dial",
+		});
+	});
+
+	test("http, ws to a non-local host, a path or credentials are refused, and the credentials never echoed", () => {
+		for (const bad of [
+			"https://relay.test",
+			"http://127.0.0.1:4100",
+			"ws://relay.test",
+			"wss://relay.test/v1",
+			"wss://relay.test?x=1",
+			"wss://user:pw-s3cret@relay.test",
+			"not a url",
+		]) {
+			const r = dialUrl(bad, "h1");
+			expect(r.success).toBe(false);
+			if (!r.success) {
+				expect(r.error).toContain("relay address");
+				expect(r.error).not.toContain("pw-s3cret");
+			}
+		}
+	});
+});
+
+describe("relay failures", () => {
+	test("the relay's error frames map to fixed copy (frames as the relay service sends them)", () => {
+		const cases: Array<[{ code: string; message: string }, RelayFailure["kind"]]> = [
+			[{ code: "HOST_AUTH", message: "your session is not valid; run `warden login`" }, "session"],
+			[{ code: "HOST_AUTH", message: "your access to this host was removed" }, "session"],
+			[{ code: "HOST_ACCESS_REMOVED", message: "anything" }, "no-access"],
+			[{ code: "HOST_UNKNOWN", message: "no such host, or you may not use it" }, "no-access"],
+			[{ code: "HOST_OFFLINE", message: "the host is offline" }, "offline"],
+			[{ code: "HOST_OFFLINE", message: "the host is paused by an organization admin" }, "offline"],
+			[{ code: "HOST_PAUSED", message: "anything" }, "paused"],
+			[{ code: "HOST_EXPIRED", message: "session over" }, "expired"],
+			[{ code: "RELAY", message: "you have 8 channels open on this host" }, "relay"],
+			[{ code: "RELAY", message: "the relay is restarting; try again" }, "relay"],
+		];
+		for (const [frame, kind] of cases) {
+			const f = relayFailureFromError({ t: "error", code: frame.code as never, message: frame.message });
+			expect(f.kind).toBe(kind);
+		}
+	});
+
+	test("an error frame with a code this build does not know is a relay failure with the relay's message", () => {
+		expect(relayFailureOfFrame('{"t":"error","code":"HOST_FUTURE","message":"the runner is being moved"}')).toEqual({
+			kind: "relay",
+			message: "the runner is being moved",
+		});
+		expect(relayFailureOfFrame('{"t":"error","code":"HOST_PAUSED","message":"x"}')).toEqual({ kind: "paused" });
+		expect(relayFailureOfFrame('{"t":"error","code":7}')).toEqual({
+			kind: "relay",
+			message: "an error the relay did not describe",
+		});
+		expect(relayFailureOfFrame('{"t":"exit","code":0}')).toBeUndefined();
+		expect(relayFailureOfFrame("not json")).toBeUndefined();
+	});
+
+	test("each failure has fixed, plain copy; a line round-trips to its kind", () => {
+		const copy = (f: RelayFailure) => relayFailureCopy(f);
+		expect(copy({ kind: "offline" })).toBe(
+			"the runner is offline: start it again on that Mac (warden host service start), or pick another with warden host ls"
+		);
+		expect(copy({ kind: "paused" })).toBe(
+			"the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls"
+		);
+		expect(copy({ kind: "no-access" })).toBe("no such runner, or you do not have access");
+		expect(copy({ kind: "session" })).toBe("your session has expired: run warden login");
+		expect(copy({ kind: "relay", message: "you have 8 channels open on this host" })).toBe(
+			"the relay: you have 8 channels open on this host"
+		);
+		expect(copy({ kind: "closed", code: 1012 })).toContain("the relay is restarting (1012)");
+		expect(copy({ kind: "unreachable", where: "relay.test" })).toBe(
+			"cannot reach the relay (relay.test): check the network and try again (retryable)"
+		);
+		expect(copy({ kind: "closed", code: 1006 })).toBe(
+			"the relay closed the connection before the command ended (1006): try again"
+		);
+		const line = relayFailureLine({ kind: "paused" });
+		expect(line.endsWith("\n")).toBe(true);
+		expect(parseRelayFailureLine(`some noise\n${line}`)).toEqual({ kind: "paused", message: copy({ kind: "paused" }) });
+		expect(parseRelayFailureLine("ssh: connect to host x port 22: Connection refused")).toBeUndefined();
+	});
+});
+
+describe("dialRelay", () => {
+	test("an error before open is unreachable (retryable), a close after open is closed mid-command", async () => {
+		const a = new FakeSocket();
+		const first = dialWith(a);
+		a.onerror?.();
+		expect(await first.done).toBe(RELAY_FAILED);
+		expect(first.err.join("")).toContain("relay[unreachable]: cannot reach the relay (relay.test)");
+
+		const b = new FakeSocket();
+		const second = dialWith(b);
+		b.open();
+		b.onclose?.({ code: 1006 });
+		expect(await second.done).toBe(RELAY_FAILED);
+		expect(second.err.join("")).toContain("relay[closed]: the relay closed the connection before the command ended");
+	});
+
+	test("an error frame ends the dial with its fixed copy; exit passes the code through", async () => {
+		const a = new FakeSocket();
+		const first = dialWith(a);
+		a.open();
+		a.onmessage?.({ data: JSON.stringify({ t: "error", code: "HOST_UNKNOWN", message: "no such host" }) });
+		expect(await first.done).toBe(RELAY_FAILED);
+		expect(first.err.join("")).toBe("relay[no-access]: no such runner, or you do not have access\n");
+
+		const b = new FakeSocket();
+		const second = dialWith(b);
+		b.open();
+		b.onmessage?.({ data: JSON.stringify({ t: "exit", code: 2 }) });
+		expect(await second.done).toBe(2);
+		expect(second.err).toEqual([]);
+	});
+
+	test("a 1012 close (relay restarting) before any output is dialled once more; twice fails with its own line", async () => {
+		const a = new FakeSocket();
+		const b = new FakeSocket();
+		const retried = dialWith([a, b]);
+		a.open();
+		a.onclose?.({ code: 1012 });
+		for (let i = 0; i < 50 && b.onopen === null; i++) await Bun.sleep(2);
+		b.open();
+		b.onmessage?.({ data: JSON.stringify({ t: "exit", code: 0 }) });
+		expect(await retried.done).toBe(0);
+		expect(retried.connects).toHaveLength(2);
+
+		const c = new FakeSocket();
+		const d = new FakeSocket();
+		const twice = dialWith([c, d]);
+		c.open();
+		c.onclose?.({ code: 1012 });
+		for (let i = 0; i < 50 && d.onopen === null; i++) await Bun.sleep(2);
+		d.open();
+		d.onclose?.({ code: 1012 });
+		expect(await twice.done).toBe(RELAY_FAILED);
+		expect(twice.err.join("")).toContain("relay[closed]: the relay is restarting (1012)");
+	});
+
+	test("a 1012 close after output reached the caller is not retried", async () => {
+		const a = new FakeSocket();
+		const once = dialWith([a, new FakeSocket()]);
+		a.open();
+		const { encodeData } = await import("./relay-protocol");
+		a.onmessage?.({ data: encodeData(1, 0, new TextEncoder().encode("hi")).buffer });
+		a.onclose?.({ code: 1012 });
+		expect(await once.done).toBe(RELAY_FAILED);
+		expect(once.connects).toHaveLength(1);
+	});
+});

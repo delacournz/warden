@@ -41,6 +41,8 @@ export type FakeServer = {
 	rtcIce: { status: number; body: unknown };
 	/** answer `POST /v1/billing/topups` with this error (403 `BILLING_ROLE`) */
 	topupError?: { status: number; body: Record<string, unknown> };
+	/** `GET /v1/hosts`: the organization's runners as the API sends them (`Host` rows) */
+	hosts: unknown[];
 };
 
 type Request = { method: string; path: string; body: Record<string, unknown>; query: URLSearchParams };
@@ -84,6 +86,7 @@ const PUBLIC: Record<string, Handler> = {
 
 const AUTHED: Record<string, Handler> = {
 	"GET /v1/me": (server) => json(server.me),
+	"GET /v1/hosts": (server) => json(server.hosts),
 	"POST /api/auth/sign-out": () => json({ success: true }),
 	"GET /api/auth/organization/list": (server) => json(server.orgs),
 	"POST /api/auth/organization/set-active": (_, req) => json({ id: req.body.organizationId }),
@@ -237,6 +240,7 @@ export function fakeServer(
 			{ id: "l1", kind: "grant", amountUsd: 2, createdAt: "2026-10-30T00:00:00.000Z" },
 		],
 		machines: [],
+		hosts: [],
 		rtcIce: { status: 200, body: FAKE_RTC_ICE },
 		fetch: async (input, init) => {
 			const url = new URL(input);
