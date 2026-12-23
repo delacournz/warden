@@ -8,6 +8,7 @@ import {
 	frontmostDataSchema,
 	healthDataSchema,
 	launchDataSchema,
+	MAX_LINE_BYTES,
 	mapWireError,
 	orientationDataSchema,
 	parseLine,
@@ -74,6 +75,43 @@ describe("createLineSplitter", () => {
 		const all = bytes("é\n");
 		expect(splitter.push(all.slice(0, 1))).toEqual([]);
 		expect(splitter.push(all.slice(1))).toEqual(["é"]);
+	});
+
+	test("past the line cap it reports an error and drops the line instead of growing", () => {
+		const errors: Error[] = [];
+		const splitter = createLineSplitter({ maxLineBytes: 8, onOverflow: (e) => errors.push(e) });
+		expect(splitter.push(bytes("12345"))).toEqual([]);
+		expect(splitter.push(bytes("6789"))).toEqual([]);
+		expect(errors).toHaveLength(1);
+		expect(splitter.overflowed()).toBe(true);
+		expect(splitter.rest()).toBe("");
+		expect(splitter.push(bytes("more-of-the-same-line"))).toEqual([]);
+		expect(splitter.rest()).toBe("");
+		expect(splitter.push(bytes("tail\nok\n"))).toEqual(["ok"]);
+		expect(errors).toHaveLength(1);
+	});
+
+	test("a complete line over the cap in one chunk is dropped and reported", () => {
+		const errors: Error[] = [];
+		const splitter = createLineSplitter({ maxLineBytes: 4, onOverflow: (e) => errors.push(e) });
+		expect(splitter.push(bytes("toolong\nok\n"))).toEqual(["ok"]);
+		expect(errors).toHaveLength(1);
+	});
+
+	test("unbounded by default: a line past MAX_LINE_BYTES is kept unless a cap is asked for", () => {
+		const big = "x".repeat(MAX_LINE_BYTES + 1);
+		const splitter = createLineSplitter();
+		expect(splitter.push(bytes(`${big}\nok\n`))).toEqual([big, "ok"]);
+		expect(splitter.overflowed()).toBe(false);
+	});
+
+	test("MAX_LINE_BYTES is 8 MiB, and a cap counts UTF-8 bytes", () => {
+		expect(MAX_LINE_BYTES).toBe(8 * 1024 * 1024);
+		const errors: Error[] = [];
+		const splitter = createLineSplitter({ maxLineBytes: 4, onOverflow: (e) => errors.push(e) });
+		expect(splitter.push(bytes("éé\n"))).toEqual(["éé"]);
+		expect(splitter.push(bytes("ééé\n"))).toEqual([]);
+		expect(errors).toHaveLength(1);
 	});
 
 	test("many lines in one chunk", () => {

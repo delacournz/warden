@@ -1,6 +1,7 @@
 import { BARE_CLAIM_AGENT_TTL_MS, DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
 import { formatDuration } from "@delacour/warden-core/duration";
 import { resolveHeadless } from "@delacour/warden-core/headless";
+import { processAlive } from "@delacour/warden-core/liveness";
 import type { Owner, Platform } from "@delacour/warden-core/types";
 import { maybeAutoGc } from "../autogc";
 import {
@@ -21,6 +22,7 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import type { ClaimJson } from "../contracts/claim.schema";
 import { SCHEMA_VERSIONS } from "../contracts/versions";
+import type { RelayAdmission } from "../hosts/policy-claim";
 import { emit, heading, note, reportError, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import { canPrompt, pickPhysical, reportPick } from "../physical-pick";
@@ -70,6 +72,31 @@ function conflictingFlags(opts: ClaimOpts): string | undefined {
 	return undefined;
 }
 
+/**
+ * A caller the relay vouched for (a host owner with an org, via `__host-serve --relay-owner`) is admitted by the
+ * runner policy the uplink stored (`hosts/policy-claim.ts`), asked by the claim under the store lock right before
+ * its leases are inserted: `exclusive` refuses (exit 2), the device cap and the RAM/CPU ceilings hold the claim
+ * within its own `--wait`. A repeat under an idempotency key on record is never asked. Local and ssh callers: none.
+ */
+async function relayAdmissionFor(ctx: CommandContext, owner: Owner): Promise<RelayAdmission | undefined> {
+	if (owner.kind !== "host" || owner.org === undefined) return undefined;
+	const { relayAdmission } = await import("../hosts/policy-claim");
+	return relayAdmission({ store: ctx.store(), owner, pidAlive: processAlive });
+}
+
+/** The background gc, except for a relay caller on a runner with limits: gc can boot devices (Android snapshot builds, the warm pool) outside any lease. */
+function afterClaimGc(ctx: CommandContext, relay: RelayAdmission | undefined): void {
+	if (relay === undefined || !relay.limited()) maybeAutoGc(ctx);
+}
+
+/** A failed claim's exit: 2 for the runner policy's refusal (`exclusive`), else the claim error's own code. */
+function claimFailed(ctx: CommandContext, relay: RelayAdmission | undefined, error: string): number {
+	const refused = relay?.refused();
+	if (refused === undefined) return reportClaimFailure(ctx, "claim", error);
+	reportError(ctx, "claim", refused);
+	return 2;
+}
+
 /** Lease, then boot / create as needed; a spinner covers the (possibly minutes-long) boot. */
 async function claim(ctx: CommandContext, platformArg: string | undefined, opts: ClaimOpts): Promise<number> {
 	const { color } = ctx.ui;
@@ -95,6 +122,7 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 	// before the spinner and any lease: several usable phones are asked about, or refused (ambiguous_device, exit 2)
 	const picked = await pickPhysical(ctx, owner, [flags.data], { prompt: canPrompt(ctx, { json: opts.json }) });
 	if (picked.kind !== "ok") return reportPick(ctx, "claim", picked);
+	const relay = await relayAdmissionFor(ctx, owner);
 	const claimFlags = picked.flags[0] ?? flags.data;
 	const { count, profile, physical } = claimFlags.request;
 	const kind = physical ? "physical" : profile;
@@ -106,6 +134,7 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 		async (sctx, spinner) => {
 			const result = await claimWithFlags(sctx, owner, claimFlags, leasePidFor(owner), {
 				...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+				...(relay !== undefined ? { admission: relay.admission } : {}),
 			});
 			if (result.success) spinner.succeed(`claimed ${result.data.claimed.map((c) => c.device.name).join(", ")}`);
 			else spinner.fail(`claim failed`);
@@ -113,8 +142,8 @@ async function claim(ctx: CommandContext, platformArg: string | undefined, opts:
 		}
 	);
 	// after the claim: its own leases keep the background gc off the devices it just took (16-1)
-	maybeAutoGc(ctx);
-	if (!outcome.success) return reportClaimFailure(ctx, "claim", outcome.error);
+	afterClaimGc(ctx, relay);
+	if (!outcome.success) return claimFailed(ctx, relay, outcome.error);
 	if (opts.slim === false) hintSlimmed(ctx, outcome.data);
 	if (shortLived) {
 		warn(

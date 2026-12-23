@@ -9,7 +9,9 @@ import {
 } from "@delacour/warden-core/golden/android-snapshot-pending";
 import { goldenKey, goldenName } from "@delacour/warden-core/golden/golden";
 import { fakeHost, IPHONE_17, RUNTIME_BUILD, RUNTIME_ID } from "@delacour/warden-core/golden/golden.testing";
+import { HOST_OWNER_ENV, hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
 import { androidGoldenDeps } from "../golden-deps";
+import { POLICY_META } from "../hosts/policy";
 import { scriptedUi, type TestContext, testContext } from "../testing";
 import { createGoldenCommand } from "./golden";
 
@@ -30,6 +32,51 @@ function setup(argv: string[], host: ReturnType<typeof fakeHost>): TestContext {
 	ctx.env = { ...ctx.env, WARDEN_SESSION_ID: "me" };
 	return ctx;
 }
+
+describe("golden ensure under the runner policy", () => {
+	const relay = hostOwnerEnv({ kind: "host", machineId: "mach-a", user: "user-a", org: "org-1" });
+	const ssh = hostOwnerEnv({ kind: "host", machineId: "mach-c", user: "user-c" });
+	const capped = JSON.stringify({ maxDevices: 2, maxMemPct: null, maxCpuPct: null, exclusive: false });
+
+	function served(argv: string[], owner: string, policy: string | undefined) {
+		const host = fakeHost({ migrationPolls: 0 });
+		const c = setup(argv, host);
+		c.env[HOST_OWNER_ENV] = owner;
+		if (policy !== undefined) c.db.setMeta(POLICY_META, policy);
+		return { c, host };
+	}
+
+	test("a relay caller is refused (exit 2) while the runner has a limit, on both platforms; nothing is booted", async () => {
+		for (const argv of [
+			["ensure", "--json"],
+			["ensure", "--platform", "android", "--json"],
+		]) {
+			const { c, host } = served(argv, relay, capped);
+			expect(await createGoldenCommand(instant).run(c)).toBe(2);
+			expect([...c.stdout, ...c.stderr].join("\n")).toContain("runner limits");
+			expect(host.calls.some((call) => call.includes("boot") || call.includes("create"))).toBe(false);
+			ctx?.cleanup();
+			ctx = undefined;
+		}
+	});
+
+	test("a relay caller with no limit set, an ssh caller and a local caller build as before", async () => {
+		const open = JSON.stringify({ maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false });
+		for (const [owner, policy] of [
+			[relay, open],
+			[relay, undefined],
+			[ssh, capped],
+		] as const) {
+			const { c } = served(["ensure", "--json"], owner, policy);
+			expect(await createGoldenCommand(instant).run(c)).toBe(0);
+			ctx?.cleanup();
+			ctx = undefined;
+		}
+		const local = setup(["ensure", "--json"], fakeHost({ migrationPolls: 0 }));
+		local.db.setMeta(POLICY_META, capped);
+		expect(await createGoldenCommand(instant).run(local)).toBe(0);
+	});
+});
 
 describe("warden golden", () => {
 	test("ensure builds once, then reuses", async () => {

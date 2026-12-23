@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { openStore } from "@delacour/warden-core/store";
+import { ENROLLMENT_META, uplinkTokenPath } from "../hosts/enroll-store";
+import { POLICY_META } from "../hosts/policy";
 import { startFakeRelay } from "../hosts/relay.testing";
 
 const CLI = join(import.meta.dir, "..", "cli.ts");
@@ -38,6 +41,21 @@ async function warden(args: string[], e: Record<string, string | undefined>) {
 	return { code, stdout, stderr };
 }
 
+/** An enrolled runner home: the pin (org, relay) in the store and the credential file, as `warden host enroll` leaves them. */
+function enrolledHome(relayUrl: string, credential: string): string {
+	const dir = home();
+	const store = openStore(join(dir, "warden.db"));
+	store.setMeta(
+		ENROLLMENT_META,
+		JSON.stringify({ hostId: "h1", organizationId: "org-1", apiUrl: "https://api.test", relayUrl, enrolledAt: 1 })
+	);
+	store.close();
+	const file = uplinkTokenPath({ WARDEN_HOME: dir });
+	mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+	writeFileSync(file, `${credential}\n`, { mode: 0o600 });
+	return dir;
+}
+
 async function online(url: string): Promise<void> {
 	for (let i = 0; i < 200; i++) {
 		const res = await fetch(`${url}/v1/hosts`, { headers: { Authorization: "Bearer user-token" } });
@@ -55,10 +73,14 @@ describe("warden host uplink ↔ host add --cloud (fake warden-api relay)", () =
 			userToken: "user-token",
 			name: "ci",
 			expiresAt: 4_102_444_800_000,
+			policy: { t: "policy", maxDevices: 3, maxMemPct: 90, maxCpuPct: null, exclusive: false },
 		});
 		cleanups.push(() => relay.stop());
+		const hostHome = enrolledHome(relay.relayUrl, "host-token");
+		// PATH holds only bun: no xcrun, adb, vm_stat or sysctl, so the first `stat` does not wait on this machine's
+		// simulator and emulator inventory (a cold `xcrun simctl list` on a CI Mac outlasts the wait below)
 		const uplink = Bun.spawn([process.execPath, CLI, "host", "uplink"], {
-			env: env(home(), { WARDEN_HOST_TOKEN: "host-token", WARDEN_API_URL: relay.url }),
+			env: env(hostHome, { PATH: dirname(process.execPath) }),
 			stdout: "ignore",
 			stderr: "pipe",
 			stdin: "ignore",
@@ -68,6 +90,12 @@ describe("warden host uplink ↔ host add --cloud (fake warden-api relay)", () =
 			await uplink.exited;
 		});
 		await online(relay.url);
+		for (let i = 0; i < 100 && !relay.hostFrames.some((f) => f.t === "stat"); i++) await Bun.sleep(50);
+		expect(relay.hostFrames[0]?.t).toBe("hello");
+		expect(relay.hostFrames.some((f) => f.t === "stat")).toBe(true);
+		const stored = openStore(join(hostHome, "warden.db"));
+		expect(JSON.parse(stored.getMeta(POLICY_META) ?? "{}")).toMatchObject({ maxDevices: 3, maxMemPct: 90 });
+		stored.close();
 
 		const laptop = env(home(), { WARDEN_TOKEN: "user-token", WARDEN_API_URL: relay.url });
 		const added = await warden(["host", "add", "ci", "--cloud", "--json"], laptop);

@@ -53,7 +53,8 @@ describe("servicePlist", () => {
 				"\t</array>",
 			].join("\n")
 		);
-		expect(xml).toContain("<key>KeepAlive</key>\n\t<true/>");
+		// restarted after a crash (non-zero exit), not after a final relay close (exit 0): no restart loop, no two Macs fighting
+		expect(xml).toContain("<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>");
 		expect(xml).toContain("<key>RunAtLoad</key>\n\t<true/>");
 		expect(xml).toContain(`<string>${join(s.home, ".warden/logs/host-uplink.log")}</string>`);
 		expect(xml).toContain(`<string>${join(s.home, ".warden/logs/host-uplink.err.log")}</string>`);

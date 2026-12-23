@@ -7,8 +7,10 @@ import { uplinkTokenPath } from "./enroll-store";
 
 /**
  * The uplink as a per-user LaunchAgent (`~/Library/LaunchAgents/nz.co.warden.host-uplink.plist`), not a
- * LaunchDaemon: Simulator needs the logged-in GUI session, so the agent runs in `gui/<uid>`. `KeepAlive` restarts
- * it whenever it exits; `stop` therefore boots it out instead of killing it. `launchctl` runs through the injected
+ * LaunchDaemon: Simulator needs the logged-in GUI session, so the agent runs in `gui/<uid>`. `KeepAlive` with
+ * `SuccessfulExit: false` restarts it after a crash (non-zero exit) but not after the uplink exits 0 on a final
+ * relay close (credential refused or revoked, another uplink took over), so it never loops against a refusal;
+ * `stop` boots it out instead of killing it. `launchctl` runs through the injected
  * exec and every path comes from the injected env (`HOME`, `WARDEN_HOME`), so tests touch neither.
  */
 
@@ -96,7 +98,10 @@ export function servicePlist(o: {
 		"\t<key>RunAtLoad</key>",
 		"\t<true/>",
 		"\t<key>KeepAlive</key>",
-		"\t<true/>",
+		"\t<dict>",
+		"\t\t<key>SuccessfulExit</key>",
+		"\t\t<false/>",
+		"\t</dict>",
 		"\t<key>ProcessType</key>",
 		str("Interactive", "\t"),
 		"\t<key>ThrottleInterval</key>",

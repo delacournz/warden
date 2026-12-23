@@ -1,71 +1,94 @@
 import { readFileSync } from "node:fs";
+import { cpus, totalmem } from "node:os";
+import { processAlive } from "@delacour/warden-core/liveness";
 import { err, ok, type Result } from "@delacour/warden-types/result";
+import { resolveOwner } from "../claim-flags";
+import { relayChannelEnv } from "../commands/host-serve";
 import type { CommandContext } from "../context";
 import { note, reportError } from "../output";
-import { DEFAULT_API_URL } from "../remote/credentials";
-import { readEnrollment } from "./enroll-store";
-import { runUplink, UPLINK_FINAL_CODES } from "./uplink";
+import { currentBuild } from "../update/build-info";
+import { readEnrollment, validateRelayUrl } from "./enroll-store";
+import { createMeasurer } from "./measure";
+import { saveMeasured, savePolicy, saveStatSent } from "./policy";
+import type { RelayStat } from "./relay-protocol";
+import { buildStat, readStatInput } from "./stat";
+import { runUplink, type UplinkOptions } from "./uplink";
 
-export type UplinkFlags = { api?: string; tokenFile?: string };
+export type UplinkFlags = { tokenFile?: string };
 
 const SCOPE = "host uplink";
 
-/** The host token: `--token-file`, else `WARDEN_HOST_TOKEN` (never a flag value: argv is world-readable in ps). */
-export function hostToken(env: Record<string, string | undefined>, tokenFile: string | undefined): Result<string> {
-	if (tokenFile !== undefined) {
-		try {
-			const token = readFileSync(tokenFile, "utf8").trim();
-			return token ? ok(token) : err(`--token-file ${tokenFile} is empty`);
-		} catch (e) {
-			return err(`--token-file ${tokenFile}: ${e instanceof Error ? e.message : String(e)}`);
-		}
+/** The host credential from its file (never a flag value or env: argv and env are readable by other processes). */
+export function hostToken(tokenFile: string): Result<string> {
+	try {
+		const token = readFileSync(tokenFile, "utf8").trim();
+		return token ? ok(token) : err(`the credential file ${tokenFile} is empty: enrol again (warden host enroll)`);
+	} catch (e) {
+		const code = e instanceof Error && "code" in e ? String(e.code) : "unreadable";
+		return err(`cannot read the credential file ${tokenFile} (${code}): enrol again (warden host enroll)`);
 	}
-	const token = env.WARDEN_HOST_TOKEN?.trim();
-	return token ? ok(token) : err("no host token: set WARDEN_HOST_TOKEN or pass --token-file <file>");
 }
 
-export function uplinkApi(env: Record<string, string | undefined>, api: string | undefined): string {
-	return (api ?? env.WARDEN_API_URL ?? DEFAULT_API_URL).replace(/\/+$/, "");
+/** What the uplink dials with: the enrolment's relay, org and credential. */
+export type UplinkTarget = { relayUrl: string; organizationId: string; hostToken: string };
+
+export function uplinkTarget(ctx: CommandContext, flags: UplinkFlags): Result<UplinkTarget> {
+	const enrollment = readEnrollment(ctx);
+	if (enrollment === undefined) return err("this Mac is not enrolled as a runner: run warden host enroll first");
+	const relay = validateRelayUrl(enrollment.relayUrl);
+	if (!relay.success) return relay;
+	const token = hostToken(flags.tokenFile ?? enrollment.tokenFile);
+	if (!token.success) return token;
+	return ok({ relayUrl: relay.data, organizationId: enrollment.organizationId, hostToken: token.data });
 }
 
 /**
- * Where the uplink dials and which credential file it reads. An explicit `--api` or `WARDEN_HOST_TOKEN` wins; otherwise
- * an enrolled host (`warden host enroll`) dials the relay its pin names with the stored credential, so the service's
- * `--token-file` and a bare `warden host uplink` reach the relay the enroll reply pinned, not the default API.
+ * One `stat` per call: measure (RAM, CPU), store the 3-sample average for the policy's ceilings, then the
+ * `warden capacity` / `warden queue` figures as relay claims see them (capacity on).
  */
-export function uplinkTarget(
-	ctx: Pick<CommandContext, "env" | "store">,
-	flags: UplinkFlags
-): { apiUrl: string; tokenFile: string | undefined } {
-	const explicit =
-		flags.api !== undefined || (flags.tokenFile === undefined && Boolean(ctx.env.WARDEN_HOST_TOKEN?.trim()));
-	const pin = explicit ? undefined : readEnrollment(ctx);
-	if (pin !== undefined) return { apiUrl: pin.relayUrl, tokenFile: flags.tokenFile ?? pin.tokenFile };
-	return { apiUrl: uplinkApi(ctx.env, flags.api), tokenFile: flags.tokenFile };
+export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
+	const measurer = createMeasurer({ exec: ctx.exec, platform: process.platform, totalMem: totalmem(), cpus });
+	const owner = resolveOwner(ctx);
+	const relayCtx: CommandContext = { ...ctx, env: relayChannelEnv(ctx.env) };
+	return async () => {
+		const sample = await measurer.sample();
+		saveMeasured(ctx.store(), sample.average, ctx.now());
+		return buildStat(await readStatInput(relayCtx, owner, sample.latest, processAlive));
+	};
 }
 
-/** `warden host uplink`: hold the uplink (redialling) until Ctrl-C / SIGTERM or warden-api ends it for good. */
+/**
+ * `warden host uplink`: hold the uplink (redialling) until Ctrl-C / SIGTERM or the relay ends it for good. A final
+ * close (credential refused or revoked, replaced by another uplink, session over) or a relay too old exits 0 with
+ * the reason on stderr, so the LaunchAgent (`KeepAlive` → `SuccessfulExit: false`) does not restart it into the
+ * same refusal; a crash exits non-zero and is restarted.
+ */
 export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promise<number> {
 	const target = uplinkTarget(ctx, flags);
-	const token = hostToken(ctx.env, target.tokenFile);
-	if (!token.success) {
-		reportError(ctx, SCOPE, token.error);
-		return 1;
+	if (!target.success) {
+		// exit 0: a restart cannot fix a missing enrolment or credential, so the LaunchAgent (SuccessfulExit false) stops here
+		reportError(ctx, SCOPE, `not starting: ${target.error}`);
+		return 0;
 	}
 	const stop = new AbortController();
 	const onSignal = () => stop.abort();
 	process.on("SIGINT", onSignal);
 	process.on("SIGTERM", onSignal);
 	const { WARDEN_HOST_TOKEN: _, ...env } = ctx.env;
+	const options: UplinkOptions = {
+		...target.data,
+		env,
+		hello: { version: currentBuild().version, os: process.platform, arch: process.arch },
+		stat: statSource(ctx),
+		onStatSent: () => saveStatSent(ctx.store(), ctx.now()),
+		onPolicy: (policy) => savePolicy(ctx.store(), policy),
+		signal: stop.signal,
+		log: (line) => note(ctx, `${SCOPE}: ${line}`),
+	};
 	try {
-		const code = await runUplink({
-			apiUrl: target.apiUrl,
-			hostToken: token.data,
-			env,
-			signal: stop.signal,
-			log: (line) => note(ctx, `${SCOPE}: ${line}`),
-		});
-		return UPLINK_FINAL_CODES.includes(code) ? 1 : 0;
+		const outcome = await runUplink(options);
+		if (outcome.kind !== "stopped") reportError(ctx, SCOPE, outcome.message);
+		return 0;
 	} finally {
 		process.off("SIGINT", onSignal);
 		process.off("SIGTERM", onSignal);

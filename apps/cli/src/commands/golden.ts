@@ -87,9 +87,27 @@ async function lsAndroid(ctx: CommandContext, sleep: Sleep | undefined, json: bo
 	return 0;
 }
 
+/**
+ * A golden build boots (iOS: a new sim; Android: the AVD's emulator) outside any lease, so the runner policy's
+ * device cap, ceilings and exclusive use cannot count it: a relay caller is refused while the runner sets any limit.
+ * Local and ssh callers, and relay callers on a runner with no limits, build as before.
+ */
+async function relayRefusal(ctx: CommandContext): Promise<string | undefined> {
+	const owner = resolveOwner(ctx);
+	if (owner.kind !== "host" || owner.org === undefined) return undefined;
+	const { hasLimits, readPolicy } = await import("../hosts/policy");
+	if (!hasLimits(readPolicy(ctx.store()))) return undefined;
+	return "this runner has runner limits set, so golden images are built on it by its owner only: claim a device instead";
+}
+
 async function ensure(ctx: CommandContext, sleep: Sleep | undefined, opts: EnsureOpts): Promise<number> {
 	const platform = platformOf(ctx, opts);
 	if (platform === undefined) return 1;
+	const refused = await relayRefusal(ctx);
+	if (refused !== undefined) {
+		reportError(ctx, "golden ensure", refused);
+		return 2;
+	}
 	if (platform === "android") return ensureAndroid(ctx, sleep, opts);
 	const { color } = ctx.ui;
 	const profile = opts.profile ?? DEFAULT_PROFILE.ios;

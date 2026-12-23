@@ -4,6 +4,7 @@ import type { CommandContext } from "../context";
 import { emit } from "../output";
 import type { EnrollDeps } from "./enroll";
 import { readEnrollment } from "./enroll-store";
+import { readStatSent } from "./policy";
 import { describeService, serviceStatus } from "./service";
 
 /**
@@ -58,6 +59,13 @@ function tokenFileProblem(path: string): string | undefined {
 	return mode & 0o077 ? `credential file ${path} is mode ${mode.toString(8)}, not 600: chmod 600 it` : undefined;
 }
 
+/** When the uplink last sent a `stat` (it stores the time after each one). */
+function lastStat(ctx: CommandContext): string {
+	const at = readStatSent(ctx.store());
+	if (at === undefined) return "no stat sent yet";
+	return `last stat sent ${Math.max(0, Math.round((ctx.now() - at) / 1000))}s ago`;
+}
+
 export async function hostLocalDoctor(
 	ctx: CommandContext,
 	flags: { json?: true },
@@ -86,7 +94,9 @@ export async function hostLocalDoctor(
 	if ((ctx.os ?? process.platform) === "darwin") {
 		if (enrollment !== undefined) {
 			const state = await serviceStatus({ env: ctx.env, exec: ctx.exec, uid: deps.uid ?? process.getuid?.() ?? 0 });
-			checks.push({ name: "service", ok: state.kind === "running", detail: describeService(state) });
+			const running = state.kind === "running";
+			const detail = running ? `${describeService(state)}, ${lastStat(ctx)}` : describeService(state);
+			checks.push({ name: "service", ok: running, detail });
 		}
 		const [pmset, autoLogin, disabled] = await Promise.all([
 			ctx.exec(["pmset", "-g"]),

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { el, type FakeDriver, fakeDriver, snapshotOf } from "../driver.testing";
+import { MAX_LINE_BYTES } from "../ios/simd-protocol";
 import { APP_OPS, DRIVER_OPS, OPTIONAL_OPS, STREAM_OPS } from "./remote-protocol";
 import {
 	ARG_POLICY,
@@ -31,11 +32,13 @@ type Rig = {
 	/** a scratch dir outside both roots */
 	outside: string;
 	request(op: string, args: unknown[]): Promise<Reply>;
+	/** bytes straight onto the wire */
+	raw(text: string): void;
 	streamStarts: Record<string, unknown>[];
 };
 
 /** A served fake driver on in-memory pipes, its roots in a fresh tmp dir, raw requests straight onto the wire. */
-function rig(): Rig {
+function rig(o: { maxQueued?: number; maxLineBytes?: number; hang?: Promise<never> } = {}): Rig {
 	const base = realpathSync(mkdtempSync(join(tmpdir(), "remote-policy-")));
 	dirs.push(base);
 	const roots: PathRoots = { uploads: join(base, "home", "uploads"), staging: join(base, "home", "camera", "SIM-1") };
@@ -49,6 +52,10 @@ function rig(): Rig {
 		id: "SIM-1",
 		onCall: (call) => (call.method === "screenshot" ? { data: { png: new Uint8Array([1, 2, 3]) } } : undefined),
 	});
+	if (o.hang !== undefined) {
+		const hang = o.hang;
+		Object.assign(driver, { health: () => hang });
+	}
 	const streamStarts: Record<string, unknown>[] = [];
 	const stream: StreamService = {
 		start: async (params) => {
@@ -66,6 +73,10 @@ function rig(): Rig {
 		driver,
 		stream,
 		pathRoots: roots,
+		...(o.maxQueued !== undefined ? { maxQueued: o.maxQueued } : {}),
+		...(o.maxLineBytes !== undefined ? { maxLineBytes: o.maxLineBytes } : {}),
+		// a hung op never settles: stop() must not wait out its 5 s default, which is also bun's hook timeout
+		...(o.hang !== undefined ? { stopWaitMs: 50 } : {}),
 		input: toServer.readable,
 		write: (bytes) => {
 			void serverOut.write(bytes);
@@ -96,6 +107,9 @@ function rig(): Rig {
 		roots,
 		outside,
 		streamStarts,
+		raw(text) {
+			void writer.write(encoder.encode(text));
+		},
 		request(op, args) {
 			const id = next++;
 			const reply = new Promise<Reply>((resolve) => waiting.set(id, resolve));
@@ -336,5 +350,36 @@ describe("path-like parameters of served driver methods", () => {
 		for (const op of Object.values(KNOWN_PATH_PARAMS)) {
 			expect(ARG_POLICY[op as keyof typeof ARG_POLICY].kind).not.toBe("plain");
 		}
+	});
+});
+
+describe("served driver limits", () => {
+	test("past the queue bound a request is refused at once; the ones queued still run", async () => {
+		const r = rig({ maxQueued: 2, hang: new Promise<never>(() => undefined) });
+		void r.request("health", []);
+		void r.request("snapshot", []);
+		const third = await r.request("snapshot", []);
+		expect(third.result.success).toBe(false);
+		expect(third.result.error?.code).toBe("E_BAD_REQUEST");
+		expect(third.result.error?.message).toContain("busy");
+	});
+
+	test("the bound is per server, freed as ops finish", async () => {
+		const r = rig({ maxQueued: 1 });
+		for (let i = 0; i < 3; i++) expect((await r.request("snapshot", [])).result.success).toBe(true);
+	});
+
+	test("a line past the cap drops the client instead of buffering it", async () => {
+		const r = rig({ maxLineBytes: 64 });
+		r.raw(`${"x".repeat(200)}\n`);
+		const after = await Promise.race([r.request("snapshot", []), Bun.sleep(200).then(() => "dropped" as const)]);
+		expect(after).toBe("dropped");
+	});
+
+	test("with no maxLineBytes the cap is MAX_LINE_BYTES", async () => {
+		const r = rig();
+		r.raw(`${"x".repeat(MAX_LINE_BYTES + 1)}\n`);
+		const after = await Promise.race([r.request("snapshot", []), Bun.sleep(500).then(() => "dropped" as const)]);
+		expect(after).toBe("dropped");
 	});
 });
