@@ -42,6 +42,8 @@ With `--json`, stdout holds exactly one JSON document, success or failure, and e
 | why does this screen re-render? | `warden perf react --duration 10s` |
 | native CPU / hangs / leaks | `warden perf native --duration 10s` |
 | the boot queue and host budget | `warden capacity` · `warden queue` |
+| a device on your organization's runner Mac | `warden claim ios --host auto` · `warden host ls` ([guide](/docs/sims/hosts)) |
+| make this Mac a runner | `warden host enroll` (a code from the web app) |
 | a dev client per worktree | `warden dev` ([guide](/docs/sims/dev)) |
 | set an Expo app up for warden | `warden init` |
 | install warden + agent hooks, tab completion | `warden install` · `warden completion zsh` |
@@ -70,6 +72,8 @@ Lease iOS sims / Android emulators — reuse, boot or create — booted and read
 | `--adopt` | | allow allocating foreign (non-warden) devices |
 | `--slim` / `--no-slim` | config `slim`, `WARDEN_SLIM=0`, else on | iOS: boot and keep the claimed sims slim (see [`warden sim slim`](#warden-sim-slim-udid)); `--no-slim` leaves every daemon running. Ignored on Android. Also on `run`, `dev`, `batch` and `e2e` |
 | `--headless` / `--no-headless` | `WARDEN_HEADLESS`, else off | iOS: close the claimed sims' Simulator.app windows instead of tiling them; `--no-headless` overrides config and env. See [Headless e2e](/docs/sims/headless) |
+| `--host <name\|auto>` | | claim on another Mac: a host you added (`warden host add`), your organization's runner of that name, or `auto` (the least busy online runner). See [Hosts and runners](/docs/sims/hosts) |
+| `--view` | | with `--host` or `--remote`: open the device in the viewer and stay until it closes; closing releases it. One device, no `--json` |
 
 ### `warden capacity` / `warden queue`
 
@@ -779,6 +783,38 @@ warden perf tools install trace-processor [--yes] [--json]
 ```
 
 Downloads the pinned Perfetto `trace_processor_shell` (about 14 MB; sha256-verified, installed atomically) into `$WARDEN_HOME/tools/`. On a terminal it asks first; without a terminal it fails with `tool_missing` (exit 3) unless `--yes` is given. A progress bar (bytes, percent, MB/s) is drawn on stderr only, so `--json` stdout stays one document. Re-running reports `already installed`.
+
+## Hosts and runners
+
+Another Mac's devices, through warden's relay (an organization runner) or over ssh. The guide is [Hosts and runners](/docs/sims/hosts); these are the commands for a runner Mac and for finding runners.
+
+### `warden host enroll`
+
+On the runner Mac: join an organization with a one-time code (`wre_…`) an owner or admin made in the web app, then run the uplink as a LaunchAgent. The code is read from a hidden prompt, from `--token-file <file>` or from stdin, never as an argument. `--api <url>` (default `$WARDEN_API_URL`, else the hosted one; `https://` only, `http://` for localhost), `--no-service` (install no LaunchAgent; run `warden host uplink` yourself), `--json` (`{ hostId, organizationId, apiUrl, relayUrl, tokenFile, service }`, never the code or the credential). Stores the credential in `$WARDEN_HOME/hosts/uplink.token` (0600). Already enrolled: `warden host unenroll` first. A refused or used code: ask for a new one (codes are single-use and expire after 15 minutes).
+
+### `warden host unenroll`
+
+On the runner Mac: stop and remove the uplink LaunchAgent and delete the credential and the enrollment, on this Mac only. The runner stays listed in the web app until an owner or admin removes it there. Not enrolled: nothing to do, exit 0. `--json`: `{ unenrolled, hostId, stillListed, note }`.
+
+### `warden host service status | start | stop`
+
+On the runner Mac: the uplink LaunchAgent (`~/Library/LaunchAgents/nz.co.warden.host-uplink.plist`, logs in `$WARDEN_HOME/logs/host-uplink.log`). `status` exits 1 unless it is running; `start` rewrites it from the enrollment and starts it; `stop` stops it until the next login or `start`. `--json`: `{ plist, state }`.
+
+### `warden host uplink`
+
+On an enrolled runner Mac: keep the outbound connection to the relay that members' commands arrive through. The LaunchAgent runs it; run it by hand only with `--no-service`. `--token-file <file>` (default: the credential `host enroll` saved). Not enrolled, a credential the relay refused or revoked, another uplink for this runner taking over, or a hosted session ending: one line saying why and exit 0, so launchd does not restart it.
+
+### `warden host ls`
+
+Local hosts, then, when signed in, your organization's runners (`RUNNER`, `VIA`, `STATUS` `pending|online|offline|paused`, `WARDEN`, `HERE AS`). `--json`: `{ hosts, runners, runnersUnavailable? }`. Logged out or the API down: local hosts only, exit 0.
+
+### `warden host add <name> --cloud [--host-id <id>]`
+
+On a laptop, signed in: record one of your organization's runners under a local name, for a runner whose name a host you added over ssh already uses. `<name>` must be a new local name: a host already called `<name>`, ssh or not, is replaced without a warning. So for that case pass `--host-id <id>` (ids are in `warden host ls --json`) with another name, `warden host add <other-name> --cloud --host-id <id>`; without `--host-id` it picks the runner named `<name>`. Reads its warden version if it is online. Can't go with `--ssh`, `--identity`, `--proxy-command`, `--jump`, `--host-key` or `--granted`. `--json`: `{ host, warden }`. Not needed otherwise: `--host <name>` finds a runner by its name on first use.
+
+### `warden host doctor [name]`
+
+With a name: check that host (reachable, key accepted, same warden version, lease drift there); a runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns) and, on macOS, the LaunchAgent running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for sleep, automatic login off and Remote Login on. `--json`.
 
 ## Setup
 

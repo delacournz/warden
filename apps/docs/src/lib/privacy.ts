@@ -211,19 +211,24 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "So a live view works across strict NAT and firewalls. WebRTC encrypts the stream end to end, so the relay passes it on without being able to read it. `warden view --ice lan` makes no such request, and logged out `warden view` never asks for TURN.",
 			},
 			{
-				what: "When you enroll a Mac as your organization's runner with `warden host enroll`: the one-time enrollment code, the warden version, the operating system and processor type (such as `darwin`, `arm64`), and the Mac's total memory and number of performance and efficiency cores. Nothing else about the Mac, its user or its files",
+				what: "When you enroll a Mac as your organization's runner with `warden host enroll`: the one-time enrollment code, the warden version, the operating system and processor type (such as `darwin`, `arm64`), and the Mac's total memory and number of performance and efficiency cores. No name: an organization owner or admin names the runner in the web app. Nothing else about the Mac, its user or its files",
 				to: "Our own server, hosted by Railway",
 				why: "To add the Mac to your organization and size how many devices it can run. The server answers with a host credential, saved on that Mac in `~/.warden/hosts/uplink.token`, readable by you only, and never printed. The code works once and expires after 15 minutes. `warden host unenroll` deletes the credential on the Mac; an organization admin removes the runner in the web app.",
 			},
 			{
 				what: "While an enrolled runner is connected (`warden host uplink`): one outbound connection from the Mac to the relay address it was enrolled with, authenticated with its host credential. When it connects it says the protocol version, the warden version, the operating system, the processor type and what it supports. Then it carries the commands your organization's members send to the runner and their output",
 				to: "Our relay server, hosted by Railway",
-				why: "So members of your organization can use the runner's simulators and emulators without any inbound access to the Mac. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The relay sends back your organization's limits for the runner (device cap, memory and processor ceilings, exclusive use), which the Mac stores and applies to members' claims. The live view's picture and input go directly between machines, not through this connection.",
+				why: "So members of your organization can use the runner's simulators and emulators without any inbound access to the Mac. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The relay sends back your organization's limits for the runner (device cap, memory and processor ceilings, exclusive use), which the Mac stores and applies to members' claims. A live view's video goes directly between machines (or through the TURN relay above), not through this connection; the screenshot page and `warden ui` calls do go through it.",
 			},
 			{
 				what: "Every 15 seconds (give or take 3) while an enrolled runner is connected, a status report of counts and states only: `enforced`, `host` (`totalMemGb`, `perfCores`, `effCores`), `budget` (`memMb`, `cpu`, `maxUnits`), `usage` (`memMb`, `units`, `ios.booted`, `android.booted`), `pressure`, `blocked` (`ios`, `android`), `queue` (`depth`, `byReason`), `measured` (`memUsedPct`, `cpuUsedPct`) and `activeOwners`. No user names, labels, paths, process ids, device ids or lease ids",
 				to: "Our relay server, hosted by Railway",
 				why: "So your organization sees whether the runner is online, how busy it is and whether it has room for another device, and so warden can route members to a runner with room. It stops when the connection ends.",
+			},
+			{
+				what: "When you use your organization's runners from a laptop (`warden host ls`, `warden claim --host`, `warden host run`): your session token, to list the runners you can use, and for each command you run on one, your session token, your organization, a random identifier warden made for this laptop (kept in `~/.warden`, not the machine identifier above), the command with its arguments, and what the command reads and writes, such as an app build you install and the driver calls of `warden ui`",
+				to: "Our own server, for the list, and our relay server, which passes each command to the runner; both hosted by Railway",
+				why: "So the relay can check that you may use the runner and keep your leases apart from other members'. For each command it records who ran it, the command's name, how long it took and the bytes each way, which your organization's owners and admins see on the runner's page. It does not record the arguments or the data passed through.",
 			},
 			{
 				what: "Your organization's name and identifier, and the email address of each person who opens Revyl's dashboard: the organization's creator when the organization is set up, and any other member the first time they open it",
