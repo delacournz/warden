@@ -96,7 +96,7 @@ The Warden desktop app also has a dashboard: `warden desktop [--install] [--json
 
 `warden e2e` / `warden batch` are not run this way (they would run code on the host).
 
-Evidence back: `warden host fetch <name> perf <session id> [--out <dir>] [--json]` copies the session's directory (report, metrics, traces) into this machine's perf dir (`$WARDEN_HOME/perf/<id>`, so `warden perf report <id>` / `query` / `diff` read it here) or `--out`. Fetch before you release: the host sends a session only to whoever holds its device → `{ host, session, dir }`.
+Evidence back: `warden host fetch <name> perf <session id> [--out <dir>] [--json]` copies the session's directory (report, metrics, traces) into this machine's perf dir (`$WARDEN_HOME/perf/<id>`, so `warden perf report <id>` / `query` / `diff` read it here) or `--out`. Fetch before you release: the host sends a session only to whoever holds its device → `{ host, session, dir }`. The session names whoever held the device when it began only by hash (`target.holderTag`).
 
 A spec process reaches a host's device the same way when `WARDEN_HOST` (its name) and `WARDEN_HOST_DRIVER` (JSON argv of the ssh command that serves the driver) are set.
 

@@ -300,18 +300,22 @@ describe("runSessionCollector", () => {
 		});
 	});
 
-	test("another owner's live React profile is logged only by hash for a caller through a host", async () => {
-		const bob: HostOwner = { kind: "host", machineId: "mach-bob", user: "user-bob", org: "org-bob" };
-		const h = setup({ plan: { react: true }, maxDurationMs: 1_000 });
-		h.c.env[HOST_OWNER_ENV] = hostOwnerEnv({ kind: "host", machineId: "mach-alice", user: "user-alice" });
-		const runtime = runtimeCdp(fakeGlobal(fakeHook([fakeRenderer()])));
-		await startReactProfile(runtime, { owner: ownerKey(bob) });
-		h.deps.js.open = async () => ok({ ...runtime, close: () => undefined });
-		await runSessionCollector(h.c, h.perfDeps, h.deps, h.id, new AbortController().signal);
-		expect(states(h)).toMatchObject({ react: "failed" });
-		expect(h.log).toContain(`react: React profiling is already held by other ${ownerTag(bob)}`);
-		expect(h.log.join("\n")).not.toContain("user-bob");
-	});
+	for (const [who, env] of [
+		["started through a host", hostOwnerEnv({ kind: "host", machineId: "mach-alice", user: "user-alice" })],
+		["started on the host itself", undefined],
+	] as const)
+		test(`another owner's live React profile is logged only by hash (${who}): the log is sent with the session`, async () => {
+			const bob: HostOwner = { kind: "host", machineId: "mach-bob", user: "user-bob", org: "org-bob" };
+			const h = setup({ plan: { react: true }, maxDurationMs: 1_000 });
+			if (env !== undefined) h.c.env[HOST_OWNER_ENV] = env;
+			const runtime = runtimeCdp(fakeGlobal(fakeHook([fakeRenderer()])));
+			await startReactProfile(runtime, { owner: ownerKey(bob) });
+			h.deps.js.open = async () => ok({ ...runtime, close: () => undefined });
+			await runSessionCollector(h.c, h.perfDeps, h.deps, h.id, new AbortController().signal);
+			expect(states(h)).toMatchObject({ react: "failed" });
+			expect(h.log).toContain(`react: React profiling is already held by other ${ownerTag(bob)}`);
+			expect(h.log.join("\n")).not.toContain("user-bob");
+		});
 
 	test("no Metro target: js and react are failed, metrics still run, the socket is never opened", async () => {
 		const h = setup({ plan: { js: true, react: true, metrics: true }, maxDurationMs: 4_000 });

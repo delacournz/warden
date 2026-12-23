@@ -38,12 +38,11 @@ export const sessionSchema = z.object({
 	id: z.string().regex(SESSION_ID),
 	device: z.object({ udid: z.string(), platform: z.enum(["ios", "android"]), name: z.string().optional() }),
 	/**
-	 * who held the device when the session began: what the report says about observe vs mutate. `holder` is as the
-	 * session's starter saw it; `holderTag` is the holder's short hash, for a reader who may not see `holder`.
+	 * who held the device when the session began, when not the starter: only the holder's short hash (`ownerTag`),
+	 * never a name, because the session's directory is sent to whoever holds the device later.
 	 */
 	target: z.object({
 		udid: z.string(),
-		holder: z.string().optional(),
 		holderTag: z.string().optional(),
 		ownedByCaller: z.boolean(),
 	}),

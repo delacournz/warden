@@ -279,7 +279,6 @@ async function openSession(
 		},
 		target: {
 			udid: target.udid,
-			...(working.holder === undefined ? {} : { holder: working.holder }),
 			...(working.holderTag === undefined ? {} : { holderTag: working.holderTag }),
 			ownedByCaller: working.ownedByCaller,
 		},
