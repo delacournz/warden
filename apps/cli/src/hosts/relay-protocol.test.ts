@@ -1,5 +1,41 @@
 import { describe, expect, test } from "bun:test";
-import { decodeControl, decodeData, encodeData, STREAM } from "./relay-protocol";
+import golden from "./relay-frames.golden.json";
+import {
+	decodeControl,
+	decodeData,
+	encodeControl,
+	encodeData,
+	HOST_CAPS,
+	RELAY_CLOSE,
+	RELAY_LIMITS,
+	RELAY_PROTO,
+	type RelayControl,
+	STAT_INTERVAL_MS,
+	STAT_JITTER,
+	STAT_MISSED_OFFLINE,
+	STREAM,
+	type Stream,
+} from "./relay-protocol";
+
+const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
+const unhex = (s: string): Uint8Array => new Uint8Array(Buffer.from(s, "hex"));
+
+function isStream(n: number): n is Stream {
+	return n === STREAM.stdin || n === STREAM.stdout || n === STREAM.stderr;
+}
+
+const STAT: RelayControl = {
+	t: "stat",
+	enforced: true,
+	host: { totalMemGb: 36, perfCores: 10, effCores: 4 },
+	budget: { memMb: 27648, cpu: 6, maxUnits: null },
+	usage: { memMb: 5888, units: 3, ios: { booted: 1 }, android: { booted: 1 } },
+	pressure: "normal",
+	blocked: { ios: null, android: "cpu-budget" },
+	queue: { depth: 2, byReason: { "cpu-budget": 1, "behind-earlier": 1 } },
+	measured: { memUsedPct: 61.5, cpuUsedPct: 23 },
+	activeOwners: 2,
+};
 
 describe("relay frames", () => {
 	test("a data frame carries its stream and channel, then the bytes", () => {
@@ -28,5 +64,112 @@ describe("relay frames", () => {
 		for (const bad of ['{"t":"open","ch":1,"cmd":"ls"}', '{"t":"exit","ch":1}', '{"t":"nope"}', "not json", "[]"]) {
 			expect(decodeControl(bad)).toBeUndefined();
 		}
+	});
+});
+
+describe("relay protocol v2 frames", () => {
+	const frames: RelayControl[] = [
+		{ t: "hello", proto: 2, version: "0.0.0-example", os: "darwin", arch: "arm64", caps: ["stat", "policy"] },
+		STAT,
+		{ t: "policy", maxDevices: 4, maxMemPct: 80, maxCpuPct: 75, exclusive: false },
+		{ t: "policy", maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: true },
+		{ t: "open", ch: 3, cmd: ["ls"], owner: { machineId: "m1", user: "u1", org: "o1" } },
+		{ t: "open", cmd: ["ls"] },
+		{ t: "eof", ch: 3 },
+		{ t: "exit", code: 0 },
+		{ t: "error", code: "RELAY", message: "relay failed" },
+	];
+
+	for (const frame of frames) {
+		test(`${frame.t} round-trips through encode and decode`, () => {
+			expect(decodeControl(encodeControl(frame))).toStrictEqual(frame);
+		});
+	}
+
+	test("hello keeps a cap it does not know", () => {
+		const back = decodeControl('{"t":"hello","proto":2,"version":"1","os":"darwin","arch":"arm64","caps":["later"]}');
+		expect(back).toStrictEqual({ t: "hello", proto: 2, version: "1", os: "darwin", arch: "arm64", caps: ["later"] });
+	});
+
+	test("an open from a proto 1 relay (owner without org) still decodes, and no org is invented", () => {
+		const back = decodeControl('{"t":"open","ch":3,"cmd":["ls"],"owner":{"machineId":"m1","user":"u1"}}');
+		expect(back).toStrictEqual({ t: "open", ch: 3, cmd: ["ls"], owner: { machineId: "m1", user: "u1" } });
+	});
+
+	test("unknown extra keys are dropped, so a stat never carries names, labels, paths, pids, udids or lease ids", () => {
+		const leaky = {
+			...STAT,
+			user: "someone",
+			labels: ["x"],
+			usage: { ...STAT.usage, ios: { booted: 1, udids: ["U"] }, leaseIds: ["L"] },
+			host: { ...STAT.host, name: "a-mac", pid: 1 },
+		};
+		const back = decodeControl(JSON.stringify(leaky));
+		expect(back).toStrictEqual(STAT);
+		const wide = { ...STAT, user: "someone" };
+		expect(JSON.parse(encodeControl(wide))).not.toHaveProperty("user");
+	});
+
+	test("a queue reason this build does not know is dropped, not kept", () => {
+		const text = JSON.stringify({ ...STAT, queue: { depth: 2, byReason: { "cpu-budget": 1, later: 1, other: "x" } } });
+		expect(decodeControl(text)).toStrictEqual({ ...STAT, queue: { depth: 2, byReason: { "cpu-budget": 1 } } });
+	});
+});
+
+describe("golden frames (copied verbatim by the server)", () => {
+	test("is proto 2 and covers every control frame type", () => {
+		expect(golden.proto).toBe(RELAY_PROTO);
+		const types = new Set(golden.control.map((c) => c.json.t));
+		expect([...types].sort()).toEqual(["eof", "error", "exit", "hello", "open", "policy", "stat"]);
+		expect(golden.data.length).toBeGreaterThanOrEqual(3);
+		expect(golden.invalid.length).toBeGreaterThanOrEqual(10);
+	});
+
+	for (const frame of golden.control) {
+		test(`control ${frame.name} decodes and re-encodes to the same JSON`, () => {
+			const back = decodeControl(JSON.stringify(frame.json));
+			expect(back).toBeDefined();
+			if (back === undefined) return;
+			expect(JSON.parse(encodeControl(back))).toStrictEqual(frame.json);
+			expect(encodeControl(back)).toBe(JSON.stringify(frame.json));
+		});
+	}
+
+	for (const frame of golden.data) {
+		test(`data ${frame.name} decodes and re-encodes to the same bytes`, () => {
+			const back = decodeData(unhex(frame.hex));
+			expect<number | undefined>(back?.stream).toBe(frame.stream);
+			expect(back?.ch).toBe(frame.ch);
+			expect(hex(back?.payload ?? new Uint8Array())).toBe(frame.payloadHex);
+			if (!isStream(frame.stream)) throw new Error(`bad stream ${frame.stream}`);
+			expect(hex(encodeData(frame.stream, frame.ch, unhex(frame.payloadHex)))).toBe(frame.hex);
+		});
+	}
+
+	for (const frame of golden.invalid) {
+		test(`invalid ${frame.name} decodes to undefined`, () => {
+			expect(decodeControl(frame.text)).toBeUndefined();
+		});
+	}
+});
+
+describe("relay constants", () => {
+	test("limits, stat timing and known caps", () => {
+		expect(RELAY_PROTO).toBe(2);
+		expect(RELAY_LIMITS).toEqual({
+			maxFrameBytes: 1024 * 1024,
+			maxCmdWords: 64,
+			maxCmdBytes: 16 * 1024,
+			maxChannelsPerHost: 32,
+			maxChannelsPerUser: 8,
+		});
+		expect(STAT_INTERVAL_MS).toBe(15_000);
+		expect(STAT_JITTER).toBe(0.2);
+		expect(STAT_MISSED_OFFLINE).toBe(4);
+		expect(HOST_CAPS).toEqual(["stat", "policy"]);
+	});
+
+	test("close codes keep the meanings the uplink already gives them", () => {
+		expect(RELAY_CLOSE).toEqual({ tokenRefused: 4401, tokenRevoked: 4403, replaced: 4409, sessionEnded: 4410 });
 	});
 });

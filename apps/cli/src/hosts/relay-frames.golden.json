@@ -1,0 +1,364 @@
+{
+	"proto": 2,
+	"control": [
+		{
+			"name": "hello",
+			"direction": "host->relay",
+			"json": {
+				"t": "hello",
+				"proto": 2,
+				"version": "0.0.0-example",
+				"os": "darwin",
+				"arch": "arm64",
+				"caps": ["stat", "policy"]
+			}
+		},
+		{
+			"name": "hello.unknown-cap",
+			"direction": "host->relay",
+			"json": {
+				"t": "hello",
+				"proto": 2,
+				"version": "0.0.0-example",
+				"os": "darwin",
+				"arch": "arm64",
+				"caps": ["stat", "policy", "future-cap"]
+			}
+		},
+		{
+			"name": "stat",
+			"direction": "host->relay",
+			"json": {
+				"t": "stat",
+				"enforced": true,
+				"host": {
+					"totalMemGb": 36,
+					"perfCores": 10,
+					"effCores": 4
+				},
+				"budget": {
+					"memMb": 27648,
+					"cpu": 6,
+					"maxUnits": null
+				},
+				"usage": {
+					"memMb": 5888,
+					"units": 3,
+					"ios": {
+						"booted": 1
+					},
+					"android": {
+						"booted": 1
+					}
+				},
+				"pressure": "normal",
+				"blocked": {
+					"ios": null,
+					"android": "cpu-budget"
+				},
+				"queue": {
+					"depth": 2,
+					"byReason": {
+						"cpu-budget": 1,
+						"behind-earlier": 1
+					}
+				},
+				"measured": {
+					"memUsedPct": 61.5,
+					"cpuUsedPct": 23
+				},
+				"activeOwners": 2
+			}
+		},
+		{
+			"name": "stat.cold",
+			"direction": "host->relay",
+			"json": {
+				"t": "stat",
+				"enforced": false,
+				"host": {
+					"totalMemGb": 16,
+					"perfCores": 4,
+					"effCores": 4
+				},
+				"budget": {
+					"memMb": 8192,
+					"cpu": 2.4,
+					"maxUnits": 4
+				},
+				"usage": {
+					"memMb": 0,
+					"units": 0,
+					"ios": {
+						"booted": 0
+					},
+					"android": {
+						"booted": 0
+					}
+				},
+				"pressure": "unknown",
+				"blocked": {
+					"ios": null,
+					"android": null
+				},
+				"queue": {
+					"depth": 0,
+					"byReason": {}
+				},
+				"measured": {
+					"memUsedPct": null,
+					"cpuUsedPct": null
+				},
+				"activeOwners": 0
+			}
+		},
+		{
+			"name": "policy",
+			"direction": "relay->host",
+			"json": {
+				"t": "policy",
+				"maxDevices": 4,
+				"maxMemPct": 80,
+				"maxCpuPct": 75,
+				"exclusive": false
+			}
+		},
+		{
+			"name": "policy.no-limits",
+			"direction": "relay->host",
+			"json": {
+				"t": "policy",
+				"maxDevices": null,
+				"maxMemPct": null,
+				"maxCpuPct": null,
+				"exclusive": true
+			}
+		},
+		{
+			"name": "open.dial",
+			"direction": "laptop->relay",
+			"json": {
+				"t": "open",
+				"cmd": ["claim", "ios", "--json"]
+			}
+		},
+		{
+			"name": "open.uplink",
+			"direction": "relay->host",
+			"json": {
+				"t": "open",
+				"ch": 3,
+				"cmd": ["claim", "ios", "--json"],
+				"owner": {
+					"machineId": "0f1e2d3c4b5a6978",
+					"user": "user_example01",
+					"org": "org_example01"
+				}
+			}
+		},
+		{
+			"name": "open.uplink.proto1",
+			"direction": "relay->host",
+			"json": {
+				"t": "open",
+				"ch": 3,
+				"cmd": ["ls"],
+				"owner": {
+					"machineId": "0f1e2d3c4b5a6978",
+					"user": "user_example01"
+				}
+			}
+		},
+		{
+			"name": "eof.dial",
+			"direction": "laptop->relay",
+			"json": {
+				"t": "eof"
+			}
+		},
+		{
+			"name": "eof.uplink",
+			"direction": "relay->host",
+			"json": {
+				"t": "eof",
+				"ch": 3
+			}
+		},
+		{
+			"name": "exit.uplink",
+			"direction": "host->relay",
+			"json": {
+				"t": "exit",
+				"ch": 3,
+				"code": 0
+			}
+		},
+		{
+			"name": "exit.dial",
+			"direction": "relay->laptop",
+			"json": {
+				"t": "exit",
+				"code": 2
+			}
+		},
+		{
+			"name": "error.dial",
+			"direction": "relay->laptop",
+			"json": {
+				"t": "error",
+				"code": "HOST_OFFLINE",
+				"message": "host is offline"
+			}
+		}
+	],
+	"data": [
+		{
+			"name": "stdin.dial",
+			"hex": "0000000000790a",
+			"stream": 0,
+			"ch": 0,
+			"payloadHex": "790a"
+		},
+		{
+			"name": "stdin.ch3",
+			"hex": "0000000003790a",
+			"stream": 0,
+			"ch": 3,
+			"payloadHex": "790a"
+		},
+		{
+			"name": "stdout.ch3",
+			"hex": "01000000037b226f6b223a747275657d0a",
+			"stream": 1,
+			"ch": 3,
+			"payloadHex": "7b226f6b223a747275657d0a"
+		},
+		{
+			"name": "stderr.dial",
+			"hex": "02000000007761726e696e670a",
+			"stream": 2,
+			"ch": 0,
+			"payloadHex": "7761726e696e670a"
+		},
+		{
+			"name": "stdout.empty",
+			"hex": "0100000007",
+			"stream": 1,
+			"ch": 7,
+			"payloadHex": ""
+		},
+		{
+			"name": "stdout.high-ch",
+			"hex": "018000000178",
+			"stream": 1,
+			"ch": 2147483649,
+			"payloadHex": "78"
+		}
+	],
+	"invalid": [
+		{
+			"name": "not-json",
+			"text": "not json"
+		},
+		{
+			"name": "array",
+			"text": "[]"
+		},
+		{
+			"name": "unknown-t",
+			"text": "{\"t\":\"nope\"}"
+		},
+		{
+			"name": "hello.proto-1",
+			"text": "{\"t\":\"hello\",\"proto\":1,\"version\":\"0.0.0-example\",\"os\":\"darwin\",\"arch\":\"arm64\",\"caps\":[\"stat\",\"policy\"]}"
+		},
+		{
+			"name": "hello.proto-fraction",
+			"text": "{\"t\":\"hello\",\"proto\":2.5,\"version\":\"0.0.0-example\",\"os\":\"darwin\",\"arch\":\"arm64\",\"caps\":[\"stat\",\"policy\"]}"
+		},
+		{
+			"name": "hello.caps-not-strings",
+			"text": "{\"t\":\"hello\",\"proto\":2,\"version\":\"0.0.0-example\",\"os\":\"darwin\",\"arch\":\"arm64\",\"caps\":[\"stat\",1]}"
+		},
+		{
+			"name": "hello.missing-version",
+			"text": "{\"t\":\"hello\",\"proto\":2,\"os\":\"darwin\",\"arch\":\"arm64\",\"caps\":[\"stat\",\"policy\"]}"
+		},
+		{
+			"name": "stat.negative-units",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":-1,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2}"
+		},
+		{
+			"name": "stat.fractional-booted",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1.5},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2}"
+		},
+		{
+			"name": "stat.mem-pct-over-100",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":101,\"cpuUsedPct\":23},\"activeOwners\":2}"
+		},
+		{
+			"name": "stat.cpu-pct-string",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":\"23\"},\"activeOwners\":2}"
+		},
+		{
+			"name": "stat.measured-missing-key",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5},\"activeOwners\":2}"
+		},
+		{
+			"name": "stat.unknown-pressure",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"high\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2}"
+		},
+		{
+			"name": "stat.unknown-block-reason",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"disk\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2}"
+		},
+		{
+			"name": "stat.negative-active-owners",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":-1}"
+		},
+		{
+			"name": "stat.owner-list",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":[\"user_example01\"]}"
+		},
+		{
+			"name": "stat.fractional-queue-count",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":0.5,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2}"
+		},
+		{
+			"name": "stat.missing-host",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2}"
+		},
+		{
+			"name": "policy.mem-pct-over-100",
+			"text": "{\"t\":\"policy\",\"maxDevices\":4,\"maxMemPct\":150,\"maxCpuPct\":75,\"exclusive\":false}"
+		},
+		{
+			"name": "policy.fractional-max-devices",
+			"text": "{\"t\":\"policy\",\"maxDevices\":1.5,\"maxMemPct\":80,\"maxCpuPct\":75,\"exclusive\":false}"
+		},
+		{
+			"name": "policy.missing-exclusive",
+			"text": "{\"t\":\"policy\",\"maxDevices\":4,\"maxMemPct\":80,\"maxCpuPct\":75}"
+		},
+		{
+			"name": "policy.missing-limit",
+			"text": "{\"t\":\"policy\",\"maxDevices\":4,\"maxMemPct\":80,\"exclusive\":false}"
+		},
+		{
+			"name": "open.org-not-string",
+			"text": "{\"t\":\"open\",\"ch\":3,\"cmd\":[\"ls\"],\"owner\":{\"machineId\":\"0f1e2d3c4b5a6978\",\"user\":\"user_example01\",\"org\":7}}"
+		},
+		{
+			"name": "open.org-null",
+			"text": "{\"t\":\"open\",\"ch\":3,\"cmd\":[\"ls\"],\"owner\":{\"machineId\":\"0f1e2d3c4b5a6978\",\"user\":\"user_example01\",\"org\":null}}"
+		},
+		{
+			"name": "open.negative-ch",
+			"text": "{\"t\":\"open\",\"ch\":-1,\"cmd\":[\"ls\"]}"
+		},
+		{
+			"name": "exit.fractional-code",
+			"text": "{\"t\":\"exit\",\"ch\":3,\"code\":1.5}"
+		}
+	]
+}
