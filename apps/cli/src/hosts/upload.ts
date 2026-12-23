@@ -1,21 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	readlinkSync,
-	renameSync,
-	rmSync,
-	statSync,
-	utimesSync,
-} from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, statSync, utimesSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { lookupHost, parseJsonOutput, remoteFailure, wardenArgv, wardenJson } from "./remote";
+import { safeUnpack } from "./safe-unpack";
 import { spawnUpload, type UploadFile } from "./setup";
 import { sshArgv } from "./ssh";
 
@@ -30,23 +20,57 @@ const NAME = /^[A-Za-z0-9_][A-Za-z0-9._ +-]*$/;
 export const isUploadHash = (s: string): boolean => HASH.test(s);
 export const isUploadName = (s: string): boolean => NAME.test(s) && s !== "." && s !== "..";
 
-/** SHA-256 over a file or a tree: each entry's relative path, kind, exec bit and content (or link target), in order. */
+/**
+ * Caps on one received build. 4 GiB is several times the largest debug simulator build or APK we have seen
+ * (hundreds of MB) and still a bounded share of a runner's disk; 100,000 files is over ten times a large app
+ * bundle's asset count. Archive bytes are counted as they stream (only an uncompressed tar is taken, so they
+ * bound what is written).
+ */
+export const UPLOAD_MAX_BYTES = 4 * 1024 ** 3;
+export const UPLOAD_MAX_ENTRIES = 100_000;
+
+export type UploadLimits = { maxBytes: number; maxEntries: number };
+
+const UPLOAD_LIMITS: UploadLimits = { maxBytes: UPLOAD_MAX_BYTES, maxEntries: UPLOAD_MAX_ENTRIES };
+
+async function hashFile(hash: ReturnType<typeof createHash>, path: string): Promise<void> {
+	for await (const chunk of Bun.file(path).stream()) hash.update(chunk);
+}
+
+/**
+ * SHA-256 over a file or a tree: each entry's relative path, kind, exec bit and content (or link target), in order.
+ * File contents are streamed into the hash, never read whole.
+ */
 export async function treeHash(path: string): Promise<string> {
 	const hash = createHash("sha256");
-	const walk = (abs: string, rel: string) => {
+	const walk = async (abs: string, rel: string): Promise<void> => {
 		const st = lstatSync(abs);
 		if (st.isSymbolicLink()) {
 			hash.update(`L ${rel} ${readlinkSync(abs)}\n`);
 		} else if (st.isDirectory()) {
 			hash.update(`D ${rel}\n`);
-			for (const name of readdirSync(abs).sort()) walk(join(abs, name), rel === "" ? name : `${rel}/${name}`);
+			for (const name of readdirSync(abs).sort()) await walk(join(abs, name), rel === "" ? name : `${rel}/${name}`);
 		} else {
 			hash.update(`F ${rel} ${st.mode & 0o111 ? "x" : "-"} ${st.size}\n`);
-			hash.update(readFileSync(abs));
+			await hashFile(hash, abs);
 		}
 	};
-	walk(path, "");
+	await walk(path, "");
 	return hash.digest("hex");
+}
+
+/** The first entry under `path` a host refuses, and why: a symlink, a device or socket, a file with hard links. */
+function firstUnsendable(path: string, rel = basename(path)): string | undefined {
+	const st = lstatSync(path);
+	if (st.isDirectory()) {
+		for (const name of readdirSync(path).sort()) {
+			const bad = firstUnsendable(join(path, name), `${rel}/${name}`);
+			if (bad !== undefined) return bad;
+		}
+		return undefined;
+	}
+	if (!st.isFile()) return `${rel}: a symlink or special file`;
+	return st.nlink > 1 ? `${rel}: a file with a hard link` : undefined;
 }
 
 /** `tar` of `path` (its own name at the top) into `dir`; returns the archive path. */
@@ -55,6 +79,8 @@ export async function packTree(path: string, dir: string): Promise<string> {
 	const proc = Bun.spawn(["tar", "-c", "-f", out, "-C", dirname(path), basename(path)], {
 		stdout: "ignore",
 		stderr: "pipe",
+		// macOS tar would add `._<name>` entries for extended attributes; a build needs none
+		env: { ...process.env, COPYFILE_DISABLE: "1" },
 	});
 	const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 	if (code !== 0) throw new Error(`tar ${path}: ${stderr.trim()}`);
@@ -84,7 +110,10 @@ function touch(path: string): void {
 	}
 }
 
-/** Remove uploads (and stale scratch dirs) not used within `keepMs`, except `keep`. Returns the hashes removed. */
+/** a scratch dir (`.unpack-*`, `.recv-*`) this old belongs to a receive that died */
+export const UPLOAD_SCRATCH_KEEP_MS = 3_600_000;
+
+/** Remove uploads not used within `keepMs` and scratch dirs older than an hour, except `keep`. Returns the names removed. */
 export function pruneUploads(home: string, now: number, keepMs = UPLOAD_KEEP_MS, keep?: string): string[] {
 	const root = join(home, "uploads");
 	if (!existsSync(root)) return [];
@@ -93,7 +122,8 @@ export function pruneUploads(home: string, now: number, keepMs = UPLOAD_KEEP_MS,
 		if (entry === keep) continue;
 		const path = join(root, entry);
 		try {
-			if (now - statSync(path).mtimeMs <= keepMs) continue;
+			const keepFor = entry.startsWith(".") ? Math.min(keepMs, UPLOAD_SCRATCH_KEEP_MS) : keepMs;
+			if (now - statSync(path).mtimeMs <= keepFor) continue;
 			rmSync(path, { recursive: true, force: true });
 			removed.push(entry);
 		} catch {
@@ -104,36 +134,32 @@ export function pruneUploads(home: string, now: number, keepMs = UPLOAD_KEEP_MS,
 }
 
 /**
- * On the host: unpack the tar on `input` into a scratch dir, check its tree hash, then move it to
- * `uploads/<hash>/` in one rename. A mismatch (a truncated or altered stream) leaves nothing behind.
+ * On the host: unpack the tar on `input` through {@link safeUnpack} (plain files and directories under `name`
+ * only, within `limits`) into a fresh scratch dir, check its tree hash, then move it to `uploads/<hash>/` in one
+ * rename. A refusal or a mismatch (a truncated or altered stream) leaves nothing behind.
  */
 export async function receiveUpload(
 	home: string,
 	target: { hash: string; name: string },
-	input: ReadableStream<Uint8Array>
+	input: ReadableStream<Uint8Array>,
+	limits: UploadLimits = UPLOAD_LIMITS
 ): Promise<Result<string>> {
 	const { hash, name } = target;
 	if (!isUploadHash(hash) || !isUploadName(name)) return err(`bad upload ${hash}/${name}`);
-	const final = uploadPath(home, hash, name);
-	const scratch = join(home, "uploads", `.recv-${randomUUID()}`);
-	mkdirSync(scratch, { recursive: true, mode: 0o700 });
-	try {
-		const proc = Bun.spawn(["tar", "-x", "-f", "-", "-C", scratch], { stdin: input, stdout: "ignore", stderr: "pipe" });
-		const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-		if (code !== 0) return err(`tar: ${stderr.trim() || `exited ${code}`}`);
-		const got = join(scratch, name);
-		if (!existsSync(got)) return err(`the upload holds no ${name}`);
-		const actual = await treeHash(got);
-		if (actual !== hash)
-			return err(`the upload's content (${actual.slice(0, 12)}) does not match ${hash.slice(0, 12)}`);
-		if (existsSync(final)) return ok(final);
-		mkdirSync(dirname(final), { recursive: true });
-		renameSync(got, final);
-		pruneUploads(home, Date.now(), UPLOAD_KEEP_MS, hash);
-		return ok(final);
-	} finally {
-		rmSync(scratch, { recursive: true, force: true });
-	}
+	const got = await safeUnpack(input, {
+		scratchDir: join(home, "uploads"),
+		final: uploadPath(home, hash, name),
+		expectName: name,
+		...limits,
+		verify: async (path) => {
+			const actual = await treeHash(path);
+			return actual === hash
+				? ok(undefined)
+				: err(`the upload's content (${actual.slice(0, 12)}) does not match ${hash.slice(0, 12)}`);
+		},
+	});
+	if (got.success) pruneUploads(home, Date.now(), UPLOAD_KEEP_MS, hash);
+	return got;
 }
 
 export type UploadDeps = { upload?: UploadFile };
@@ -152,9 +178,13 @@ export async function uploadToHost(
 ): Promise<Result<string>> {
 	const host = lookupHost(ctx, hostName);
 	if (!host.success) return host;
-	const hash = await treeHash(path);
 	const name = basename(path);
 	if (!isUploadName(name)) return err(`${name}: not a name a host takes (letters, digits, . _ + - and spaces)`);
+	const unsendable = firstUnsendable(path);
+	if (unsendable !== undefined) {
+		return err(`${unsendable}; a host takes plain files and directories only`);
+	}
+	const hash = await treeHash(path);
 	const args = ["__host-recv", "--hash", hash, "--name", name, "--json"];
 	const checked = await wardenJson(ctx, host.data, [...args.slice(0, -1), "--check", "--json"]);
 	if (!checked.success) return checked;
