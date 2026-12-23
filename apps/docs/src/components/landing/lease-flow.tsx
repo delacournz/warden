@@ -10,6 +10,7 @@ import {
 } from "react";
 import { LEASE_FLOW } from "@/lib/landing.data";
 import { type FlowDevice, flowFinal, flowScript, flowStart } from "@/lib/landing.scripts";
+import { type Box, outWire } from "@/lib/landing.wires";
 import { ExplainerFrame, Segmented, useExplainer, useScript } from "./explainer";
 
 type Wire = { id: string; d: string; on: boolean };
@@ -26,7 +27,8 @@ const TAPS = [
  * M1, the hero's lease flow: two Claude Code sessions and Codex type `warden claim` on a Mac with two boot slots; each
  * claim is a transaction in `warden.db`, a row lands, and a simulator boots and is leased. The third queues until Codex
  * releases, or, in "Plus a host" mode, claims on another Mac with `--host`. Rendered in HTML: the wires are SVG
- * paths measured from the laid-out boxes and re-measured on resize, and a dot runs along each new one.
+ * paths measured from the laid-out boxes and re-measured on resize, and a dot runs along each new one. A wire to a host
+ * phone stacked under this Mac goes round it (`outWire`).
  */
 export function LeaseFlow(): ReactElement {
 	const { frame, reduced, paused, setPaused, halted } = useExplainer();
@@ -47,6 +49,7 @@ export function LeaseFlow(): ReactElement {
 	const db = useRef<HTMLDivElement>(null);
 	const chips = useRef<Array<HTMLDivElement | null>>([]);
 	const phones = useRef(new Map<string, HTMLDivElement>());
+	const localBox = useRef<HTMLDivElement>(null);
 	const [wires, setWires] = useState<{ box: string; paths: Wire[] }>({ box: "0 0 0 0", paths: [] });
 
 	const measure = useCallback(() => {
@@ -54,6 +57,13 @@ export function LeaseFlow(): ReactElement {
 		const band = db.current?.getBoundingClientRect();
 		if (!root || !band) return;
 		const clampX = (x: number) => Math.min(Math.max(x, band.left - root.left + 14), band.right - root.left - 14);
+		const mac = localBox.current?.getBoundingClientRect();
+		const around: Box | undefined = mac && {
+			left: mac.left - root.left,
+			right: mac.right - root.left,
+			top: mac.top - root.top,
+			bottom: mac.bottom - root.top,
+		};
 		const paths: Wire[] = [];
 		chips.current.forEach((chip, i) => {
 			if (!chip) return;
@@ -78,7 +88,12 @@ export function LeaseFlow(): ReactElement {
 			const y = band.bottom - root.top;
 			const px = p.left - root.left + p.width / 2;
 			const top = p.top - root.top;
-			paths.push({ id: `out-${link.agent}`, d: `M${x} ${y} V${(y + top) / 2} H${px} V${top}`, on: true });
+			const hosted = state.devices.find((d) => d.id === link.device)?.machine === "host";
+			paths.push({
+				id: `out-${link.agent}`,
+				d: outWire({ x, y, px, top, stage: root.width, around: hosted ? around : undefined }),
+				on: true,
+			});
 		}
 		const box = `0 0 ${root.width} ${root.height}`;
 		setWires((prev) =>
@@ -189,6 +204,7 @@ export function LeaseFlow(): ReactElement {
 
 				<div className={`relative z-[1] mt-8 grid gap-3 md:mt-11 ${hosted ? "md:grid-cols-2" : ""}`}>
 					<Machine
+						boxRef={localBox}
 						devices={local}
 						name={LEASE_FLOW.local.name}
 						note={LEASE_FLOW.local.note}
@@ -259,12 +275,14 @@ function Pulse({ d }: { d: string }): ReactElement | null {
 
 /** One Mac and its devices: a header, then a phone per device slot. */
 function Machine({
+	boxRef,
 	name,
 	note,
 	devices,
 	phones,
 	tap,
 }: {
+	boxRef?: RefObject<HTMLDivElement | null>;
 	name: string;
 	note: string;
 	devices: readonly FlowDevice[];
@@ -272,7 +290,10 @@ function Machine({
 	tap: number;
 }): ReactElement {
 	return (
-		<div className="landing-enter rounded-[var(--radius-group)] border border-hairline bg-ground px-3 py-2.5">
+		<div
+			className="landing-enter rounded-[var(--radius-group)] border border-hairline bg-ground px-3 py-2.5"
+			ref={boxRef}
+		>
 			<div className="mb-2.5 flex justify-between font-mono text-[10.5px] text-ink-2">
 				<b className="font-medium text-ink">{name}</b>
 				<span>{note}</span>
