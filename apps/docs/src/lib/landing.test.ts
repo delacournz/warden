@@ -14,6 +14,7 @@ import {
 	LEASE_FLOW,
 	PARALLEL,
 	type PendingClaim,
+	type PendingProof,
 	type WardenCell,
 } from "./landing.data";
 import { driveFinal, flowFinal, hostFinal, raceAt } from "./landing.scripts";
@@ -45,21 +46,32 @@ const SKILL = filesUnder(join(REPO, "skills", "warden"))
 
 const read = (path: string) => readFileSync(join(REPO, path), "utf-8");
 
+/** The source of every landing component. */
+const landingComponents = () =>
+	readdirSync(join(REPO, "apps/docs/src/components/landing"))
+		.filter((file) => file.endsWith(".tsx"))
+		.map((file) => read(`apps/docs/src/components/landing/${file}`));
+
 const page = (href: string) =>
 	[`${href}.mdx`, `${href}/index.mdx`].some((file) => existsSync(join(DOCS, "content", "docs", file)));
 
 const WARDEN_CELLS: readonly WardenCell[] = COMPARE.rows.map((row) => row.warden);
-const LIVE_CELLS = WARDEN_CELLS.filter((cell) => cell.mark !== "coming");
+/** A table cell for a claim that ships with remote: shown as shipped, its proof still pending. */
+const isPending = (cell: WardenCell): cell is Extract<WardenCell, { proof: PendingProof }> =>
+	cell.mark !== "missing" && cell.proof.status === "pending-remote";
+const LIVE_CELLS = WARDEN_CELLS.filter(
+	(cell): cell is Exclude<WardenCell, { proof: PendingProof }> => !isPending(cell)
+);
 const PENDING: readonly PendingClaim[] = [
-	...ANYWHERE.coming,
-	...WARDEN_CELLS.flatMap((cell) => (cell.mark === "coming" ? [{ text: cell.text, proof: cell.proof }] : [])),
+	...ANYWHERE.remote,
+	...WARDEN_CELLS.flatMap((cell) => (isPending(cell) ? [{ text: cell.text, proof: cell.proof }] : [])),
 ];
 
-/** Every section but the comparison and the coming rows: what warden says about itself today. */
+/** Every section but the comparison and the pending-remote lines: what warden says about itself today. */
 const { COMPARE: _matrix, ANYWHERE: anywhere, ...REST } = LANDING;
 const LIVE_JSON = JSON.stringify({
 	...REST,
-	ANYWHERE: { ...anywhere, coming: [] },
+	ANYWHERE: { ...anywhere, remote: [] },
 	COMPARE: {
 		title: COMPARE.title,
 		accent: COMPARE.accent,
@@ -368,10 +380,17 @@ describe("the comparison", () => {
 		expect(WARDEN_CELLS.some((cell) => cell.mark === "missing")).toBe(true);
 	});
 
-	test("warden's 'coming' rows are exactly the pending-remote claims", () => {
-		const coming = WARDEN_CELLS.filter((cell) => cell.mark === "coming");
-		expect(coming.length).toBeGreaterThan(0);
-		expect(coming.every((cell) => cell.proof.status === "pending-remote")).toBe(true);
+	test("the table shows its pending-remote cells as shipped: a tick, no coming tag, no docs link until the page exists", () => {
+		const pending = WARDEN_CELLS.filter(isPending);
+		expect(pending.map((cell) => cell.text)).toEqual(["`claim ios --host auto`", "`claim --remote`"]);
+		expect(pending.every((cell) => cell.mark === "has" && !("href" in cell))).toBe(true);
+		expect(read("apps/docs/src/components/landing/compare.tsx")).not.toMatch(/kind="coming"|"coming"/);
+	});
+
+	test("the page shows pending-remote claims as shipped: no coming tag anywhere, no gap that calls them unshipped", () => {
+		const sources = [read("apps/docs/src/routes/index.tsx"), ...landingComponents()];
+		expect(sources.filter((source) => /ComingTag|>\s*coming\s*</.test(source))).toEqual([]);
+		expect(COMPARE.gaps.filter((gap) => /coming|not shipped/i.test(gap.text))).toEqual([]);
 	});
 
 	test("it is dated", () => {
@@ -472,7 +491,7 @@ describe("what it never says", () => {
 		expect(LIVE).not.toMatch(/HTTP API|web console|gateway|fleet|sandboxes your|warm pool/i);
 	});
 
-	test("says cloud or relay only in the coming rows", () => {
+	test("says cloud or relay only in the pending-remote lines", () => {
 		expect(LIVE).not.toMatch(/\bcloud\b|\brelay\b/i);
 		expect(PENDING_TEXT).toMatch(/cloud/);
 	});
@@ -484,9 +503,7 @@ describe("what it never says", () => {
 
 describe("explainer motion", () => {
 	const css = read("apps/docs/src/styles/app.css");
-	const components = readdirSync(join(REPO, "apps/docs/src/components/landing"))
-		.filter((file) => file.endsWith(".tsx"))
-		.map((file) => read(`apps/docs/src/components/landing/${file}`));
+	const components = landingComponents();
 
 	test("entrances use landing-enter, which a paused or reduced explainer drops instead of freezing on its invisible first frame", () => {
 		for (const source of components) expect(source).not.toMatch(/animate-\[landing-in/);

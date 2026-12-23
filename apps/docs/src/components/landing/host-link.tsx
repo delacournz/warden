@@ -9,7 +9,7 @@ const STILL = hostFinal();
 /**
  * M4, a simulator on another Mac: the laptop's terminal adds `studio` over ssh, sets it up and claims on it with
  * `--host studio`; packets run along the ssh line while the claim is live, and the studio box shows the leased device
- * in `warden view`. Only live `--host` commands; the coming ones stay in the rows below it.
+ * in `warden view`. Only `--host <name>` commands; `--host auto` and `--remote` are in the rows below it.
  */
 export function HostLink(): ReactElement {
 	const { frame, reduced, paused, setPaused, halted } = useExplainer();

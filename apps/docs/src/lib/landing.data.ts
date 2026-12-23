@@ -4,8 +4,9 @@
  * names must be in the warden skill (which `skill-coverage.test.ts` holds to the CLI), every number to the constant it
  * quotes, every link to a docs page that exists.
  *
- * A claim is `live` (shipped: its source file exists) or `pending-remote` (written, not on this branch yet: shown with a
- * "coming" tag, and its test stays skipped until the skill and the docs page both carry its full command).
+ * A claim is `live` (shipped: its source file exists) or `pending-remote` (ships with remote, not on this branch yet: its
+ * test stays skipped until the skill and the docs page both carry its full command). The page shows it as shipped,
+ * with no tag, and links it to no docs page until that page exists.
  *
  * Text fields are `RichText`: `` `code` `` and `[text](url)` only.
  */
@@ -47,7 +48,7 @@ export type Clip = {
 
 export type Faq = { q: string; a: string; proof?: LiveProof };
 
-/** A "coming" line: what it will do, and the command and page that will prove it. */
+/** A line that ships with remote: what it does, and the command and page that will prove it. */
 export type PendingClaim = { text: string; proof: PendingProof };
 
 /** A numbered section head: `01 · anywhere`, a display title whose tail is in the accent voice, one sentence. */
@@ -152,7 +153,7 @@ export const ANYWHERE = {
 		"A CI runner joins as a host with `warden host attach`.",
 	],
 	limits: "Not on a host yet: `warden e2e`, screenshots, network conditions and devtools.",
-	coming: [
+	remote: [
 		{
 			text: "`warden claim ios --host auto` takes whichever of your team's Macs is free.",
 			proof: { status: "pending-remote", command: "warden claim ios --host auto", docs: "content/docs/sims/hosts.mdx" },
@@ -511,11 +512,14 @@ export const PARALLEL = {
 /** A competitor's cell: what its own site says, linked, or nothing found there ("not found on its site", never "doesn't"). */
 export type ToolCell = { kind: "stated"; mark: "has" | "partial"; text: string; url: string } | { kind: "not-stated" };
 
-/** warden's cell: shipped (with its docs page and source), missing (naming a gap the page lists) or coming. */
+/**
+ * warden's cell: shipped (with its docs page and source), shipping with remote (a tick, no link until its docs page
+ * exists) or missing (naming a gap the page lists).
+ */
 export type WardenCell =
 	| { mark: "has" | "partial"; text: string; href: string; proof: LiveProof }
-	| { mark: "missing"; text: string; gap: string }
-	| { mark: "coming"; text: string; proof: PendingProof };
+	| { mark: "has"; text: string; proof: PendingProof }
+	| { mark: "missing"; text: string; gap: string };
 
 export type ToolId = "simlock" | "router" | "agentDevice" | "argent" | "e2e";
 
@@ -722,7 +726,7 @@ export const COMPARE = {
 				argent: NS,
 				e2e: NS,
 			},
-			warden: { mark: "coming", text: "`claim ios --host auto`", proof: HOST_AUTO },
+			warden: { mark: "has", text: "`claim ios --host auto`", proof: HOST_AUTO },
 		},
 		{
 			capability: "Hosted cloud devices",
@@ -733,7 +737,7 @@ export const COMPARE = {
 				argent: has("from $299 a month", ARGENT_CLOUD),
 				e2e: has("hosted providers", E2E_MOBILE),
 			},
-			warden: { mark: "coming", text: "`claim --remote`", proof: REMOTE },
+			warden: { mark: "has", text: "`claim --remote`", proof: REMOTE },
 		},
 		{
 			capability: "CI reports",
@@ -781,7 +785,6 @@ export const COMPARE = {
 	] satisfies readonly MatrixRow[],
 	gaps: [
 		{ id: "api", text: "No HTTP API, Node lease client or web console." },
-		{ id: "remote", text: "Routing to a free Mac and hosted devices are coming, not shipped." },
 		{ id: "remote-e2e", text: "`warden e2e` runs on this Mac only, not on a host." },
 		{ id: "agentic", text: "No natural-language test steps or goal-driven exploration." },
 		{ id: "visual", text: "No visual regression." },

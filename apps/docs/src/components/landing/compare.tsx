@@ -3,14 +3,13 @@ import type { ReactElement } from "react";
 import { RichText } from "@/components/rich-text";
 import { COMPARE, type ToolCell, type WardenCell } from "@/lib/landing.data";
 
-type MarkKind = "has" | "partial" | "not-stated" | "missing" | "coming";
+type MarkKind = "has" | "partial" | "not-stated" | "missing";
 
 const MARK_LABEL: Record<MarkKind, string> = {
 	has: "stated",
 	partial: "stated, with a limit",
 	"not-stated": "not found on its site",
 	missing: "missing",
-	coming: "coming, not shipped yet",
 };
 
 /** A region that scrolls sideways must take keyboard focus so it can be scrolled without a mouse (WCAG 2.1.1). */
@@ -19,7 +18,7 @@ const SCROLL_REGION = { tabIndex: 0 } as const;
 /**
  * Section 07: the one place the page names other tools. Each cell is what that tool's own site says, linked to the
  * page that says it; a cell with nothing found reads "not found on its site", never "doesn't". warden's column sits on Fill with
- * its gaps and coming rows in the same table, then the bench (warden's losses beside its wins) and a note on Detox
+ * its gaps in the same table, then the bench (warden's losses beside its wins) and a note on Detox
  * and Maestro. Marks are drawn, each with a text label, so meaning never rests on a glyph or a colour. On a phone the
  * table scrolls inside its sheet with the capability column pinned.
  */
@@ -171,7 +170,7 @@ function ToolCellView({ cell }: { cell: ToolCell }): ReactElement {
 	);
 }
 
-/** warden's cell: shipped rows link to their docs page; a gap reads as missing; a coming row carries the tag. */
+/** warden's cell: shipped rows link to their docs page (a row shipping with remote has none yet); a gap reads as missing. */
 function WardenCellView({ cell }: { cell: WardenCell }): ReactElement {
 	if (cell.mark === "missing") {
 		return (
@@ -181,12 +180,11 @@ function WardenCellView({ cell }: { cell: WardenCell }): ReactElement {
 			</span>
 		);
 	}
-	if (cell.mark === "coming") {
+	if (!("href" in cell)) {
 		return (
-			<span className="flex flex-wrap items-start gap-1.5 text-ink">
-				<Mark kind="coming" />
+			<span className="flex items-start gap-1.5 text-ink">
+				<Mark kind={cell.mark} />
 				<RichText text={cell.text} />
-				<ComingTag />
 			</span>
 		);
 	}
@@ -204,18 +202,9 @@ function WardenCellView({ cell }: { cell: WardenCell }): ReactElement {
 	);
 }
 
-/** The small mono tag on every claim that hasn't shipped. */
-export function ComingTag(): ReactElement {
-	return (
-		<span className="inline-flex items-center rounded-full border border-accent-text px-1.5 py-px font-mono text-[10.5px] text-accent-text leading-tight">
-			coming
-		</span>
-	);
-}
-
 /**
  * A matrix mark, drawn at 14px in one 1.5 stroke: a tick (stated), a half-filled ring (stated with a limit), a dot
- * (not found on its site), a dash (missing in warden), a clock (coming). Each carries its meaning as hidden text.
+ * (not found on its site), a dash (missing in warden). Each carries its meaning as hidden text.
  */
 function Mark({ kind }: { kind: MarkKind }): ReactElement {
 	const shape = {
@@ -228,18 +217,12 @@ function Mark({ kind }: { kind: MarkKind }): ReactElement {
 		),
 		"not-stated": <circle cx="7" cy="7" fill="currentColor" r="1.4" stroke="none" />,
 		missing: <path d="M3.5 7h7" />,
-		coming: (
-			<>
-				<circle cx="7" cy="7" r="4.6" />
-				<path d="M7 4.4V7l1.8 1.2" />
-			</>
-		),
 	}[kind];
 	return (
 		<>
 			<svg
 				aria-hidden="true"
-				className={`mt-[0.2em] size-3.5 flex-none ${kind === "coming" ? "text-accent-text" : kind === "not-stated" || kind === "missing" ? "text-ink-2" : "text-ink"}`}
+				className={`mt-[0.2em] size-3.5 flex-none ${kind === "not-stated" || kind === "missing" ? "text-ink-2" : "text-ink"}`}
 				fill="none"
 				stroke="currentColor"
 				strokeLinecap="round"
@@ -255,7 +238,7 @@ function Mark({ kind }: { kind: MarkKind }): ReactElement {
 }
 
 function Legend(): ReactElement {
-	const items: readonly MarkKind[] = ["has", "partial", "not-stated", "missing", "coming"];
+	const items: readonly MarkKind[] = ["has", "partial", "not-stated", "missing"];
 	return (
 		<div className="flex flex-wrap gap-x-5 gap-y-2 border-hairline border-t px-3 py-3 font-mono text-[11px] text-ink-2">
 			{items.map((kind) => (

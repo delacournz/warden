@@ -4,7 +4,7 @@ import type { ReactElement, ReactNode, SyntheticEvent } from "react";
 import { CopyBlock } from "@/components/copy-block";
 import { InstallCommand } from "@/components/install-command";
 import { ClipTabs } from "@/components/landing/clip-tabs";
-import { ComingTag, Compare } from "@/components/landing/compare";
+import { Compare } from "@/components/landing/compare";
 import { DriveLoop } from "@/components/landing/drive-loop";
 import { FeatureMedia } from "@/components/landing/feature-media";
 import { Hero } from "@/components/landing/hero";
@@ -103,13 +103,9 @@ function Home(): ReactElement {
 						<Points muted={ANYWHERE.limits} points={ANYWHERE.points} />
 						<div className="flex flex-col gap-5">
 							<ul className="flex flex-col border-hairline border-t">
-								{ANYWHERE.coming.map((claim) => (
-									<li
-										className="flex flex-wrap items-center gap-2 border-hairline border-b py-2.5 text-ink-2 leading-relaxed"
-										key={claim.proof.command}
-									>
+								{ANYWHERE.remote.map((claim) => (
+									<li className="border-hairline border-b py-2.5 text-ink leading-relaxed" key={claim.proof.command}>
 										<RichText text={claim.text} />
-										<ComingTag />
 									</li>
 								))}
 							</ul>
