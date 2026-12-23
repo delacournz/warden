@@ -67,7 +67,7 @@ Devices:
                                 prune | key | export | import
   host                          drive another Mac's sims / emulators over ssh:
                                 add, setup, doctor, run, fetch, ls, rm (host
-                                side: grant, revoke)
+                                side: enroll, service, grant, revoke)
   desktop                       open the Warden desktop app's dashboard: every
                                 device session here, start / view / release them
   view [leaseId|remoteId]       watch and drive a leased device live in the
@@ -2113,7 +2113,7 @@ exports[`help output warden host --help (and nested subcommands) 1`] = `
 Usage: warden host [options] [command]
 
 drive another Mac's sims / emulators over ssh: add, setup, doctor, run, fetch,
-ls, rm (host side: grant, revoke)
+ls, rm (host side: enroll, service, grant, revoke)
 
 Options:
   -h, --help                display help for command
@@ -2127,10 +2127,17 @@ Commands:
                             user-level sshd that lets one laptop key in
   uplink                    on the host: keep an outbound link to warden-api so
                             laptops reach it with no inbound at all
+  enroll                    on the runner Mac: join an org with a one-time code
+                            from the web app, then run the uplink as a
+                            LaunchAgent
+  unenroll                  on the runner Mac: stop and remove the uplink
+                            service, delete the credential and the pin
+  service                   on the runner Mac: the uplink LaunchAgent
   setup <name>              install this warden on the host (no sudo), fetch its
                             helper, grant this laptop's key
-  doctor <name>             check a host: reachable, key accepted, same warden
-                            version, lease drift there
+  doctor [name]             check a host: reachable, key accepted, same warden
+                            version, lease drift there; no name = this enrolled
+                            runner (service, sleep, auto-login, Remote Login)
   run <name> [args...]      run one allowed warden command on the host (perf,
                             golden ls/ensure, builds ls, capacity, queue)
   fetch <name> <kind> <id>  copy a perf session's files back from the host (into
@@ -2216,6 +2223,76 @@ Options:
   --token-file <file>  the host token (default: $WARDEN_HOST_TOKEN)
   -h, --help           display help for command
 
+$ warden host enroll --help
+Usage: warden host enroll [options]
+
+on the runner Mac: join an org with a one-time code from the web app, then run
+the uplink as a LaunchAgent
+
+Options:
+  --token-file <file>  read the enrolment code from this file (default: hidden
+                       prompt, or stdin)
+  --api <url>          warden-api (default: $WARDEN_API_URL, else the hosted
+                       one)
+  --no-service         do not install or start the LaunchAgent (run warden host
+                       uplink yourself)
+  --json               machine-readable output
+  -h, --help           display help for command
+
+$ warden host unenroll --help
+Usage: warden host unenroll [options]
+
+on the runner Mac: stop and remove the uplink service, delete the credential and
+the pin
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
+$ warden host service --help
+Usage: warden host service [options] [command]
+
+on the runner Mac: the uplink LaunchAgent
+
+Options:
+  -h, --help      display help for command
+
+Commands:
+  status          show whether the uplink LaunchAgent is installed and running
+                  (exit 1 when not running)
+  start           install (from the enrolment) and start the uplink LaunchAgent
+  stop            stop the uplink LaunchAgent until the next login or service
+                  start
+  help [command]  display help for command
+
+$ warden host service status --help
+Usage: warden host service status [options]
+
+show whether the uplink LaunchAgent is installed and running (exit 1 when not
+running)
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
+$ warden host service start --help
+Usage: warden host service start [options]
+
+install (from the enrolment) and start the uplink LaunchAgent
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
+$ warden host service stop --help
+Usage: warden host service stop [options]
+
+stop the uplink LaunchAgent until the next login or service start
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
 $ warden host setup --help
 Usage: warden host setup [options] <name>
 
@@ -2241,12 +2318,13 @@ Options:
   -h, --help                display help for command
 
 $ warden host doctor --help
-Usage: warden host doctor [options] <name>
+Usage: warden host doctor [options] [name]
 
-check a host: reachable, key accepted, same warden version, lease drift there
+check a host: reachable, key accepted, same warden version, lease drift there;
+no name = this enrolled runner (service, sleep, auto-login, Remote Login)
 
 Arguments:
-  name        host name
+  name        host name (omit on an enrolled runner Mac)
 
 Options:
   --json      machine-readable output
