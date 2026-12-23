@@ -215,7 +215,7 @@ describe("runWardenSession", () => {
 		const t = setup();
 		const run = runWardenSession(t.ctx, t.input);
 		await tick();
-		t.viewer.say({ event: "error", message: "the warden viewer does not support Linux yet" });
+		t.viewer.say({ event: "error", message: "the Warden desktop app does not support Linux yet" });
 		t.viewer.exit(1);
 		expect(await run).toMatchObject({ kind: "fallback", reason: expect.stringContaining("does not support Linux") });
 	});

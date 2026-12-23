@@ -9,8 +9,8 @@ export type ViewerTarget = (typeof VIEWER_TARGETS)[number];
  * its tarball so these paths resolve from the archive root.
  */
 export const VIEWER_BINARY: Record<ViewerTarget, string> = {
-	"darwin-arm64": "warden viewer.app/Contents/MacOS/warden-viewer",
-	"darwin-x64": "warden viewer.app/Contents/MacOS/warden-viewer",
+	"darwin-arm64": "Warden.app/Contents/MacOS/warden-viewer",
+	"darwin-x64": "Warden.app/Contents/MacOS/warden-viewer",
 	"win32-x64": "warden-viewer.exe",
 };
 

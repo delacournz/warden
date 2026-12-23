@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import type { HostDeviceResource } from "@delacour/warden-core/types";
+import { uiDir } from "../agent-ui/paths";
 import { FAKE_RTC_ICE, FAKE_TURN_CREDENTIAL, fakeServer } from "../remote/api.testing";
 import { type TestContext, testContext } from "../testing";
 import { fakeViewer } from "../viewer/launch.testing";
@@ -541,5 +544,79 @@ describe("warden view: picks the session kind by lease", () => {
 		expect(await h.cmd.run(h.ctx)).toBe(1);
 		expect(h.ctx.stderr.join("\n")).toContain("--detach is for hosted devices");
 		expect(h.runs).toEqual([]);
+	});
+});
+
+describe("warden view --release: a lease on this Mac", () => {
+	function local(argv: string[], live: "connect" | "superseded" | "crash") {
+		const h = harness(argv, live);
+		const lease = h.ctx.db.insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "UDID-L", name: "iPhone 17" },
+				owner: { kind: "agent", sessionId: "me", cwd: h.ctx.cwd },
+				ttlMs: 60_000,
+			},
+			h.ctx.now()
+		);
+		h.ctx.argv = [lease.id, ...argv];
+		return { ...h, local: lease };
+	}
+
+	test("closing the window releases it and says so", async () => {
+		const h = local(["--release"], "connect");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.ctx.db.getLease(h.local.id)).toBeUndefined();
+		expect(h.ctx.stdout.join("\n")).toContain("that releases the lease");
+		expect(h.ctx.stderr.join("\n")).toContain(`released ${h.local.id}`);
+	});
+
+	test("closing stops the device's perf session, as warden release does", async () => {
+		const h = local(["--release"], "connect");
+		mkdirSync(uiDir(h.ctx, "UDID-L"), { recursive: true });
+		writeFileSync(join(uiDir(h.ctx, "UDID-L"), "state.json"), JSON.stringify({ perf: { sessionId: "perf-gone" } }));
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.ctx.db.getLease(h.local.id)).toBeUndefined();
+		expect(h.ctx.stderr.join("\n")).toContain("perf session perf-gone");
+	});
+
+	test("the note says the device is left running only when WARDEN_RECLAIM leaves it so", async () => {
+		const kept = local(["--release"], "connect");
+		expect(await kept.cmd.run(kept.ctx)).toBe(0);
+		expect(kept.ctx.stderr.join("\n")).toContain("iPhone 17 left running");
+		const erased = local(["--release"], "connect");
+		erased.ctx.env.WARDEN_RECLAIM = "erase";
+		expect(await erased.cmd.run(erased.ctx)).toBe(0);
+		const err = erased.ctx.stderr.join("\n");
+		expect(err).not.toContain("left running");
+		expect(err).toContain("WARDEN_RECLAIM=erase");
+	});
+
+	test("without --release it is kept, as before", async () => {
+		const h = local([], "connect");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.ctx.db.getLease(h.local.id)).toBeDefined();
+	});
+
+	test("another view taking over, or a viewer crash, keeps it", async () => {
+		for (const live of ["superseded", "crash"] as const) {
+			const h = local(["--release"], live);
+			await h.cmd.run(h.ctx);
+			expect(h.ctx.db.getLease(h.local.id)).toBeDefined();
+		}
+	});
+
+	test("another owner's lease is never released, even with --release", async () => {
+		const h = local(["--release"], "connect");
+		const other = h.ctx.db.insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "UDID-O", name: "iPhone 17" },
+				owner: { kind: "agent", sessionId: "other", cwd: h.ctx.cwd },
+				ttlMs: 60_000,
+			},
+			h.ctx.now()
+		);
+		h.ctx.argv = [other.id, "--release"];
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.ctx.db.getLease(other.id)).toBeDefined();
 	});
 });

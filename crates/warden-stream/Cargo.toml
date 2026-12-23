@@ -10,7 +10,7 @@ name = "warden-stream"
 path = "src/main.rs"
 
 [dependencies]
-# The same webrtc-rs / rtc versions as apps/viewer, so the two ends share one stack.
+# The same webrtc-rs / rtc versions as apps/desktop, so the two ends share one stack.
 webrtc = "0.21"
 rtc = "0.21"
 bytes = "1.12.1"

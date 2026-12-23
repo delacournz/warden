@@ -194,28 +194,28 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.triple }}
 
-      # apps/viewer depends on `@delacournz/apogee` (GitHub Packages): NPM_READ_TOKEN when set, else the job
+      # apps/desktop depends on `@delacournz/apogee` (GitHub Packages): NPM_READ_TOKEN when set, else the job
       # token (`packages: read`; the package grants this repo Actions read access).
-      - run: bun install --frozen-lockfile --filter @delacour/warden-viewer
+      - run: bun install --frozen-lockfile --filter @delacour/warden-desktop
         env:
           NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || github.token }}
 
       - name: Build (macOS, unsigned)
         if: runner.os == 'macOS'
-        run: bun run --cwd apps/viewer tauri:build -- --target ${{ matrix.triple }} --bundles app
+        run: bun run --cwd apps/desktop tauri:build -- --target ${{ matrix.triple }} --bundles app
 
       # A bare exe: no installer bundle.
       - name: Build (Windows, unsigned)
         if: runner.os == 'Windows'
-        run: bun run --cwd apps/viewer tauri:build -- --target ${{ matrix.triple }} --no-bundle
+        run: bun run --cwd apps/desktop tauri:build -- --target ${{ matrix.triple }} --no-bundle
 
       - name: Pack release asset
-        run: bun run --cwd apps/viewer pack:asset ${{ matrix.target }}
+        run: bun run --cwd apps/desktop pack:asset ${{ matrix.target }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: viewer-${{ matrix.target }}
-          path: apps/viewer/dist-assets/warden-viewer-${{ matrix.target }}.tgz
+          path: apps/desktop/dist-assets/warden-viewer-${{ matrix.target }}.tgz
           if-no-files-found: error
           retention-days: 7
 

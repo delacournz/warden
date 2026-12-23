@@ -142,13 +142,13 @@ export const SIGNOFF_CHECKS: readonly SignoffCheck[] = [
 		label: "viewer (cargo test)",
 		always: false,
 		// crates/warden-rtc is the viewer's own RTP code, shared with the stream publisher; test:rust runs both.
-		paths: ["apps/viewer/**", "crates/warden-rtc/**"],
+		paths: ["apps/desktop/**", "crates/warden-rtc/**"],
 		workflow: "ci.yml",
 		// The TS side (typecheck, check, bun test) is already covered by the always-on checks. Rust needs the
 		// frontend built first: tauri::generate_context! reads `frontendDist` at compile time.
 		run: [
-			{ argv: ["bun", "run", "--cwd", "apps/viewer", "build:frontend"] },
-			{ argv: ["bun", "run", "--cwd", "apps/viewer", "test:rust"] },
+			{ argv: ["bun", "run", "--cwd", "apps/desktop", "build:frontend"] },
+			{ argv: ["bun", "run", "--cwd", "apps/desktop", "test:rust"] },
 		],
 		// Cargo holds an exclusive lock on its target dir; never two builds of it at once.
 		locks: ["viewer-cargo"],

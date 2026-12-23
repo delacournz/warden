@@ -1,5 +1,5 @@
 /**
- * Starting the desktop viewer (`apps/viewer`) and speaking its stdio contract, whatever the session: the caller
+ * Starting the desktop viewer (`apps/desktop`) and speaking its stdio contract, whatever the session: the caller
  * builds the first stdin line, this module spawns the process, writes it and reads the events back.
  */
 import type { CommandContext } from "../context";

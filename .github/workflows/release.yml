@@ -127,7 +127,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The desktop viewer `warden view` downloads on first use (apps/viewer, Tauri). Not an npm package: three
+  # The desktop viewer `warden view` downloads on first use (apps/desktop, Tauri). Not an npm package: three
   # tarballs (darwin-arm64, darwin-x64, win32-x64) that publish attaches to the GitHub Release and lists in
   # SHA256SUMS next to the warden-simd helper. Runs beside `build`; publish needs both.
   #
@@ -199,13 +199,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
         with:
-          workspaces: apps/viewer/src-tauri -> target
+          workspaces: apps/desktop/src-tauri -> target
           key: ${{ matrix.triple }}
 
-      # apps/viewer depends on `@delacournz/apogee` (GitHub Packages): NPM_READ_TOKEN when set, else the job
+      # apps/desktop depends on `@delacournz/apogee` (GitHub Packages): NPM_READ_TOKEN when set, else the job
       # token (`packages: read`; the package grants this repo Actions read access).
       # Only the viewer's dependency closure is installed.
-      - run: bun install --frozen-lockfile --filter @delacour/warden-viewer
+      - run: bun install --frozen-lockfile --filter @delacour/warden-desktop
         env:
           NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || github.token }}
 
@@ -264,16 +264,16 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: bun run --cwd apps/viewer tauri:build -- --target ${{ matrix.triple }} --bundles app
+        run: bun run --cwd apps/desktop tauri:build -- --target ${{ matrix.triple }} --bundles app
 
       - name: Build (macOS, unsigned)
         if: runner.os == 'macOS' && steps.signing.outputs.apple != 'true'
-        run: bun run --cwd apps/viewer tauri:build -- --target ${{ matrix.triple }} --bundles app
+        run: bun run --cwd apps/desktop tauri:build -- --target ${{ matrix.triple }} --bundles app
 
       - name: Verify signature and notarization ticket
         if: runner.os == 'macOS' && steps.signing.outputs.apple == 'true'
         run: |
-          app="apps/viewer/src-tauri/target/${{ matrix.triple }}/release/bundle/macos/warden viewer.app"
+          app="apps/desktop/src-tauri/target/${{ matrix.triple }}/release/bundle/macos/Warden.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -d --verbose=2 "$app" 2>&1 | grep -q 'flags=.*runtime' || { echo "hardened runtime missing" >&2; exit 1; }
           xcrun stapler validate "$app"
@@ -281,7 +281,7 @@ jobs:
       # A bare exe: no installer bundle.
       - name: Build (Windows)
         if: runner.os == 'Windows'
-        run: bun run --cwd apps/viewer tauri:build -- --target ${{ matrix.triple }} --no-bundle
+        run: bun run --cwd apps/desktop tauri:build -- --target ${{ matrix.triple }} --no-bundle
 
       - name: Sign (Windows Authenticode)
         if: runner.os == 'Windows' && steps.signing.outputs.windows == 'true'
@@ -293,7 +293,7 @@ jobs:
           $pfx = Join-Path $env:RUNNER_TEMP "viewer-cert.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
-          $exe = "apps/viewer/src-tauri/target/${{ matrix.triple }}/release/warden-viewer.exe"
+          $exe = "apps/desktop/src-tauri/target/${{ matrix.triple }}/release/warden-viewer.exe"
           & $signtool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD $exe
           if ($LASTEXITCODE -ne 0) { throw "signtool sign failed" }
           & $signtool.FullName verify /pa $exe
@@ -301,12 +301,12 @@ jobs:
           Remove-Item $pfx
 
       - name: Pack release asset
-        run: bun run --cwd apps/viewer pack:asset ${{ matrix.target }}
+        run: bun run --cwd apps/desktop pack:asset ${{ matrix.target }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: viewer-${{ matrix.target }}
-          path: apps/viewer/dist-assets/warden-viewer-${{ matrix.target }}.tgz
+          path: apps/desktop/dist-assets/warden-viewer-${{ matrix.target }}.tgz
           if-no-files-found: error
           retention-days: 7
 

@@ -23,6 +23,6 @@
 		"@delacour/warden-release",
 		"@delacour/warden-remote-sims-test",
 		"@delacour/warden-perf",
-		"@delacour/warden-viewer"
+		"@delacour/warden-desktop"
 	]
 }

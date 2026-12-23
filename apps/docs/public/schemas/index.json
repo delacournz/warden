@@ -26,6 +26,14 @@
 			"summary": "what was released, shut down or quarantined"
 		},
 		{
+			"command": "desktop",
+			"schema": "warden.desktop",
+			"version": 1,
+			"url": "https://warden.co.nz/schemas/warden.desktop/1.json",
+			"output": "json",
+			"summary": "the app opened, and whether it was installed"
+		},
+		{
 			"command": "ui snapshot",
 			"schema": "warden.ui.snapshot",
 			"version": 1,

@@ -140,7 +140,7 @@ const setup: Section = {
 		{ label: "bun install", run: async () => void (await runInline(ctx, "bun install", { argv: ["bun", "install"] })) },
 		{
 			label: "Link warden + desktop viewer",
-			hint: "builds apps/viewer (Rust, a few minutes)",
+			hint: "builds apps/desktop (Rust, a few minutes)",
 			run: async () => void (await runInline(ctx, "cli:link:viewer", { argv: ["bun", "run", "cli:link:viewer"] })),
 		},
 		{
@@ -188,8 +188,8 @@ const checks: Section = {
 						"cargo test warden-stream (publisher → test peer, 60 fps)",
 						{ argv: ["cargo", "test", "--manifest-path", "crates/warden-stream/Cargo.toml"] },
 					],
-					["viewer TS tests", { argv: ["bun", "run", "--cwd", "apps/viewer", "test"] }],
-					["viewer Rust tests", { argv: ["bun", "run", "--cwd", "apps/viewer", "test:rust"] }],
+					["viewer TS tests", { argv: ["bun", "run", "--cwd", "apps/desktop", "test"] }],
+					["viewer Rust tests", { argv: ["bun", "run", "--cwd", "apps/desktop", "test:rust"] }],
 				]),
 		},
 	],

@@ -15,6 +15,7 @@ export const SCHEMA_VERSIONS = {
 	"warden.app.ensure": 1,
 	"warden.dev": 1,
 	"warden.pods.install": 1,
+	"warden.desktop": 1,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMA_VERSIONS;

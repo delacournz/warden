@@ -43,7 +43,7 @@ describe("linkPaths", () => {
 });
 
 describe("writeShim with env", () => {
-	const VIEWER = "/repo/apps/viewer/src-tauri/target/debug/bundle/macos/warden viewer.app/Contents/MacOS/warden-viewer";
+	const VIEWER = "/repo/apps/desktop/src-tauri/target/debug/bundle/macos/Warden.app/Contents/MacOS/warden-viewer";
 
 	test("exports each key unless the caller's env already sets it, then runs the checkout", () => {
 		writeShim(paths, TREE, { WARDEN_VIEWER_PATH: VIEWER });
