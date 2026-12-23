@@ -9,7 +9,7 @@ import {
 } from "./relay-protocol";
 
 /**
- * A stand-in for the relay (P4 builds the real one): `GET /v1/hosts` for the user token, the host's uplink at
+ * A stand-in for the relay: `GET /v1/hosts` for the user token, the host's uplink at
  * `/v1/hosts/uplink`, laptop dials at `/v1/hosts/<id>/dial`. Routes channels exactly as the protocol in
  * `relay-protocol.ts` says, and stamps the owner from the dial's `X-Warden-Machine`, the user and the org. Sends
  * `policy` (when given) as the host connects, and keeps every control frame the host sent in `hostFrames`.
