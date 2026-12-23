@@ -4,7 +4,7 @@ import { type HostOwner, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
-import { checkHostCommand, redactArgv } from "../hosts/allowlist";
+import { checkHostCommand, clampTtl, type HostCommand, redactArgv, remoteTtlMaxMs } from "../hosts/allowlist";
 import { SERVE_LOG_ENV, serveLogLine } from "../hosts/attach-log";
 import { reportError } from "../output";
 import { selfCommand } from "../self-command";
@@ -28,6 +28,17 @@ const OWNER_ENV = [
 	"GITHUB_ACTIONS",
 	"SSH_ORIGINAL_COMMAND",
 ];
+
+/**
+ * Env every channel the relay uplink opens runs with: capacity limits always apply to relay callers, whatever the
+ * host's own `WARDEN_CAPACITY` says. `__host-serve --relay-owner` applies it itself; the uplink may set it too.
+ */
+export const RELAY_CHANNEL_ENV = { WARDEN_CAPACITY: "on" } as const;
+
+/** `env` with {@link RELAY_CHANNEL_ENV} laid over it. */
+export function relayChannelEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
+	return { ...env, ...RELAY_CHANNEL_ENV };
+}
 
 const bunSpawn: HostServeSpawn = async (argv, env) => {
 	const proc = Bun.spawn([...argv], { stdin: "inherit", stdout: "inherit", stderr: "inherit", env });
@@ -72,6 +83,41 @@ function perfRefusal(ctx: CommandContext, argv: readonly string[], owner: Parame
 	const lease = ctx.store().getLease(id);
 	if (lease === undefined || !sameOwner(lease.owner, owner)) return `refused: ${id} is not your lease on this host`;
 	return undefined;
+}
+
+/** The session ids a served command reads (perf report / query / diff, `__host-send --perf`). */
+function sessionIds(cmd: HostCommand): string[] {
+	switch (cmd.path) {
+		case "perf report":
+		case "perf query":
+			return cmd.positionals.slice(0, 1);
+		case "perf diff":
+			return cmd.positionals.slice(0, 2);
+		case "__host-send":
+			return cmd.values["--perf"] === undefined ? [] : [cmd.values["--perf"]];
+		default:
+			return [];
+	}
+}
+
+/**
+ * Why a perf session read is refused: a session is the caller's when they opened it (its recorded owner is the
+ * same machine id, user and org), so another owner's session, or one opened on the host itself, is never read.
+ * `perf ls` lists devices only. `perf/session.ts` (zod) is loaded only for these reads, never on a heartbeat.
+ */
+async function perfSessionRefusal(
+	cmd: HostCommand,
+	ctx: CommandContext,
+	owner: HostOwner
+): Promise<string | undefined> {
+	if (cmd.path === "perf ls" && !cmd.argv.includes("--devices")) {
+		return "refused: `perf ls` lists sessions of every owner; over warden host use `perf ls --devices`";
+	}
+	const ids = sessionIds(cmd);
+	if (ids.length === 0) return undefined;
+	const { sessionOwnedBy } = await import("../perf/session");
+	const foreign = ids.find((id) => !sessionOwnedBy(ctx, id, owner));
+	return foreign === undefined ? undefined : `refused: perf session ${foreign} is not one you started on this host`;
 }
 
 /** Why the lease ids `argv` names are refused for `owner`: someone else's lease (release, heartbeat, perf). */
@@ -138,7 +184,8 @@ async function serve(ctx: CommandContext, deps: HostServeDeps, opts: ServeOpts):
 	const owner = who.data;
 	const words = (ctx.env.SSH_ORIGINAL_COMMAND ?? "").split(/\s+/).filter((w) => w !== "");
 	const asked = /(^|\/)warden$/.test(words[0] ?? "") ? words.slice(1) : words;
-	const checked = checkHostCommand(ctx.env.SSH_ORIGINAL_COMMAND ?? "");
+	const ttlMaxMs = remoteTtlMaxMs(ctx.env);
+	const checked = checkHostCommand(ctx.env.SSH_ORIGINAL_COMMAND ?? "", { ttlMaxMs });
 	if (!checked.success) {
 		logServe(ctx, owner, asked, checked.error);
 		reportError(ctx, SCOPE, checked.error);
@@ -146,21 +193,30 @@ async function serve(ctx: CommandContext, deps: HostServeDeps, opts: ServeOpts):
 	}
 	const { name } = checked.data;
 	const argv = [...checked.data.argv];
-	const refused = leaseRefusal(ctx, name, argv, owner);
+	const refused = leaseRefusal(ctx, name, argv, owner) ?? (await perfSessionRefusal(checked.data, ctx, owner));
 	if (refused !== undefined) {
 		logServe(ctx, owner, argv, refused);
 		reportError(ctx, SCOPE, refused);
 		return EXIT_REFUSED;
 	}
 	logServe(ctx, owner, argv);
-	if (name === "claim" && !argv.some((w) => w === "--ttl" || w.startsWith("--ttl="))) {
-		argv.push("--ttl", ctx.env.WARDEN_REMOTE_TTL ?? DEFAULT_REMOTE_TTL);
+	if (name === "claim" && !argv.includes("--ttl")) {
+		const wanted = ctx.env.WARDEN_REMOTE_TTL ?? DEFAULT_REMOTE_TTL;
+		argv.push("--ttl", clampTtl(wanted, ttlMaxMs) ?? DEFAULT_REMOTE_TTL);
 	}
+	return (deps.spawn ?? bunSpawn)([...(deps.self ?? selfCommand()), ...argv], childEnv(ctx, owner, opts));
+}
+
+/**
+ * The served command's env: no owner-picking or log env from the caller, the owner as `WARDEN_HOST_OWNER`, and on a
+ * channel the relay opened {@link RELAY_CHANNEL_ENV} (capacity always enforced). An ssh session keeps the host's own.
+ */
+function childEnv(ctx: CommandContext, owner: HostOwner, opts: ServeOpts): Record<string, string | undefined> {
 	const env: Record<string, string | undefined> = { ...ctx.env };
 	for (const key of OWNER_ENV) delete env[key];
 	delete env[SERVE_LOG_ENV];
 	env[HOST_OWNER_ENV] = hostOwnerEnv(owner);
-	return (deps.spawn ?? bunSpawn)([...(deps.self ?? selfCommand()), ...argv], env);
+	return opts.relayOwner === undefined ? env : relayChannelEnv(env);
 }
 
 /**
