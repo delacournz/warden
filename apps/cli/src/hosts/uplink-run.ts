@@ -3,6 +3,7 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { note, reportError } from "../output";
 import { DEFAULT_API_URL } from "../remote/credentials";
+import { readEnrollment } from "./enroll-store";
 import { runUplink, UPLINK_FINAL_CODES } from "./uplink";
 
 export type UplinkFlags = { api?: string; tokenFile?: string };
@@ -27,9 +28,26 @@ export function uplinkApi(env: Record<string, string | undefined>, api: string |
 	return (api ?? env.WARDEN_API_URL ?? DEFAULT_API_URL).replace(/\/+$/, "");
 }
 
+/**
+ * Where the uplink dials and which credential file it reads. An explicit `--api` or `WARDEN_HOST_TOKEN` wins; otherwise
+ * an enrolled host (`warden host enroll`) dials the relay its pin names with the stored credential, so the service's
+ * `--token-file` and a bare `warden host uplink` reach the relay the enroll reply pinned, not the default API.
+ */
+export function uplinkTarget(
+	ctx: Pick<CommandContext, "env" | "store">,
+	flags: UplinkFlags
+): { apiUrl: string; tokenFile: string | undefined } {
+	const explicit =
+		flags.api !== undefined || (flags.tokenFile === undefined && Boolean(ctx.env.WARDEN_HOST_TOKEN?.trim()));
+	const pin = explicit ? undefined : readEnrollment(ctx);
+	if (pin !== undefined) return { apiUrl: pin.relayUrl, tokenFile: flags.tokenFile ?? pin.tokenFile };
+	return { apiUrl: uplinkApi(ctx.env, flags.api), tokenFile: flags.tokenFile };
+}
+
 /** `warden host uplink`: hold the uplink (redialling) until Ctrl-C / SIGTERM or warden-api ends it for good. */
 export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promise<number> {
-	const token = hostToken(ctx.env, flags.tokenFile);
+	const target = uplinkTarget(ctx, flags);
+	const token = hostToken(ctx.env, target.tokenFile);
 	if (!token.success) {
 		reportError(ctx, SCOPE, token.error);
 		return 1;
@@ -41,7 +59,7 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	const { WARDEN_HOST_TOKEN: _, ...env } = ctx.env;
 	try {
 		const code = await runUplink({
-			apiUrl: uplinkApi(ctx.env, flags.api),
+			apiUrl: target.apiUrl,
 			hostToken: token.data,
 			env,
 			signal: stop.signal,

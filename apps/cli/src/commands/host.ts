@@ -7,6 +7,7 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import type { AttachFlags } from "../hosts/attach-run";
 import type { RelayPin } from "../hosts/cloud";
+import type { EnrollDeps, EnrollFlags, ServiceAction } from "../hosts/enroll";
 import type { FetchSpawn } from "../hosts/evidence";
 import { grantKey, revokeKey } from "../hosts/grant";
 import type { PassthroughSpawn } from "../hosts/passthrough";
@@ -31,6 +32,8 @@ export type HostDeps = {
 	upload?: UploadFile;
 	passthrough?: PassthroughSpawn;
 	fetch?: FetchSpawn;
+	/** `host enroll` / `unenroll` / `service` / local `doctor`: hidden prompt, uid, the argv the LaunchAgent runs */
+	enroll?: EnrollDeps;
 };
 
 const SCOPE = "host";
@@ -465,6 +468,36 @@ async function uplink(ctx: CommandContext, opts: { api?: string; tokenFile?: str
 	return (await import("../hosts/uplink-run")).uplinkHost(ctx, opts);
 }
 
+/** The code is never an argument: argv shows in `ps` and lands in shell history. */
+async function enroll(
+	ctx: CommandContext,
+	deps: HostDeps,
+	opts: EnrollFlags,
+	stray: readonly string[]
+): Promise<number> {
+	if (stray.length > 0) {
+		reportError(
+			ctx,
+			"host enroll",
+			"the enrolment code is read from the prompt, --token-file or stdin, never as an argument (argv shows in ps and shell history): if you typed it, it is in your shell history now, so ask for a new one"
+		);
+		return 1;
+	}
+	return (await import("../hosts/enroll")).enrollHost(ctx, opts, deps.enroll);
+}
+
+async function unenroll(ctx: CommandContext, deps: HostDeps, opts: { json?: true }): Promise<number> {
+	return (await import("../hosts/enroll")).unenrollHost(ctx, opts, deps.enroll);
+}
+
+async function service(ctx: CommandContext, deps: HostDeps, action: ServiceAction, opts: { json?: true }) {
+	return (await import("../hosts/enroll")).hostService(ctx, action, opts, deps.enroll);
+}
+
+async function localDoctor(ctx: CommandContext, deps: HostDeps, opts: { json?: true }): Promise<number> {
+	return (await import("../hosts/service-doctor")).hostLocalDoctor(ctx, opts, deps.enroll);
+}
+
 async function attach(ctx: CommandContext, opts: AttachFlags): Promise<number> {
 	const { attachHost } = await import("../hosts/attach-run");
 	return attachHost(ctx, opts);
@@ -475,7 +508,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 		name: "host",
 		group: "Devices",
 		summary:
-			"drive another Mac's sims / emulators over ssh: add, setup, doctor, run, fetch, ls, rm (host side: grant, revoke)",
+			"drive another Mac's sims / emulators over ssh: add, setup, doctor, run, fetch, ls, rm (host side: enroll, service, grant, revoke)",
 		register: (cmd, ctx, done) => {
 			cmd
 				.command("add")
@@ -521,6 +554,34 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.option("--token-file <file>", "the host token (default: $WARDEN_HOST_TOKEN)")
 				.action(async (opts) => done(await uplink(ctx, opts)));
 			cmd
+				.command("enroll")
+				.description(
+					"on the runner Mac: join an org with a one-time code from the web app, then run the uplink as a LaunchAgent"
+				)
+				.option("--token-file <file>", "read the enrolment code from this file (default: hidden prompt, or stdin)")
+				.option("--api <url>", "warden-api (default: $WARDEN_API_URL, else the hosted one)")
+				.option("--no-service", "do not install or start the LaunchAgent (run warden host uplink yourself)")
+				.option("--json", "machine-readable output")
+				.allowExcessArguments()
+				.action(async (opts, command) => done(await enroll(ctx, deps, opts, command.args)));
+			cmd
+				.command("unenroll")
+				.description("on the runner Mac: stop and remove the uplink service, delete the credential and the pin")
+				.option("--json", "machine-readable output")
+				.action(async (opts) => done(await unenroll(ctx, deps, opts)));
+			const svc = cmd.command("service").description("on the runner Mac: the uplink LaunchAgent");
+			for (const [action, about] of [
+				["status", "show whether the uplink LaunchAgent is installed and running (exit 1 when not running)"],
+				["start", "install (from the enrolment) and start the uplink LaunchAgent"],
+				["stop", "stop the uplink LaunchAgent until the next login or service start"],
+			] as const) {
+				svc
+					.command(action)
+					.description(about)
+					.option("--json", "machine-readable output")
+					.action(async (opts) => done(await service(ctx, deps, action, opts)));
+			}
+			cmd
 				.command("setup")
 				.description("install this warden on the host (no sudo), fetch its helper, grant this laptop's key")
 				.argument("<name>", "host name")
@@ -537,10 +598,14 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.action(async (name, opts) => done(await setup(ctx, deps, name, opts)));
 			cmd
 				.command("doctor")
-				.description("check a host: reachable, key accepted, same warden version, lease drift there")
-				.argument("<name>", "host name")
+				.description(
+					"check a host: reachable, key accepted, same warden version, lease drift there; no name = this enrolled runner (service, sleep, auto-login, Remote Login)"
+				)
+				.argument("[name]", "host name (omit on an enrolled runner Mac)")
 				.option("--json", "machine-readable output")
-				.action(async (name, opts) => done(await doctor(ctx, name, opts)));
+				.action(async (name, opts) =>
+					done(name === undefined ? await localDoctor(ctx, deps, opts) : await doctor(ctx, name, opts))
+				);
 			cmd
 				.command("run")
 				.description("run one allowed warden command on the host (perf, golden ls/ensure, builds ls, capacity, queue)")

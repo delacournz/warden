@@ -31,7 +31,6 @@ export const SKILL_OMITTED_OPTIONS: Readonly<Record<string, string>> = {
 	"sims audit --stale": TUNING,
 	"sims delete --suggested": "interactive disk cleanup for people",
 	"sims delete --stale": "interactive disk cleanup for people",
-	"clone --name": TUNING,
 	"install --claude": SETUP,
 	"install --codex": SETUP,
 	"install --shim": "contributor-only (`bun run cli:link`)",

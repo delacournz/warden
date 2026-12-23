@@ -56,7 +56,7 @@ export type UplinkOptions = {
 
 export function uplinkUrl(apiUrl: string): string {
 	const url = new URL("/v1/hosts/uplink", apiUrl);
-	url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
+	if (url.protocol !== "ws:" && url.protocol !== "wss:") url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
 	return url.toString();
 }
 

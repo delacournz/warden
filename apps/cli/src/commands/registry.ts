@@ -165,7 +165,7 @@ export const COMMANDS: readonly CommandEntry[] = [
 		name: "host",
 		group: "Devices",
 		summary:
-			"drive another Mac's sims / emulators over ssh: add, setup, doctor, run, fetch, ls, rm (host side: grant, revoke)",
+			"drive another Mac's sims / emulators over ssh: add, setup, doctor, run, fetch, ls, rm (host side: enroll, service, grant, revoke)",
 		load: async () => (await import("./host")).hostCommand,
 	},
 	{
