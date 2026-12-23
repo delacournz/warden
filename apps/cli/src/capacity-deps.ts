@@ -1,5 +1,19 @@
-import { type Budget, type CapacityConfig, hostBudget, UNLIMITED_BUDGET } from "@delacour/warden-core/capacity";
+import {
+	type Budget,
+	type CapacityConfig,
+	type Cost,
+	capacityBlock,
+	deviceCost,
+	explain,
+	fits,
+	hostBudget,
+	hostUsage,
+	maxConcurrent,
+	UNLIMITED_BUDGET,
+	ZERO_COST,
+} from "@delacour/warden-core/capacity";
 import type { CapacityDeps } from "@delacour/warden-core/claim";
+import type { CapacityReason } from "@delacour/warden-core/claim-errors";
 import { type HostFacts, type MemoryPressure, memoryPressure, readHostFacts } from "@delacour/warden-core/host";
 import { markWardenDevices } from "@delacour/warden-core/inventory";
 import { isCi } from "@delacour/warden-core/owner";
@@ -100,4 +114,147 @@ export async function buildCapacityDeps(ctx: CommandContext, owner: Owner): Prom
 			return ok(undefined);
 		},
 	};
+}
+
+export type PlatformUsage = { booted: number; warden: number; foreign: number; memMb: number; units: number };
+
+/** `slimmed` = iOS ids whose store record says `sim slim` ran; those cost the slim figure. */
+function usageOf(
+	devices: readonly InventoryDevice[],
+	platform: Platform,
+	cost: Cost,
+	slimCost: Cost,
+	slimmed: ReadonlySet<string>
+): PlatformUsage {
+	const booted = devices.filter((d) => d.platform === platform && (d.state === "booted" || d.state === "booting"));
+	const warden = booted.filter((d) => d.wardenCreated || d.golden === true).length;
+	return {
+		booted: booted.length,
+		warden,
+		foreign: booted.length - warden,
+		memMb: booted.reduce((sum, d) => sum + (slimmed.has(d.id) ? slimCost : cost).memMb, 0),
+		units: booted.length * cost.cpu,
+	};
+}
+
+/**
+ * Per platform, what booting one more device would run out of now (null = it fits): the claim gate's own
+ * `fits` + `capacityBlock` over the same usage, with a new iOS sim counted slim as claims count it.
+ */
+function nextBootBlock(
+	used: Cost,
+	slimCosts: Record<Platform, Cost>,
+	costs: Record<Platform, Cost>,
+	budget: Budget,
+	held: boolean
+): Record<Platform, CapacityReason | null> {
+	return Object.fromEntries(
+		CAPACITY_PLATFORMS.map((p) => {
+			const need = p === "ios" ? slimCosts.ios : costs[p];
+			return [p, capacityBlock(fits(used, need, budget), held) ?? null];
+		})
+	) as Record<Platform, CapacityReason | null>;
+}
+
+/** What the capacity figures are computed from: read once from the host and the store. */
+export type CapacityInputs = {
+	enforced: boolean;
+	basis: CapacityBasis;
+	devices: readonly InventoryDevice[];
+	/** memory pressure, or `unknown` when it could not be read */
+	pressure: MemoryPressure | "unknown";
+	/** iOS ids whose store record says `sim slim` ran */
+	slimmed: ReadonlySet<string>;
+};
+
+/** The numbers `warden capacity` prints and a host's `stat` reports, from one set of inputs. */
+export type CapacityFigures = {
+	costs: Record<Platform, Cost>;
+	slimCosts: Record<Platform, Cost>;
+	usage: Record<Platform, PlatformUsage>;
+	/** the one usage figure a claim is admitted against */
+	used: Cost;
+	concurrent: Record<Platform, number>;
+	explain: string;
+	blocked: Record<Platform, CapacityReason | null>;
+};
+
+/** Read the inputs: host facts + budget (problems on stderr), inventory of both platforms, pressure, slim marks. */
+export async function readCapacityInputs(ctx: CommandContext, owner: Owner): Promise<CapacityInputs> {
+	const enforced = capacityEnabled(ctx.env);
+	const basis = await readCapacityBasis(ctx);
+	const inventory = await hostInventoryOf(ctx, owner)();
+	const pressure = await pressureOf(ctx)();
+	const slimmed = new Set(
+		ctx
+			.store()
+			.listDevices("ios")
+			.filter((r) => r.slimmedAt !== undefined)
+			.map((r) => r.id)
+	);
+	return {
+		enforced,
+		basis,
+		devices: inventory.success ? inventory.data : [],
+		pressure: pressure.success ? pressure.data : "unknown",
+		slimmed,
+	};
+}
+
+/** Pure: the capacity figures for these inputs. A pressure other than `normal` holds the next boot. */
+export function capacityFigures(inputs: CapacityInputs): CapacityFigures {
+	const { devices, slimmed, pressure } = inputs;
+	const { budget, config } = inputs.basis;
+	const costs = Object.fromEntries(CAPACITY_PLATFORMS.map((p) => [p, deviceCost(p, config)])) as Record<Platform, Cost>;
+	const slimCosts = Object.fromEntries(
+		CAPACITY_PLATFORMS.map((p) => [p, deviceCost(p, config, { slim: true })])
+	) as Record<Platform, Cost>;
+	const usage = Object.fromEntries(
+		CAPACITY_PLATFORMS.map((p) => [p, usageOf(devices, p, costs[p], slimCosts[p], slimmed)])
+	) as Record<Platform, PlatformUsage>;
+	const used = hostUsage(devices, config, slimmed);
+	const concurrent = Object.fromEntries(CAPACITY_PLATFORMS.map((p) => [p, maxConcurrent(p, budget, config)])) as Record<
+		Platform,
+		number
+	>;
+	const why = explain(fits(used, ZERO_COST, budget), used, budget);
+	const held = pressure !== "unknown" && pressure !== "normal";
+	return {
+		costs,
+		slimCosts,
+		usage,
+		used,
+		concurrent,
+		explain: why,
+		blocked: nextBootBlock(used, slimCosts, costs, budget, held),
+	};
+}
+
+/** `capacity --json` `.host`: total RAM in GB to one decimal. */
+export function hostReport(host: HostFacts): {
+	os: HostFacts["os"];
+	totalMemGb: number;
+	perfCores: number;
+	effCores: number;
+} {
+	return {
+		os: host.os,
+		totalMemGb: Math.round((host.totalMem / 1024 ** 3) * 10) / 10,
+		perfCores: host.perfCores,
+		effCores: host.effCores,
+	};
+}
+
+/** `capacity --json` `.budget`: memory rounded to whole MB, no unit cap = null (JSON has no Infinity). */
+export function budgetReport(budget: Budget): { memMb: number; cpu: number; maxUnits: number | null } {
+	return {
+		memMb: Math.round(budget.memMb),
+		cpu: budget.cpu,
+		maxUnits: Number.isFinite(budget.maxUnits) ? budget.maxUnits : null,
+	};
+}
+
+/** `capacity --json` `.usage.total`: memory rounded to whole MB. */
+export function usageTotalReport(used: Cost): { memMb: number; units: number } {
+	return { memMb: Math.round(used.memMb), units: used.cpu };
 }

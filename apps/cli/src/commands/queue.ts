@@ -42,7 +42,7 @@ export type QueueRow = {
 	stale?: true;
 };
 
-type QueueEntry = ReturnType<CommandContext["store"]> extends { listQueue(): (infer E)[] } ? E : never;
+export type QueueEntry = ReturnType<CommandContext["store"]> extends { listQueue(): (infer E)[] } ? E : never;
 
 /** One queued claim as a row; `gated` (the boot-queue order) gives its position, a claim polling for a device has none. */
 function queueRow(e: QueueEntry, gated: readonly QueueEntry[], now: number, view: OwnerView): QueueRow {
@@ -73,14 +73,30 @@ function pidCell(r: QueueRow, color: CommandContext["ui"]["color"]): string {
 	return r.stale ? color.yellow(`${r.pid} stale`) : String(r.pid);
 }
 
-/** `warden queue`: claims waiting for host capacity, head first. */
-function queue(ctx: CommandContext, json: boolean): number {
-	const now = ctx.now();
-	const ordered = queueOrder(ctx.store().listQueue(), now);
+/** Every waiting claim as a row: the boot queue head first, then claims polling for a device. */
+export function queueRows(entries: readonly QueueEntry[], now: number, view: OwnerView): QueueRow[] {
+	const ordered = queueOrder(entries, now);
 	const gated = ordered.filter((e) => !isDeviceWaitReason(e.reason));
 	const waiting = ordered.filter((e) => isDeviceWaitReason(e.reason));
-	const view = ownerViewOf(ctx.env);
-	const rows: QueueRow[] = [...gated, ...waiting].map((e) => queueRow(e, gated, now, view));
+	return [...gated, ...waiting].map((e) => queueRow(e, gated, now, view));
+}
+
+/**
+ * Counts only: `depth` = every waiting claim (`warden queue --json` `.queue.length`, stale and reason-less rows
+ * included), `byReason` = claims per stored reason, a reason with none left out. So `depth` can exceed the sum.
+ */
+export function queueSummary(entries: readonly { reason?: WaitReason }[]): {
+	depth: number;
+	byReason: Partial<Record<WaitReason, number>>;
+} {
+	const byReason: Partial<Record<WaitReason, number>> = {};
+	for (const { reason } of entries) if (reason !== undefined) byReason[reason] = (byReason[reason] ?? 0) + 1;
+	return { depth: entries.length, byReason };
+}
+
+/** `warden queue`: claims waiting for host capacity, head first. */
+function queue(ctx: CommandContext, json: boolean): number {
+	const rows = queueRows(ctx.store().listQueue(), ctx.now(), ownerViewOf(ctx.env));
 	const { color } = ctx.ui;
 	const enforced = capacityEnabled(ctx.env);
 	const note = color.dim(
