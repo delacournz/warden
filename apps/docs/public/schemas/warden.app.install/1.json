@@ -1,0 +1,97 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"anyOf": [
+		{
+			"type": "object",
+			"properties": {
+				"schemaVersion": {
+					"type": "number",
+					"const": 1
+				},
+				"appPath": {
+					"type": "string"
+				},
+				"platform": {
+					"type": "string",
+					"enum": [
+						"ios",
+						"android"
+					]
+				},
+				"bundleId": {
+					"type": "string"
+				},
+				"leaseId": {
+					"type": "string"
+				},
+				"deviceId": {
+					"type": "string"
+				},
+				"installed": {
+					"type": "boolean",
+					"const": true
+				}
+			},
+			"required": [
+				"schemaVersion",
+				"appPath",
+				"platform",
+				"leaseId",
+				"deviceId",
+				"installed"
+			],
+			"additionalProperties": false
+		},
+		{
+			"type": "object",
+			"properties": {
+				"schemaVersion": {
+					"type": "number",
+					"const": 1
+				},
+				"appPath": {
+					"type": "string"
+				},
+				"platform": {
+					"type": "string",
+					"enum": [
+						"ios",
+						"android"
+					]
+				},
+				"bundleId": {
+					"type": "string"
+				},
+				"leaseId": {
+					"type": "string"
+				},
+				"deviceId": {
+					"type": "string"
+				},
+				"installed": {
+					"type": "boolean",
+					"const": true
+				},
+				"host": {
+					"type": "string"
+				},
+				"hostPath": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"schemaVersion",
+				"appPath",
+				"platform",
+				"leaseId",
+				"deviceId",
+				"installed",
+				"host",
+				"hostPath"
+			],
+			"additionalProperties": false
+		}
+	],
+	"$id": "https://warden.co.nz/schemas/warden.app.install/1.json",
+	"title": "warden.app.install"
+}

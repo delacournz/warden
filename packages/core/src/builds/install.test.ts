@@ -6,6 +6,7 @@ import {
 	type FileDigest,
 	type FileSize,
 	installApp,
+	installArtifact,
 	isAppInstalled,
 	probeApp,
 	type ResetFs,
@@ -546,5 +547,46 @@ describe("abiMismatch", () => {
 			physical: true,
 		});
 		expect(phone).toContain("use the `dev` or `release` build kind");
+	});
+});
+
+describe("installArtifact", () => {
+	test("with a bundle id: installed, then confirmed on the device", async () => {
+		const calls: string[] = [];
+		const run = exec(
+			{ "xcrun simctl install U1 /x/A.app": {}, "xcrun simctl get_app_container U1 com.x": { stdout: "/c/A.app" } },
+			calls
+		);
+		expect((await installArtifact({ exec: run, env }, ios, "/x/A.app", "com.x")).success).toBe(true);
+		expect(calls).toEqual(["xcrun simctl install U1 /x/A.app", "xcrun simctl get_app_container U1 com.x"]);
+	});
+
+	test("an APK whose package is unknown: the ABI check and the install still run, the probe does not", async () => {
+		const calls: string[] = [];
+		const run = exec({ "adb -s emulator-5554 install -r /x/a.apk": { stdout: "Success" } }, calls);
+		expect((await installArtifact({ exec: run, env }, android, "/x/a.apk", undefined)).success).toBe(true);
+		expect(calls).toContain("unzip -Z1 /x/a.apk");
+		expect(calls.some((c) => c.includes("pm path"))).toBe(false);
+	});
+
+	test("an APK for another ABI is refused before adb install", async () => {
+		const calls: string[] = [];
+		const run = exec(
+			{
+				"unzip -Z1": { stdout: "lib/x86_64/libx.so\n" },
+				"adb -s emulator-5554 shell getprop": { stdout: "arm64-v8a\n" },
+			},
+			calls
+		);
+		const done = await installArtifact({ exec: run, env }, android, "/x/a.apk", undefined);
+		expect(!done.success && done.error).toContain("abi_mismatch");
+		expect(calls.some((c) => c.includes("install -r"))).toBe(false);
+	});
+
+	test("iOS without a bundle id is refused: nothing runs", async () => {
+		const calls: string[] = [];
+		const done = await installArtifact({ exec: exec({}, calls), env }, ios, "/x/A.app", undefined);
+		expect(done.success).toBe(false);
+		expect(calls).toEqual([]);
 	});
 });

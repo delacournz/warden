@@ -146,6 +146,22 @@
 			"summary": "the app build resolved and installed"
 		},
 		{
+			"command": "app install",
+			"schema": "warden.app.install",
+			"version": 1,
+			"url": "https://warden.co.nz/schemas/warden.app.install/1.json",
+			"output": "json",
+			"summary": "a prebuilt .app or .apk installed on a leased device"
+		},
+		{
+			"command": "app ensure",
+			"schema": "warden.app.install",
+			"version": 1,
+			"url": "https://warden.co.nz/schemas/warden.app.install/1.json",
+			"output": "json",
+			"summary": "with `--artifact`: the same document as `app install`"
+		},
+		{
 			"command": "dev",
 			"schema": "warden.dev",
 			"version": 1,

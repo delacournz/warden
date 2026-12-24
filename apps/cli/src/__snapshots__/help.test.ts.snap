@@ -2041,6 +2041,8 @@ Options:
 Commands:
   ensure [platform]       install the build matching the project's fingerprint
                           on a device (installed → cache → EAS → build)
+  install <path>          install a prebuilt .app or .apk on a device you lease,
+                          here or on a host (no project needed)
   fingerprint [platform]  print the project's native fingerprint (both platforms
                           by default)
   help [command]          display help for command
@@ -2072,8 +2074,25 @@ Options:
                          (Release + this worktree's JS repacked in seconds),
                          release (JS embedded at build) (choices: "dev",
                          "simulator", "release")
+  --artifact <path>      install this .app / .apk as is, like \`app install\` (no
+                         project, no build)
   --json                 machine-readable output
   -h, --help             display help for command
+
+$ warden app install --help
+Usage: warden app install [options] <path>
+
+install a prebuilt .app or .apk on a device you lease, here or on a host (no
+project needed)
+
+Arguments:
+  path           an iOS simulator .app directory or an Android .apk
+
+Options:
+  --udid <udid>  this device (yours by lease)
+  --lease <id>   device of this lease
+  --json         machine-readable output
+  -h, --help     display help for command
 
 $ warden app fingerprint --help
 Usage: warden app fingerprint [options] [platform]
