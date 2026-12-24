@@ -157,6 +157,8 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 	const common = {
 		...cleanEnv(config.env),
 		WARDEN_AUTO_GC: "0",
+		// both homes are thrown away: a golden would take minutes to build and serve this one claim
+		WARDEN_GOLDEN: "0",
 		WARDEN_TELEMETRY_DISABLED: "1",
 		DO_NOT_TRACK: "1",
 	};

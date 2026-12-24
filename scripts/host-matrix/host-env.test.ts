@@ -7,4 +7,8 @@ describe("pickHostEnv", () => {
 		expect(pickHostEnv(null)).toEqual({});
 		expect(pickHostEnv("PATH")).toEqual({});
 	});
+
+	test("carries WARDEN_GOLDEN to the served warden", () => {
+		expect(pickHostEnv({ WARDEN_GOLDEN: "0" })).toEqual({ WARDEN_GOLDEN: "0" });
+	});
 });

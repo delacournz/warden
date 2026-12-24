@@ -3,6 +3,7 @@
 export const HOST_ENV_FILE = "host-matrix-env.json";
 export const HOST_ENV_MARKER = "WARDEN_HOST_MATRIX_ENV";
 
+// PATH, DEVELOPER_DIR, ANDROID_HOME, ANDROID_SDK_ROOT and JAVA_HOME can go once `host attach` bakes its tool env (#379)
 const HOST_ENV_KEYS = [
 	"PATH",
 	"DEVELOPER_DIR",
@@ -11,6 +12,7 @@ const HOST_ENV_KEYS = [
 	"JAVA_HOME",
 	"WARDEN_CAPACITY_HEADROOM_GB",
 	"WARDEN_AUTO_GC",
+	"WARDEN_GOLDEN",
 	"WARDEN_TELEMETRY_DISABLED",
 	"DO_NOT_TRACK",
 ] as const;

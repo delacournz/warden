@@ -142,9 +142,13 @@ describe("runMatrix", () => {
 		expect(host.PATH).toBe("/usr/bin");
 		expect(laptop.WARDEN_BACKGROUND).toBeUndefined();
 		expect(laptop.NPM_TOKEN).toBeUndefined();
+		// a golden built in a throwaway home is thrown away with it
+		expect(laptop.WARDEN_GOLDEN).toBe("0");
+		expect(host.WARDEN_GOLDEN).toBe("0");
 		expect(JSON.parse(f.files.get("/work/host/host-matrix-env.json") ?? "{}")).toMatchObject({
 			PATH: "/usr/bin",
 			WARDEN_CAPACITY_HEADROOM_GB: "1",
+			WARDEN_GOLDEN: "0",
 		});
 		expect(f.files.get("/work/shim/xcrun")).toContain("exit 97");
 	});
