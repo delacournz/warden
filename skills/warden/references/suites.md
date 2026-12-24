@@ -57,7 +57,7 @@ Suite settings are defaults. A flag passed on the command line wins.
 | Skipped | the suite's `slim` (one note), driver warm-up, `headless` |
 | In a spec | `device.perf`, `device.camera.set` and a `{ gpx }` location route throw. A spec killed mid-test can leave a location, appearance or permission set on the host's device |
 | Relayed host | `--count` 6 at most (the relay allows 8 channels per person per runner; each device holds one) |
-| End | a pass shuts the devices down on the host (as locally: `--no-shutdown`, suite `shutdown`, CI keep them up); a failure, Ctrl-C (exit 130) or a failed install releases them and leaves them booted. Host unreachable at release: a note, and the host frees them within its TTL (90 s) |
+| End | a pass shuts the devices down on the host (as locally: `--no-shutdown`, suite `shutdown`, CI keep them up); a failure, Ctrl-C (exit 130) or a failed install releases them and leaves them booted. Host unreachable at release: a note, and the host frees them within its TTL (90 s). Ctrl-C / SIGTERM during the claim sends no other claim and exits 130; a lease the host made anyway expires within the TTL |
 
 `warden batch` / `warden run` have no `--host` yet.
 

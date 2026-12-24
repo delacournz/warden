@@ -25,6 +25,8 @@ export type RunOnHostOptions = {
 	onLine?: (line: string) => void;
 	/** a relayed runner's own refusal (stderr + exit 2, no JSON) comes back as `hostRefused`, for `reportHostFailure` */
 	passRefusal?: true;
+	/** aborting ends the ssh (or relay dial) */
+	signal?: AbortSignal;
 };
 
 /** The claim code (so the exit code) each relay failure carries. Only `unreachable` is retried. */
@@ -141,6 +143,7 @@ export async function runOnHost(
 	const result = await ctx.exec(argv, {
 		timeoutMs: opts.timeoutMs ?? 60_000,
 		...(opts.onLine ? { onLine: opts.onLine } : {}),
+		...(opts.signal ? { signal: opts.signal } : {}),
 	});
 	const failure = hostTransportFailure(host, result.exitCode, result.stderr);
 	return failure !== undefined ? err(failure) : ok(result);

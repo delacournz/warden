@@ -14,6 +14,7 @@ import {
 	claimOnHost,
 	type HostClaimed,
 	type HostClaimFlags,
+	type HostClaimInput,
 	type HostLease,
 	heartbeatHostLeases,
 	hostClaimArgs,
@@ -167,25 +168,28 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 		return aborted() ? err(INTERRUPTED) : ok({ hash });
 	};
 
+	const claimInput = (ctx: CommandContext, args: LeaseArgs, signal: AbortSignal | undefined): HostClaimInput => ({
+		host: o.host,
+		platform: o.platform,
+		owner: o.owner,
+		ttlMs: args.flags.ttlMs,
+		pid: deps.pid,
+		remoteArgs: hostClaimArgs({ ...o.claim, count: String(args.flags.request.count) }),
+		onWait: (line) => ctx.err(ctx.ui.color.dim(`${o.host}: ${line}`)),
+		...(signal ? { signal } : {}),
+		...(args.flags.label !== undefined ? { label: args.flags.label } : {}),
+	});
+
 	const claim = async (
 		ctx: CommandContext,
 		args: LeaseArgs,
-		{ aborted }: { aborted: () => boolean }
+		{ aborted, signal }: { aborted: () => boolean; signal?: AbortSignal }
 	): AsyncResult<LeaseSession> => {
 		const host = lookupHost(ctx, o.host);
 		if (!host.success) return host;
 		const refused = relayedCountRefusal(o.host, host.data.relay !== undefined, args.flags.request.count);
 		if (refused !== undefined) return err(refused);
-		const claimed = await claimOnHost(ctx, {
-			host: o.host,
-			platform: o.platform,
-			owner: o.owner,
-			ttlMs: args.flags.ttlMs,
-			pid: deps.pid,
-			remoteArgs: hostClaimArgs({ ...o.claim, count: String(args.flags.request.count) }),
-			onWait: (line) => ctx.err(ctx.ui.color.dim(`${o.host}: ${line}`)),
-			...(args.flags.label !== undefined ? { label: args.flags.label } : {}),
-		});
+		const claimed = await claimOnHost(ctx, claimInput(ctx, args, signal));
 		if (!claimed.success) return claimed;
 		const leases = claimed.data.claimed.map((c) => c.lease);
 		let stop = (): void => {};

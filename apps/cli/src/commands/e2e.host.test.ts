@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { bunExec, type Exec, type ExecResult } from "@delacour/warden-core/exec";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import { OWNER_ENV } from "../simctl.testing";
-import { testContext } from "../testing";
+import { type ScriptedUi, testContext } from "../testing";
 import { type Harness, harness } from "./batch.testing";
 import { createE2eCommand } from "./e2e";
 import { ctx, dir, reportOf, resuite, setCtx, useE2eFixture, waitFor, write } from "./e2e.testing";
@@ -17,7 +17,11 @@ type HostFake = {
 	local: string[][];
 };
 
-type HostOptions = { claimError?: { code: string; message: string } };
+type HostOptions = {
+	claimError?: { code: string; message: string };
+	/** answers `claim` itself, with the signal that would end its ssh */
+	claim?: (signal: AbortSignal | undefined) => Promise<ExecResult>;
+};
 
 const DEVICE_TOOLS = new Set(["xcrun", "adb", "emulator", "osascript"]);
 
@@ -53,6 +57,7 @@ function setupHost(argv: string[], opts: HostOptions = {}): HostFake {
 		if (cmd[0] !== "ssh" && !cmd.includes("__relay-dial")) return bunExec(cmd, execOpts);
 		const args = cmd.slice(cmd.indexOf("warden") + 1);
 		fake.remote.push([...args]);
+		if (args[0] === "claim" && opts.claim) return opts.claim(execOpts?.signal);
 		return hostAnswer(args, opts);
 	};
 	setCtx(testContext(argv, { exec }));
@@ -63,6 +68,9 @@ function setupHost(argv: string[], opts: HostOptions = {}): HostFake {
 	write("src/settings/form.tsx", "export const y = 2;\n");
 	return fake;
 }
+
+/** stderr plus what was logged above a spinner. */
+const said = (): string => [...ctx.stderr, ...(ctx.ui as ScriptedUi).events].join("\n");
 
 type HostHarness = Harness & { installed: string[]; keptAlive: string[] };
 
@@ -195,6 +203,37 @@ describe("warden e2e --host", () => {
 		expect(h.jobs()).toEqual([]);
 		expect(releases(fake)).toEqual([["release", "R1", "--json"]]);
 		expect(ctx.db.listLeases()).toEqual([]);
+	});
+
+	test("Ctrl-C while the host claims sends no second claim and exits 130", async () => {
+		const h: HostHarness = hostHarness();
+		const fake = setupHost(["--host", "mini", "--app"], {
+			// the terminal's Ctrl-C ends the ssh child too
+			claim: async () => {
+				h.signals.get("SIGINT")?.();
+				return { exitCode: 255, stdout: "", stderr: "" };
+			},
+		});
+		expect(await run(h)).toBe(130);
+		expect(fake.remote.filter((a) => a[0] === "claim")).toHaveLength(1);
+		expect(h.jobs()).toEqual([]);
+		expect(ctx.db.listLeases()).toEqual([]);
+		expect(said()).toContain("expires after 90s");
+	});
+
+	test("SIGTERM to warden alone ends the claim's ssh", async () => {
+		const h: HostHarness = hostHarness();
+		const fake = setupHost(["--host", "mini", "--app"], {
+			claim: (signal) =>
+				new Promise((resolve) => {
+					signal?.addEventListener("abort", () => resolve({ exitCode: 143, stdout: "", stderr: "" }));
+					h.signals.get("SIGTERM")?.();
+					if (signal === undefined) resolve(hostAnswer(["claim", "ios"], {}));
+				}),
+		});
+		expect(await run(h)).toBe(130);
+		expect(fake.remote.filter((a) => a[0] === "claim")).toHaveLength(1);
+		expect(said()).toContain("expires after 90s");
 	});
 
 	test("Ctrl-C mid-run kills the jobs and releases; the host is heartbeated while it runs", async () => {

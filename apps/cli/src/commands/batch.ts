@@ -1086,7 +1086,11 @@ function warmReport(
  */
 export type RemoteRun = {
 	/** claim `args.flags.request.count` devices there and install the app; on a failure nothing stays leased */
-	claim: (ctx: CommandContext, args: LeaseArgs, o: { aborted: () => boolean }) => AsyncResult<LeaseSession>;
+	claim: (
+		ctx: CommandContext,
+		args: LeaseArgs,
+		o: { aborted: () => boolean; signal?: AbortSignal }
+	) => AsyncResult<LeaseSession>;
 	/** env of a job on the device `udid` */
 	jobEnv: (udid: string) => Record<string, string>;
 	/** the session's release also shuts the devices down there (a passed gate) */
@@ -2604,7 +2608,7 @@ export async function runSession(
 	);
 	const claimed = await withSpinner(ctx, `claiming ${wanted} ${platform} device(s)…`, async (sctx, spinner) => {
 		if (remote) {
-			const there = await remote.claim(sctx, lease, { aborted: interrupted });
+			const there = await remote.claim(sctx, lease, { aborted: interrupted, signal: controller.signal });
 			run.claimDone = true;
 			settleClaimSpinner(spinner, lease, there);
 			return there;
