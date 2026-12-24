@@ -395,6 +395,78 @@ describe("warden app install: refusals leave every device and host alone", () =>
 	});
 });
 
+describe("warden app install: a --udid that names several of the caller's leases", () => {
+	const serial = "emulator-5554";
+
+	function onHost(ctx: TestContext, host: string, remoteLeaseId: string) {
+		return ctx.db.insertLease(
+			{
+				resource: { kind: "host-device", host, remoteLeaseId, platform: "android", id: serial, name: serial },
+				owner: mine(ctx),
+				ttlMs: 60_000,
+			},
+			ctx.now()
+		);
+	}
+
+	const cases: Array<[string, (ctx: TestContext) => Array<[id: string, where: string]>]> = [
+		[
+			"here and on a host",
+			(ctx) => [
+				[deviceLease(ctx, "android", serial).id, "this machine"],
+				[onHost(ctx, "mac", "R1").id, "on mac"],
+			],
+		],
+		[
+			"on two hosts",
+			(ctx) => [
+				[onHost(ctx, "mac", "R1").id, "on mac"],
+				[onHost(ctx, "linux", "R2").id, "on linux"],
+			],
+		],
+	];
+
+	for (const [name, leases] of cases) {
+		test(`${name}: refused as usage, naming each lease, with nothing sent or installed`, async () => {
+			for (const argv of [
+				["install", "a.apk"],
+				["ensure", "android", "--artifact", "a.apk"],
+			]) {
+				const r = rig([]);
+				file(r.ctx, "a.apk");
+				const listed = leases(r.ctx).map(([id, where]) => `${id} (${where})`);
+				const exit = await runProgram([createAppCommand(r.deps)], ["app", ...argv, "--udid", serial, "--json"], r.ctx);
+				expect(exit).toBe(1);
+				const doc = r.out() as { error: { code: string; message: string } };
+				expect(doc.error.code).toBe("usage");
+				expect(doc.error.message).toStartWith(`--udid ${serial} matches several of your leases: `);
+				expect(doc.error.message).toEndWith(": pass --lease <id>");
+				for (const lease of listed) expect(doc.error.message).toContain(lease);
+				expect(r.sent).toEqual([]);
+				expect(r.deviceCalls()).toEqual([]);
+			}
+		});
+	}
+
+	test("--lease picks one of them; someone else's lease on the serial does not make it ambiguous", async () => {
+		const picked = rig([]);
+		file(picked.ctx, "a.apk");
+		deviceLease(picked.ctx, "android", serial);
+		const lease = onHost(picked.ctx, "mac", "R1");
+		picked.ctx.argv = ["install", "a.apk", "--lease", lease.id];
+		expect(await picked.run()).toBe(0);
+		expect(picked.sent).toHaveLength(1);
+
+		const single = rig(["install", "a.apk", "--udid", serial]);
+		file(single.ctx, "a.apk");
+		hostLease(single.ctx, "android", serial, theirs);
+		deviceLease(single.ctx, "android", serial);
+		expect(await single.run()).toBe(0);
+		expect(single.sent).toEqual([]);
+		expect(single.deviceCalls().length).toBeGreaterThan(0);
+	});
+});
+
 describe("warden app install --json: the failure envelope", () => {
 	async function envelope(r: Rig, argv: string[]): Promise<{ exit: number; doc: unknown }> {
 		const exit = await runProgram([createAppCommand(r.deps)], ["app", ...argv, "--json"], r.ctx);

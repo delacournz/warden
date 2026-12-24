@@ -382,7 +382,7 @@ Print the project's native fingerprint (both platforms by default). `--project`,
 
 ### `warden app install <path>`
 
-Install a prebuilt iOS simulator `.app` directory or Android `.apk` on a device you lease, here or on a host, with no project, config or fingerprint. Exactly one of `--udid <udid>` or `--lease <id>`; `--json`. The platform comes from the file and must match the device. A device you do not lease is refused (`device_not_leased` / `device_foreign`, exit 2); a `.app` built for `iphoneos` is refused on a simulator (not checked off macOS). It installs only: open the app with `warden ui open <bundleId>`.
+Install a prebuilt iOS simulator `.app` directory or Android `.apk` on a device you lease, here or on a host, with no project, config or fingerprint. Exactly one of `--udid <udid>` or `--lease <id>`; `--json`. A `--udid` that matches several of your leases (an emulator serial leased here and on a host) is refused: pass `--lease`. The platform comes from the file and must match the device. A device you do not lease is refused (`device_not_leased` / `device_foreign`, exit 2); a `.app` built for `iphoneos` is refused on a simulator (not checked off macOS). It installs only: open the app with `warden ui open <bundleId>`.
 
 ### `warden app ensure [platform]`
 

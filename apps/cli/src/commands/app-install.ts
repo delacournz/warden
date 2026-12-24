@@ -109,6 +109,23 @@ function notHere(leases: readonly Lease[], owner: Owner, udid: string): Result<n
 	return undefined;
 }
 
+/**
+ * An emulator serial repeats across machines: a `--udid` naming more than one of the caller's devices (here, on hosts)
+ * is refused rather than guessed.
+ */
+function ambiguousUdid(ctx: CommandContext, owner: Owner, udid: string): Result<never, Refusal> | undefined {
+	const matches = ctx
+		.store()
+		.listLeasesByOwner(owner)
+		.flatMap(({ id, resource }) => {
+			if (resource.kind === "device" && resource.id === udid) return [`${id} (this machine)`];
+			return resource.kind === "host-device" && resource.id === udid ? [`${id} (on ${resource.host})`] : [];
+		});
+	return matches.length > 1
+		? refusal(`--udid ${udid} matches several of your leases: ${matches.join(", ")}: pass --lease <id>`, "usage")
+		: undefined;
+}
+
 /** The device `--udid` / `--lease` names, only when the caller leases it. */
 function resolveTarget(
 	ctx: CommandContext,
@@ -117,6 +134,8 @@ function resolveTarget(
 	fallback: Platform
 ): Result<Target, Refusal> {
 	const owner = resolveOwner(ctx);
+	const ambiguous = opts.udid === undefined ? undefined : ambiguousUdid(ctx, owner, opts.udid);
+	if (ambiguous) return ambiguous;
 	const onHost = hostLeaseFor(ctx, owner, opts);
 	if (onHost) return ok(hostTarget(onHost));
 	if (opts.lease !== undefined) return byLease(ctx, deps, owner, opts.lease);
