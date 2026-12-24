@@ -30,14 +30,20 @@ function writeExecutable(path: string, script: string): void {
 	chmodSync(path, 0o755);
 }
 
-/** A loop whose host warden cannot reach Xcode (a stub `xcrun`), so `doctor` asks this Mac about no device. */
+/**
+ * A loop whose host warden cannot reach Xcode (a stub `xcrun`), so `doctor` asks this Mac about no device. Its `PATH` is
+ * sshd's bare one, whatever this Mac's `~/.zshenv` adds: an `adb` on it would rightly beat the default SDK directory.
+ */
 async function startLoop(): Promise<HostLoop> {
 	const loop = await startHostLoop();
 	loops.push(loop);
 	const stubs = join(dirname(loop.wrapper), "stubs");
 	writeExecutable(join(stubs, "xcrun"), "exit 1");
 	const wrapper = readFileSync(loop.wrapper, "utf8");
-	writeFileSync(loop.wrapper, wrapper.replace("#!/bin/sh\n", `#!/bin/sh\nPATH='${stubs}':"$PATH"; export PATH\n`));
+	writeFileSync(
+		loop.wrapper,
+		wrapper.replace("#!/bin/sh\n", `#!/bin/sh\nPATH='${stubs}':/usr/bin:/bin:/usr/sbin:/sbin; export PATH\n`)
+	);
 	return loop;
 }
 
