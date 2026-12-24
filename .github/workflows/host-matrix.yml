@@ -123,7 +123,9 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          work="$HM_WORK"
+          # unset when an earlier step failed: nothing was started
+          work="${HM_WORK:-}"
+          [ -n "$work" ] || exit 0
           if pgrep -f "$work/host/attach/sshd_config" > /dev/null; then
             pkill -f "$work/host/attach/sshd_config" || true
             echo "::error title=host-matrix::the attach sshd was still running"
