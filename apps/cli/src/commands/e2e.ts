@@ -655,6 +655,7 @@ async function hostTarget(
 		suite,
 		opts,
 		passed,
+		platform,
 		legs: legs.success && (legs.data?.length ?? 0) > 0,
 	});
 	if (refused !== undefined) return refuse(refused);

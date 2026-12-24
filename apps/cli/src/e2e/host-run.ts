@@ -1,5 +1,6 @@
 import type { Suite } from "@delacour/warden-core/affected/affected";
 import { appSwitches } from "@delacour/warden-core/builds/app-option.schema";
+import type { Platform } from "@delacour/warden-core/types";
 import type { E2eOpts } from "../commands/e2e";
 
 /**
@@ -36,7 +37,7 @@ const FLAGS: readonly Refusal[] = [
 ];
 
 /** The suite settings a host run would have to drop, by name. */
-function suiteSettings(suite: Suite): string[] {
+function suiteSettings(suite: Suite, keychainAcl: boolean): string[] {
 	const { config } = suite;
 	const app = appSwitches(config.app);
 	const found: Array<[boolean, string]> = [
@@ -48,7 +49,7 @@ function suiteSettings(suite: Suite): string[] {
 		[config.camera !== undefined, "camera"],
 		[suite.conditions !== undefined, "conditions"],
 		[suite.a11y !== undefined, "a11y"],
-		[suite.keychainAcl === true, "keychainAcl"],
+		[keychainAcl, "keychainAcl"],
 		[app.installMode !== undefined, "app.installMode"],
 		[app.resetKeychain === true, "app.resetKeychain"],
 	];
@@ -62,10 +63,13 @@ export function hostRunRefusal(o: {
 	passed: ReadonlySet<string>;
 	/** the run has `e2e.<suite>.devices` legs */
 	legs: boolean;
+	platform: Platform;
 }): string | undefined {
 	const flag = FLAGS.find((f) => f.on(o.opts, o.passed));
 	if (flag !== undefined) return `--host does not support ${flag.what} yet`;
-	const [setting] = suiteSettings(o.suite);
+	// as locally: the flag wins over the suite's setting, and the shim is an iOS simulator thing
+	const keychainAcl = o.platform === "ios" && (o.opts.keychainAcl ?? o.suite.keychainAcl) === true;
+	const [setting] = suiteSettings(o.suite, keychainAcl);
 	if (setting !== undefined) return `--host does not support the suite's ${setting} yet`;
 	if (o.legs) return "--host does not run the suite's devices legs yet: pass --profile / --count";
 	if (!appSwitches(o.suite.config.app).app && !o.opts.app) {
