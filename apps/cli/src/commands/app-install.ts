@@ -1,5 +1,6 @@
 import { basename, resolve } from "node:path";
 import { type AppArtifact, deviceBuildError, readArtifact } from "@delacour/warden-core/builds/artifact";
+import { forgetInstall } from "@delacour/warden-core/builds/cache";
 import { installArtifact } from "@delacour/warden-core/builds/install";
 import { wardenHome } from "@delacour/warden-core/store";
 import { isPhysicalIosId, type Lease, type Owner, type Platform, sameOwner } from "@delacour/warden-core/types";
@@ -172,6 +173,10 @@ async function send(
 		artifact.path,
 		artifact.bundleId
 	);
+	// the build `app ensure` recorded is not what is there now (nor surely after a failure): the next ensure installs
+	if (artifact.bundleId !== undefined) {
+		forgetInstall(ctx.store(), target.platform, target.deviceId, artifact.bundleId);
+	}
 	return done.success ? ok(base) : err(done.error);
 }
 

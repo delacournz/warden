@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fakeApp } from "@delacour/warden-core/builds/builds.testing";
+import { getInstall, storeArtifact } from "@delacour/warden-core/builds/cache";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import type { Platform } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
@@ -171,6 +173,64 @@ describe("warden app install: on this machine", () => {
 		deviceLease(r.ctx, "ios", "U1");
 		expect(await r.run()).toBe(1);
 		expect(r.errors()).toContain("device is not booted");
+	});
+});
+
+describe("warden app install: the build `app ensure` recorded", () => {
+	const HASH = "abc123def456";
+
+	/** A project whose cached build K `app ensure` installed on U1, with everything on the device still looking like K. */
+	async function ensured(): Promise<Rig> {
+		const onDevice = testContext([]);
+		ctxs.push(onDevice);
+		const r = rig(["ensure", "ios", "--udid", "U1"], {
+			handlers: [
+				["xcrun simctl get_app_container", { stdout: fakeApp(onDevice.cwd) }],
+				["plutil -convert json", { stdout: JSON.stringify({ CFBundleVersion: "1", CFBundleExecutable: "App" }) }],
+				["sh -c fp ios", { stdout: JSON.stringify({ hash: HASH }) }],
+				["git", { exitCode: 128 }],
+			],
+		});
+		const root = join(r.ctx.cwd, "project");
+		mkdirSync(root);
+		writeFileSync(
+			join(r.ctx.cwd, "warden.config.json"),
+			JSON.stringify({
+				projects: [
+					{ name: "demo", root: "project", bundleId: { ios: "com.demo" }, fingerprint: { command: "fp {platform}" } },
+				],
+			})
+		);
+		const stored = await storeArtifact({
+			store: r.ctx.db,
+			env: r.ctx.env,
+			projectKey: `path:${realpathSync(root)}`,
+			platform: "ios",
+			profile: "local",
+			hash: HASH,
+			artifact: fakeApp(join(r.ctx.cwd, "src")),
+			source: "import",
+			now: 1,
+		});
+		if (!stored.success) throw new Error(stored.error);
+		deviceLease(r.ctx, "ios", "U1");
+		expect(await r.run()).toBe(0);
+		expect(getInstall(r.ctx.db, "ios", "U1", "com.demo")).toBeDefined();
+		return r;
+	}
+
+	const installs = (r: Rig): number => r.deviceCalls().filter((c) => c.startsWith("xcrun simctl install")).length;
+
+	test("is forgotten once another build of the app replaces it, so the next ensure installs K again", async () => {
+		const r = await ensured();
+		app(r.ctx);
+		r.ctx.argv = ["install", "Demo.app", "--udid", "U1"];
+		expect(await r.run()).toBe(0);
+		expect(getInstall(r.ctx.db, "ios", "U1", "com.demo")).toBeUndefined();
+		const before = installs(r);
+		r.ctx.argv = ["ensure", "ios", "--udid", "U1"];
+		expect(await r.run()).toBe(0);
+		expect(installs(r)).toBe(before + 1);
 	});
 });
 
