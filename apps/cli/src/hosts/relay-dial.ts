@@ -253,7 +253,10 @@ function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinF
 		// before the socket opened the relay was never reached (retryable); after, it went away mid-command
 		const lost = (code: number) => {
 			if (!opened) return failed({ kind: "unreachable", where: hostOf(o.url) });
-			if (code === RELAY_RESTART && !touched && !stdin.sent) return finish({ kind: "restart" });
+			if (code === RELAY_RESTART) {
+				if (!touched && !stdin.sent) return finish({ kind: "restart" });
+				return failed({ kind: "closed", code });
+			}
 			return failed(held?.failure ?? { kind: "closed", code });
 		};
 		const refused = (failure: RelayFailure) => {

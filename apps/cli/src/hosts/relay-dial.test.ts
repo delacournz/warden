@@ -263,7 +263,8 @@ describe("dialRelay", () => {
 		expect(once.err.join("")).toContain("the relay is restarting; try again");
 	});
 
-	test("a restart after output reached the caller, or after stdin was sent, is not retried", async () => {
+	test("a restart after output reached the caller, or after stdin was sent, is not retried and says so", async () => {
+		const line = "relay[closed]: the relay is restarting (1012): try again in a moment (retryable)\n";
 		const { encodeData } = await import("./relay-protocol");
 		const a = new FakeSocket();
 		const output = dialWith([a, new FakeSocket()]);
@@ -273,6 +274,7 @@ describe("dialRelay", () => {
 		a.onclose?.({ code: 1012 });
 		expect(await output.done).toBe(RELAY_FAILED);
 		expect(output.connects).toHaveLength(1);
+		expect(output.err.join("")).toBe(line);
 
 		const c = new FakeSocket();
 		const input = dialWith([c, new FakeSocket()], undefined, new Blob(["bytes"]).stream());
@@ -283,5 +285,6 @@ describe("dialRelay", () => {
 		c.onclose?.({ code: 1012 });
 		expect(await input.done).toBe(RELAY_FAILED);
 		expect(input.connects).toHaveLength(1);
+		expect(input.err.join("")).toBe(line);
 	});
 });
