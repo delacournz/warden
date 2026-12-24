@@ -10,8 +10,9 @@ import { sshdSkipReason } from "./sshd.testing";
 /**
  * RSP-P1-01: does the warden served to a granted key (`host setup`, `host grant`) find the host's Android SDK?
  * sshd gives a forced command a bare env. Each rig below is built in `beforeAll`, so a broken rig fails the suite
- * instead of satisfying a `test.failing`. The `test.failing` cases turn red once RSP-P1-02 fixes the path they name:
- * make them plain `test` then. The served `doctor`'s `adb` row is the fake adb's marker only when warden ran that SDK.
+ * instead of satisfying a `test.failing`. The served `doctor`'s `adb` row is the fake adb's marker only when warden
+ * ran that SDK. Once RSP-P1-02 fixes a path, both its tests turn red: drop the "adb missing" one and make the
+ * `test.failing` a plain `test`.
  */
 
 const MARKER = "warden-fake-adb-marker";
@@ -30,14 +31,25 @@ function writeExecutable(path: string, script: string): void {
 	chmodSync(path, 0o755);
 }
 
-/** A loop whose host warden cannot reach Xcode (a stub `xcrun`), so `doctor` asks this Mac about no device. */
+/**
+ * A loop whose host warden cannot reach Xcode (a stub `xcrun`), so `doctor` asks this Mac about no device. Anything
+ * run over ssh gets no Android SDK variable and only the stubs and system directories on `PATH`, whatever this
+ * machine's shell startup files export. A person on the host (`onHost`) keeps the env they are given.
+ */
 async function startLoop(): Promise<HostLoop> {
 	const loop = await startHostLoop();
 	loops.push(loop);
 	const stubs = join(dirname(loop.wrapper), "stubs");
 	writeExecutable(join(stubs, "xcrun"), "exit 1");
 	const wrapper = readFileSync(loop.wrapper, "utf8");
-	writeFileSync(loop.wrapper, wrapper.replace("#!/bin/sh\n", `#!/bin/sh\nPATH='${stubs}':"$PATH"; export PATH\n`));
+	const env = [
+		'if [ -n "$SSH_ORIGINAL_COMMAND" ]; then',
+		"unset ANDROID_HOME ANDROID_SDK_ROOT",
+		"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+		"fi",
+		`PATH='${stubs}':"$PATH"; export PATH`,
+	].join("\n");
+	writeFileSync(loop.wrapper, wrapper.replace("#!/bin/sh\n", `#!/bin/sh\n${env}\n`));
 	return loop;
 }
 
@@ -101,8 +113,9 @@ describe.skipIf(skip)("Android tools on a host set up with `warden host setup` o
 		served = adbRow(doctor.data.json);
 	}, 120_000);
 
-	test("the served doctor reports an adb row", () => {
-		expect(served).toBeDefined();
+	test("the served doctor reports adb missing", () => {
+		expect(served.status).toBe("warn");
+		expect(served.detail).toContain("adb not found");
 	});
 
 	test.failing("the served warden finds the host's adb (RSP-P1-02)", () => {
@@ -145,8 +158,9 @@ describe.skipIf(skip)("Android tools on a host granted with `warden host grant` 
 		served = adbRow(json);
 	}, 120_000);
 
-	test("the served doctor reports an adb row", () => {
-		expect(served).toBeDefined();
+	test("the served doctor reports adb missing", () => {
+		expect(served.status).toBe("warn");
+		expect(served.detail).toContain("adb not found");
 	});
 
 	test.failing("the served warden finds the host's adb (RSP-P1-02)", () => {
