@@ -335,7 +335,7 @@ const PLATFORM_TOOLS: readonly PlatformTools[] = [
 		platform: "Android",
 		tools: ["adb", "emulator"],
 		found: "adb and emulator found",
-		fix: "set ANDROID_HOME there",
+		fix: "set ANDROID_HOME for the commands it serves",
 	},
 ];
 

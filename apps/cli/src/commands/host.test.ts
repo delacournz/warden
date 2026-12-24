@@ -262,9 +262,13 @@ describe("warden host doctor", () => {
 
 	test("missing tools are warnings naming the tool, exit 0, even when the host's doctor itself exits 1", async () => {
 		const cases = [
-			[["ok", "warn", "ok"], "android", "adb not found on the host (set ANDROID_HOME there)"],
-			[["ok", "ok", "warn"], "android", "emulator not found on the host (set ANDROID_HOME there)"],
-			[["ok", "warn", "warn"], "android", "adb and emulator not found on the host (set ANDROID_HOME there)"],
+			[["ok", "warn", "ok"], "android", "adb not found on the host (set ANDROID_HOME for the commands it serves)"],
+			[["ok", "ok", "warn"], "android", "emulator not found on the host (set ANDROID_HOME for the commands it serves)"],
+			[
+				["ok", "warn", "warn"],
+				"android",
+				"adb and emulator not found on the host (set ANDROID_HOME for the commands it serves)",
+			],
 			[["warn", "ok", "ok"], "ios", "simctl not found on the host (install Xcode there)"],
 		] as const;
 		for (const [[simctl, adb, emulator], name, why] of cases) {
