@@ -79,6 +79,7 @@ import { helperDir } from "../e2e/bun-runner";
 import { readE2ePackageVersion, stageBundledRuntime } from "../e2e/e2e-runtime";
 import { residentSocket, warmConnect } from "../e2e/warm-connect";
 import { claimLateWorkers, type ElasticPlan, type LateWorker, planElastic } from "../elastic";
+import type { HostEnsureDeps } from "../hosts/app";
 import { defaultLeaseHealthDeps } from "../lease-health";
 import {
 	type AppFlagValues,
@@ -195,8 +196,12 @@ export type BatchDeps = LeaseSessionDeps & {
 	bundledE2e: (ctx: CommandContext) => AsyncResult<string>;
 	/** where the spec drivers' native helper lives next to this warden (`WARDEN_HELPER_DIR`) */
 	helperDir: () => string | undefined;
-	/** `warden e2e --build-only`: build the run's app into the cache, no device (default: `buildAppIntoCache`) */
+	/** `warden e2e --build-only` / `--host`: build the run's app into the cache, no device (default: `buildAppIntoCache`) */
 	buildApp?: BuildApp;
+	/** `warden e2e --host`: send and install a build on a host's device (default: `installOnHost`) */
+	installOnHost?: HostEnsureDeps["install"];
+	/** `warden e2e --host`: start the host's detached keepalive (default: `ensureKeepalive`) */
+	keepalive?: (ctx: CommandContext, host: string) => void;
 };
 
 /** Commander option values of `warden batch`. */
@@ -870,6 +875,8 @@ function jobRunner(deps: BatchDeps, o: JobRunnerOptions) {
 	const baseJob = (id: string) => (o.qualified && leg !== undefined ? id.slice(0, -(leg.length + 1)) : id);
 	/** the device of a failed attempt, next to its log (`….log` → `….png`); never throws */
 	const shoot = async (w: BatchWorker, seq: number, log: string): Promise<void> => {
+		// the screenshot reads this machine's device; a remote run's spec shoots its own (`failure.png`)
+		if (o.hooks.remote) return;
 		const key = attemptKey({ worker: w.worker, seq });
 		const path = log.replace(/\.log$/, ".png");
 		try {
@@ -911,7 +918,9 @@ function jobRunner(deps: BatchDeps, o: JobRunnerOptions) {
 			...deviceKindEnv(o.live.find((d) => d.udid === w.udid)?.physical === true),
 			WARDEN_UDID: w.udid,
 			...deviceNameEnv(o.live.find((d) => d.udid === w.udid)?.name),
-			...leaseIdEnv(o.live.find((d) => d.udid === w.udid)?.leaseId),
+			// a remote run's lease id is no key to conditions: recorded here, nothing would ever undo them
+			...leaseIdEnv(o.hooks.remote ? undefined : o.live.find((d) => d.udid === w.udid)?.leaseId),
+			...o.hooks.remote?.jobEnv(w.udid),
 			WARDEN_WORKER: String(w.worker),
 			WARDEN_JOB: job,
 			WARDEN_JOB_SEQ: String(seq),
@@ -1071,9 +1080,26 @@ function warmReport(
 	});
 }
 
+/**
+ * A run on another machine's devices (`warden e2e --host`). With one, the session leases through it and runs
+ * nothing on this machine's devices: no warm-up, slim, screenshot, window hide, health probe or shutdown.
+ */
+export type RemoteRun = {
+	/** claim `args.flags.request.count` devices there and install the app; on a failure nothing stays leased */
+	claim: (ctx: CommandContext, args: LeaseArgs, o: { aborted: () => boolean }) => AsyncResult<LeaseSession>;
+	/** env of a job on the device `udid` */
+	jobEnv: (udid: string) => Record<string, string>;
+	/** the session's release also shuts the devices down there (a passed gate) */
+	shutdownOnRelease: () => void;
+	/** print a failed claim's error and return its exit code */
+	reportClaimError: (ctx: CommandContext, error: string) => number;
+};
+
 /** Extras for callers building on batch (`warden e2e`). */
 export type SessionHooks = {
 	argvFor?: ArgvFor;
+	/** lease and drive another machine's devices instead of this one's */
+	remote?: RemoteRun;
 	name?: string;
 	/** run once per device after the app install and before its first job; a device whose setup fails is dropped */
 	setup?: DeviceSetupSpec | undefined;
@@ -1123,6 +1149,10 @@ async function shutdownDevices(
 	summary: BatchSummary
 ): Promise<void> {
 	if (!hooks.shutdownIf?.(summary)) return;
+	if (hooks.remote) {
+		hooks.remote.shutdownOnRelease();
+		return;
+	}
 	const store = ctx.store();
 	const leases = session.leaseIds.flatMap((id) => store.getLease(id) ?? []);
 	const owner = resolveOwner(ctx);
@@ -1585,9 +1615,10 @@ async function startServe(
 type PreparedPool = { pool: Pool; live: Device[]; setups?: DeviceSetup[] };
 
 /** A resident `warden ui` host would fight the jobs' own drivers for an emulator's one `warden-uiad` slot: stop it. */
-async function stopResidentHosts(ctx: CommandContext, name: string, devices: readonly Device[]): Promise<void> {
+async function stopResidentHosts(ctx: CommandContext, r: RunContext, devices: readonly Device[]): Promise<void> {
+	if (r.platform !== "android" || r.hooks.remote) return;
 	const serials = devices.map((d) => d.udid);
-	for (const warning of await stopAndroidHostsLazily(ctx, serials)) warn(ctx, `warden ${name}: ${warning}`);
+	for (const warning of await stopAndroidHostsLazily(ctx, serials)) warn(ctx, `warden ${r.name}: ${warning}`);
 }
 
 /**
@@ -1628,7 +1659,7 @@ async function preparePoolDevices(
 	for (const d of pool.devices)
 		if (lost.has(d.udid)) reportError(ctx, r.name, `${d.udid} ${lost.get(d.udid)}, dropped`);
 	const setupEnv = poolEnv(o.env, pool, devices);
-	if (r.platform === "android") await stopResidentHosts(ctx, r.name, devices);
+	await stopResidentHosts(ctx, r, devices);
 	const setup = await prepareDevices(
 		ctx,
 		deps,
@@ -1826,6 +1857,8 @@ async function hideLateWindows(
 	session: LeaseSession,
 	live: readonly Device[]
 ): Promise<void> {
+	// another machine's windows are its own
+	if (r.hooks.remote) return;
 	if (r.platform !== "ios" || !args.flags.headless || bootedByClaim(session.outcome).length === 0) return;
 	const warn = (line: string) => ctx.err(ctx.ui.color.yellow(`warden ${r.name}: ${line}`));
 	// arbitrated with every other warden hide (16-8); a device the close shut down loses its resident helper
@@ -2071,6 +2104,11 @@ function warmStopResult(failed: SessionResult, stopCode: string): SessionResult 
 	return failed.code === 130 ? failed : { ...failed, code: warmStopExit(stopCode) };
 }
 
+/** No health probe under a remote run: it would ask this machine's simctl / adb about the other one's devices. */
+function holderDeps(deps: BatchDeps, remote: RemoteRun | undefined): Parameters<typeof holdLeases>[1] {
+	return remote ? { every: deps.every, onSignal: deps.onSignal } : deps;
+}
+
 /** Everything after the claim: Metro → serve → recordings → setup → jobs → stop serve / recordings / Metro → batch.json → release. */
 async function supervise(
 	ctx: CommandContext,
@@ -2109,7 +2147,7 @@ async function supervise(
 	const logs = new Map<string, string>();
 	const resultFiles = new Map<string, string>();
 	const drains = new Map<string, number>();
-	const stopHold = holdLeases(ctx, deps, session.leaseIds, (signal) => {
+	const stopHold = holdLeases(ctx, holderDeps(deps, hooks.remote), session.leaseIds, (signal) => {
 		controller.abort();
 		for (const job of r.running) job.kill(signal);
 	});
@@ -2490,7 +2528,8 @@ async function abortClaim(
 	claimed: Awaited<ReturnType<typeof claimAll>>,
 	run: SessionRun,
 	interrupted: boolean,
-	quiesce: () => Promise<void>
+	quiesce: () => Promise<void>,
+	remote: RemoteRun | undefined
 ): Promise<SessionResult> {
 	await quiesce();
 	if (claimed.success) await claimed.data.release();
@@ -2500,6 +2539,7 @@ async function abortClaim(
 	const claimError = claimed.success || claimed.error === INTERRUPTED ? undefined : claimed.error;
 	const metroError = launch && metro && !metro.success ? `${metro.error} (log: ${launch.log})` : undefined;
 	const reason = claimError ?? (interrupted ? INTERRUPTED : (metroError ?? INTERRUPTED));
+	if (!interrupted && claimError !== undefined && remote) return { code: remote.reportClaimError(ctx, claimError) };
 	if (!interrupted && claimError !== undefined && (isLockedClaimError(claimError) || parseClaimError(claimError))) {
 		return { code: reportClaimFailure(ctx, name, claimError) };
 	}
@@ -2527,7 +2567,10 @@ export async function runSession(
 	const owner = resolveOwner(ctx);
 	const { platform } = clamped.flags.request;
 	// capacity on and the host fits fewer workers than wanted: start with what fits, the rest join later
-	const elastic = await elasticSplit(ctx, owner, clamped, name);
+	const { remote } = hooks;
+	const elastic = remote
+		? { lease: clamped, extra: 0, setup: undefined }
+		: await elasticSplit(ctx, owner, clamped, name);
 	const { lease } = elastic;
 	const wanted = (lease.legs?.map((leg) => leg.flags) ?? [lease.flags])
 		.map((flags) => `${flags.request.count} ${flags.request.profile}`)
@@ -2538,10 +2581,10 @@ export async function runSession(
 	const controller = new AbortController();
 	const interrupted = () => controller.signal.aborted;
 	const run: SessionRun = { launch: undefined, claimDone: false };
-	const warm = startSessionWarm(ctx, deps, hooks, lease, elastic.extra, logDir, controller.signal);
+	const warm = remote ? undefined : startSessionWarm(ctx, deps, hooks, lease, elastic.extra, logDir, controller.signal);
 	// each device is slimmed the moment it is leased, alongside its app install and warm-up (12-4)
 	const slim =
-		hooks.setup?.slim && platform === "ios"
+		hooks.setup?.slim && platform === "ios" && !remote
 			? startEarlySlim<ClaimedDevice>({
 					slim: recordedSlim(ctx, deps, typeof hooks.setup.slim === "object" ? hooks.setup.slim : undefined),
 					skip: (c) => isPhysicalDevice(c.device) || alreadySlimmed(ctx, c),
@@ -2560,6 +2603,12 @@ export async function runSession(
 		})
 	);
 	const claimed = await withSpinner(ctx, `claiming ${wanted} ${platform} device(s)…`, async (sctx, spinner) => {
+		if (remote) {
+			const there = await remote.claim(sctx, lease, { aborted: interrupted });
+			run.claimDone = true;
+			settleClaimSpinner(spinner, lease, there);
+			return there;
+		}
 		const legFlags = lease.legs?.map((leg) => leg.flags);
 		const progress = leasedProgress(spinner, ctx.ui.color, lease.app !== undefined);
 		const onLeased = sessionOnLeased(progress, warm, slim);
@@ -2586,7 +2635,7 @@ export async function runSession(
 	});
 	// before supervise re-subscribes (holdLeases), so the two never share a handler slot
 	for (const off of offSignals) off();
-	if (!claimed.success || interrupted()) return abortClaim(ctx, name, claimed, run, interrupted(), quiesce);
+	if (!claimed.success || interrupted()) return abortClaim(ctx, name, claimed, run, interrupted(), quiesce, remote);
 	return supervise(
 		ctx,
 		deps,

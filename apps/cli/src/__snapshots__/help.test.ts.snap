@@ -723,6 +723,9 @@ Options:
                               phone (suite keychainAcl)
   --no-keychain-acl           leave the Keychain ACL shim off even when the
                               suite sets keychainAcl
+  --host <name|auto>          run on another Mac's devices (a host, your
+                              organization's runner, or \`auto\`): claim, install
+                              and drive there, specs run here
   --no-warm                   skip pre-warming the iOS socket helper per device
                               (default: on; suite warmDrivers)
   -h, --help                  display help for command

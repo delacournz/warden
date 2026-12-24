@@ -30,6 +30,7 @@ warden e2e example --build-only            # build the app this run would instal
 | `--dev` | the dev client (kind `dev`) on a Metro warden starts: the suite's `metro` block, or the defaults when it has none. Not with `--kind` / `--variant` |
 | `--kind dev\|simulator\|release` | build kind the devices get (default: the suite's `app.kind`, else `simulator`; `release` on a physical run). `dev` starts Metro like `--dev` |
 | `--no-warm` | skip the iOS driver warm-up (never skipped for an iPhone: its jobs reach the runner host through it) |
+| `--host <name\|auto>` | run on a host's devices (see "On a host" below; hosts.md for setting one up) |
 | `--physical` / `--serial <serial...>` / `--udid <udid...>` | run on physical phones/tablets, see "Physical devices". `--serial` is Android, `--udid` is iOS (CoreDevice UDID); naming devices implies `--physical`. Win over the suite's `physical` |
 | `--perf [captures]` | profile every attempt: bare = metrics, frames, logs; or `--perf=react,js`, `all` (names: `all js react native metrics frames logs`). Reports land in the attempt's `perf/` dir; suite/top-level `perf.budgets` make a breach fail the test (`PERF_BUDGET`) |
 | claim flags | `--profile --runtime --count --max --wait --no-wait --priority --ttl --label --adopt --headless --no-headless --slim --no-slim --biometrics --camera --json` (`--json` prints the e2e report) |
@@ -43,6 +44,22 @@ Suite settings are defaults. A flag passed on the command line wins.
 **GitHub Actions** (`GITHUB_ACTIONS=true`, automatic): one `::error` per failed test on its spec file at the line it failed (`::warning` for an optional spec; a spec with no results is annotated on the file), paths relative to `GITHUB_WORKSPACE`; on stdout, on stderr with `--json` / `--json-lines`. A markdown table of failed tests is appended to `$GITHUB_STEP_SUMMARY`.
 
 **Exit codes:** `0` every required spec passed (or nothing affected, or dry-run, or `--build-only` built / found the app). `1` the gate failed, the `--build-only` build failed, or an error. `130` interrupted.
+
+### On a host (`--host <name|auto>`)
+
+`warden e2e <suite> --host mini [--count N]` claims the devices with the host's warden, builds the app here, sends and installs it on each, runs the specs here against each device's driver on the host, and releases there and here. The batch dir, `results.jsonl` and `e2e-report.json` are written here as for a local run (`failure.png` and `screen-at-failure.txt` come from the host's device; no `native.log` or crash reports).
+
+| | |
+|---|---|
+| Takes | `--count`, `--profile`, `--runtime`, `--max`, `--wait` / `--no-wait`, `--priority`, `--ttl`, `--label` (the claim), `--kind simulator` (default) / `release`, `--retry`, `--passes`, `--job-timeout`, `--specs` / `--all` / the diff, `--no-shutdown`, `--json` / `--json-lines` / `--report` |
+| Needs | an app to install: the suite's `app`, or `--app` |
+| Refused (exit 1, before any claim) | `--dev` / `--kind dev` / Metro (relayed host: the `dev --host` tunnel line), `--perf`, `--record`, `--port`, `--serve`, `--physical` / `--serial` / `--udid`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--a11y`, `--keychain-acl`, `--install-mode` / `--reset-keychain` / `--clean`, `--build-only`, `devices` legs; a suite with `setup`, `serve`, `ports`, `physical`, `biometrics`, `camera`, `conditions`, `a11y`, `keychainAcl`, `app.installMode` or `app.resetKeychain` |
+| Skipped | the suite's `slim` (one note), driver warm-up, `headless` |
+| In a spec | `device.perf`, `device.camera.set` and a `{ gpx }` location route throw. A spec killed mid-test can leave a location, appearance or permission set on the host's device |
+| Relayed host | `--count` 6 at most (the relay allows 8 channels per person per runner; each device holds one) |
+| End | a pass shuts the devices down on the host (as locally: `--no-shutdown`, suite `shutdown`, CI keep them up); a failure, Ctrl-C (exit 130) or a failed install releases them and leaves them booted. Host unreachable at release: a note, and the host frees them within its TTL (90 s) |
+
+`warden batch` / `warden run` have no `--host` yet.
 
 **Preflight (fails before any claim):** `@delacour/warden-e2e` resolves (the repo's copy at warden's version, else the one warden ships). No bun install needed: warden runs the specs as bun itself (`BUN_BE_BUN=1`), or with `WARDEN_BUN` when set. **What runs:** `bun test --preload @delacour/warden-e2e/preload --timeout <spec timeout + 30s> <files>`.
 
