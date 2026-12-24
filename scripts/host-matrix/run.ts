@@ -82,8 +82,6 @@ export const CELLS: readonly CellDef[] = [
 	{ id: "host-add", needs: ["attach"] },
 	{ id: "host-doctor", needs: ["host-add"] },
 	{ id: "claim", needs: ["host-doctor"] },
-	// before the simulator build: the two share a bundle id, and the drive cells want the one with its JS embedded
-	{ id: "app-dev", needs: ["claim"] },
 	{ id: "app-simulator", needs: ["claim"] },
 	{ id: "ui-open", needs: ["app-simulator"] },
 	{ id: "ui-snapshot", needs: ["ui-open"] },
@@ -241,10 +239,6 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 	const ui = (args: readonly string[]) => warden(["ui", ...args, "--lease", leaseId()], { minutes: 3 });
 	const open = (extra: readonly string[] = []) => ui(["open", BUNDLE_ID, "--timeout", "120000", ...extra]);
 
-	async function appEnsure(kind: "dev" | "simulator", extra: readonly string[]): Promise<RunResult> {
-		return warden(["app", "ensure", "ios", "--lease", leaseId(), "--kind", kind, ...extra], { minutes: 20 });
-	}
-
 	const steps: Record<CellId, () => Promise<Outcome>> = {
 		"host-key": async () => {
 			const result = await warden(["host", "key"]);
@@ -301,14 +295,8 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			deps.fs.write(paths.udid, udid);
 			return pass(state.lease.name);
 		},
-		"app-dev": async () => {
-			const result = await appEnsure("dev", ["--no-build", "--no-eas"]);
-			if (result.code === 0) return pass();
-			const out = `${result.stdout}\n${result.stderr}`;
-			const uncached = out.includes("no build for fingerprint") && out.includes("(--no-build)");
-			return uncached ? skip("no cached dev build") : fail(errorOf(result));
-		},
-		"app-simulator": async () => passIf(await appEnsure("simulator", [])),
+		"app-simulator": async () =>
+			passIf(await warden(["app", "ensure", "ios", "--lease", leaseId(), "--kind", "simulator"], { minutes: 20 })),
 		"ui-open": async () => passIf(await open()),
 		"ui-snapshot": async () => {
 			// the first look after a fresh boot can be degraded: relaunch and look again

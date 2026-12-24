@@ -125,7 +125,7 @@ describe("runMatrix", () => {
 		const { cells, exitCode } = await runMatrix(f.deps, f.config);
 		expect(failed(cells)).toEqual([]);
 		expect(exitCode).toBe(0);
-		expect(cells).toHaveLength(17);
+		expect(cells).toHaveLength(16);
 		expect(f.events.indexOf("release L1")).toBeGreaterThan(f.events.indexOf("kill view"));
 		expect(f.events.indexOf("kill attach")).toBeGreaterThan(f.events.indexOf("release L1"));
 		expect(JSON.parse(f.files.get("/work/host-matrix.json") ?? "{}")).toMatchObject({ ok: true });
@@ -149,13 +149,14 @@ describe("runMatrix", () => {
 		expect(f.files.get("/work/shim/xcrun")).toContain("exit 97");
 	});
 
-	test("argv: host add pins the key, the dev build never builds, the view keeps the lease", async () => {
+	test("argv: host add pins the key, the only the simulator build is pushed, the view keeps the lease", async () => {
 		const f = fake();
 		await runMatrix(f.deps, f.config);
 		expect(find(f, "host add").argv).toEqual(
 			expect.arrayContaining(["--ssh", "runner@127.0.0.1:4022", "--host-key", "ssh-ed25519 HOST", "--granted"])
 		);
-		expect(find(f, "app ensure ios --lease L1 --kind dev").words).toContain("--no-build");
+		const pushes = f.calls.filter((c) => c.words.startsWith("app ensure"));
+		expect(pushes.map((c) => c.words)).toEqual(["app ensure ios --lease L1 --kind simulator --json"]);
 		// longer than the run's deadline: a CI owner has no pid, and the keepalive releases a lease gone stale
 		expect(find(f, "claim").words).toContain("--ttl 60m");
 		expect(find(f, "app ensure ios --lease L1 --kind simulator").cwd).toBe("/repo/apps/example");
@@ -172,20 +173,6 @@ describe("runMatrix", () => {
 		expect(driver.join(" ")).toContain("__driver-serve --lease R1");
 		expect(spec?.env).toMatchObject({ WARDEN_UDID: UDID, WARDEN_HOST: "loop", WARDEN_PLATFORM: "ios" });
 		expect(spec?.cwd).toBe("/repo/apps/example");
-	});
-
-	test("an uncached dev build is skipped; any other dev failure fails", async () => {
-		const miss = fake((w) =>
-			w.includes("--kind dev") ? bad("no build for fingerprint abc: local build skipped (--no-build)") : undefined
-		);
-		const uncached = await runMatrix(miss.deps, miss.config);
-		expect(statuses(uncached.cells)["app-dev"]).toBe("skipped");
-		expect(uncached.exitCode).toBe(0);
-
-		const broken = fake((w) => (w.includes("--kind dev") ? bad("install failed") : undefined));
-		const result = await runMatrix(broken.deps, broken.config);
-		expect(failed(result.cells)).toEqual(["app-dev"]);
-		expect(statuses(result.cells)["ui-open"]).toBe("pass");
 	});
 
 	test("a degraded first snapshot is retried with a relaunch", async () => {

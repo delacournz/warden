@@ -6,7 +6,6 @@ export type CellId =
 	| "host-add"
 	| "host-doctor"
 	| "claim"
-	| "app-dev"
 	| "app-simulator"
 	| "ui-open"
 	| "ui-snapshot"
