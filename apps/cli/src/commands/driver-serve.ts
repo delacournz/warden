@@ -81,7 +81,14 @@ function forgettingInstalls(ctx: CommandContext, device: UiDevice, driver: Drive
 		}
 		return done;
 	};
-	return { ...driver, app: { ...driver.app, install } };
+	return {
+		...driver,
+		// read per response, not copied once: the Android driver narrows it when it gives up on its resident server
+		get capabilities() {
+			return driver.capabilities;
+		},
+		app: { ...driver.app, install },
+	};
 }
 
 async function serve(ctx: CommandContext, deps: DriverServeDeps, opts: { lease?: string }): Promise<number> {

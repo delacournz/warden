@@ -118,6 +118,37 @@ describe("warden __driver-serve", () => {
 		await served;
 	});
 
+	test("the client follows capabilities the served driver narrows mid-connection", async () => {
+		const ctx = context([]);
+		const lease = ctx.db.insertLease(
+			{
+				resource: { kind: "device", platform: "android", id: "emulator-5554", name: "pixel" },
+				owner: ME,
+				ttlMs: 60_000,
+			},
+			ctx.now()
+		);
+		ctx.argv = ["--lease", lease.id];
+		const fake = fakeDriver({ screens: [screen] });
+		let pinch = true;
+		// as the Android driver does: a getter, narrower once it gives up on its resident server
+		const driver: Driver = Object.defineProperty({ ...fake }, "capabilities", {
+			enumerable: true,
+			get: () => ({ ...fake.capabilities, pinch }),
+		});
+		const { deps, transport } = wire(driver);
+		const served = createDriverServeCommand(deps).run(ctx);
+		const client = await connectRemoteDriver({ transport, label: "pipe", readyTimeoutMs: 5000 });
+		if (!client.success) throw new Error(client.error.message);
+		const remote = client.data.driver();
+		expect(remote.capabilities.pinch).toBe(true);
+		pinch = false;
+		await remote.snapshot();
+		expect(remote.capabilities.pinch).toBe(false);
+		await client.data.close();
+		await served;
+	});
+
 	test("another owner's lease exits 2", async () => {
 		const ctx = context([]);
 		const lease = ctx.db.insertLease(
