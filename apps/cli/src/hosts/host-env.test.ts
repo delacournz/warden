@@ -48,6 +48,33 @@ describe("saveHostEnv", () => {
 		expect(readHostEnv(base)).toEqual({ PATH: "/extra:/opt/brew/bin:/usr/bin:/bin", ANDROID_HOME: "/sdk" });
 	});
 
+	test("a grant from a Linux ssh shell keeps the saved order and puts the dirs ssh gives every session last", () => {
+		const base = home();
+		saveHostEnv({ ...base, PATH: "/opt/jdk21/bin:/usr/local/bin:/opt/sdk/platform-tools:/usr/bin:/bin" });
+		saveHostEnv({
+			...base,
+			PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin",
+		});
+		expect(readHostEnv(base).PATH).toBe(
+			"/opt/jdk21/bin:/usr/local/bin:/opt/sdk/platform-tools:/usr/local/sbin:/usr/games:/usr/local/games:/snap/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+		);
+	});
+
+	test("a person's grant after a bare one puts their new dirs first, and never reorders saved ones", () => {
+		const base = home();
+		saveHostEnv({ ...base, PATH: "/usr/local/bin:/usr/bin:/usr/games" });
+		saveHostEnv({ ...base, PATH: "/opt/jdk21/bin:/usr/bin" });
+		expect(readHostEnv(base).PATH).toBe("/opt/jdk21/bin:/usr/local/bin:/usr/games:/usr/bin");
+		saveHostEnv({ ...base, PATH: "/usr/games:/usr/local/bin:/opt/jdk21/bin" });
+		expect(readHostEnv(base).PATH).toBe("/opt/jdk21/bin:/usr/local/bin:/usr/games:/usr/bin");
+	});
+
+	test("a first grant keeps the shell's order, /usr/local/bin included", () => {
+		const base = home();
+		saveHostEnv({ ...base, PATH: "/usr/local/bin:/opt/tools:/usr/bin" });
+		expect(readHostEnv(base).PATH).toBe("/usr/local/bin:/opt/tools:/usr/bin");
+	});
+
 	test("a new SDK variable replaces both saved ones", () => {
 		const base = home();
 		saveHostEnv({ ...base, ANDROID_HOME: "/old" });
