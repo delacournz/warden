@@ -1,12 +1,21 @@
-import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Exec, ExecResult } from "../exec";
 import { artifactPlatform, deviceBuildError, readArtifact } from "./artifact";
 
-/** A fresh directory per use, left to the OS temp cleaner. */
-const scratch = (): string => mkdtempSync(join(tmpdir(), "warden-artifact-"));
+const dirs: string[] = [];
+afterEach(() => {
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A fresh directory per use, removed after the test. */
+function scratch(): string {
+	const dir = mkdtempSync(join(tmpdir(), "warden-artifact-"));
+	dirs.push(dir);
+	return dir;
+}
 
 function app(dir: string, name = "Demo.app"): string {
 	const path = join(dir, name);
