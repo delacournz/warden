@@ -7,6 +7,7 @@ import {
 	readFileSync,
 	renameSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -362,6 +363,45 @@ describe("snapshot key", () => {
 		expect(await snapshotForClaim(deps, "Pixel_10+bio")).toEqual(ok(built.success ? built.data?.name : ""));
 	});
 
+	/** `-version` answers `version`, four components as the real emulator prints; records what was asked. */
+	function versionExec(version: string, asked: string[] = []): Exec {
+		return async (cmd) => {
+			asked.push(cmd.join(" "));
+			return out(`Android emulator version ${version} (build_id 1) (CL:N/A)\n`);
+		};
+	}
+
+	async function keyFor(env: Record<string, string>, exec: Exec): Promise<string> {
+		const read = await readSnapshotInputs(goldenDeps(fakeAndroidHost(), [], { env, exec }), "Pixel_10");
+		if (!read.success || read.data === undefined) throw new Error("no inputs");
+		return androidSnapshotKey(read.data.inputs);
+	}
+
+	test("one SDK emulator gives one key, however the shell names it", async () => {
+		const bare = defaultSdkEnv();
+		const linked = join(dir, "linked");
+		mkdirSync(linked);
+		symlinkSync(EMULATOR(), join(linked, "emulator"));
+		const asked: string[] = [];
+		const exec = versionExec("35.4.9.0", asked);
+		const byVariable = await keyFor({ ...bare, ANDROID_HOME: sdk }, exec);
+		expect(await keyFor(bare, exec)).toBe(byVariable);
+		expect(await keyFor({ ...bare, PATH: join(sdk, "emulator") }, exec)).toBe(byVariable);
+		expect(await keyFor({ ...bare, PATH: linked }, exec)).toBe(byVariable);
+		expect(asked).toEqual([]);
+	});
+
+	test("an asked emulator's version is written as the SDK's files write it", async () => {
+		const bare = defaultSdkEnv();
+		const bin = join(dir, "bin");
+		mkdirSync(bin);
+		writeFileSync(join(bin, "emulator"), "#!/bin/sh\n");
+		const shim = { ...bare, PATH: bin };
+		const files = await keyFor({ ...bare, ANDROID_HOME: sdk }, versionExec("unused"));
+		expect(await keyFor(shim, versionExec("35.4.9.0"))).toBe(files);
+		expect(await keyFor(shim, versionExec("35.4.9.2"))).not.toBe(files);
+	});
+
 	test("an emulator that is not the SDK's (on PATH) is asked for its own version", async () => {
 		const bare = defaultSdkEnv();
 		const bin = join(dir, "bin");
@@ -376,7 +416,7 @@ describe("snapshot key", () => {
 			goldenDeps(fakeAndroidHost(), [], { env: { ...bare, PATH: bin }, exec }),
 			"Pixel_10"
 		);
-		expect(read.success && read.data?.inputs.emulatorVersion).toStartWith("36.1.0");
+		expect(read.success && read.data?.inputs.emulatorVersion).toBe("36.1.0");
 		expect(asked).toEqual(["emulator -version"]);
 	});
 
