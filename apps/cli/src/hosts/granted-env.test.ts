@@ -99,9 +99,10 @@ describe.skipIf(skip)("Android tools on a host set up with `warden host setup` o
 
 	beforeAll(async () => {
 		const loop = await startLoop();
-		// the SDK's default place in the host's home; the laptop's ANDROID_HOME names it, but ssh forwards no env
+		// the host's SDK, in its home's default place; the laptop's is elsewhere (and empty), so its value is no help
 		const sdkDir = process.platform === "darwin" ? ["Library", "Android", "sdk"] : ["Android", "Sdk"];
-		loop.laptop.env.ANDROID_HOME = fakeSdk(join(loop.hostHome, ...sdkDir));
+		fakeSdk(join(loop.hostHome, ...sdkDir));
+		loop.laptop.env.ANDROID_HOME = join(dirname(loop.wrapper), "laptop-sdk");
 		for (const argv of [loop.addArgv, loop.setupArgv]) {
 			loop.laptop.argv = argv;
 			if ((await createHostCommand().run(loop.laptop)) !== 0) throw new Error(loop.laptop.stderr.join("\n"));
