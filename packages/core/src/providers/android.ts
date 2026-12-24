@@ -34,6 +34,42 @@ export type SdkProbe = {
 	exists: (path: string) => boolean;
 };
 
+/** Where Android Studio puts the SDK under `home`; `undefined` on a platform with no such place. */
+function defaultSdkDir(home: string | undefined, platform: NodeJS.Platform): string | undefined {
+	const dir = DEFAULT_SDK_DIR[platform];
+	return home && dir ? join(home, ...dir) : undefined;
+}
+
+/** What `androidSdkRoot` asks the machine when no variable names the SDK. */
+export type SdkRootProbe = {
+	home?: string | undefined;
+	platform: NodeJS.Platform;
+	isDirectory: (path: string) => boolean;
+};
+
+function directoryExists(path: string): boolean {
+	try {
+		return statSync(path).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The SDK root that system images are read from: `$ANDROID_HOME` / `$ANDROID_SDK_ROOT`, else the platform's default SDK
+ * directory when it exists. Not about which binary runs, so unlike `androidTools` an `adb` or `emulator` on `PATH`
+ * changes nothing here.
+ */
+export function androidSdkRoot(
+	env: Record<string, string | undefined>,
+	probe: SdkRootProbe = { home: env.HOME, platform: process.platform, isDirectory: directoryExists }
+): string | undefined {
+	const named = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
+	if (named) return named;
+	const dir = defaultSdkDir(probe.home, probe.platform);
+	return dir !== undefined && probe.isDirectory(dir) ? dir : undefined;
+}
+
 /** `PATH` can hold a directory with a tool's name (the SDK root has `emulator/`), so only a file counts. */
 function fileExists(path: string): boolean {
 	try {
@@ -60,8 +96,7 @@ export function androidTools(
 ): AndroidTools {
 	const named = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
 	if (named) return { adb: join(named, "platform-tools", "adb"), emulator: join(named, "emulator", "emulator") };
-	const dir = DEFAULT_SDK_DIR[probe.platform];
-	const sdk = probe.home && dir ? join(probe.home, ...dir) : undefined;
+	const sdk = defaultSdkDir(probe.home, probe.platform);
 	const dirs = probe.path?.split(":").filter((entry) => entry !== "") ?? [];
 	const tool = (folder: string, name: string): string => {
 		if (sdk === undefined || dirs.some((entry) => probe.exists(join(entry, name)))) return name;

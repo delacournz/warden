@@ -10,6 +10,7 @@ import type { Exec, ExecOptions, ExecResult } from "../exec";
 import { openStore, type Store } from "../store";
 import type { InventoryDevice, Owner } from "../types";
 import {
+	androidSdkRoot,
 	androidTools,
 	BOOT_WAIT_SCRIPT,
 	bootSettingsCommand,
@@ -167,6 +168,29 @@ describe("androidTools", () => {
 		expect(androidTools({ ANDROID_HOME: "/a" }, { home: "/h", platform: "linux", exists }).adb).toBe(
 			"/a/platform-tools/adb"
 		);
+	});
+});
+
+describe("androidSdkRoot", () => {
+	const isDirectory = () => true;
+
+	test("a variable names the root, ANDROID_HOME first", () => {
+		const probe = { home: "/h", platform: "darwin", isDirectory } as const;
+		expect(androidSdkRoot({ ANDROID_HOME: "/a", ANDROID_SDK_ROOT: "/b" }, probe)).toBe("/a");
+		expect(androidSdkRoot({ ANDROID_SDK_ROOT: "/b" }, probe)).toBe("/b");
+	});
+
+	test.each([
+		["darwin", "/h/Library/Android/sdk"],
+		["linux", "/h/Android/Sdk"],
+	] as const)("else the %s default directory, when it is one, whatever is on PATH", (platform, sdk) => {
+		expect(androidSdkRoot({ PATH: "/brew/bin" }, { home: "/h", platform, isDirectory })).toBe(sdk);
+		expect(androidSdkRoot({}, { home: "/h", platform, isDirectory: () => false })).toBeUndefined();
+	});
+
+	test("nothing with no home or on another platform", () => {
+		expect(androidSdkRoot({}, { platform: "darwin", isDirectory })).toBeUndefined();
+		expect(androidSdkRoot({}, { home: "/h", platform: "win32", isDirectory })).toBeUndefined();
 	});
 });
 
