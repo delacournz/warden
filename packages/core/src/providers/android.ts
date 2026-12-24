@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 import { profileSlug } from "../allocate";
@@ -24,11 +24,32 @@ export const CONSOLE_PORT_MAX = 5584;
 
 export type AndroidTools = { adb: string; emulator: string };
 
-/** `adb`/`emulator` from `$ANDROID_HOME` / `$ANDROID_SDK_ROOT`, else bare PATH names. */
-export function androidTools(env: Record<string, string | undefined>): AndroidTools {
-	const sdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
-	if (!sdk) return { adb: "adb", emulator: "emulator" };
-	return { adb: join(sdk, "platform-tools", "adb"), emulator: join(sdk, "emulator", "emulator") };
+/** What `androidTools` asks the machine when no variable names the SDK. */
+export type SdkProbe = { home?: string | undefined; platform: NodeJS.Platform; exists: (path: string) => boolean };
+
+/** Where Android Studio puts the SDK, under the home directory. */
+const DEFAULT_SDK_DIR: Partial<Record<NodeJS.Platform, readonly string[]>> = {
+	darwin: ["Library", "Android", "sdk"],
+	linux: ["Android", "Sdk"],
+};
+
+/**
+ * `adb`/`emulator` from `$ANDROID_HOME` / `$ANDROID_SDK_ROOT`. With neither set, each one the platform's default SDK
+ * directory holds (a `warden host` forced command reads no shell profile), else the bare PATH name.
+ */
+export function androidTools(
+	env: Record<string, string | undefined>,
+	probe: SdkProbe = { home: env.HOME, platform: process.platform, exists: existsSync }
+): AndroidTools {
+	const named = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
+	if (named) return { adb: join(named, "platform-tools", "adb"), emulator: join(named, "emulator", "emulator") };
+	const dir = DEFAULT_SDK_DIR[probe.platform];
+	const sdk = probe.home && dir ? join(probe.home, ...dir) : undefined;
+	const tool = (folder: string, name: string): string => {
+		const path = sdk === undefined ? undefined : join(sdk, folder, name);
+		return path !== undefined && probe.exists(path) ? path : name;
+	};
+	return { adb: tool("platform-tools", "adb"), emulator: tool("emulator", "emulator") };
 }
 
 export type AdbEmulator = { serial: string; port: number; state: string };

@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import type { Exec } from "@delacour/warden-core/exec";
 import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
+import { TOOL_ENV } from "../viewer/desktop-record";
 import { uplinkTokenPath } from "./enroll-store";
 
 /**
@@ -55,7 +56,7 @@ export function servicePaths(env: Record<string, string | undefined>): ServicePa
  * The environment the agent gets. launchd starts agents with a bare `PATH`, so the enrolling shell's `PATH` (xcrun,
  * adb, the Android SDK) and the few settings that locate tools or warden's own home are copied. Never a token.
  */
-const SERVICE_ENV_KEYS = ["PATH", "WARDEN_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "DEVELOPER_DIR"] as const;
+const SERVICE_ENV_KEYS = [...TOOL_ENV, "WARDEN_HOME"] as const;
 
 function serviceEnvironment(env: Record<string, string | undefined>): Array<[string, string]> {
 	const picked: Array<[string, string]> = [];

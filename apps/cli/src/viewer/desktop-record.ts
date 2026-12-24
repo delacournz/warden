@@ -21,7 +21,7 @@ export type DesktopRecord = {
 };
 
 /** What the CLI needs to find its tools. Nothing that names a session, owner or secret. */
-const TOOL_ENV = ["PATH", "ANDROID_HOME", "ANDROID_SDK_ROOT", "JAVA_HOME", "DEVELOPER_DIR"] as const;
+export const TOOL_ENV = ["PATH", "ANDROID_HOME", "ANDROID_SDK_ROOT", "JAVA_HOME", "DEVELOPER_DIR"] as const;
 
 export function toolEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
 	const out: Record<string, string> = {};

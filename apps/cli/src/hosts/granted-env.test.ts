@@ -8,10 +8,10 @@ import { parseJsonOutput, wardenJson } from "./remote";
 import { sshdSkipReason } from "./sshd.testing";
 
 /**
- * RSP-P1-01: does the warden served to a granted key (`host setup`, `host grant`) find the host's Android SDK?
+ * Does the warden served to a granted key (`host setup`, `host grant`) find the host's Android SDK?
  * sshd gives a forced command a bare env. Each rig below is built in `beforeAll`, so a broken rig fails the suite
- * instead of satisfying a `test.failing`. The `test.failing` cases turn red once RSP-P1-02 fixes the path they name:
- * make them plain `test` then. The served `doctor`'s `adb` row is the fake adb's marker only when warden ran that SDK.
+ * with its own error. `host setup` relies on the default SDK directory, `host grant` on the env saved at grant time.
+ * The served `doctor`'s `adb` row is the fake adb's marker only when warden ran that SDK.
  */
 
 const MARKER = "warden-fake-adb-marker";
@@ -105,7 +105,7 @@ describe.skipIf(skip)("Android tools on a host set up with `warden host setup` o
 		expect(served).toBeDefined();
 	});
 
-	test.failing("the served warden finds the host's adb (RSP-P1-02)", () => {
+	test("the served warden finds the host's adb", () => {
 		expect(served.detail).toBe(MARKER);
 	});
 });
@@ -149,7 +149,7 @@ describe.skipIf(skip)("Android tools on a host granted with `warden host grant` 
 		expect(served).toBeDefined();
 	});
 
-	test.failing("the served warden finds the host's adb (RSP-P1-02)", () => {
+	test("the served warden finds the host's adb", () => {
 		expect(served.detail).toBe(MARKER);
 	});
 });

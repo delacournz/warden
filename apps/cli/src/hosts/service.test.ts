@@ -63,6 +63,12 @@ describe("servicePlist", () => {
 		expect(xml).toStartWith('<?xml version="1.0" encoding="UTF-8"?>');
 	});
 
+	test("copies the tool variables a served warden needs, JAVA_HOME included", () => {
+		const s = env();
+		const xml = servicePlist({ self: SELF, paths: servicePaths(s.env), env: { ...s.env, JAVA_HOME: "/jdk" } });
+		expect(xml).toContain("<key>JAVA_HOME</key>\n\t\t<string>/jdk</string>");
+	});
+
 	test("escapes XML and never copies a token from the environment", () => {
 		const s = env();
 		const xml = servicePlist({

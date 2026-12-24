@@ -34,7 +34,7 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 | `WARDEN_MAX_CACHE_SIZE` | build cache cap (e.g. `50G`, default `20G`) for `warden gc` (`--max-cache-size`), `warden builds prune` (`--max-size`) and auto-gc, which runs when the cache is over it |
 | `WARDEN_PODS_CACHE` | `0` makes warden's own iOS builds run a plain `pod install` instead of the [pods cache](/docs/sims/app-builds#share-cocoapods-across-worktrees) |
 | `WARDEN_ANDROID_ABI` | `arm64-v8a` or `x86_64`: the one ABI warden's own Android builds target instead of this machine's (`uname -m`: `arm64` / `aarch64` → `arm64-v8a`, else `x86_64`); another value fails the build. `warden app ensure --lease` and `warden dev --host` set it from the host's CPU ([Remote hosts](/docs/sims/hosts)) |
-| `ANDROID_HOME`, `ANDROID_SDK_ROOT` | Android SDK location (`adb`, `emulator`); without them warden falls back to `PATH` and cannot build the Android snapshot |
+| `ANDROID_HOME`, `ANDROID_SDK_ROOT` | Android SDK location (`adb`, `emulator`); without them warden uses the SDK in `~/Library/Android/sdk` (macOS) or `~/Android/Sdk` (Linux), else `PATH`, and cannot build the Android snapshot |
 | `NO_COLOR`, `FORCE_COLOR` | output colour (a non-empty `NO_COLOR` turns it off) |
 | `WARDEN_A11Y=1` | iOS: launch apps with the injected accessibility library (hint, actions, order, announcements); same as `warden ui open --a11y`, `warden e2e --a11y` or an `a11y` key on the suite ([Accessibility](/docs/e2e/accessibility)) |
 | `WARDEN_KEYCHAIN_ACL=1` / `0` | spec process, iOS simulators: switch the Keychain ACL shim on / off before the first launch; set by `warden e2e` / `warden batch` from `keychainAcl` or `--keychain-acl` ([Keychain access control](/docs/e2e/conditions/keychain-acl)) |

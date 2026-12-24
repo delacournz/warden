@@ -10,6 +10,7 @@ import { AUTO_HOST, type RelayPin } from "../hosts/cloud";
 import type { EnrollDeps, EnrollFlags, ServiceAction } from "../hosts/enroll";
 import type { FetchSpawn } from "../hosts/evidence";
 import { grantKey, revokeKey } from "../hosts/grant";
+import { saveHostEnv } from "../hosts/host-env";
 import type { PassthroughSpawn } from "../hosts/passthrough";
 import {
 	hostVersion,
@@ -438,6 +439,9 @@ function grant(ctx: CommandContext, opts: GrantOpts): number {
 		reportError(ctx, SCOPE, granted.error);
 		return 1;
 	}
+	const saved = saveHostEnv(ctx.env);
+	if (!saved.success)
+		warn(ctx, `${saved.error}: a granted laptop runs without this shell's PATH and Android variables`);
 	emit(
 		ctx,
 		opts.json === true,
