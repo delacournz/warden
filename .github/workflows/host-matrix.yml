@@ -22,6 +22,7 @@ on:
       - apps/cli/src/hosts/**
       - apps/cli/src/commands/host*.ts
       - apps/cli/src/commands/driver-serve.ts
+      - packages/core/src/hosts/**
       - packages/e2e/src/driver/remote/**
       - scripts/host-matrix/**
       - .github/workflows/host-matrix.yml
