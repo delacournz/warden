@@ -107,10 +107,15 @@ jobs:
           warden-version: none
           artifact-name: host-matrix-build
 
+      # Short on purpose: ssh keeps its control socket under the laptop side's WARDEN_HOME, and a Unix socket path is
+      # capped at 104 bytes. Under $RUNNER_TEMP `warden host add` fails with "too long for Unix domain socket".
+      - name: Pick a short work directory
+        run: echo "HM_WORK=$(mktemp -d /tmp/hm.XXXXXX)" >> "$GITHUB_ENV"
+
       - name: Run the host matrix
         timeout-minutes: 45
         run: |
-          bun scripts/host-matrix/run.ts --work "$RUNNER_TEMP/host-matrix" \
+          bun scripts/host-matrix/run.ts --work "$HM_WORK" \
             --seed-builds "$HOME/.warden/builds" --deadline-min 40
 
       # Also when the matrix was killed before its own cleanup cells: no attach sshd and no booted claimed simulator.
@@ -118,7 +123,7 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          work="$RUNNER_TEMP/host-matrix"
+          work="$HM_WORK"
           if pgrep -f "$work/host/attach/sshd_config" > /dev/null; then
             pkill -f "$work/host/attach/sshd_config" || true
             echo "::error title=host-matrix::the attach sshd was still running"
@@ -138,10 +143,16 @@ jobs:
         with:
           name: host-matrix
           path: |
-            ${{ runner.temp }}/host-matrix/host-matrix.json
-            ${{ runner.temp }}/host-matrix/logs
-            ${{ runner.temp }}/host-matrix/spec
-            ${{ runner.temp }}/host-matrix/shim-calls.log
-            ${{ runner.temp }}/host-matrix/frame.png
+            ${{ env.HM_WORK }}/host-matrix.json
+            ${{ env.HM_WORK }}/logs
+            ${{ env.HM_WORK }}/spec
+            ${{ env.HM_WORK }}/shim-calls.log
+            ${{ env.HM_WORK }}/frame.png
           if-no-files-found: ignore
           retention-days: 7
+
+      # The work directory holds both sides' private ssh keys and is outside $RUNNER_TEMP, so nothing else removes it.
+      - name: Remove the work directory
+        if: always()
+        run: |
+          case "${HM_WORK:-}" in /tmp/hm.*) rm -rf "$HM_WORK" ;; esac
