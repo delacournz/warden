@@ -287,4 +287,29 @@ describe("dialRelay", () => {
 		expect(input.connects).toHaveLength(1);
 		expect(input.err.join("")).toBe(line);
 	});
+
+	test("a runner still offline on the retry after a restart is reported as the restart, not as a stopped runner", async () => {
+		const offline = JSON.stringify({ t: "error", code: "HOST_OFFLINE", message: "the host is offline" });
+		const a = new FakeSocket();
+		const b = new FakeSocket();
+		const retried = dialWith([a, b]);
+		a.open();
+		a.onmessage?.({ data: RESTARTING });
+		a.onclose?.({ code: 1012 });
+		for (let i = 0; i < 50 && b.onopen === null; i++) await Bun.sleep(2);
+		b.open();
+		b.onmessage?.({ data: offline });
+		expect(await retried.done).toBe(RELAY_FAILED);
+		expect(retried.connects).toHaveLength(2);
+		expect(retried.err.join("")).toBe(
+			"relay[closed]: the relay is restarting (1012): try again in a moment (retryable)\n"
+		);
+
+		const c = new FakeSocket();
+		const first = dialWith(c);
+		c.open();
+		c.onmessage?.({ data: offline });
+		expect(await first.done).toBe(RELAY_FAILED);
+		expect(first.err.join("")).toContain("relay[offline]: the runner is offline");
+	});
 });

@@ -14,7 +14,7 @@ export const RELAY_FAILED = 255;
 
 /** The close code of a relay that is restarting (a deploy): the dial is tried once more after `RESTART_RETRY_MS`. */
 export const RELAY_RESTART = 1012;
-/** Longer than a dropped runner's first redial (`runUplink`: up to 1.25 s), so the retry does not find it offline. */
+/** Longer than a dropped runner's first redial (`runUplink`: up to 1.25 s), so the retry seldom finds it offline. */
 const RESTART_RETRY_MS = 3000;
 /** How long a `RELAY` error frame waits for the close behind it, whose code says whether the relay is restarting. */
 const ERROR_CLOSE_WAIT_MS = 1000;
@@ -305,6 +305,8 @@ export async function dialRelay(o: DialOptions): Promise<number> {
 	if (attempt.kind === "restart") {
 		await Bun.sleep(o.restartRetryMs ?? RESTART_RETRY_MS);
 		attempt = await dialOnce(o, headers, stdin);
+		// the restart dropped the runner too: offline now most likely means it has not redialled yet, not that it stopped
+		if (attempt.kind === "done" && attempt.failure?.kind === "offline") attempt = { kind: "restart" };
 	}
 	const done: Attempt & { kind: "done" } =
 		attempt.kind === "restart"
