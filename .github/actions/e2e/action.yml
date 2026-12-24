@@ -37,7 +37,7 @@ inputs:
     description: Repo that publishes the warden releases.
     default: delacournz/warden
   bun-version:
-    description: bun to install from npm when none is on PATH (`1.4.3`). Empty reads `packageManager` from the root package.json. `none` never installs.
+    description: bun to install from npm when none is on PATH (`1.4.5`). Empty reads `packageManager` from the root package.json. `none` never installs.
     default: ""
   install-command:
     description: Run in `install-working-directory` before warden. Empty skips it.
