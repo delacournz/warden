@@ -32,6 +32,7 @@ describe("checkHostCommand", () => {
 			"warden release L1 --json",
 			"warden ls --json",
 			"warden doctor --leases --json",
+			"warden doctor --json",
 			"/Users/x/.local/bin/warden ls --json",
 			"warden port claim --from 8091 --ttl 90s --json",
 			"warden port release --lease P1 --json",

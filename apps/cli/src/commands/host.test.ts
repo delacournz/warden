@@ -126,6 +126,7 @@ describe("warden host doctor", () => {
 		expect(calls.map((c) => c.slice(-3).join(" "))).toEqual([
 			"/u/me/.local/bin/warden version --json",
 			"doctor --leases --json",
+			"/u/me/.local/bin/warden doctor --json",
 			"/u/me/.local/bin/warden __device-stream --check",
 		]);
 	});
@@ -200,10 +201,104 @@ describe("warden host doctor", () => {
 			const ctx = context(["doctor", "mac", "--json"], streamExec(stream));
 			putHost(ctx.db, { name: "mac", ssh: { hostname: "mac" }, addedAt: 1 });
 			expect(await run(ctx)).toBe(0);
-			const check = JSON.parse(ctx.stdout.join("")).checks[2];
+			const check = checkNamed(ctx, "stream");
 			expect(check).toMatchObject({ name: "stream", ok: true });
-			expect(check.warning === true).toBe(warned);
-			expect(check.detail).toContain(detail);
+			expect(check?.warning === true).toBe(warned);
+			expect(check?.detail).toContain(detail);
+		}
+	});
+
+	type ToolStatus = "ok" | "warn";
+
+	/** The host's `doctor --json`, with the three tool rows at these statuses (exit 1: an unrelated core row failed). */
+	function toolReport(simctl: ToolStatus, adb: ToolStatus, emulator: ToolStatus, exitCode = 0) {
+		const row = (name: string, status: ToolStatus) => ({
+			name,
+			level: "optional",
+			status,
+			detail: status === "ok" ? name : `/h/sdk/${name} not found — disabled`,
+		});
+		const checks = [row("simctl", simctl), row("adb", adb), row("emulator", emulator)];
+		return { exitCode, stdout: JSON.stringify({ ok: exitCode === 0, checks }) };
+	}
+
+	/** ssh answers version, no lease drift, the stream check, and `doctor --json` with `tools`. */
+	function toolExec(tools: { exitCode: number; stdout: string; stderr?: string }): Exec {
+		return async (cmd) => {
+			const line = cmd.join(" ");
+			if (line.endsWith("doctor --json")) return { stderr: "", ...tools };
+			if (line.includes("doctor --leases")) return { exitCode: 0, stdout: '{"ok":true,"findings":[]}', stderr: "" };
+			if (line.includes("__device-stream --check")) {
+				return { exitCode: 0, stdout: '{"t":"check","publisher":"/h/warden-stream"}', stderr: "" };
+			}
+			return { exitCode: 0, stdout: `{"version":"${VERSION}"}`, stderr: "" };
+		};
+	}
+
+	function checkNamed(ctx: TestContext, name: string): { name: string; detail: string; warning?: true } | undefined {
+		const out: { checks: Array<{ name: string; detail: string; warning?: true }> } = JSON.parse(ctx.stdout.join(""));
+		return out.checks.find((c) => c.name === name);
+	}
+
+	async function toolDoctor(
+		tools: { exitCode: number; stdout: string; stderr?: string },
+		argv = ["doctor", "mac", "--json"]
+	): Promise<{ ctx: TestContext; code: number }> {
+		const ctx = context(argv, toolExec(tools));
+		putHost(ctx.db, { name: "mac", ssh: { hostname: "mac" }, addedAt: 1 });
+		return { ctx, code: await run(ctx) };
+	}
+
+	test("a host with every tool has ok ios and android rows after leases", async () => {
+		const { ctx, code } = await toolDoctor(toolReport("ok", "ok", "ok"));
+		expect(code).toBe(0);
+		const out: { checks: Array<{ name: string; ok: boolean; warning?: true }> } = JSON.parse(ctx.stdout.join(""));
+		expect(out.checks.map((c) => c.name)).toEqual(["warden", "leases", "ios", "android", "stream"]);
+		expect(checkNamed(ctx, "ios")).toMatchObject({ ok: true, detail: "simctl available" });
+		expect(checkNamed(ctx, "ios")?.warning).toBeUndefined();
+		expect(checkNamed(ctx, "android")).toMatchObject({ ok: true, detail: "adb and emulator found" });
+		expect(checkNamed(ctx, "android")?.warning).toBeUndefined();
+	});
+
+	test("missing tools are warnings naming the tool, exit 0, even when the host's doctor itself exits 1", async () => {
+		const cases = [
+			[["ok", "warn", "ok"], "android", "adb not found on the host (set ANDROID_HOME there)"],
+			[["ok", "ok", "warn"], "android", "emulator not found on the host (set ANDROID_HOME there)"],
+			[["ok", "warn", "warn"], "android", "adb and emulator not found on the host (set ANDROID_HOME there)"],
+			[["warn", "ok", "ok"], "ios", "simctl not found on the host (install Xcode there)"],
+		] as const;
+		for (const [[simctl, adb, emulator], name, why] of cases) {
+			const { ctx, code } = await toolDoctor(toolReport(simctl, adb, emulator, 1));
+			expect(code).toBe(0);
+			const platform = name === "ios" ? "iOS" : "Android";
+			expect(checkNamed(ctx, name)).toMatchObject({ warning: true, detail: `${why} — ${platform} claims will fail` });
+			expect(checkNamed(ctx, name === "ios" ? "android" : "ios")?.warning).toBeUndefined();
+			expect(JSON.parse(ctx.stdout.join("")).ok).toBe(true);
+		}
+	});
+
+	test("missing tools print warn lines in text mode", async () => {
+		const { ctx, code } = await toolDoctor(toolReport("ok", "warn", "ok"), ["doctor", "mac"]);
+		expect(code).toBe(0);
+		expect(ctx.stdout.join("\n")).toContain("warn android: adb not found on the host");
+		expect(ctx.stdout.join("\n")).toContain("ok   ios: simctl available");
+	});
+
+	test("tools that cannot be read are warnings on both rows, never a silent ok", async () => {
+		const unreadable = [
+			{ exitCode: 2, stdout: "", stderr: "boom" },
+			{ exitCode: 2, stdout: '{"error":{"code":"refused","message":"refused: doctor"}}' },
+			{ exitCode: 0, stdout: '{"ok":true}' },
+			{ exitCode: 0, stdout: '{"ok":true,"checks":[]}' },
+			{ exitCode: 255, stdout: "", stderr: "ssh: connect to host mac port 22: Connection refused" },
+		];
+		for (const tools of unreadable) {
+			const { ctx, code } = await toolDoctor(tools);
+			expect(code).toBe(0);
+			for (const name of ["ios", "android"]) {
+				expect(checkNamed(ctx, name)).toMatchObject({ ok: true, warning: true });
+				expect(checkNamed(ctx, name)?.detail).toContain("could not read the host's tools");
+			}
 		}
 	});
 

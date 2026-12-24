@@ -183,7 +183,11 @@ describe("warden host uplink ↔ host add --cloud (fake warden-api relay)", () =
 		// the viewer's stream command (`__device-stream`) crosses the relay like any other: doctor's `stream` check
 		const doctor = await warden(["host", "doctor", "ci", "--json"], laptop);
 		const checks = (JSON.parse(doctor.stdout) as { checks: Array<{ name: string; detail: string }> }).checks;
-		expect(checks.map((c) => c.name)).toEqual(["warden", "leases", "stream"]);
+		expect(checks.map((c) => c.name)).toEqual(["warden", "leases", "ios", "android", "stream"]);
+		// the runner answered `doctor --json` itself; found or missing depends on the machine
+		for (const c of checks.filter((c) => c.name === "ios" || c.name === "android")) {
+			expect(c.detail).not.toContain("could not read the host's tools");
+		}
 		expect(relay.dials.some((cmd) => cmd.includes("__device-stream") && cmd.includes("--check"))).toBe(true);
 	}, 60_000);
 });

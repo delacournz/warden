@@ -814,7 +814,7 @@ On a laptop, signed in: record one of your organization's runners under a local 
 
 ### `warden host doctor [name]`
 
-With a name: check that host (reachable, key accepted, same warden version, lease drift there); a runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns) and, on macOS, the LaunchAgent running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for sleep, automatic login off and Remote Login on. `--json`.
+With a name: check that host (reachable, key accepted, same warden version, lease drift there, its `ios` and `android` tools: a missing one warns, without failing); a runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns) and, on macOS, the LaunchAgent running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for sleep, automatic login off and Remote Login on. `--json`.
 
 ## Setup
 

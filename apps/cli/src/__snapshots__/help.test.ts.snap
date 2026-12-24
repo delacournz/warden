@@ -2140,8 +2140,9 @@ Commands:
   setup <name>              install this warden on the host (no sudo), fetch its
                             helper, grant this laptop's key
   doctor [name]             check a host: reachable, key accepted, same warden
-                            version, lease drift there; no name = this enrolled
-                            runner (service, sleep, auto-login, Remote Login)
+                            version, iOS / Android tools, lease drift there; no
+                            name = this enrolled runner (service, sleep,
+                            auto-login, Remote Login)
   run <name> [args...]      run one allowed warden command on the host (perf,
                             golden ls/ensure, builds ls, capacity, queue)
   fetch <name> <kind> <id>  copy a perf session's files back from the host (into
@@ -2323,8 +2324,9 @@ Options:
 $ warden host doctor --help
 Usage: warden host doctor [options] [name]
 
-check a host: reachable, key accepted, same warden version, lease drift there;
-no name = this enrolled runner (service, sleep, auto-login, Remote Login)
+check a host: reachable, key accepted, same warden version, iOS / Android tools,
+lease drift there; no name = this enrolled runner (service, sleep, auto-login,
+Remote Login)
 
 Arguments:
   name        host name (omit on an enrolled runner Mac)

@@ -318,6 +318,66 @@ function leasesCheck(ran: Awaited<ReturnType<typeof wardenJson>>): Check {
 	};
 }
 
+type ToolRow = { name: "simctl" | "adb" | "emulator"; status: "ok" | "missing" | "unread" };
+
+type PlatformTools = {
+	name: "ios" | "android";
+	platform: "iOS" | "Android";
+	tools: readonly ToolRow["name"][];
+	found: string;
+	fix: string;
+};
+
+const PLATFORM_TOOLS: readonly PlatformTools[] = [
+	{ name: "ios", platform: "iOS", tools: ["simctl"], found: "simctl available", fix: "install Xcode there" },
+	{
+		name: "android",
+		platform: "Android",
+		tools: ["adb", "emulator"],
+		found: "adb and emulator found",
+		fix: "set ANDROID_HOME there",
+	},
+];
+
+/** One tool's row in the host's `doctor --json` (`{ checks: [{ name, status }] }`); `unread` when there is none. */
+function toolRow(json: unknown, name: ToolRow["name"]): ToolRow {
+	const rows: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "checks") : undefined;
+	const row: unknown = Array.isArray(rows)
+		? rows.find((r: unknown) => typeof r === "object" && r !== null && Reflect.get(r, "name") === name)
+		: undefined;
+	if (typeof row !== "object" || row === null) return { name, status: "unread" };
+	return { name, status: Reflect.get(row, "status") === "ok" ? "ok" : "missing" };
+}
+
+/** Why the host's tool report cannot be used, when it cannot. */
+function unreadable(ran: Awaited<ReturnType<typeof wardenJson>>): string | undefined {
+	if (!ran.success) return ran.error;
+	return remoteFailure(ran.data.json)?.message;
+}
+
+/**
+ * Whether the host can do iOS and Android, from its own `doctor --json` run through the same key (so the same env a
+ * claim gets). Never fails the doctor: a host may serve one platform only. A missing or unreadable tool is a warning.
+ * The host's exit code is ignored: its doctor exits 1 for unrelated core rows and still reports the tools.
+ */
+function toolChecks(ran: Awaited<ReturnType<typeof wardenJson>>): Check[] {
+	const why = unreadable(ran);
+	const json = ran.success && why === undefined ? ran.data.json : undefined;
+	return PLATFORM_TOOLS.map(({ name, platform, tools, found, fix }): Check => {
+		const rows = tools.map((tool) => toolRow(json, tool));
+		const missing = rows.filter((r) => r.status === "missing").map((r) => r.name);
+		if (missing.length > 0) {
+			const detail = `${missing.join(" and ")} not found on the host (${fix}) — ${platform} claims will fail`;
+			return { name, ok: true, warning: true, detail };
+		}
+		if (rows.some((r) => r.status === "unread")) {
+			const reason = why ?? "its doctor --json has no such row";
+			return { name, ok: true, warning: true, detail: `could not read the host's tools: ${reason}` };
+		}
+		return { name, ok: true, detail: found };
+	});
+}
+
 /**
  * Live view on the host (`__device-stream --check`): the `warden-stream` it would run. Never fails the doctor (a
  * host without it still drives devices); a warning names the fix.
@@ -341,9 +401,9 @@ async function streamCheck(ctx: CommandContext, host: HostRecord): Promise<Check
 }
 
 /**
- * Reach, auth and version (`version --json`), then the host's own lease drift report (`doctor --leases --json`) and
- * its live-view publisher (`__device-stream --check`, a warning at worst).
- * Exit 1 only for the link; drift on the host is a `warn` line.
+ * Reach, auth and version (`version --json`), then the host's own lease drift report (`doctor --leases --json`), its
+ * iOS and Android tools (`doctor --json`) and its live-view publisher (`__device-stream --check`).
+ * Exit 1 only for the link; drift, missing tools and no publisher are `warn` lines.
  */
 async function doctor(ctx: CommandContext, name: string, opts: { json?: true }): Promise<number> {
 	const host = await resolveHostRecord(ctx, name);
@@ -357,6 +417,7 @@ async function doctor(ctx: CommandContext, name: string, opts: { json?: true }):
 		const ran = await wardenJson(ctx, host.data, ["doctor", "--leases", "--json"]);
 		leases = ran.success ? ran.data.json : undefined;
 		checks.push(leasesCheck(ran));
+		checks.push(...toolChecks(await wardenJson(ctx, host.data, ["doctor", "--json"])));
 		checks.push(await streamCheck(ctx, host.data));
 	}
 	const okAll = checks.every((c) => c.ok);
@@ -669,7 +730,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 			cmd
 				.command("doctor")
 				.description(
-					"check a host: reachable, key accepted, same warden version, lease drift there; no name = this enrolled runner (service, sleep, auto-login, Remote Login)"
+					"check a host: reachable, key accepted, same warden version, iOS / Android tools, lease drift there; no name = this enrolled runner (service, sleep, auto-login, Remote Login)"
 				)
 				.argument("[name]", "host name (omit on an enrolled runner Mac)")
 				.option("--json", "machine-readable output")
