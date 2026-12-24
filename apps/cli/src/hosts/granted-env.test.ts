@@ -33,19 +33,26 @@ function writeExecutable(path: string, script: string): void {
 
 /**
  * A loop whose host warden cannot reach Xcode (a stub `xcrun`), so `doctor` asks this Mac about no device. Anything
- * run over ssh gets no Android SDK variable and only the stubs and system directories on `PATH`, whatever this
- * machine's shell startup files export. A person on the host (`onHost`) keeps the env they are given.
+ * run over ssh loses what this machine's shell startup files export: an Android SDK variable or `PATH` entry survives
+ * only when it points inside the rig, so a fix that sets one in the forced command still reaches warden. A person on
+ * the host (`onHost`) keeps the env they are given.
  */
 async function startLoop(): Promise<HostLoop> {
 	const loop = await startHostLoop();
 	loops.push(loop);
-	const stubs = join(dirname(loop.wrapper), "stubs");
+	const rig = dirname(loop.wrapper);
+	const stubs = join(rig, "stubs");
 	writeExecutable(join(stubs, "xcrun"), "exit 1");
 	const wrapper = readFileSync(loop.wrapper, "utf8");
 	const env = [
 		'if [ -n "$SSH_ORIGINAL_COMMAND" ]; then',
-		"unset ANDROID_HOME ANDROID_SDK_ROOT",
-		"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+		`case "$ANDROID_HOME" in '${rig}'/*) ;; *) unset ANDROID_HOME ;; esac`,
+		`case "$ANDROID_SDK_ROOT" in '${rig}'/*) ;; *) unset ANDROID_SDK_ROOT ;; esac`,
+		"kept=",
+		"old_ifs=$IFS; IFS=:",
+		`for dir in $PATH; do case "$dir" in '${rig}'/*) kept="$kept$dir:" ;; esac; done`,
+		"IFS=$old_ifs",
+		'PATH="$kept"/usr/bin:/bin:/usr/sbin:/sbin',
 		"fi",
 		`PATH='${stubs}':"$PATH"; export PATH`,
 	].join("\n");
