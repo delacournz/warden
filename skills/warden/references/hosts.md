@@ -56,7 +56,7 @@ Then `claim --host`, `ui`, `app ensure`, `host run`, `host fetch` and `host doct
 | session expired (`HOST_AUTH`) | `your session has expired: run warden login` | 13 | no |
 | the relay's own refusal (`RELAY`: a full channel table, 8 per person per runner, 32 per runner; a slow transfer), or a code this warden does not know yet | `the relay: <the relay's message>` | 12 | no |
 | relay unreachable (refused connect, 401/429 before the upgrade) | `cannot reach the relay (<host>): check the network and try again (retryable)` | 12 | 3 tries |
-| relay restarting (close 1012) | dialled once more after 1 s (only before any output or stdin), then `the relay is restarting (1012): try again in a moment (retryable)` | 12 | once |
+| relay restarting (close 1012) | dialled once more after 3 s (only before any output or stdin), then `the relay is restarting (1012): try again in a moment (retryable)` | 12 | once |
 | relay closed mid-command | `the relay closed the connection before the command ended (<code>): try again` | 12 | no |
 | bad relay address | `the runner's relay address is not usable (…); nothing was dialled` | 12 | no |
 | the runner refused the command itself | its own stderr line, unchanged (`warden host uplink: …`, the runner policy's refusal) | 2 | no |

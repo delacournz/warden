@@ -17,12 +17,14 @@ class FakeSocket {
 	readyState = 0;
 	binaryType = "blob";
 	sent: string[] = [];
+	binarySent = 0;
 	onopen: (() => void) | null = null;
 	onmessage: ((e: { data: unknown }) => void) | null = null;
 	onerror: (() => void) | null = null;
 	onclose: ((e: { code: number }) => void) | null = null;
 	send(data: string | Uint8Array) {
 		if (typeof data === "string") this.sent.push(data);
+		else this.binarySent++;
 	}
 	close() {
 		this.readyState = 3;
@@ -33,7 +35,11 @@ class FakeSocket {
 	}
 }
 
-function dialWith(socket: FakeSocket | FakeSocket[], url = "wss://relay.test/v1/hosts/h1/dial") {
+function dialWith(
+	socket: FakeSocket | FakeSocket[],
+	url = "wss://relay.test/v1/hosts/h1/dial",
+	stdin?: ReadableStream<Uint8Array>
+) {
 	const sockets = Array.isArray(socket) ? [...socket] : [socket];
 	const err: string[] = [];
 	const decoder = new TextDecoder();
@@ -43,6 +49,7 @@ function dialWith(socket: FakeSocket | FakeSocket[], url = "wss://relay.test/v1/
 		token: "user-token",
 		machine: "m1",
 		cmd: ["version", "--json"],
+		...(stdin !== undefined ? { stdin } : {}),
 		out: () => {},
 		err: (c) => err.push(decoder.decode(c)),
 		restartRetryMs: 1,
@@ -216,5 +223,65 @@ describe("dialRelay", () => {
 		a.onclose?.({ code: 1012 });
 		expect(await once.done).toBe(RELAY_FAILED);
 		expect(once.connects).toHaveLength(1);
+	});
+
+	const RESTARTING = JSON.stringify({ t: "error", code: "RELAY", message: "the relay is restarting; try again" });
+
+	test("the relay's error frame followed by its 1012 close is a restart: dialled once more", async () => {
+		const a = new FakeSocket();
+		const b = new FakeSocket();
+		const retried = dialWith([a, b]);
+		a.open();
+		a.onmessage?.({ data: RESTARTING });
+		a.onclose?.({ code: 1012 });
+		for (let i = 0; i < 50 && b.onopen === null; i++) await Bun.sleep(2);
+		b.open();
+		b.onmessage?.({ data: JSON.stringify({ t: "exit", code: 0 }) });
+		expect(await retried.done).toBe(0);
+		expect(retried.connects).toHaveLength(2);
+		expect(retried.err).toEqual([]);
+	});
+
+	test("an error frame followed by a normal close is final and keeps the relay's message", async () => {
+		const a = new FakeSocket();
+		const once = dialWith([a, new FakeSocket()]);
+		a.open();
+		a.onmessage?.({ data: JSON.stringify({ t: "error", code: "RELAY", message: "the host has 32 channels open" }) });
+		a.onclose?.({ code: 1000 });
+		expect(await once.done).toBe(RELAY_FAILED);
+		expect(once.connects).toHaveLength(1);
+		expect(once.err.join("")).toBe("relay[relay]: the relay: the host has 32 channels open\n");
+	});
+
+	test("an error frame with no close behind it still ends the dial", async () => {
+		const a = new FakeSocket();
+		const once = dialWith([a, new FakeSocket()]);
+		a.open();
+		a.onmessage?.({ data: RESTARTING });
+		expect(await once.done).toBe(RELAY_FAILED);
+		expect(once.connects).toHaveLength(1);
+		expect(once.err.join("")).toContain("the relay is restarting; try again");
+	});
+
+	test("a restart after output reached the caller, or after stdin was sent, is not retried", async () => {
+		const { encodeData } = await import("./relay-protocol");
+		const a = new FakeSocket();
+		const output = dialWith([a, new FakeSocket()]);
+		a.open();
+		a.onmessage?.({ data: encodeData(1, 0, new TextEncoder().encode("hi")).buffer });
+		a.onmessage?.({ data: RESTARTING });
+		a.onclose?.({ code: 1012 });
+		expect(await output.done).toBe(RELAY_FAILED);
+		expect(output.connects).toHaveLength(1);
+
+		const c = new FakeSocket();
+		const input = dialWith([c, new FakeSocket()], undefined, new Blob(["bytes"]).stream());
+		c.open();
+		for (let i = 0; i < 50 && c.binarySent === 0; i++) await Bun.sleep(2);
+		expect(c.binarySent).toBe(1);
+		c.onmessage?.({ data: RESTARTING });
+		c.onclose?.({ code: 1012 });
+		expect(await input.done).toBe(RELAY_FAILED);
+		expect(input.connects).toHaveLength(1);
 	});
 });

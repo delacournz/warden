@@ -117,7 +117,7 @@ What a member sees on the laptop, and what an owner finds on the Mac. A member g
 | `the runner is paused by an organization admin: …` (exit 12) | An owner or admin paused it | Ask them to resume it, or pick another runner |
 | `no such runner, or you do not have access` (exit 15) | No runner by that name in your organization, it was removed, or you are not one of the members allowed to use it. These look the same on purpose | `warden host ls` for the ones you can use; ask an owner or admin for access |
 | `your session has expired: run warden login` (exit 13) | Your `warden login` session ended | `warden login` |
-| `the relay is restarting (1012): try again in a moment (retryable)` (exit 12) | warden's relay restarted. warden already dialled once more after a second | Run it again |
+| `the relay is restarting (1012): try again in a moment (retryable)` (exit 12) | warden's relay restarted. warden already dialled once more after 3 seconds, unless the command had printed output or been sent input | Run it again |
 | `cannot reach the relay (…): check the network and try again (retryable)` (exit 12) | This laptop could not connect to the relay. A claim tries three times | Check the network |
 | `the relay: the connection to the runner is too slow for this transfer` (exit 12) | The relay ended a transfer because one side stopped reading, for example a big app build over a slow link | Run it again on a better connection |
 | `the relay: …` (exit 12) | Any other refusal from the relay, in its own words, such as too many commands open at once | Do what it says; wait for your other commands on that runner to finish |
