@@ -203,7 +203,7 @@ describe("__relay-dial (the real command, stdin as ctx.exec leaves it)", () => {
 		expect(failed.code).toBe(RELAY_FAILED);
 		expect(failed.stderr).toContain("relay[closed]: the relay is restarting (1012)");
 		expect(twice.dials).toHaveLength(2);
-	});
+	}, 20_000);
 });
 
 describe("runUplink", () => {

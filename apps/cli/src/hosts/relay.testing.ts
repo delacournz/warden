@@ -48,7 +48,7 @@ export function startFakeRelay(o: {
 	 * a string is sent as is (a frame from a newer relay, say)
 	 */
 	refuseDials?: Extract<RelayControl, { t: "error" }> | string;
-	/** close this many dials with 1012 (the relay restarting) right after their `open` */
+	/** end this many dials the way a restarting relay does, right after their `open`: one `error` frame, then a 1012 close */
 	restartDials?: number;
 	/** answer dials itself (no uplink needed): stdout and exit code per command line */
 	answer?: (cmd: string[]) => { stdout: string; code: number };
@@ -79,6 +79,7 @@ export function startFakeRelay(o: {
 		dials.push(cmd);
 		if (restarts > 0) {
 			restarts--;
+			ws.send(encodeControl({ t: "error", code: "RELAY", message: "the relay is restarting; try again" }));
 			ws.close(1012, "restarting");
 			return;
 		}

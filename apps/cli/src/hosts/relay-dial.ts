@@ -14,7 +14,10 @@ export const RELAY_FAILED = 255;
 
 /** The close code of a relay that is restarting (a deploy): the dial is tried once more after `RESTART_RETRY_MS`. */
 export const RELAY_RESTART = 1012;
-const RESTART_RETRY_MS = 1000;
+/** Longer than a dropped runner's first redial (`runUplink`: up to 1.25 s), so the retry seldom finds it offline. */
+const RESTART_RETRY_MS = 3000;
+/** How long a `RELAY` error frame waits for the close behind it, whose code says whether the relay is restarting. */
+const ERROR_CLOSE_WAIT_MS = 1000;
 
 export type DialOptions = {
 	/** `<relayUrl>/v1/hosts/<id>/dial` (`dialUrl`) */
@@ -29,7 +32,7 @@ export type DialOptions = {
 	err: (chunk: Uint8Array) => void;
 	/** test seam */
 	connect?: (url: string, headers: Record<string, string>) => WebSocket;
-	/** test seam: the wait before the one retry after a relay restart (default 1 s) */
+	/** test seam: the wait before the one retry after a relay restart (default `RESTART_RETRY_MS`) */
 	restartRetryMs?: number;
 };
 
@@ -225,16 +228,20 @@ type Attempt = { kind: "done"; code: number; failure?: RelayFailure } | { kind: 
 
 /**
  * One dial. A 1012 close before any output reached the caller and before any stdin chunk was sent is `restart`: the relay
- * went away (a deploy) before the command did anything this side can see, so the dial may be tried once more.
+ * went away (a deploy) before the command did anything this side can see, so the dial may be tried once more. A
+ * restarting relay sends a `RELAY` error frame first, as it does for its limits, so that frame is held until the close
+ * tells the two apart (or `ERROR_CLOSE_WAIT_MS` passes); every other error frame ends the dial at once.
  */
 function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinFeed): Promise<Attempt> {
 	return new Promise((resolve) => {
 		let settled = false;
 		let opened = false;
 		let touched = false;
+		let held: { failure: RelayFailure; timer: ReturnType<typeof setTimeout> } | undefined;
 		const finish = (a: Attempt) => {
 			if (settled) return;
 			settled = true;
+			clearTimeout(held?.timer);
 			resolve(a);
 			try {
 				ws.close();
@@ -246,8 +253,15 @@ function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinF
 		// before the socket opened the relay was never reached (retryable); after, it went away mid-command
 		const lost = (code: number) => {
 			if (!opened) return failed({ kind: "unreachable", where: hostOf(o.url) });
-			if (code === RELAY_RESTART && !touched && !stdin.sent) return finish({ kind: "restart" });
-			return failed({ kind: "closed", code });
+			if (code === RELAY_RESTART) {
+				if (!touched && !stdin.sent) return finish({ kind: "restart" });
+				return failed({ kind: "closed", code });
+			}
+			return failed(held?.failure ?? { kind: "closed", code });
+		};
+		const refused = (failure: RelayFailure) => {
+			if (failure.kind !== "relay") return failed(failure);
+			held ??= { failure, timer: setTimeout(() => failed(failure), ERROR_CLOSE_WAIT_MS) };
 		};
 		const out = {
 			...o,
@@ -272,7 +286,7 @@ function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinF
 			const control = decodeControl(event.data);
 			if (control?.t === "exit") return finish({ kind: "done", code: control.code });
 			const failure = relayFailureOfFrame(event.data);
-			if (failure !== undefined) failed(failure);
+			if (failure !== undefined) refused(failure);
 		};
 		ws.onerror = () => lost(1006);
 		ws.onclose = (event: CloseEvent) => lost(event.code);
@@ -291,6 +305,8 @@ export async function dialRelay(o: DialOptions): Promise<number> {
 	if (attempt.kind === "restart") {
 		await Bun.sleep(o.restartRetryMs ?? RESTART_RETRY_MS);
 		attempt = await dialOnce(o, headers, stdin);
+		// the restart dropped the runner too: offline now most likely means it has not redialled yet, not that it stopped
+		if (attempt.kind === "done" && attempt.failure?.kind === "offline") attempt = { kind: "restart" };
 	}
 	const done: Attempt & { kind: "done" } =
 		attempt.kind === "restart"
