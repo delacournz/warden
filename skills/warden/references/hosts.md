@@ -130,7 +130,7 @@ The Warden desktop app also has a dashboard: `warden desktop [--install] [--json
 
 Evidence back: `warden host fetch <name> perf <session id> [--out <dir>] [--json]` copies the session's directory (report, metrics, traces) into this machine's perf dir (`$WARDEN_HOME/perf/<id>`, so `warden perf report <id>` / `query` / `diff` read it here) or `--out`. Fetch before you release: the host sends a session only to whoever holds its device → `{ host, session, dir }`. The session names whoever held the device when it began only by hash (`target.holderTag`).
 
-A spec process reaches a host's device the same way when `WARDEN_HOST` (its name) and `WARDEN_HOST_DRIVER` (JSON argv of the ssh command that serves the driver) are set.
+A spec process reaches a host's device the same way when `WARDEN_HOST` (its name) and `WARDEN_HOST_DRIVER` (JSON argv of the ssh command that serves the driver) are set. The spec run then makes no `simctl` / `adb` call on the laptop for that device, so a failure has no `native.log` or `.ips` crash reports (the run prints one `native log: not collected` line) and a lost HID connection is not recovered by rebooting the sim. `failure.png` and `screen-at-failure.txt` are written as usual. `device.perf` / `--perf` is the exception: it shells out to the laptop's warden.
 
 ## What the granted key can do
 

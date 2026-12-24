@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Exec } from "@delacour/warden-core/exec";
+import { realNativeLogDeps } from "./devtools/native-log";
 import { el, fakeDriver as scriptedDriver, snapshotOf } from "./driver/driver.testing";
 import type { Driver, DriverResult } from "./driver/driver.types";
 import { canObserve } from "./driver/observation-cache";
@@ -17,6 +19,8 @@ import {
 	getSession,
 	resetSession,
 	setDefaultDriverFactory,
+	setDefaultHidRecovery,
+	setDefaultNativeLog,
 } from "./session";
 
 const dirs: string[] = [];
@@ -523,5 +527,90 @@ describe("Session native log private data", () => {
 	test("Android and a physical iPhone are left alone", async () => {
 		expect(await open({ platform: "android" })).toEqual([]);
 		expect(await open({ physical: true })).toEqual([]);
+	});
+});
+
+describe("a device on a host (WARDEN_HOST_DRIVER)", () => {
+	afterEach(() => {
+		setDefaultNativeLog(undefined);
+		setDefaultHidRecovery(undefined);
+	});
+
+	const hostEnv = (platform: E2eEnv["platform"] = "ios"): E2eEnv => ({
+		...envIn(tmp()),
+		platform,
+		host: "studio",
+		hostDriver: ["ssh", "studio", "__driver-serve"],
+	});
+
+	/** An `exec` that records every argv, wired the way `preload.ts` wires the real one: as the session defaults. */
+	function recordingDefaults(): string[][] {
+		const calls: string[][] = [];
+		const exec: Exec = async (argv) => {
+			calls.push([...argv]);
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		setDefaultNativeLog(realNativeLogDeps(exec, "adb"));
+		setDefaultHidRecovery({ exec });
+		return calls;
+	}
+
+	test("makes no local device call, wires neither native log nor HID recovery, and says so once", async () => {
+		const calls = recordingDefaults();
+		const lines: string[] = [];
+		const session = createSession({
+			env: hostEnv(),
+			driverFactory: factory().open,
+			log: (line) => lines.push(line),
+			exitHook: false,
+		});
+
+		await session.driver();
+		await session.resetDevice();
+		await session.driver();
+
+		expect(calls).toEqual([]);
+		expect(session.nativeLog).toBeUndefined();
+		expect(session.recoverHid).toBeUndefined();
+		expect(lines).toEqual([
+			"native log: not collected for a device on a host (studio): a failure has no native.log or crash reports",
+		]);
+		await session.close();
+	});
+
+	test("seams passed to the session are ignored too, on Android as well", () => {
+		const exec: Exec = async () => ({ exitCode: 0, stdout: "", stderr: "" });
+		for (const platform of ["ios", "android"] as const) {
+			const session = createSession({
+				env: hostEnv(platform),
+				nativeLog: realNativeLogDeps(exec, "adb"),
+				hidRecovery: { exec },
+				exitHook: false,
+			});
+			expect(session.nativeLog).toBeUndefined();
+			expect(session.recoverHid).toBeUndefined();
+		}
+	});
+
+	test("a local device keeps private data on, native log and HID recovery, with no note", async () => {
+		const calls = recordingDefaults();
+		const lines: string[] = [];
+		const session = createSession({
+			env: envIn(tmp()),
+			driverFactory: factory().open,
+			log: (line) => lines.push(line),
+			exitHook: false,
+		});
+
+		await session.driver();
+
+		expect(calls.map((argv) => argv.join(" "))).toEqual([
+			"xcrun simctl spawn U1 log config --status",
+			"xcrun simctl spawn U1 log config --mode private_data:on",
+		]);
+		expect(session.nativeLog).toBeDefined();
+		expect(session.recoverHid).toBeDefined();
+		expect(lines).toEqual([]);
+		await session.close();
 	});
 });
