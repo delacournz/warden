@@ -189,6 +189,9 @@ describe("runMatrix", () => {
 		const { cells } = await runMatrix(f.deps, f.config);
 		expect(statuses(cells)["ui-snapshot"]).toBe("pass");
 		expect(f.calls.some((c) => c.words.startsWith("ui open") && c.words.includes("--relaunch"))).toBe(true);
+		// no golden: the simulator is cold, and the CLI's 5 s default gives up on its accessibility service
+		const snapshots = f.calls.filter((c) => c.words.startsWith("ui snapshot"));
+		expect(snapshots.every((c) => c.words.includes("--timeout 60000"))).toBe(true);
 	});
 
 	test("a failed push names its cell, skips the drive, and still cleans up", async () => {

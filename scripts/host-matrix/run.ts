@@ -304,7 +304,8 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			// the first look after a fresh boot can be degraded: relaunch and look again
 			let last = "";
 			for (let attempt = 1; attempt <= 3; attempt++) {
-				const seen = await ui(["snapshot", "-i"]);
+				// a fresh simulator is still migrating: well past the 5 s default, well inside the command's 3 minutes
+				const seen = await ui(["snapshot", "-i", "--timeout", "60000"]);
 				if (seen.code === 0 && seen.stdout.includes("welcome-next")) return pass(`attempt ${attempt}`);
 				last = errorOf(seen);
 				if (attempt < 3) await open(["--relaunch"]);
