@@ -157,8 +157,8 @@ jobs:
       - run: bun run check
       - run: bun run test
 
-  # Paths filter for the native, viewer and stream jobs: does this commit touch packages/e2e/native/**, apps/desktop/** /
-  # crates/warden-rtc/**, or crates/warden-stream/** / crates/warden-rtc/** against develop?
+  # Paths filter for the native, viewer, stream and docs jobs: does this commit touch packages/e2e/native/**, apps/desktop/** /
+  # crates/warden-rtc/**, crates/warden-stream/** / crates/warden-rtc/**, or the docs build's inputs against develop?
   native-changes:
     needs: validate
     runs-on: ubuntu-24.04
@@ -166,6 +166,7 @@ jobs:
       native: ${{ steps.paths.outputs.native }}
       viewer: ${{ steps.paths.outputs.viewer }}
       stream: ${{ steps.paths.outputs.stream }}
+      docs: ${{ steps.paths.outputs.docs }}
     steps:
       - id: paths
         env:
@@ -173,7 +174,7 @@ jobs:
           SHA: ${{ env.SIGNOFF_SHA }}
         run: |
           # An unreadable compare runs native rather than skipping it.
-          files=$(gh api "repos/$GITHUB_REPOSITORY/compare/develop...$SHA" --jq '.files[].filename' 2>/dev/null || printf 'packages/e2e/native/\napps/desktop/\ncrates/warden-rtc/\ncrates/warden-stream/\n')
+          files=$(gh api "repos/$GITHUB_REPOSITORY/compare/develop...$SHA" --jq '.files[].filename' 2>/dev/null || printf 'packages/e2e/native/\napps/desktop/\ncrates/warden-rtc/\ncrates/warden-stream/\napps/docs/\n')
           if echo "$files" | grep -q '^packages/e2e/native/'; then
             echo "native=true" >> "$GITHUB_OUTPUT"
           else
@@ -189,6 +190,12 @@ jobs:
             echo "stream=true" >> "$GITHUB_OUTPUT"
           else
             echo "stream=false" >> "$GITHUB_OUTPUT"
+          fi
+          # Any package.json or lockfile change can move what the docs build resolves from the root node_modules.
+          if echo "$files" | grep -E '^(apps/docs|packages/e2e-bench|patches)/|(^|/)package\.json$|^bun\.lock$|^bunfig\.toml$' | grep -qv '\.md$'; then
+            echo "docs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs=false" >> "$GITHUB_OUTPUT"
           fi
 
   # warden-simd (Swift, links idb's library package): deps + build + swift test. macOS-only, so it has its own job.
@@ -307,6 +314,29 @@ jobs:
       - run: cargo test --manifest-path crates/warden-rtc/Cargo.toml
       - run: cargo test --manifest-path crates/warden-stream/Cargo.toml
 
+  # The docs site's production build, on Linux like the Railway image. A full install, never `--filter`: a filtered one
+  # hoists a different node_modules from the one apps/docs/Dockerfile builds with. Path-gated, never a required context,
+  # like viewer.
+  docs:
+    needs: native-changes
+    if: needs.native-changes.outputs.docs == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SIGNOFF_SHA }}
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      # Same token as the `checks` job: `@delacournz/cli-telemetry` is a hard dependency of apps/cli.
+      - run: bun install --frozen-lockfile
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
+      - run: bun run --filter=@delacour/warden-docs build
+
   # A shipping change carries a valid changeset (scripts/signoff/changeset-guard.ts). Needs the history to find the
   # merge base with develop; the script itself passes when nothing shipping changed, so it runs on every dispatch.
   changeset:
@@ -335,7 +365,7 @@ jobs:
   # skips this job outside Dependabot, and a skipped check run of that name satisfies the required
   # `signoff` context, so a human pull request would merge with no signoff.
   settle:
-    needs: [validate, pending, checks, changeset, native-changes, native, viewer, stream]
+    needs: [validate, pending, checks, changeset, native-changes, native, viewer, stream, docs]
     if: always() && needs.validate.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
@@ -349,6 +379,7 @@ jobs:
           NATIVE: ${{ needs.native.result }}
           VIEWER: ${{ needs.viewer.result }}
           STREAM: ${{ needs.stream.result }}
+          DOCS: ${{ needs.docs.result }}
           NATIVE_CHANGES: ${{ needs.native-changes.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -368,6 +399,8 @@ jobs:
           if [ "$VIEWER" != "success" ] && [ "$VIEWER" != "skipped" ]; then fail "viewer $VIEWER"; fi
           # stream is skipped when the commit does not touch crates/warden-stream/** or crates/warden-rtc/**.
           if [ "$STREAM" != "success" ] && [ "$STREAM" != "skipped" ]; then fail "stream $STREAM"; fi
+          # docs is skipped when the commit touches neither the docs app nor the install tree.
+          if [ "$DOCS" != "success" ] && [ "$DOCS" != "skipped" ]; then fail "docs $DOCS"; fi
 
           post() {
             gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f "context=$1" \
@@ -385,5 +418,8 @@ jobs:
           fi
           if [ "$STREAM" = "success" ]; then
             post signoff/stream
+          fi
+          if [ "$DOCS" = "success" ]; then
+            post signoff/docs
           fi
           post signoff
