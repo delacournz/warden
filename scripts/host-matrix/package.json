@@ -1,0 +1,20 @@
+{
+	"name": "@delacour/warden-host-matrix",
+	"version": "0.1.0",
+	"description": "CI host matrix: claim, push, drive and view a simulator through a loopback warden host",
+	"type": "module",
+	"private": true,
+	"scripts": {
+		"fmt": "biome format --write .",
+		"lint": "biome lint --write .",
+		"check": "biome check .",
+		"typecheck": "tsc --noEmit",
+		"test": "bun test"
+	},
+	"devDependencies": {
+		"@delacour/warden-core": "workspace:*",
+		"@delacour/warden-tsconfig": "workspace:*",
+		"@delacour/warden-types": "workspace:*",
+		"typescript": "^5.9.3"
+	}
+}

@@ -44,6 +44,7 @@
 		"packages/*",
 		"scripts/ax-witness",
 		"scripts/demo",
+		"scripts/host-matrix",
 		"scripts/release",
 		"scripts/remote-sims-test",
 		"scripts/signoff",
