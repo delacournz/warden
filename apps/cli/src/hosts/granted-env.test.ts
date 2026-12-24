@@ -31,8 +31,9 @@ function writeExecutable(path: string, script: string): void {
 }
 
 /**
- * A loop whose host warden cannot reach Xcode (a stub `xcrun`), so `doctor` asks this Mac about no device. Its `PATH` is
- * sshd's bare one, whatever this Mac's `~/.zshenv` adds: an `adb` on it would rightly beat the default SDK directory.
+ * A loop whose host warden cannot reach Xcode (a stub `xcrun`), so `doctor` asks this Mac about no device. Anything
+ * run over ssh gets no Android SDK variable and only the stubs and system directories on `PATH`, whatever this
+ * machine's shell startup files export. A person on the host (`onHost`) keeps the env they are given.
  */
 async function startLoop(): Promise<HostLoop> {
 	const loop = await startHostLoop();
@@ -40,10 +41,14 @@ async function startLoop(): Promise<HostLoop> {
 	const stubs = join(dirname(loop.wrapper), "stubs");
 	writeExecutable(join(stubs, "xcrun"), "exit 1");
 	const wrapper = readFileSync(loop.wrapper, "utf8");
-	writeFileSync(
-		loop.wrapper,
-		wrapper.replace("#!/bin/sh\n", `#!/bin/sh\nPATH='${stubs}':/usr/bin:/bin:/usr/sbin:/sbin; export PATH\n`)
-	);
+	const env = [
+		'if [ -n "$SSH_ORIGINAL_COMMAND" ]; then',
+		"unset ANDROID_HOME ANDROID_SDK_ROOT",
+		"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+		"fi",
+		`PATH='${stubs}':"$PATH"; export PATH`,
+	].join("\n");
+	writeFileSync(loop.wrapper, wrapper.replace("#!/bin/sh\n", `#!/bin/sh\n${env}\n`));
 	return loop;
 }
 
@@ -93,9 +98,10 @@ describe.skipIf(skip)("Android tools on a host set up with `warden host setup` o
 
 	beforeAll(async () => {
 		const loop = await startLoop();
-		// the SDK's default place in the host's home; the laptop's ANDROID_HOME names it, but ssh forwards no env
+		// the host's SDK, in its home's default place; the laptop's is elsewhere (and empty), so its value is no help
 		const sdkDir = process.platform === "darwin" ? ["Library", "Android", "sdk"] : ["Android", "Sdk"];
-		loop.laptop.env.ANDROID_HOME = fakeSdk(join(loop.hostHome, ...sdkDir));
+		fakeSdk(join(loop.hostHome, ...sdkDir));
+		loop.laptop.env.ANDROID_HOME = join(dirname(loop.wrapper), "laptop-sdk");
 		for (const argv of [loop.addArgv, loop.setupArgv]) {
 			loop.laptop.argv = argv;
 			if ((await createHostCommand().run(loop.laptop)) !== 0) throw new Error(loop.laptop.stderr.join("\n"));
@@ -107,12 +113,8 @@ describe.skipIf(skip)("Android tools on a host set up with `warden host setup` o
 		served = adbRow(doctor.data.json);
 	}, 120_000);
 
-	test("the served doctor reports an adb row", () => {
-		expect(served).toBeDefined();
-	});
-
 	test("the served warden finds the host's adb", () => {
-		expect(served.detail).toBe(MARKER);
+		expect(served).toEqual({ status: "ok", detail: MARKER });
 	});
 });
 
@@ -151,11 +153,7 @@ describe.skipIf(skip)("Android tools on a host granted with `warden host grant` 
 		served = adbRow(json);
 	}, 120_000);
 
-	test("the served doctor reports an adb row", () => {
-		expect(served).toBeDefined();
-	});
-
 	test("the served warden finds the host's adb", () => {
-		expect(served.detail).toBe(MARKER);
+		expect(served).toEqual({ status: "ok", detail: MARKER });
 	});
 });
