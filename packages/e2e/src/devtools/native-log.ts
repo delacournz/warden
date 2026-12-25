@@ -166,7 +166,7 @@ async function iosNativeLog(
 	const capture: NativeCapture = { files: [], problems: [], tail: [] };
 	const proc =
 		target.bundleId === undefined
-			? { exe: undefined }
+			? { exe: undefined, error: undefined }
 			: await iosProcessName(target.udid, target.bundleId, deps.exec, timeoutMs);
 	if (proc.error !== undefined) {
 		capture.problems.push(`native log: ${proc.error}`);
