@@ -16,6 +16,8 @@ const BEAT_EVERY_MS = 30_000;
 const FINAL_BEAT_AFTER_MS = 15_000;
 /** one read: the helper's own query gives up after 10 s, the ssh connection and the helper's start come on top */
 const READ_TIMEOUT_MS = 45_000;
+/** A driver that cannot be opened this many times in a row is given up on: that is not a simulator still starting. */
+const UNREACHABLE_TRIES = 5;
 
 /** `WARDEN_HOST_WARM=0`: a claim on a host hands its device back as soon as the host says it booted. */
 export function hostWarmAllowed(env: Record<string, string | undefined>): boolean {
@@ -81,8 +83,6 @@ function realSleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-const INTERRUPTED_READ = "interrupted";
-
 /** Resolves when `signal` aborts (at once when it already has); `off` drops the listener. */
 function onceAborted(signal: AbortSignal | undefined): { aborted: Promise<void>; off: () => void } {
 	if (signal === undefined) return { aborted: new Promise<void>(() => {}), off: () => {} };
@@ -96,27 +96,55 @@ function onceAborted(signal: AbortSignal | undefined): { aborted: Promise<void>;
 }
 
 /**
- * One read over a connection of its own: undefined when the device answered, else why not. Never throws. An
- * interrupt ends it without waiting for the device: a read of a simulator that is not up yet can take 45 s.
+ * What one read came to. `silent`: the driver opened and the device did not answer, which is what a simulator still
+ * starting looks like. `unreachable`: the driver on the host could not be opened at all (no such lease there, ssh
+ * down, another protocol), which waiting does not cure.
+ */
+type Read =
+	| { kind: "answered" }
+	| { kind: "silent"; error: string }
+	| { kind: "unreachable"; error: string }
+	| { kind: "interrupted" };
+
+type Failed = Extract<Read, { kind: "silent" | "unreachable" }>;
+
+/** Open the driver, read once, close. Never throws. */
+async function connectAndRead(
+	ctx: CommandContext,
+	lease: HostLease,
+	connect: NonNullable<HostReadyDeps["connect"]>,
+	aborted: Promise<void>
+): Promise<Read> {
+	const probe = await connect(ctx, lease).catch((error: unknown) => err(message(error)));
+	if (!probe.success) return { kind: "unreachable", error: probe.error };
+	try {
+		const shot = await Promise.race([probe.data.snapshot(), aborted.then(() => undefined)]);
+		if (shot === undefined) return { kind: "interrupted" };
+		return shot.success ? { kind: "answered" } : { kind: "silent", error: shot.error };
+	} catch (error) {
+		return { kind: "silent", error: message(error) };
+	} finally {
+		await probe.data.close().catch(() => {});
+	}
+}
+
+/**
+ * One read over a connection of its own. An interrupt ends it without waiting for the host: the ssh connection can
+ * take 30 s to come up and a read of a simulator that is not up yet 45 s. A connection that opens after the interrupt
+ * closes itself.
  */
 async function readOnce(
 	ctx: CommandContext,
 	lease: HostLease,
 	connect: NonNullable<HostReadyDeps["connect"]>,
 	signal: AbortSignal | undefined
-): Promise<string | undefined> {
+): Promise<Read> {
 	const stop = onceAborted(signal);
 	try {
-		const probe = await connect(ctx, lease);
-		if (!probe.success) return probe.error;
-		try {
-			const shot = await Promise.race([probe.data.snapshot(), stop.aborted.then(() => err(INTERRUPTED_READ))]);
-			return shot.success ? undefined : shot.error;
-		} finally {
-			await probe.data.close().catch(() => {});
-		}
-	} catch (error) {
-		return message(error);
+		return await Promise.race([
+			connectAndRead(ctx, lease, connect, stop.aborted),
+			stop.aborted.then((): Read => ({ kind: "interrupted" })),
+		]);
 	} finally {
 		stop.off();
 	}
@@ -136,32 +164,36 @@ type Wait = {
 	lastBeat: number;
 	/** the terminal was told this device is being waited for */
 	said: boolean;
+	/** reads in a row whose driver could not be opened */
+	unreachable: number;
 };
 
 /**
  * End the wait: both leases are renewed (the host's only when its last renewal is not recent: the caller's keepalive
- * starts after this returns), and `error` (the last read's) decides ready or not.
+ * starts after this returns). `failed` is the last read when the device never answered.
  */
-async function finish(w: Wait, ms: number, tries: number, error: string | undefined): Promise<HostReadiness> {
+async function finish(w: Wait, ms: number, tries: number, failed: Failed | undefined): Promise<HostReadiness> {
 	if (w.ctx.now() - w.lastBeat >= FINAL_BEAT_AFTER_MS) await w.beat(w.ctx, [w.lease]).catch(() => {});
 	w.ctx.store().heartbeat([w.lease.id], w.ctx.now());
 	const name = w.lease.resource.name;
-	if (error === undefined) {
+	if (failed === undefined) {
 		if (w.said) w.opts.onWait?.(`${name}: ready after ${seconds(ms)}`);
 		return { kind: "ready", ms, tries };
 	}
 	w.opts.onWait?.(
-		`${name}: still not answering after ${seconds(ms)}; the first app launch on it may not stay up (${error})`
+		failed.kind === "unreachable"
+			? `${name}: its driver on the host cannot be reached (${failed.error}); not waiting for it, and the first app launch on it may not stay up`
+			: `${name}: still not answering after ${seconds(ms)}; the first app launch on it may not stay up (${failed.error})`
 	);
-	return { kind: "not-ready", ms, tries, error };
+	return { kind: "not-ready", ms, tries, error: failed.error };
 }
 
 /** Sleep `wait` before the next read, renewing both leases when that is due; false when the run was interrupted. */
-async function pause(w: Wait, wait: number): Promise<boolean> {
+async function pause(w: Wait, wait: number, error: string): Promise<boolean> {
 	if (!w.said) {
 		w.said = true;
 		w.opts.onWait?.(
-			`${w.lease.resource.name}: not answering yet (a simulator that has just booted can take a few minutes); waiting up to ${formatDuration(w.budget)}`
+			`${w.lease.resource.name}: not answering yet (${error}); a simulator that has just booted can take a few minutes, waiting up to ${formatDuration(w.budget)}`
 		);
 	}
 	await w.sleep(wait, w.opts.signal);
@@ -173,15 +205,15 @@ async function pause(w: Wait, wait: number): Promise<boolean> {
 	return true;
 }
 
-async function awaitOne(
-	ctx: CommandContext,
-	lease: HostLease,
-	opts: HostReadyOptions,
-	deps: HostReadyDeps
-): Promise<HostReadiness> {
-	const connect = deps.connect ?? connectDriver;
+/** Whether a failed read ends the wait: the budget is spent, or the driver stayed unreachable. */
+function givesUp(w: Wait, failed: Failed, ms: number, wait: number): boolean {
+	w.unreachable = failed.kind === "unreachable" ? w.unreachable + 1 : 0;
+	return w.unreachable >= UNREACHABLE_TRIES || ms + wait > w.budget;
+}
+
+function startWait(ctx: CommandContext, lease: HostLease, opts: HostReadyOptions, deps: HostReadyDeps): Wait {
 	const started = ctx.now();
-	const w: Wait = {
+	return {
 		ctx,
 		lease,
 		opts,
@@ -191,14 +223,26 @@ async function awaitOne(
 		started,
 		lastBeat: started,
 		said: false,
+		unreachable: 0,
 	};
+}
+
+async function awaitOne(
+	ctx: CommandContext,
+	lease: HostLease,
+	opts: HostReadyOptions,
+	deps: HostReadyDeps
+): Promise<HostReadiness> {
+	const connect = deps.connect ?? connectDriver;
+	const w = startWait(ctx, lease, opts, deps);
 	for (let tries = 1; !opts.signal?.aborted; tries++) {
-		const error = await readOnce(ctx, lease, connect, opts.signal);
-		if (opts.signal?.aborted) break;
-		const ms = ctx.now() - started;
+		const read = await readOnce(ctx, lease, connect, opts.signal);
+		if (read.kind === "interrupted" || opts.signal?.aborted) break;
+		const ms = ctx.now() - w.started;
+		if (read.kind === "answered") return finish(w, ms, tries, undefined);
 		const wait = tries === 1 ? FIRST_RETRY_WAIT_MS : RETRY_WAIT_MS;
-		if (error === undefined || ms + wait > w.budget) return finish(w, ms, tries, error);
-		if (!(await pause(w, wait))) break;
+		if (givesUp(w, read, ms, wait)) return finish(w, ms, tries, read);
+		if (!(await pause(w, wait, read.error))) break;
 	}
 	return { kind: "interrupted" };
 }
@@ -208,7 +252,7 @@ async function awaitOne(
  * just created is booted before its accessibility service answers, and an app launched in that gap does not stay up;
  * a device that answers a read has passed it. Android devices are not waited for. The host's lease is renewed while
  * the wait runs and the local one when it ends, so a slow device costs neither. Never throws; a device that stays
- * silent for the whole budget is `not-ready`, which is a warning for the caller, not a failed claim.
+ * silent for the whole budget, or whose driver cannot be opened at all, is `not-ready`, which is a warning for the caller, not a failed claim.
  */
 export async function awaitHostDevices(
 	ctx: CommandContext,

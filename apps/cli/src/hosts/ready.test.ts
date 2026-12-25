@@ -108,7 +108,69 @@ describe("awaitHostDevices", () => {
 		expect(lines).toHaveLength(2);
 		expect(lines[0]).toContain("warden-iphone-1");
 		expect(lines[0]).toContain("not answering yet");
+		expect(lines[0]).toContain("E_TIMEOUT");
 		expect(lines[1]).toBe("warden-iphone-1: ready after 7 s");
+	});
+
+	test("a driver that cannot be opened five times in a row is given up on at once, not after the whole budget", async () => {
+		const { ctx, sleep, slept } = rig();
+		const lines: string[] = [];
+		const l = lease(ctx, 1);
+		const waited = await awaitHostDevices(
+			ctx,
+			[l],
+			{ onWait: (line) => lines.push(line) },
+			{ connect: async () => err("mac: no lease R1"), sleep, beat: async () => {} }
+		);
+		expect(waited.get(l.id)).toEqual({ kind: "not-ready", ms: 17_000, tries: 5, error: "mac: no lease R1" });
+		expect(slept).toEqual([2000, 5000, 5000, 5000]);
+		expect(lines.at(-1)).toContain("its driver on the host cannot be reached");
+		expect(lines.at(-1)).toContain("mac: no lease R1");
+	});
+
+	test("a read the device did not answer starts that count again", async () => {
+		const { ctx, sleep } = rig();
+		const l = lease(ctx, 1);
+		// four failed connects, one silent read, four failed connects, then an answer
+		const script = ["x", "x", "x", "x", TIMEOUT, "x", "x", "x", "x", undefined];
+		let at = 0;
+		const waited = await awaitHostDevices(
+			ctx,
+			[l],
+			{},
+			{
+				connect: async () => {
+					const step = script[at++];
+					if (step === "x") return err("mac: ssh: connection refused");
+					return ok({ snapshot: async () => (step === undefined ? ok(undefined) : err(step)), close: async () => {} });
+				},
+				sleep,
+				beat: async () => {},
+			}
+		);
+		expect(waited.get(l.id)?.kind).toBe("ready");
+		expect(at).toBe(10);
+	});
+
+	test("an interrupt while the driver is still being opened ends the wait at once", async () => {
+		const { ctx, sleep } = rig();
+		const controller = new AbortController();
+		const l = lease(ctx, 1);
+		const waited = await awaitHostDevices(
+			ctx,
+			[l],
+			{ signal: controller.signal },
+			{
+				// an ssh connection that never comes up
+				connect: () => {
+					queueMicrotask(() => controller.abort());
+					return new Promise<never>(() => {});
+				},
+				sleep,
+				beat: async () => {},
+			}
+		);
+		expect(waited.get(l.id)).toEqual({ kind: "interrupted" });
 	});
 
 	test("a driver that cannot be reached is a failed try like any other", async () => {
