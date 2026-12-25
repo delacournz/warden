@@ -37,9 +37,24 @@ export const FIXTURE_IDS = [
 	{ id: "native_echo", description: "Echoed message" },
 ] as const;
 
-export type FixtureTools = { toolchain: Toolchain; aapt2: string; zipalign: string; apksigner: string };
+export type JdkTools = { java: string; keytool: string; env?: Record<string, string> };
+export type FixtureTools = { toolchain: Toolchain; jdk: JdkTools; aapt2: string; zipalign: string; apksigner: string };
 export type FixturePaths = { out: string; work: string };
-export type Step = { argv: readonly string[]; cwd?: string };
+export type Step = { argv: readonly string[]; cwd?: string; env?: Record<string, string> };
+
+/**
+ * `java` and `keytool` from `$JAVA_HOME/bin` when it holds them, else from `PATH` (`javac` is picked the same way by
+ * `findToolchain`). The `d8` and `apksigner` scripts call a bare `java`, so `env` puts that directory first on `PATH`.
+ */
+export function jdkTools(
+	env: Record<string, string | undefined>,
+	exists: (path: string) => boolean = existsSync
+): JdkTools {
+	const bin = env.JAVA_HOME ? join(env.JAVA_HOME, "bin") : undefined;
+	if (bin === undefined || !exists(join(bin, "java"))) return { java: "java", keytool: "keytool" };
+	const path = env.PATH ? `${bin}:${env.PATH}` : bin;
+	return { java: join(bin, "java"), keytool: join(bin, "keytool"), env: { PATH: path } };
+}
 
 /** The SDK tools of the build, or why there is no usable SDK. */
 export function fixtureTools(env: Record<string, string | undefined>, home: string = homedir()): Result<FixtureTools> {
@@ -48,6 +63,7 @@ export function fixtureTools(env: Record<string, string | undefined>, home: stri
 	const bin = dirname(found.toolchain.d8);
 	return ok({
 		toolchain: found.toolchain,
+		jdk: jdkTools(env),
 		aapt2: join(bin, "aapt2"),
 		zipalign: join(bin, "zipalign"),
 		apksigner: join(bin, "apksigner"),
@@ -64,12 +80,14 @@ export async function checkTools(
 	if (absent !== undefined) return err(`missing ${absent}: install Android SDK build-tools`);
 	const probes = [
 		[tools.toolchain.javac, "-version"],
-		["java", "-version"],
-		["keytool", "-help"],
+		[tools.jdk.java, "-version"],
+		[tools.jdk.keytool, "-help"],
 	];
 	for (const probe of probes) {
 		const result = await exec(probe);
-		if (result.exitCode !== 0) return err(`\`${probe[0]}\` does not run: install a JDK (17+) or set JAVA_HOME`);
+		if (result.exitCode !== 0) {
+			return err(`\`${probe[0]}\` does not run: install a JDK (17+), then set JAVA_HOME to it or put its bin on PATH`);
+		}
 	}
 	return ok(tools);
 }
@@ -124,11 +142,12 @@ export function packageSteps(tools: FixtureTools, paths: FixturePaths, classFile
 	const unsigned = join(paths.work, "base.apk");
 	const aligned = join(paths.work, "aligned.apk");
 	const keystore = join(paths.work, "debug.keystore");
+	const { env, keytool } = tools.jdk;
 	return [
-		{ argv: [d8, "--min-api", String(MIN_SDK), "--lib", androidJar, "--output", paths.work, ...classFiles] },
+		{ argv: [d8, "--min-api", String(MIN_SDK), "--lib", androidJar, "--output", paths.work, ...classFiles], env },
 		{ argv: ["zip", "-q", "-j", unsigned, "classes.dex"], cwd: paths.work },
 		{ argv: [tools.zipalign, "-f", "-p", "4", unsigned, aligned] },
-		{ argv: keytoolArgv(keystore) },
+		{ argv: [keytool, ...keytoolArgv(keystore).slice(1)] },
 		{
 			argv: apksignerArgv({
 				apksigner: tools.apksigner,
@@ -136,13 +155,14 @@ export function packageSteps(tools: FixtureTools, paths: FixturePaths, classFile
 				out: join(paths.out, FIXTURE_APK),
 				input: aligned,
 			}),
+			env,
 		},
 	];
 }
 
 async function runSteps(exec: Exec, steps: readonly Step[]): AsyncResult<void> {
-	for (const { argv, cwd } of steps) {
-		const result = await exec(argv, cwd === undefined ? undefined : { cwd });
+	for (const { argv, cwd, env } of steps) {
+		const result = await exec(argv, { cwd, env });
 		if (result.exitCode !== 0) return err(execError(argv, result));
 	}
 	return ok(undefined);
