@@ -12,7 +12,8 @@ import {
  * A stand-in for the relay: `GET /v1/hosts` for the user token, the host's uplink at
  * `/v1/hosts/uplink`, laptop dials at `/v1/hosts/<id>/dial`. Routes channels exactly as the protocol in
  * `relay-protocol.ts` says, and stamps the owner from the dial's `X-Warden-Machine`, the user and the org. Sends
- * `policy` (when given) as the host connects, and keeps every control frame the host sent in `hostFrames`.
+ * `policy` (when given) as the host connects, keeps every control frame the host sent in `hostFrames` and the size of
+ * every data frame in `dataFrames`, and tells the host to end (`exit`) a channel whose dial went away mid-command.
  */
 
 type DialRole = { role: "dial"; machine: string; ch?: number };
@@ -28,6 +29,8 @@ export type FakeRelay = {
 	dials: string[][];
 	/** control frames the host sent, in order (`hello` first, then `stat`, `exit`…) */
 	hostFrames: RelayControl[];
+	/** binary frames that crossed, in order: who sent it and its size on the wire (header included) */
+	dataFrames: { from: "dial" | "host"; bytes: number }[];
 	stop: () => void;
 };
 
@@ -59,10 +62,12 @@ export function startFakeRelay(o: {
 	const dialsByCh = new Map<number, ServerWebSocket<Role>>();
 	const dials: string[][] = [];
 	const hostFrames: RelayControl[] = [];
+	const dataFrames: FakeRelay["dataFrames"] = [];
 	const org = o.org === undefined ? "org-1" : o.org;
 	let nextCh = 1;
 	const onHost = (message: string | Buffer) => {
 		if (typeof message !== "string") {
+			dataFrames.push({ from: "host", bytes: message.byteLength });
 			const d = decodeData(new Uint8Array(message));
 			if (d) dialsByCh.get(d.ch)?.send(encodeData(d.stream, 0, d.payload));
 			return;
@@ -102,6 +107,7 @@ export function startFakeRelay(o: {
 	};
 	const onDial = (ws: ServerWebSocket<Role>, dial: DialRole, message: string | Buffer) => {
 		if (typeof message !== "string") {
+			dataFrames.push({ from: "dial", bytes: message.byteLength });
 			const d = decodeData(new Uint8Array(message));
 			if (d && dial.ch !== undefined) host?.send(encodeData(d.stream, dial.ch, d.payload));
 			return;
@@ -172,6 +178,10 @@ export function startFakeRelay(o: {
 			},
 			close(ws) {
 				if (ws.data.role === "host") host = undefined;
+				// the caller left while its command still ran: the relay ends that channel on the host
+				if (ws.data.role === "dial" && ws.data.ch !== undefined && dialsByCh.delete(ws.data.ch)) {
+					host?.send(encodeControl({ t: "exit", ch: ws.data.ch, code: 255 }));
+				}
 			},
 		},
 	});
@@ -181,6 +191,7 @@ export function startFakeRelay(o: {
 		hostId,
 		dials,
 		hostFrames,
+		dataFrames,
 		stop: () => server.stop(true),
 	};
 }

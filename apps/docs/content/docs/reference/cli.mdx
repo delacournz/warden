@@ -381,9 +381,13 @@ By port, `--lease <id...>` or `--mine`. `--force` releases leases held by someon
 
 Print the project's native fingerprint (both platforms by default). `--project`, `--bundle-id`, `--variant`. `--kind dev|simulator|release` prints instead the native fingerprint that kind's build is cached under; `--json` adds `kind` and `hashes` (the cache hash: `<fp>:base` for `simulator`, `<fp>:dev` for `dev`; none for `release`, whose hash also carries the JS key). `warden app fingerprint ios --kind simulator` is the fingerprint `warden builds import --kind simulator-base` files a base under.
 
+### `warden app install <path>`
+
+Install a prebuilt iOS simulator `.app` directory or Android `.apk` on a device you lease, here or on a host, with no project, config or fingerprint. Exactly one of `--udid <udid>` or `--lease <id>`; `--json`. A `--udid` that matches several of your leases (an emulator serial leased here and on a host) is refused: pass `--lease`. The platform comes from the file and must match the device. A device you do not lease is refused (`device_not_leased` / `device_foreign`, exit 2); a `.app` built for `iphoneos` is refused on a simulator (not checked off macOS). It installs only: open the app with `warden ui open <bundleId>`.
+
 ### `warden app ensure [platform]`
 
-Install the build matching the fingerprint on a device (`--lease <id>` or `--udid`). `--no-install` only resolves into the cache; `--install-mode clean|reinstall` resets the installed app first (`clean`: fresh data, no reinstall of an unchanged build; `reinstall`: uninstall + install), `--reset-keychain` also resets the iOS sim keychain, `--clean` is a deprecated alias of `--install-mode reinstall`; `--no-eas`, `--no-build`, `--project`, `--bundle-id`, `--variant <name>`, `--kind dev|simulator|release` (the repacked simulator build for the current JS; not with `--variant`). See [App builds](/docs/sims/app-builds).
+Install the build matching the fingerprint on a device (`--lease <id>` or `--udid`). `--no-install` only resolves into the cache; `--install-mode clean|reinstall` resets the installed app first (`clean`: fresh data, no reinstall of an unchanged build; `reinstall`: uninstall + install), `--reset-keychain` also resets the iOS sim keychain, `--clean` is a deprecated alias of `--install-mode reinstall`; `--no-eas`, `--no-build`, `--project`, `--bundle-id`, `--variant <name>`, `--kind dev|simulator|release` (the repacked simulator build for the current JS; not with `--variant`). `--artifact <path>` installs that `.app` / `.apk` as is, exactly like `warden app install` (no build options with it, and `--udid` or `--lease` is required). See [App builds](/docs/sims/app-builds).
 
 ### `warden dev [platform] [-- <expo start args>]`
 

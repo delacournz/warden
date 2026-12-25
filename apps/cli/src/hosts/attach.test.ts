@@ -5,7 +5,7 @@ import { bunExec } from "@delacour/warden-core/exec";
 import { getHost } from "@delacour/warden-core/hosts/registry";
 import { createHostCommand } from "../commands/host";
 import { type TestContext, testContext } from "../testing";
-import { type Attached, attachAddLine, dialArgv, loginUser, sshdConfig, startAttach } from "./attach";
+import { type Attached, attachAddLine, attachWrapper, dialArgv, loginUser, sshdConfig, startAttach } from "./attach";
 import { ensureLaptopKey } from "./setup";
 import { sshdSkipReason } from "./sshd.testing";
 
@@ -89,6 +89,55 @@ describe("attachAddLine", () => {
 	});
 });
 
+describe("attachWrapper", () => {
+	const base = { home: "/w/home", warden: ["/usr/local/bin/warden"], serveLog: "/w/home/attach/serve.log" };
+
+	test("sshd hands the forced command a bare env: the attaching shell's tool env is baked in", () => {
+		const script = attachWrapper({
+			...base,
+			env: {
+				PATH: "/sdk/platform-tools:/usr/bin:/bin",
+				ANDROID_HOME: "/Users/ci/Library/Android/sdk",
+				ANDROID_SDK_ROOT: "/sdk root",
+				JAVA_HOME: "/jdk",
+				DEVELOPER_DIR: "/Applications/Xcode-27.app/Contents/Developer",
+			},
+		});
+		expect(script).toBe(
+			[
+				"#!/bin/sh",
+				"exec env PATH=/sdk/platform-tools:/usr/bin:/bin ANDROID_HOME=/Users/ci/Library/Android/sdk " +
+					"ANDROID_SDK_ROOT='/sdk root' JAVA_HOME=/jdk DEVELOPER_DIR=/Applications/Xcode-27.app/Contents/Developer " +
+					'WARDEN_HOME=/w/home WARDEN_HOST_SERVE_LOG=/w/home/attach/serve.log /usr/local/bin/warden "$@"',
+				"",
+			].join("\n")
+		);
+	});
+
+	test("only tool settings are copied: never a token or the session's own variables, and unset ones are left out", () => {
+		const script = attachWrapper({
+			...base,
+			env: {
+				PATH: "/usr/bin",
+				WARDEN_TOKEN: "wt_secret",
+				GITHUB_TOKEN: "ghs_secret",
+				WARDEN_SESSION_ID: "s1",
+				ANDROID_HOME: "",
+			},
+		});
+		expect(script).toContain("exec env PATH=/usr/bin WARDEN_HOME=/w/home ");
+		expect(script).not.toContain("secret");
+		expect(script).not.toContain("WARDEN_SESSION_ID");
+		expect(script).not.toContain("ANDROID_HOME");
+	});
+
+	test("the attaching shell cannot move the served warden's home or log", () => {
+		const script = attachWrapper({ ...base, env: { WARDEN_HOME: "/elsewhere", WARDEN_HOST_SERVE_LOG: "/tmp/x" } });
+		expect(script).toContain("exec env WARDEN_HOME=/w/home WARDEN_HOST_SERVE_LOG=/w/home/attach/serve.log ");
+		expect(script).not.toContain("/elsewhere");
+	});
+});
+
 describe.skipIf(sshdSkipReason(process.env) !== undefined)("host attach over a real sshd", () => {
 	test("attach on the runner, then host add --granted + doctor on the laptop", async () => {
 		const runner = testContext([], { exec: bunExec });
@@ -97,6 +146,7 @@ describe.skipIf(sshdSkipReason(process.env) !== undefined)("host attach over a r
 		laptop.env.USER = "tester";
 		const key = await ensureLaptopKey(laptop);
 		if (!key.success) throw new Error(key.error);
+		runner.env.ANDROID_HOME = "/runner/android sdk";
 		const r = await startAttach(runner, {
 			grant: key.data.publicKey,
 			name: "ci",
@@ -107,6 +157,7 @@ describe.skipIf(sshdSkipReason(process.env) !== undefined)("host attach over a r
 		attached.push(r.data);
 		const wrapper = readFileSync(join(runner.env.WARDEN_HOME ?? "", "attach", "warden"), "utf8");
 		expect(wrapper).toContain(`WARDEN_HOME=${runner.env.WARDEN_HOME} `);
+		expect(wrapper).toContain("ANDROID_HOME='/runner/android sdk' ");
 
 		const words = r.data.add.split(" ");
 		const flag = (name: string) => words[words.indexOf(name) + 1] ?? "";

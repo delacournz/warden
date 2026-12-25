@@ -17,6 +17,7 @@
 		"@delacour/warden-tsconfig",
 		"@delacour/warden-types",
 		"@delacour/warden-demo",
+		"@delacour/warden-host-matrix",
 		"@delacour/warden-signoff",
 		"@delacour/warden-smoke",
 		"@delacour/warden-ax-witness",

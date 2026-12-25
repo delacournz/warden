@@ -1,0 +1,9 @@
+{
+	"schemaVersion": 1,
+	"appPath": "/work/Demo.app",
+	"platform": "ios",
+	"bundleId": "com.demo",
+	"leaseId": "L1",
+	"deviceId": "U1",
+	"installed": true
+}
