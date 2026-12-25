@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Exec } from "@delacour/warden-core/exec";
 import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import { openStore } from "@delacour/warden-core/store";
+import { DEVICE_LOG_MAX_BYTES, deviceLogReplySchema } from "@delacour/warden-e2e/devtools/device-log";
 import { stdioTransport } from "@delacour/warden-e2e/driver/ios/simd-transport";
 import { connectRemoteDriver } from "@delacour/warden-e2e/driver/remote/remote-client";
 import { type TestContext, testContext } from "../testing";
@@ -144,6 +145,35 @@ async function until(what: string, done: () => boolean, ms = 5_000): Promise<voi
 	}
 }
 
+/** `__driver-serve` for `lease` over the relay, and how its dialer exits. */
+async function connectDriver(r: Rig, lease: string) {
+	let exited: Promise<number> | undefined;
+	const connected = await connectRemoteDriver({
+		transport: stdioTransport({
+			cmd: dialArgv(r, ["__driver-serve", "--lease", lease]),
+			spawn: (cmd) => {
+				const proc = spawnDialer(r, cmd);
+				exited = proc.exited;
+				return {
+					write: (data) => {
+						proc.stdin.write(data);
+						proc.stdin.flush();
+					},
+					end: () => void proc.stdin.end(),
+					stdout: proc.stdout,
+					stderr: proc.stderr,
+					exited: proc.exited,
+					kill: () => proc.kill(),
+				};
+			},
+		}),
+		label: "relay",
+		readyTimeoutMs: 10_000,
+	});
+	if (!connected.success) throw new Error(connected.error.message);
+	return { client: connected.data, exited };
+}
+
 const exitFrames = (relay: FakeRelay) => relay.hostFrames.filter((f) => f.t === "exit");
 
 describe("relayed host channels (fake relay, real uplink)", () => {
@@ -202,31 +232,8 @@ describe("relayed host channels (fake relay, real uplink)", () => {
 	test("__driver-serve answers 200 requests on one channel, and a clean close ends it with 0", async () => {
 		const r = await rig();
 		const lease = hostLease(r);
-		let exited: Promise<number> | undefined;
-		const connected = await connectRemoteDriver({
-			transport: stdioTransport({
-				cmd: dialArgv(r, ["__driver-serve", "--lease", lease]),
-				spawn: (cmd) => {
-					const proc = spawnDialer(r, cmd);
-					exited = proc.exited;
-					return {
-						write: (data) => {
-							proc.stdin.write(data);
-							proc.stdin.flush();
-						},
-						end: () => void proc.stdin.end(),
-						stdout: proc.stdout,
-						stderr: proc.stderr,
-						exited: proc.exited,
-						kill: () => proc.kill(),
-					};
-				},
-			}),
-			label: "relay",
-			readyTimeoutMs: 10_000,
-		});
-		if (!connected.success) throw new Error(connected.error.message);
-		const remote = connected.data.driver();
+		const { client, exited } = await connectDriver(r, lease);
+		const remote = client.driver();
 		expect(remote.id).toBe("SIM-1");
 		// 100 writes each read back: a lost, repeated or reordered frame shows as the wrong text
 		for (let i = 0; i < 100; i++) {
@@ -235,10 +242,27 @@ describe("relayed host channels (fake relay, real uplink)", () => {
 		}
 		expect(exitFrames(r.relay)).toEqual([]);
 
-		await connected.data.close();
+		await client.close();
 		expect(await exited).toBe(0);
 		expect(exitFrames(r.relay)).toEqual([{ t: "exit", ch: 1, code: 0 }]);
 		expect(r.relay.dials).toHaveLength(1);
+	}, 20_000);
+
+	test("a log window at its cap crosses whole, no frame over the relay's limit", async () => {
+		const r = await rig();
+		const connected = await connectDriver(r, hostLease(r));
+		const answered = await connected.client.driver().deviceLog({ app: "com.demo", lastMs: 1000 });
+		if (!answered.success) throw new Error(answered.error.message);
+		const reply = deviceLogReplySchema.parse(answered.data);
+		const texts = [reply.log ?? "", ...reply.reports.map((report) => report.text)];
+		expect(reply.reports.map((report) => report.name)).toEqual(["Demo-1.ips"]);
+		expect(texts.reduce((sum, text) => sum + text.length, 0)).toBeGreaterThan(DEVICE_LOG_MAX_BYTES - 1000);
+
+		const sizes = r.relay.dataFrames.filter((f) => f.from === "host").map((f) => f.bytes);
+		expect(sizes.reduce((sum, bytes) => sum + bytes, 0)).toBeGreaterThan(DEVICE_LOG_MAX_BYTES);
+		expect(Math.max(...sizes)).toBeLessThanOrEqual(RELAY_LIMITS.maxFrameBytes);
+		await connected.client.close();
+		expect(await connected.exited).toBe(0);
 	}, 20_000);
 
 	/** A `__device-stream` dial, read line by line as it arrives. */
