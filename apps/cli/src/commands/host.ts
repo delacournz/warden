@@ -694,7 +694,10 @@ export function createHostCommand(deps: HostDeps = {}) {
 					"on the runner Mac: join an org with a one-time code from the web app, then run the uplink as a LaunchAgent"
 				)
 				.option("--token-file <file>", "read the enrollment code from this file (default: hidden prompt, or stdin)")
-				.option("--api <url>", "warden-api (default: $WARDEN_API_URL, else the hosted one)")
+				.option(
+					"--api <url>",
+					"the warden-api that made the code (default: $WARDEN_API_URL, else your login's, else the hosted one)"
+				)
 				.option("--no-service", "do not install or start the LaunchAgent (run warden host uplink yourself)")
 				.option("--json", "machine-readable output")
 				.allowExcessArguments()

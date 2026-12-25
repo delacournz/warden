@@ -4,7 +4,7 @@ import { readHostFacts } from "@delacour/warden-core/host";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { emit, note, reportError, success, warn } from "../output";
-import { DEFAULT_API_URL } from "../remote/credentials";
+import { authContext } from "../remote/session";
 import { selfCommand } from "../self-command";
 import { currentBuild } from "../update/build-info";
 import {
@@ -81,9 +81,23 @@ function serviceEnv(ctx: CommandContext, deps: EnrollDeps): ServiceEnv {
 
 const isMac = (ctx: CommandContext) => (ctx.os ?? process.platform) === "darwin";
 
-/** `--api`, else `$WARDEN_API_URL`, else the hosted one; https only, except http to this machine. */
-export function enrollApi(env: Record<string, string | undefined>, api: string | undefined): Result<string> {
-	const raw = (api ?? env.WARDEN_API_URL ?? DEFAULT_API_URL).replace(/\/+$/, "");
+/**
+ * `--api`, else `$WARDEN_API_URL`, else the API of the account this command runs as, else the hosted one. A code
+ * exists only on the API that made it, so a login that cannot be read is an error, never a silent fall back.
+ */
+function chooseApi(ctx: CommandContext, api: string | undefined): Result<string> {
+	const explicit = api ?? (ctx.env.WARDEN_API_URL || undefined);
+	if (explicit !== undefined) return ok(explicit);
+	const auth = authContext(ctx);
+	if (!auth.success) return err(`${auth.error} (or pass --api <url>: the warden-api that made the code)`);
+	return ok(auth.data.apiUrl);
+}
+
+/** The API to enroll with (`chooseApi`); https only, except http to this machine. */
+function enrollApi(ctx: CommandContext, api: string | undefined): Result<string> {
+	const chosen = chooseApi(ctx, api);
+	if (!chosen.success) return chosen;
+	const raw = chosen.data.replace(/\/+$/, "");
 	let url: URL;
 	try {
 		url = new URL(raw);
@@ -161,11 +175,14 @@ function parseReply(value: unknown): Result<EnrollReply> {
 	return ok({ hostId, credential, organizationId, relayUrl: relay.data });
 }
 
+/** Why the API refused: `error` in warden-api's own replies, `message` in better-auth's and proxies'. */
 async function serverMessage(res: Response, secrets: readonly string[]): Promise<string> {
 	try {
 		const body: unknown = await res.json();
-		const msg = typeof body === "object" && body !== null ? Reflect.get(body, "message") : undefined;
-		return typeof msg === "string" && msg !== "" ? `: ${redact(msg, secrets).slice(0, 200)}` : "";
+		if (typeof body !== "object" || body === null) return "";
+		const texts: unknown[] = [Reflect.get(body, "error"), Reflect.get(body, "message")];
+		const msg = texts.find((t): t is string => typeof t === "string" && t !== "");
+		return msg === undefined ? "" : `: ${redact(msg, secrets).slice(0, 200)}`;
 	} catch {
 		return "";
 	}
@@ -176,7 +193,7 @@ function httpError(status: number, api: string, detail: string): string {
 	if (status === 429)
 		return `warden-api is limiting enrollment attempts (HTTP 429${detail}): wait a minute and try again`;
 	if (status >= 400 && status < 500) {
-		return `warden-api refused the enrollment code (HTTP ${status}${detail}): codes are single-use and expire 15 minutes after they are made; ask an org owner or admin for a new one (Runners → Add runner)`;
+		return `warden-api at ${api} refused the enrollment code (HTTP ${status}${detail}): a code works once, for 15 minutes, and only on the warden that made it. Made on another one (staging, local)? Pass --api <url>. Otherwise codes are single-use: ask an org owner or admin for a new one (Runners → Add runner)`;
 	}
 	return `warden-api failed (HTTP ${status}${detail}): try again shortly`;
 }
@@ -250,8 +267,9 @@ function enrolledNotes(ctx: CommandContext, service: ServiceState | null, tokenF
 export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDeps = {}): Promise<number> {
 	const blocked = enrollBlocker(ctx, flags);
 	if (blocked !== undefined) return fail(ctx, SCOPE, blocked);
-	const api = enrollApi(ctx.env, flags.api);
+	const api = enrollApi(ctx, flags.api);
 	if (!api.success) return fail(ctx, SCOPE, api.error);
+	note(ctx, `enrolling with ${api.data}`);
 	const code = await readCode(ctx, flags, deps);
 	if (!code.success) return fail(ctx, SCOPE, code.error);
 	const reply = await requestEnroll(ctx, api.data, code.data);

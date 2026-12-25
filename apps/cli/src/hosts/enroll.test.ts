@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHostCommand, type HostDeps } from "../commands/host";
 import type { Fetch } from "../remote/api";
+import { credentialsPath, DEFAULT_API_URL, writeAccount } from "../remote/credentials";
 import { fakeExec, scriptedUi, type TestContext, testContext } from "../testing";
 import { currentBuild } from "../update/build-info";
 import { checkHostCommand } from "./allowlist";
@@ -246,6 +247,24 @@ describe("warden host enroll", () => {
 		expect(readEnrollment(ctx)).toBeUndefined();
 	});
 
+	test("a refusal carries the API's own reason, names the API asked and says how to ask another", async () => {
+		const ctx = context(["enroll", "--api", API], {
+			stdin: CODE,
+			fetch: fakeApi(401, {
+				success: false,
+				error: "This enrolment code is invalid, already used or expired",
+				code: "ENROLLMENT_INVALID",
+			}),
+		});
+		expect(await run(ctx)).toBe(1);
+		const all = printed(ctx);
+		expect(all).toContain(`warden-api at ${API} refused the enrollment code`);
+		expect(all).toContain("HTTP 401: This enrolment code is invalid, already used or expired");
+		expect(all).toContain("only on the warden that made it");
+		expect(all).toContain("--api <url>");
+		expect(all).not.toContain(CODE);
+	});
+
 	test("the server route not built yet (HTTP 501) says so", async () => {
 		const ctx = context(["enroll", "--api", API], { stdin: CODE, fetch: fakeApi(501, { error: "not implemented" }) });
 		expect(await run(ctx)).toBe(1);
@@ -297,6 +316,85 @@ describe("warden host enroll", () => {
 		expect(await run(ctx)).toBe(1);
 		expect(calls).toHaveLength(0);
 		expect(printed(ctx)).toContain("--no-service");
+	});
+});
+
+describe("which warden-api the code goes to", () => {
+	const STAGING = "https://api.staging.example.test";
+	const OTHER = "https://api.other.example.test";
+
+	function login(ctx: TestContext, name: string, apiUrl: string): void {
+		const saved = writeAccount(ctx.env, name, {
+			apiUrl,
+			token: "session-token",
+			user: { id: "u1", email: "u1@example.test" },
+			savedAt: 1,
+		});
+		expect(saved.success).toBe(true);
+	}
+
+	async function target(argv: string[], setup: (ctx: TestContext) => void): Promise<string | undefined> {
+		const calls: Call[] = [];
+		const ctx = context(["enroll", "--no-service", ...argv], { stdin: CODE, fetch: fakeApi(200, REPLY, calls) });
+		setup(ctx);
+		expect(await run(ctx)).toBe(0);
+		expect(JSON.stringify(calls[0]?.init)).not.toContain("session-token");
+		return calls[0]?.url.replace("/v1/hosts/enroll", "");
+	}
+
+	test("never logged in: the hosted one", async () => {
+		expect(await target([], () => undefined)).toBe(DEFAULT_API_URL);
+	});
+
+	test("the logged-in account's, without sending its session", async () => {
+		expect(await target([], (ctx) => login(ctx, "default", STAGING))).toBe(STAGING);
+	});
+
+	test("WARDEN_ACCOUNT picks the account", async () => {
+		const url = await target([], (ctx) => {
+			login(ctx, "default", STAGING);
+			login(ctx, "other", OTHER);
+			ctx.env.WARDEN_ACCOUNT = "other";
+		});
+		expect(url).toBe(OTHER);
+	});
+
+	test("$WARDEN_API_URL beats the login, --api beats both", async () => {
+		const setup = (ctx: TestContext) => {
+			login(ctx, "default", STAGING);
+			ctx.env.WARDEN_API_URL = OTHER;
+		};
+		expect(await target([], setup)).toBe(OTHER);
+		expect(await target(["--api", API], setup)).toBe(API);
+	});
+
+	test("an unreadable login stops before the code is read, unless --api says where", async () => {
+		const damage = (ctx: TestContext) => writeFileSync(credentialsPath(ctx.env), "{");
+		const calls: Call[] = [];
+		const prompts: string[] = [];
+		const ctx = context(["enroll", "--no-service"], { fetch: fakeApi(200, REPLY, calls) });
+		damage(ctx);
+		expect(await run(ctx, deps(CODE, prompts, true))).toBe(1);
+		expect(prompts).toHaveLength(0);
+		expect(calls).toHaveLength(0);
+		expect(printed(ctx)).toContain("--api <url>");
+		expect(await target(["--api", API], damage)).toBe(API);
+	});
+
+	test("says which one on stderr before asking for the code; --json stdout stays one document", async () => {
+		const ctx = context(["enroll", "--no-service", "--json"]);
+		login(ctx, "default", STAGING);
+		let before = "";
+		const d = deps(CODE, [], true);
+		if (d.enroll) {
+			d.enroll.readSecret = async () => {
+				before = ctx.stderr.join("\n");
+				return CODE;
+			};
+		}
+		expect(await run(ctx, d)).toBe(0);
+		expect(before).toContain(`enrolling with ${STAGING}`);
+		expect(JSON.parse(ctx.stdout.join(""))).toMatchObject({ apiUrl: STAGING });
 	});
 });
 
