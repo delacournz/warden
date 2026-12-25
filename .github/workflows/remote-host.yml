@@ -68,7 +68,8 @@ jobs:
           ip="$(tailscale --socket="$TS_SOCKET" ip -4 | head -n1)"
           # A running job's log and notices can't be read through the API, so attach runs in the background and the
           # line to run on the laptop is also an artifact: `gh run download <run id> -n host-add` while the host is up.
-          nohup warden host attach --grant "$LAPTOP_KEY" --as "$HOST_NAME" --advertise "$ip" --for "${MINUTES}m" >"$RUNNER_TEMP/attach.log" 2>&1 &
+          export MINUTES ATTACH_IP="$ip"
+          nohup sh -c 'warden host attach --grant "$LAPTOP_KEY" --as "$HOST_NAME" --advertise "$ATTACH_IP" --for "${MINUTES}m"; echo $? >"$RUNNER_TEMP/attach.exit"' >"$RUNNER_TEMP/attach.log" 2>&1 &
           echo $! >"$RUNNER_TEMP/attach.pid"
           for _ in $(seq 60); do grep -q "warden host add " "$RUNNER_TEMP/attach.log" && break; kill -0 "$(cat "$RUNNER_TEMP/attach.pid")" 2>/dev/null || break; sleep 1; done
           cat "$RUNNER_TEMP/attach.log"
@@ -92,3 +93,5 @@ jobs:
             tail -n "+$((shown + 1))" "$RUNNER_TEMP/attach.log"
             shown="$(wc -l <"$RUNNER_TEMP/attach.log")"
           done
+          # attach's own exit code: 0 when --for ran out, anything else fails the job
+          exit "$(cat "$RUNNER_TEMP/attach.exit" 2>/dev/null || echo 1)"
