@@ -45,7 +45,7 @@ Put `warden.config.ts` at the project root. A native repo has no `node_modules`,
 | iOS | `ios/build/Build/Products/<Config>-iphonesimulator/*.app` (pass `-derivedDataPath ios/build`) |
 | Android | `android/app/build/outputs/apk/**/<config>/*.apk` |
 
-`<Config>` is `build.configuration`: `Debug` by default, or `Release`. Gitignore `ios/build/` and `android/app/build/`.
+`<Config>` is `build.configuration`: `Debug` by default, or `Release`. Gitignore `ios/build/`, `android/app/build/` and Xcode's per-user state (`xcuserdata/`): the example fingerprints hash untracked files that git does not ignore.
 
 ### SwiftUI or Xcode
 

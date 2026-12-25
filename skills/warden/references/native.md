@@ -41,7 +41,7 @@ warden ui close --release
 | iOS | `ios/build/Build/Products/<Config>-iphonesimulator/*.app` (pass `-derivedDataPath ios/build`) | `Debug` (default) / `Release` |
 | Android | `android/app/build/outputs/apk/**/<config>/*.apk` | same |
 
-Gitignore both (`ios/build/`, `android/app/build/`).
+Gitignore both (`ios/build/`, `android/app/build/`) and Xcode's per-user state (`xcuserdata/`): the example fingerprints hash untracked files that git does not ignore.
 
 ### SwiftUI / Xcode
 
