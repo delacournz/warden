@@ -29,6 +29,7 @@ import type { Exec } from "../exec";
 import type { PidAlive } from "../liveness";
 import {
 	type AdbEmulator,
+	androidSdkRoot,
 	androidTools,
 	createSpawnDetached,
 	EMU_CONSOLE_TIMEOUT_MS,
@@ -39,6 +40,7 @@ import {
 	listAvds,
 	listEmulators,
 	rejectedOption,
+	runsSdkEmulator,
 	type SpawnDetached,
 	waitBootCompleted,
 } from "../providers/android";
@@ -231,14 +233,20 @@ const snapshotDir = (dir: string, name: string) => join(dir, "snapshots", name);
 /** `snapshot.pb` is the snapshot's metadata, written once a save completes. */
 const snapshotComplete = (dir: string, name: string) => existsSync(join(snapshotDir(dir, name), "snapshot.pb"));
 
+/**
+ * The version of the emulator that runs: from `sdk`'s files when it is that SDK's, else asked, and written as the files
+ * write it (`-version` adds a fourth `.0`), so one emulator keys one snapshot whichever source answers.
+ */
 async function emulatorVersion(deps: AndroidGoldenDeps, sdk: string): AsyncResult<string> {
-	const props = readText(join(sdk, "emulator", "source.properties"));
+	const { emulator } = androidTools(deps.env);
+	const props = runsSdkEmulator(deps.env, sdk) ? readText(join(sdk, "emulator", "source.properties")) : undefined;
 	const revision = props !== undefined ? parseProperties(props).get("Pkg.Revision") : undefined;
 	if (revision) return ok(revision);
-	const { emulator } = androidTools(deps.env);
 	const result = await deps.exec([emulator, "-version"], { timeoutMs: LIST_AVDS_TIMEOUT_MS });
 	const version = result.exitCode === 0 ? parseEmulatorVersion(result.stdout) : undefined;
-	return version !== undefined ? ok(version) : err(`cannot tell the emulator version (\`${emulator} -version\`)`);
+	return version !== undefined
+		? ok(version.replace(/^(\d+\.\d+\.\d+)\.0$/, "$1"))
+		: err(`cannot tell the emulator version (\`${emulator} -version\`)`);
 }
 
 /** Processes (per `exec`, so once per CLI process) already told there is no SDK root. */
@@ -246,7 +254,7 @@ const toldNoSdk = new WeakSet<Exec>();
 
 /**
  * The key inputs of `avd`, from files only in the common case (no spawn). `undefined` = no SDK root
- * (`ANDROID_HOME` / `ANDROID_SDK_ROOT` unset): warden cannot find the system image, so no snapshot
+ * (`androidSdkRoot`): warden cannot find the system image, so no snapshot
  * (said once per process).
  */
 export async function readSnapshotInputs(
@@ -255,11 +263,14 @@ export async function readSnapshotInputs(
 	opts: { writeConfig?: boolean } = {}
 ): AsyncResult<{ inputs: AndroidSnapshotInputs; dir: string } | undefined> {
 	const { profile: avd, biometrics } = splitBiometricProfile(target);
-	const sdk = deps.env.ANDROID_HOME || deps.env.ANDROID_SDK_ROOT;
+	const sdk = androidSdkRoot(deps.env);
 	if (!sdk) {
 		if (!toldNoSdk.has(deps.exec)) {
 			toldNoSdk.add(deps.exec);
-			log(deps, "ANDROID_HOME / ANDROID_SDK_ROOT unset: no quick-boot snapshots, emulators cold-boot");
+			log(
+				deps,
+				"ANDROID_HOME / ANDROID_SDK_ROOT unset and no SDK in the default directory: no quick-boot snapshots, emulators cold-boot"
+			);
 		}
 		return ok(undefined);
 	}

@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
@@ -321,13 +331,93 @@ describe("snapshot key", () => {
 		);
 	});
 
-	test("no SDK root → no snapshot (not an error), said once per process (R8)", async () => {
+	test("no SDK root (no variable, no default directory) → no snapshot, not an error, said once per process (R8)", async () => {
 		const logs: string[] = [];
 		const deps = { ...goldenDeps(fakeAndroidHost(), logs), env: { ANDROID_AVD_HOME: avdHomeDir, WARDEN_HOME: dir } };
 		expect(await readSnapshotInputs(deps, "Pixel_10")).toEqual(ok(undefined));
 		expect(await ensureAndroidSnapshot(deps, "Pixel_10")).toEqual(ok(undefined));
 		expect(await snapshotForClaim(deps, "Pixel_10")).toEqual(ok(undefined));
 		expect(logs.filter((l) => l.includes("ANDROID_HOME"))).toHaveLength(1);
+	});
+
+	/** Move the fake SDK to the platform's default place under a temp home, with no variable naming it. */
+	function defaultSdkEnv() {
+		const home = join(dir, "home");
+		const at = join(home, ...(process.platform === "darwin" ? ["Library", "Android", "sdk"] : ["Android", "Sdk"]));
+		mkdirSync(join(at, ".."), { recursive: true });
+		renameSync(sdk, at);
+		sdk = at;
+		mkdirSync(join(sdk, "platform-tools"));
+		for (const binary of [ADB(), EMULATOR()]) writeFileSync(binary, "");
+		return { HOME: home, ANDROID_AVD_HOME: avdHomeDir, WARDEN_HOME: dir };
+	}
+
+	test("with no variable set, the default SDK directory gives snapshots and a biometrics claim", async () => {
+		const bare = defaultSdkEnv();
+		const host = fakeAndroidHost();
+		const deps = goldenDeps(host, [], { env: bare, timing: { settleMs: 0 } });
+		const plain = await readSnapshotInputs(deps, "Pixel_10");
+		expect(plain.success && plain.data?.inputs.emulatorVersion).toBe("35.4.9");
+		const built = await ensureAndroidSnapshot(deps, "Pixel_10+bio");
+		expect(built).toMatchObject({ success: true, data: { built: true } });
+		expect(await snapshotForClaim(deps, "Pixel_10+bio")).toEqual(ok(built.success ? built.data?.name : ""));
+	});
+
+	/** `-version` answers `version`, four components as the real emulator prints; records what was asked. */
+	function versionExec(version: string, asked: string[] = []): Exec {
+		return async (cmd) => {
+			asked.push(cmd.join(" "));
+			return out(`Android emulator version ${version} (build_id 1) (CL:N/A)\n`);
+		};
+	}
+
+	async function keyFor(env: Record<string, string>, exec: Exec): Promise<string> {
+		const read = await readSnapshotInputs(goldenDeps(fakeAndroidHost(), [], { env, exec }), "Pixel_10");
+		if (!read.success || read.data === undefined) throw new Error("no inputs");
+		return androidSnapshotKey(read.data.inputs);
+	}
+
+	test("one SDK emulator gives one key, however the shell names it", async () => {
+		const bare = defaultSdkEnv();
+		const linked = join(dir, "linked");
+		mkdirSync(linked);
+		symlinkSync(EMULATOR(), join(linked, "emulator"));
+		const asked: string[] = [];
+		const exec = versionExec("35.4.9.0", asked);
+		const byVariable = await keyFor({ ...bare, ANDROID_HOME: sdk }, exec);
+		expect(await keyFor(bare, exec)).toBe(byVariable);
+		expect(await keyFor({ ...bare, PATH: join(sdk, "emulator") }, exec)).toBe(byVariable);
+		expect(await keyFor({ ...bare, PATH: linked }, exec)).toBe(byVariable);
+		expect(asked).toEqual([]);
+	});
+
+	test("an asked emulator's version is written as the SDK's files write it", async () => {
+		const bare = defaultSdkEnv();
+		const bin = join(dir, "bin");
+		mkdirSync(bin);
+		writeFileSync(join(bin, "emulator"), "#!/bin/sh\n");
+		const shim = { ...bare, PATH: bin };
+		const files = await keyFor({ ...bare, ANDROID_HOME: sdk }, versionExec("unused"));
+		expect(await keyFor(shim, versionExec("35.4.9.0"))).toBe(files);
+		expect(await keyFor(shim, versionExec("35.4.9.2"))).not.toBe(files);
+	});
+
+	test("an emulator that is not the SDK's (on PATH) is asked for its own version", async () => {
+		const bare = defaultSdkEnv();
+		const bin = join(dir, "bin");
+		mkdirSync(bin);
+		writeFileSync(join(bin, "emulator"), "");
+		const asked: string[] = [];
+		const exec: Exec = async (cmd) => {
+			asked.push(cmd.join(" "));
+			return out("Android emulator version 36.1.0.0 (build_id 1) (CL:N/A)\n");
+		};
+		const read = await readSnapshotInputs(
+			goldenDeps(fakeAndroidHost(), [], { env: { ...bare, PATH: bin }, exec }),
+			"Pixel_10"
+		);
+		expect(read.success && read.data?.inputs.emulatorVersion).toBe("36.1.0");
+		expect(asked).toEqual(["emulator -version"]);
 	});
 
 	test("AVD home follows the emulator's precedence (R8)", () => {

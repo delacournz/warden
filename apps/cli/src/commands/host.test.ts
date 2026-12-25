@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Exec } from "@delacour/warden-core/exec";
 import { getGrant, getHost, listHosts, putHost } from "@delacour/warden-core/hosts/registry";
+import { readHostEnv } from "../hosts/host-env";
 import { fakeExec, type TestContext, testContext } from "../testing";
 import { currentBuild } from "../update/build-info";
 import { createHostCommand } from "./host";
@@ -342,6 +343,21 @@ describe("warden host grant / revoke (on the host)", () => {
 		expect(await run(ctx)).toBe(0);
 		expect(getGrant(ctx.db, out.fingerprint)).toBeUndefined();
 		expect(readFileSync(keys, "utf8")).toBe("ssh-rsa AAAAother me@x\n");
+	});
+
+	test("grant saves this shell's tool env for the served warden, kept by revoke and a bare re-grant", async () => {
+		const ctx = context([]);
+		const keys = join(ctx.cwd, "authorized_keys");
+		const grant = ["grant", "--key", PUB, "--authorized-keys", keys];
+		ctx.env = { ...ctx.env, ANDROID_HOME: "/sdk", WARDEN_TOKEN: "secret" };
+		ctx.argv = grant;
+		expect(await run(ctx)).toBe(0);
+		delete ctx.env.ANDROID_HOME;
+		ctx.argv = ["revoke", "--key", PUB, "--authorized-keys", keys];
+		expect(await run(ctx)).toBe(0);
+		ctx.argv = grant;
+		expect(await run(ctx)).toBe(0);
+		expect(readHostEnv(ctx.env)).toEqual({ ANDROID_HOME: "/sdk" });
 	});
 
 	test("a second key for a granted machine id is refused; --replace revokes the old key first", async () => {

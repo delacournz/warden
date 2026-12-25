@@ -10,6 +10,7 @@ import type { Exec, ExecOptions, ExecResult } from "../exec";
 import { openStore, type Store } from "../store";
 import type { InventoryDevice, Owner } from "../types";
 import {
+	androidSdkRoot,
 	androidTools,
 	BOOT_WAIT_SCRIPT,
 	bootSettingsCommand,
@@ -103,6 +104,93 @@ describe("androidTools", () => {
 		});
 		expect(androidTools({ ANDROID_SDK_ROOT: "/b" }).adb).toBe("/b/platform-tools/adb");
 		expect(androidTools({})).toEqual({ adb: "adb", emulator: "emulator" });
+	});
+
+	const installed = (sdk: string) => (path: string) => path.startsWith(`${sdk}/`);
+
+	test.each([
+		["darwin", "/home/me/Library/Android/sdk"],
+		["linux", "/home/me/Android/Sdk"],
+	] as const)("with neither variable set, uses the %s default SDK directory when it exists", (platform, sdk) => {
+		expect(androidTools({}, { home: "/home/me", platform, exists: installed(sdk) })).toEqual({
+			adb: `${sdk}/platform-tools/adb`,
+			emulator: `${sdk}/emulator/emulator`,
+		});
+	});
+
+	test("keeps the PATH name for a tool the default directory lacks", () => {
+		const adb = "/home/me/Library/Android/sdk/platform-tools/adb";
+		const probe = { home: "/home/me", platform: "darwin", exists: (p: string) => p === adb } as const;
+		expect(androidTools({}, probe)).toEqual({ adb, emulator: "emulator" });
+	});
+
+	test("keeps the bare name for a tool that is on PATH, deciding each tool by itself", () => {
+		const sdk = "/home/me/Library/Android/sdk";
+		const files = new Set(["/brew/bin/adb", `${sdk}/platform-tools/adb`, `${sdk}/emulator/emulator`]);
+		const exists = (p: string) => files.has(p);
+		const probe = { home: "/home/me", platform: "darwin", path: ":/usr/bin::/brew/bin", exists } as const;
+		expect(androidTools({}, probe)).toEqual({ adb: "adb", emulator: `${sdk}/emulator/emulator` });
+	});
+
+	test("a tool on neither PATH nor the default directory keeps the bare name; empty PATH entries are skipped", () => {
+		const asked: string[] = [];
+		const exists = (p: string) => {
+			asked.push(p);
+			return false;
+		};
+		const probe = { home: "/home/me", platform: "linux", path: "::/usr/bin:", exists } as const;
+		expect(androidTools({}, probe)).toEqual({ adb: "adb", emulator: "emulator" });
+		expect(asked.filter((p) => !p.startsWith("/home/me/"))).toEqual(["/usr/bin/adb", "/usr/bin/emulator"]);
+	});
+
+	test("by default reads the env's PATH, where a directory named like a tool is not the tool", () => {
+		const home = join(dir, "home");
+		const sdk = join(home, ...(process.platform === "darwin" ? ["Library", "Android", "sdk"] : ["Android", "Sdk"]));
+		const bin = join(dir, "bin");
+		mkdirSync(join(bin, "emulator"), { recursive: true });
+		writeFileSync(join(bin, "adb"), "");
+		for (const tool of [join("platform-tools", "adb"), join("emulator", "emulator")]) {
+			mkdirSync(join(sdk, tool, ".."), { recursive: true });
+			writeFileSync(join(sdk, tool), "");
+		}
+		expect(androidTools({ HOME: home, PATH: bin })).toEqual({
+			adb: "adb",
+			emulator: join(sdk, "emulator", "emulator"),
+		});
+	});
+
+	test("bare names with no home, another platform, or nothing installed; a variable beats the default", () => {
+		const exists = () => true;
+		const bare = { adb: "adb", emulator: "emulator" };
+		expect(androidTools({}, { platform: "darwin", exists })).toEqual(bare);
+		expect(androidTools({}, { home: "/h", platform: "win32", exists })).toEqual(bare);
+		expect(androidTools({}, { home: "/h", platform: "linux", exists: () => false })).toEqual(bare);
+		expect(androidTools({ ANDROID_HOME: "/a" }, { home: "/h", platform: "linux", exists }).adb).toBe(
+			"/a/platform-tools/adb"
+		);
+	});
+});
+
+describe("androidSdkRoot", () => {
+	const isDirectory = () => true;
+
+	test("a variable names the root, ANDROID_HOME first", () => {
+		const probe = { home: "/h", platform: "darwin", isDirectory } as const;
+		expect(androidSdkRoot({ ANDROID_HOME: "/a", ANDROID_SDK_ROOT: "/b" }, probe)).toBe("/a");
+		expect(androidSdkRoot({ ANDROID_SDK_ROOT: "/b" }, probe)).toBe("/b");
+	});
+
+	test.each([
+		["darwin", "/h/Library/Android/sdk"],
+		["linux", "/h/Android/Sdk"],
+	] as const)("else the %s default directory, when it is one, whatever is on PATH", (platform, sdk) => {
+		expect(androidSdkRoot({ PATH: "/brew/bin" }, { home: "/h", platform, isDirectory })).toBe(sdk);
+		expect(androidSdkRoot({}, { home: "/h", platform, isDirectory: () => false })).toBeUndefined();
+	});
+
+	test("nothing with no home or on another platform", () => {
+		expect(androidSdkRoot({}, { platform: "darwin", isDirectory })).toBeUndefined();
+		expect(androidSdkRoot({}, { home: "/h", platform: "win32", isDirectory })).toBeUndefined();
 	});
 });
 

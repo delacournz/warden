@@ -8,11 +8,10 @@ import { parseJsonOutput, wardenJson } from "./remote";
 import { sshdSkipReason } from "./sshd.testing";
 
 /**
- * RSP-P1-01: does the warden served to a granted key (`host setup`, `host grant`) find the host's Android SDK?
+ * Does the warden served to a granted key (`host setup`, `host grant`) find the host's Android SDK?
  * sshd gives a forced command a bare env. Each rig below is built in `beforeAll`, so a broken rig fails the suite
- * instead of satisfying a `test.failing`. The served `doctor`'s `adb` row is the fake adb's marker only when warden
- * ran that SDK. Once RSP-P1-02 fixes a path, both its tests turn red: drop the "adb missing" one and make the
- * `test.failing` a plain `test`.
+ * with its own error. `host setup` relies on the default SDK directory, `host grant` on the env saved at grant time.
+ * The served `doctor`'s `adb` row is the fake adb's marker only when warden ran that SDK.
  */
 
 const MARKER = "warden-fake-adb-marker";
@@ -121,13 +120,8 @@ describe.skipIf(skip)("Android tools on a host set up with `warden host setup` o
 		served = adbRow(doctor.data.json);
 	}, 120_000);
 
-	test("the served doctor reports adb missing", () => {
-		expect(served.status).toBe("warn");
-		expect(served.detail).toContain("adb not found");
-	});
-
-	test.failing("the served warden finds the host's adb (RSP-P1-02)", () => {
-		expect(served.detail).toBe(MARKER);
+	test("the served warden finds the host's adb", () => {
+		expect(served).toEqual({ status: "ok", detail: MARKER });
 	});
 });
 
@@ -166,12 +160,7 @@ describe.skipIf(skip)("Android tools on a host granted with `warden host grant` 
 		served = adbRow(json);
 	}, 120_000);
 
-	test("the served doctor reports adb missing", () => {
-		expect(served.status).toBe("warn");
-		expect(served.detail).toContain("adb not found");
-	});
-
-	test.failing("the served warden finds the host's adb (RSP-P1-02)", () => {
-		expect(served.detail).toBe(MARKER);
+	test("the served warden finds the host's adb", () => {
+		expect(served).toEqual({ status: "ok", detail: MARKER });
 	});
 });

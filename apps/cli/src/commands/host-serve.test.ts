@@ -57,6 +57,34 @@ describe("warden __host-serve", () => {
 		expect(first?.env.SSH_ORIGINAL_COMMAND).toBeUndefined();
 	});
 
+	test("the served command gets the tool env saved at grant time, and nothing else from that file", async () => {
+		const { spawned, run, ctx } = setup("warden ls --json");
+		const home = wardenHome(ctx.env);
+		mkdirSync(home, { recursive: true });
+		writeFileSync(
+			join(home, "host-env.json"),
+			JSON.stringify({
+				PATH: "/saved/bin",
+				ANDROID_HOME: home,
+				WARDEN_HOME: "/evil",
+				WARDEN_HOST_OWNER: "evil",
+				WARDEN_SESSION_ID: "evil",
+				CI: "true",
+				TOKEN: "evil",
+			})
+		);
+		ctx.env.PATH = "/usr/bin";
+		expect(await run()).toBe(0);
+		const env = spawned[0]?.env;
+		expect(env?.PATH).toBe("/saved/bin:/usr/bin");
+		expect(env?.ANDROID_HOME).toBe(home);
+		expect(env?.WARDEN_HOME).toBe(home);
+		expect(env?.WARDEN_HOST_OWNER).toBe('{"machineId":"m1","user":"chris"}');
+		expect(env?.WARDEN_SESSION_ID).toBeUndefined();
+		expect(env?.CI).toBeUndefined();
+		expect(env?.TOKEN).toBeUndefined();
+	});
+
 	test("passes the command's exit code through", async () => {
 		const { run } = setup("warden claim ios --json --ttl 90s", { exit: 5 });
 		expect(await run()).toBe(5);

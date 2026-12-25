@@ -6,6 +6,7 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { checkHostCommand, clampTtl, type HostCommand, redactArgv, remoteTtlMaxMs } from "../hosts/allowlist";
 import { SERVE_LOG_ENV, serveLogLine } from "../hosts/attach-log";
+import { readHostEnv, withHostEnv } from "../hosts/host-env";
 import { reportError } from "../output";
 import { selfCommand } from "../self-command";
 
@@ -209,14 +210,15 @@ async function serve(ctx: CommandContext, deps: HostServeDeps, opts: ServeOpts):
 
 /**
  * The served command's env: no owner-picking or log env from the caller, the owner as `WARDEN_HOST_OWNER`, and on a
- * channel the relay opened {@link RELAY_CHANNEL_ENV} (capacity always enforced). An ssh session keeps the host's own.
+ * channel the relay opened {@link RELAY_CHANNEL_ENV} (capacity always enforced). An ssh session keeps the host's own,
+ * plus the tool env `host grant` saved (`hosts/host-env.ts`); a relay channel has the uplink's env.
  */
 function childEnv(ctx: CommandContext, owner: HostOwner, opts: ServeOpts): Record<string, string | undefined> {
 	const env: Record<string, string | undefined> = { ...ctx.env };
 	for (const key of OWNER_ENV) delete env[key];
 	delete env[SERVE_LOG_ENV];
 	env[HOST_OWNER_ENV] = hostOwnerEnv(owner);
-	return opts.relayOwner === undefined ? env : relayChannelEnv(env);
+	return opts.relayOwner === undefined ? withHostEnv(env, readHostEnv(ctx.env)) : relayChannelEnv(env);
 }
 
 /**

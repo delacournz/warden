@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 import { profileSlug } from "../allocate";
@@ -24,11 +24,120 @@ export const CONSOLE_PORT_MAX = 5584;
 
 export type AndroidTools = { adb: string; emulator: string };
 
-/** `adb`/`emulator` from `$ANDROID_HOME` / `$ANDROID_SDK_ROOT`, else bare PATH names. */
-export function androidTools(env: Record<string, string | undefined>): AndroidTools {
-	const sdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
-	if (!sdk) return { adb: "adb", emulator: "emulator" };
-	return { adb: join(sdk, "platform-tools", "adb"), emulator: join(sdk, "emulator", "emulator") };
+/** What `androidTools` asks the machine when no variable names the SDK. */
+export type SdkProbe = {
+	home?: string | undefined;
+	platform: NodeJS.Platform;
+	/** the `PATH` a bare name is looked up in */
+	path?: string | undefined;
+	/** whether a file (not a directory) is there */
+	exists: (path: string) => boolean;
+};
+
+/** Where a bare `name` is found on `PATH` (the first entry that holds it); empty entries are skipped. */
+function onPath(name: string, path: string | undefined, exists: SdkProbe["exists"]): string | undefined {
+	const dirs = path?.split(":").filter((entry) => entry !== "") ?? [];
+	return dirs.map((entry) => join(entry, name)).find(exists);
+}
+
+/** Where Android Studio puts the SDK under `home`; `undefined` on a platform with no such place. */
+function defaultSdkDir(home: string | undefined, platform: NodeJS.Platform): string | undefined {
+	const dir = DEFAULT_SDK_DIR[platform];
+	return home && dir ? join(home, ...dir) : undefined;
+}
+
+/** What `androidSdkRoot` asks the machine when no variable names the SDK. */
+export type SdkRootProbe = {
+	home?: string | undefined;
+	platform: NodeJS.Platform;
+	isDirectory: (path: string) => boolean;
+};
+
+function directoryExists(path: string): boolean {
+	try {
+		return statSync(path).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The SDK root that system images are read from: `$ANDROID_HOME` / `$ANDROID_SDK_ROOT`, else the platform's default SDK
+ * directory when it exists. Not about which binary runs, so unlike `androidTools` an `adb` or `emulator` on `PATH`
+ * changes nothing here.
+ */
+export function androidSdkRoot(
+	env: Record<string, string | undefined>,
+	probe: SdkRootProbe = { home: env.HOME, platform: process.platform, isDirectory: directoryExists }
+): string | undefined {
+	const named = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
+	if (named) return named;
+	const dir = defaultSdkDir(probe.home, probe.platform);
+	return dir !== undefined && probe.isDirectory(dir) ? dir : undefined;
+}
+
+/** `PATH` can hold a directory with a tool's name (the SDK root has `emulator/`), so only a file counts. */
+function fileExists(path: string): boolean {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/** Where Android Studio puts the SDK, under the home directory. */
+const DEFAULT_SDK_DIR: Partial<Record<NodeJS.Platform, readonly string[]>> = {
+	darwin: ["Library", "Android", "sdk"],
+	linux: ["Android", "Sdk"],
+};
+
+/**
+ * `adb`/`emulator` from `$ANDROID_HOME` / `$ANDROID_SDK_ROOT`. With neither set, each by itself: the bare name when it
+ * is on `PATH` (a second `adb` version would restart the running server), else the one the platform's default SDK
+ * directory holds (a `warden host` forced command reads no shell profile), else the bare name.
+ */
+export function androidTools(
+	env: Record<string, string | undefined>,
+	probe: SdkProbe = { home: env.HOME, platform: process.platform, path: env.PATH, exists: fileExists }
+): AndroidTools {
+	const named = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
+	if (named) return { adb: join(named, "platform-tools", "adb"), emulator: join(named, "emulator", "emulator") };
+	const sdk = defaultSdkDir(probe.home, probe.platform);
+	const tool = (folder: string, name: string): string => {
+		if (sdk === undefined || onPath(name, probe.path, probe.exists) !== undefined) return name;
+		const path = join(sdk, folder, name);
+		return probe.exists(path) ? path : name;
+	};
+	return { adb: tool("platform-tools", "adb"), emulator: tool("emulator", "emulator") };
+}
+
+/** `SdkProbe`, plus the real file behind a symlink. */
+export type EmulatorProbe = SdkProbe & { realpath: (path: string) => string };
+
+function realFile(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return path;
+	}
+}
+
+/** Whether the emulator `androidTools` launches is `sdk`'s own file, however it is named (`PATH`, a symlink). */
+export function runsSdkEmulator(
+	env: Record<string, string | undefined>,
+	sdk: string,
+	probe: EmulatorProbe = {
+		home: env.HOME,
+		platform: process.platform,
+		path: env.PATH,
+		exists: fileExists,
+		realpath: realFile,
+	}
+): boolean {
+	const own = join(sdk, "emulator", "emulator");
+	const { emulator } = androidTools(env, probe);
+	const file = emulator === "emulator" ? onPath(emulator, probe.path, probe.exists) : emulator;
+	return file !== undefined && (file === own || probe.realpath(file) === probe.realpath(own));
 }
 
 export type AdbEmulator = { serial: string; port: number; state: string };
