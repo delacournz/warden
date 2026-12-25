@@ -22,8 +22,8 @@ import { readState } from "./state";
 
 const DEFAULT_WINDOW_MS = 5 * 60_000;
 const MAX_WINDOW_MS = 24 * 60 * 60_000;
-/** limit of each command on the host: a whole device's log takes far longer than a screen read */
-const HOST_TIMEOUT_MS = 30_000;
+/** all the host has for the read, its commands sharing it: a whole device's log takes far longer than a screen read */
+const HOST_TIMEOUT_MS = 60_000;
 
 export type HostLogsOptions = {
 	since?: string;

@@ -167,6 +167,8 @@ describe("warden ui logs on a host's device", () => {
 		expect(sent[0]?.op).toBe("nativeLog.window");
 		expect(query(sent)).toMatchObject({ device: "U1", app: "com.demo", lastMs: 300_000 });
 		expect(query(sent).level).toBeUndefined();
+		// the host's whole time for the read: every command it runs shares it
+		expect(query(sent).timeoutMs).toBe(60_000);
 		const { result, warnings } = out(ctx);
 		expect(result).toMatchObject({ action: "logs", source: "device", app: "com.demo", total: 2 });
 		expect(result.lines).toEqual(["10:00:01.000 default started", "10:00:02.000 error boom"]);
