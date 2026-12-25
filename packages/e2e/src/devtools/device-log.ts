@@ -6,7 +6,7 @@ import { driverError } from "../driver/errors";
 import { captureNativeLog, keepHead, keepTail, NATIVE_LOG, type NativeLogDeps, type NativeTarget } from "./native-log";
 
 /**
- * A window of one app's device log, read where the device is and carried back over the driver channel
+ * A window of a device's log (one app's, or all of it), read where the device is and carried back over the driver channel
  * (`nativeLog.window`, served by a host's `__driver-serve`). The window is relative (`lastMs`), so the two machines'
  * clocks need not agree.
  */
@@ -24,8 +24,11 @@ const MAX_TIMEOUT_MS = 60_000;
 const requestSchema = z.object({
 	/** the device's id: must be the one this channel serves */
 	device: z.string().min(1),
-	/** bundle id (iOS) or package (Android) */
-	app: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._-]*$/),
+	/** bundle id (iOS) or package (Android); absent = the whole device's log */
+	app: z
+		.string()
+		.regex(/^[A-Za-z0-9_][A-Za-z0-9._-]*$/)
+		.optional(),
 	lastMs: z.number().int().min(0).max(MAX_WINDOW_MS),
 	/** `error` keeps errors and faults only; default everything */
 	level: z.enum(["all", "error"]).optional(),
@@ -81,10 +84,10 @@ function ofSimulator(report: string, udid: string): boolean {
 	return [...named].some((match) => match[1] === udid);
 }
 
-function target(device: DeviceLogServiceOptions["device"], app: string): NativeTarget {
+function target(device: DeviceLogServiceOptions["device"], app: string | undefined): NativeTarget {
 	return device.platform === "ios"
-		? { platform: "ios", udid: device.id, bundleId: app }
-		: { platform: "android", serial: device.id, pkg: app };
+		? { platform: "ios", udid: device.id, ...(app === undefined ? {} : { bundleId: app }) }
+		: { platform: "android", serial: device.id, ...(app === undefined ? {} : { pkg: app }) };
 }
 
 /** Reports cut to share `room` bytes, each keeping its start: the header and the crashed thread are there. */

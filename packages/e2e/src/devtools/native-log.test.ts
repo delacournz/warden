@@ -298,3 +298,28 @@ describe("log truncation", () => {
 		expect(Buffer.byteLength(head)).toBeLessThanOrEqual(300);
 	});
 });
+
+describe("captureNativeLog without an app", () => {
+	test("ios level error asks for errors and faults of every process", async () => {
+		const { exec, calls } = script([["xcrun simctl spawn U-1 log show", ok("boom\n")]]);
+		const { fs } = memoryFs();
+		await captureNativeLog(
+			{ platform: "ios", udid: "U-1" },
+			{ exec, adb: "adb", fs, reportsDir: "/r" },
+			{ dir: "/out", sinceMs: SINCE, nowMs: NOW, level: "error" }
+		);
+		expect(calls[0]).toEndWith("--predicate messageType == error OR messageType == fault");
+	});
+
+	test("android reads the whole logcat window", async () => {
+		const { exec, calls } = script([["adb -s emulator-5554 logcat", ok("line\n")]]);
+		const { fs, written } = memoryFs();
+		await captureNativeLog(
+			{ platform: "android", serial: "emulator-5554" },
+			{ exec, adb: "adb", fs, reportsDir: "/r" },
+			{ dir: "/out", sinceMs: SINCE, nowMs: NOW }
+		);
+		expect(calls.some((c) => c.includes("pidof") || c.includes("--pid"))).toBe(false);
+		expect(written.get("/out/native.log")).toContain("line");
+	});
+});

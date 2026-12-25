@@ -7,10 +7,13 @@ import { androidTail, iosTail, unresolvedShare } from "./native-log-tail";
 
 export const NATIVE_LOG = "native.log";
 
-/** The app a failing attempt ran: `native.log` and crash reports are read for it only. */
+/**
+ * The app a failing attempt ran: `native.log` and crash reports are read for it only. Without one, the whole device's
+ * log and every crash report in the window.
+ */
 export type NativeTarget =
-	| { platform: "ios"; udid: string; bundleId: string }
-	| { platform: "android"; serial: string; pkg: string };
+	| { platform: "ios"; udid: string; bundleId?: string }
+	| { platform: "android"; serial: string; pkg?: string };
 
 export type CrashReport = { name: string; mtimeMs: number };
 
@@ -137,17 +140,21 @@ function failed(what: string, res: ExecResult): string {
 }
 
 /** `Example.app/Info.plist` → `CFBundleExecutable`, the process name `log show` filters on. */
-async function iosProcessName(target: Extract<NativeTarget, { platform: "ios" }>, exec: Exec, timeoutMs: number) {
-	const container = await exec(["xcrun", "simctl", "get_app_container", target.udid, target.bundleId, "app"], {
-		timeoutMs,
-	});
+async function iosProcessName(udid: string, bundleId: string, exec: Exec, timeoutMs: number) {
+	const container = await exec(["xcrun", "simctl", "get_app_container", udid, bundleId, "app"], { timeoutMs });
 	const app = container.stdout.trim();
-	if (container.exitCode !== 0 || !app) return { error: failed(`app container of ${target.bundleId}`, container) };
+	if (container.exitCode !== 0 || !app) return { error: failed(`app container of ${bundleId}`, container) };
 	const name = await exec(["plutil", "-extract", "CFBundleExecutable", "raw", "-o", "-", join(app, "Info.plist")], {
 		timeoutMs,
 	});
 	const exe = name.stdout.trim();
 	return name.exitCode === 0 && exe ? { exe } : { error: failed("CFBundleExecutable", name) };
+}
+
+function iosPredicate(exe: string | undefined, level: NativeLogWindow["level"]): string | undefined {
+	const severe = "messageType == error OR messageType == fault";
+	if (exe === undefined) return level === "error" ? severe : undefined;
+	return level === "error" ? `process == "${exe}" AND (${severe})` : `process == "${exe}"`;
 }
 
 async function iosNativeLog(
@@ -157,12 +164,16 @@ async function iosNativeLog(
 	timeoutMs: number
 ): Promise<NativeCapture> {
 	const capture: NativeCapture = { files: [], problems: [], tail: [] };
-	const proc = await iosProcessName(target, deps.exec, timeoutMs);
-	if (proc.error !== undefined || proc.exe === undefined) {
-		capture.problems.push(`native log: ${proc.error ?? "unknown process"}`);
+	const proc =
+		target.bundleId === undefined
+			? { exe: undefined }
+			: await iosProcessName(target.udid, target.bundleId, deps.exec, timeoutMs);
+	if (proc.error !== undefined) {
+		capture.problems.push(`native log: ${proc.error}`);
 		return capture;
 	}
 	const seconds = Math.ceil((win.nowMs - win.sinceMs) / 1000) + SLACK_S;
+	const predicate = iosPredicate(proc.exe, win.level);
 	const show = await deps.exec(
 		[
 			"xcrun",
@@ -174,13 +185,11 @@ async function iosNativeLog(
 			"--style",
 			"ndjson",
 			"--info",
-			"--debug",
+			// every process at debug level is far more than the cap keeps
+			...(proc.exe === undefined ? [] : ["--debug"]),
 			"--last",
 			`${seconds}s`,
-			"--predicate",
-			win.level === "error"
-				? `process == "${proc.exe}" AND (messageType == error OR messageType == fault)`
-				: `process == "${proc.exe}"`,
+			...(predicate === undefined ? [] : ["--predicate", predicate]),
 		],
 		{ timeoutMs }
 	);
@@ -198,11 +207,19 @@ async function iosNativeLog(
 		capture.problems.push(`native log: ${failed("log show", show)}`);
 	}
 	for (const report of deps.fs.listReports(deps.reportsDir)) {
-		if (!report.name.startsWith(proc.exe) || !report.name.endsWith(".ips") || report.mtimeMs < win.sinceMs) continue;
+		if (!report.name.startsWith(proc.exe ?? "") || !report.name.endsWith(".ips") || report.mtimeMs < win.sinceMs)
+			continue;
 		deps.fs.copy(join(deps.reportsDir, report.name), join(win.dir, report.name));
 		capture.files.push(report.name);
 	}
 	return capture;
+}
+
+/** `--pid` of the running app; none when it is gone (the whole log then holds its last lines). */
+async function androidPidArg(serial: string, pkg: string, deps: NativeLogDeps, timeoutMs: number): Promise<string[]> {
+	const pid = await deps.exec(adbShellArgv([deps.adb, "-s", serial], ["pidof", pkg]), { timeoutMs });
+	const first = pid.stdout.trim().split(/\s+/)[0] ?? "";
+	return pid.exitCode === 0 && /^\d+/.test(first) ? [`--pid=${first}`] : [];
 }
 
 async function androidNativeLog(
@@ -213,9 +230,7 @@ async function androidNativeLog(
 ): Promise<NativeCapture> {
 	const capture: NativeCapture = { files: [], problems: [], tail: [] };
 	const adb = (...args: string[]) => deps.exec([deps.adb, "-s", target.serial, ...args], { timeoutMs });
-	const pid = await deps.exec(adbShellArgv([deps.adb, "-s", target.serial], ["pidof", target.pkg]), { timeoutMs });
-	const pidArg =
-		pid.exitCode === 0 && /^\d+/.test(pid.stdout.trim()) ? [`--pid=${pid.stdout.trim().split(/\s+/)[0]}`] : [];
+	const pidArg = target.pkg === undefined ? [] : await androidPidArg(target.serial, target.pkg, deps, timeoutMs);
 	const since = ((win.sinceMs - SLACK_S * 1000) / 1000).toFixed(3);
 	const severity = win.level === "error" ? ["*:E"] : [];
 	const main = await adb("logcat", "-d", "-v", "epoch", ...pidArg, "-T", since, ...severity);

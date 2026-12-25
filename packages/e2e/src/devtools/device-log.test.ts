@@ -60,6 +60,32 @@ describe("device log window service", () => {
 		expect(show).toContain("--last 18s");
 	});
 
+	test("without an app it answers the whole device's window and this simulator's reports", async () => {
+		const fake = iosDeps({
+			reports: {
+				"Anything-1.ips": { mtimeMs: NOW, text: MINE },
+				"Host-1.ips": { mtimeMs: NOW, text: "no simulator here" },
+			},
+		});
+		const { app: _app, ...whole } = request;
+		const answered = await service(fake).window(whole);
+		if (!answered.success) throw new Error(answered.error.message);
+		expect(answered.data.log).toBe('{"eventMessage":"boom"}\n');
+		expect(answered.data.reports.map((r) => r.name)).toEqual(["Anything-1.ips"]);
+		expect(fake.calls).toHaveLength(1);
+		expect(fake.calls[0]).toContain("xcrun simctl spawn U-1 log show");
+		expect(fake.calls[0]).not.toContain("--predicate");
+		expect(fake.calls[0]).not.toContain("--debug");
+	});
+
+	test("without an app it is still refused for another device, and still capped", async () => {
+		const fake = iosDeps({ log: "y".repeat(DEVICE_LOG_MAX_BYTES * 2) });
+		const { app: _app, ...whole } = request;
+		expect(await service(fake).window({ ...whole, device: "U-2" })).toMatchObject({ success: false });
+		const answered = await service(fake).window(whole);
+		expect(answered.success && bytes(answered.data.log ?? "") <= DEVICE_LOG_MAX_BYTES).toBe(true);
+	});
+
 	test("level error narrows the predicate", async () => {
 		const fake = iosDeps();
 		await service(fake).window({ ...request, level: "error" });
