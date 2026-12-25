@@ -220,7 +220,7 @@ describe("warden __driver-serve", () => {
 			reportsDir: "/r",
 		};
 
-		async function serving() {
+		async function serving(over: { nativeLog?: NativeLogDeps; acquiredAt?: number } = {}) {
 			const ctx = context([]);
 			const lease = ctx.db.insertLease(
 				{
@@ -228,11 +228,11 @@ describe("warden __driver-serve", () => {
 					owner: ME,
 					ttlMs: 60_000,
 				},
-				ctx.now()
+				over.acquiredAt ?? ctx.now()
 			);
 			ctx.argv = ["--lease", lease.id];
 			const { deps, transport } = wire(fakeDriver({ screens: [screen], platform: "ios", id: "SIM-1" }));
-			const exit = createDriverServeCommand({ ...deps, nativeLog: hostLog }).run(ctx);
+			const exit = createDriverServeCommand({ ...deps, nativeLog: over.nativeLog ?? hostLog }).run(ctx);
 			const client = await connectRemoteDriver({ transport, label: "pipe", readyTimeoutMs: 5000 });
 			if (!client.success) throw new Error(client.error.message);
 			const end = async () => {
@@ -248,6 +248,27 @@ describe("warden __driver-serve", () => {
 			const { client, end } = await serving();
 			const answered = await client.driver().deviceLog({ app: "com.demo", lastMs: 1000 });
 			expect(answered).toMatchObject({ success: true, data: { log: "boom\n", reports: [] } });
+			await end();
+		});
+
+		test("reads no further back than the lease, whatever window is asked", async () => {
+			const calls: string[][] = [];
+			const nativeLog = {
+				...hostLog,
+				exec: fakeExec(
+					[
+						["xcrun", { stdout: "Demo\n" }],
+						["plutil", { stdout: "Demo\n" }],
+					],
+					calls
+				),
+			};
+			const { client, end } = await serving({ nativeLog, acquiredAt: Date.now() - 30_000 });
+			await client.driver().deviceLog({ app: "com.demo", lastMs: 3_600_000 });
+			const show = calls.find((c) => c.includes("show")) ?? [];
+			const last = Number.parseInt(show[show.indexOf("--last") + 1] ?? "", 10);
+			expect(last).toBeGreaterThanOrEqual(30);
+			expect(last).toBeLessThan(60);
 			await end();
 		});
 

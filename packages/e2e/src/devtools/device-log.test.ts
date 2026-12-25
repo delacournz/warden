@@ -37,8 +37,9 @@ function iosDeps(opts: { log?: string; reports?: Record<string, Report> } = {}) 
 	return { deps, calls, readFile };
 }
 
-const service = (fake: ReturnType<typeof iosDeps>, held = () => true) =>
+const service = (fake: ReturnType<typeof iosDeps>, held = () => true, leasedAt?: number) =>
 	createDeviceLogService({
+		...(leasedAt === undefined ? {} : { leasedAt: () => leasedAt }),
 		deps: fake.deps,
 		device: { platform: "ios", id: "U-1" },
 		held,
@@ -121,6 +122,45 @@ describe("device log window service", () => {
 		if (!answered.success) throw new Error(answered.error.message);
 		expect(answered.data.log).toContain("FATAL EXCEPTION");
 		expect(answered.data.problems.join("\n")).toMatch(/logcat: .*timed out after/);
+	});
+
+	test("the window starts no earlier than the lease: log and crash reports from before it are left out", async () => {
+		const fake = iosDeps({
+			reports: {
+				"Example-old.ips": { mtimeMs: NOW - 61_000, text: MINE },
+				"Example-new.ips": { mtimeMs: NOW - 1_000, text: MINE },
+			},
+		});
+		const answered = await service(fake, () => true, NOW - 60_000).window({ ...request, lastMs: 3_600_000 });
+		if (!answered.success) throw new Error(answered.error.message);
+		expect(answered.data.reports.map((r) => r.name)).toEqual(["Example-new.ips"]);
+		expect(fake.calls.find((c) => c.includes("log show"))).toContain("--last 60s");
+	});
+
+	test("a window inside the lease is read as asked, its slack never reaching before the lease", async () => {
+		const early = iosDeps();
+		await service(early, () => true, NOW - 3_600_000).window(request);
+		expect(early.calls.find((c) => c.includes("log show"))).toContain("--last 18s");
+		const fresh = iosDeps();
+		await service(fresh, () => true, NOW - 14_000).window(request);
+		expect(fresh.calls.find((c) => c.includes("log show"))).toContain("--last 14s");
+	});
+
+	test.each([
+		["within the lease", NOW - 60_000, "982.600", "940.000"],
+		["reaching before it", NOW - 9_000, "991.000", "991.000"],
+	])("Android reads both buffers no earlier than the lease: a window %s", async (_name, leasedAt, main, crash) => {
+		const fake = iosDeps();
+		const android = createDeviceLogService({
+			deps: fake.deps,
+			device: { platform: "android", id: "U-1" },
+			held: () => true,
+			leasedAt: () => leasedAt,
+			now: () => NOW,
+		});
+		await android.window({ device: "U-1", lastMs: 12_400 });
+		expect(fake.calls.find((c) => c.includes(" crash "))).toContain(`-T ${crash}`);
+		expect(fake.calls.find((c) => !c.includes(" crash "))).toContain(`-T ${main}`);
 	});
 
 	test("level error narrows the predicate", async () => {

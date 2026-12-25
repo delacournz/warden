@@ -73,6 +73,8 @@ export type DeviceLogServiceOptions = {
 	device: { platform: Platform; id: string };
 	/** whether the caller still holds that device's lease */
 	held: () => boolean;
+	/** when that lease began: nothing older is read, whatever the request asks; undefined = not known, no clamp */
+	leasedAt?: () => number | undefined;
 	now?: () => number;
 	/** reads a crash report (tests) */
 	readFile?: (path: string) => string;
@@ -125,6 +127,8 @@ function withinWait(exec: Exec, waitMs: number): Exec {
 async function collect(options: DeviceLogServiceOptions, request: DeviceLogRequest): Promise<DeviceLogReply> {
 	const read = options.readFile ?? ((path: string) => readFileSync(path, "utf8"));
 	const nowMs = (options.now ?? Date.now)();
+	// a reused device still holds the previous leaseholder's logs and crash reports
+	const floorMs = options.leasedAt?.();
 	let log: string | undefined;
 	const reports: DeviceLogReply["reports"] = [];
 	let others = 0;
@@ -148,8 +152,9 @@ async function collect(options: DeviceLogServiceOptions, request: DeviceLogReque
 		},
 		{
 			dir: "",
-			sinceMs: nowMs - request.lastMs,
+			sinceMs: Math.max(nowMs - request.lastMs, floorMs ?? 0),
 			nowMs,
+			...(floorMs === undefined ? {} : { floorMs }),
 			...(request.level !== undefined ? { level: request.level } : {}),
 			...(waitMs === undefined ? {} : { timeoutMs: waitMs }),
 		}
