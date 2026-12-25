@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, statSync, symlinkSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { HostRecord } from "@delacour/warden-core/hosts/registry";
 import { classifySshFailure, parseSshTarget, shellQuote, shellSplit, sshArgv } from "./ssh";
@@ -90,6 +90,15 @@ describe("sshArgv control socket path", () => {
 	// short on purpose: it stands in for /tmp, and the socket under it must fit too
 	const root = mkdtempSync("/tmp/wsk-");
 	const uid = process.getuid?.() ?? 0;
+	// every directory made here is empty once its children are gone: removed one by one, children first
+	afterAll(() => {
+		unlinkSync(join(root, "link", `warden-${uid}`));
+		const made = [
+			...["h/hosts/cm", "h/hosts", "h", `warden-${uid}`, `owner/warden-${uid + 1}`, "owner"],
+			...[`mode/warden-${uid}`, "mode", "link", "target", "y".repeat(80), ""],
+		];
+		for (const dir of made.map((name) => join(root, name))) if (existsSync(dir)) rmdirSync(dir);
+	});
 	/** ssh appends `.<16 chars>` while it creates the socket, and macOS caps the whole path at 104 bytes. */
 	const SSH_SUFFIX = 17;
 
