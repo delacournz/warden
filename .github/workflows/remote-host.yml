@@ -23,13 +23,16 @@ on:
       version:
         description: "warden to install on the runner: an npm version or dist-tag (`latest`, `alpha`, `0.22.0`)"
         default: latest
+      runner:
+        description: "runs-on label for the host, e.g. xcode-27"
+        default: macos-15
 
 permissions:
   contents: read
 
 jobs:
   host:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 130
     env:
       LAPTOP_KEY: ${{ inputs.laptop_key }}
@@ -61,4 +64,10 @@ jobs:
           case "$MINUTES" in ''|*[!0-9]*) echo "minutes must be a number" >&2; exit 1;; esac
           [ "$MINUTES" -le 120 ] || MINUTES=120
           ip="$(tailscale --socket="$TS_SOCKET" ip -4 | head -n1)"
-          warden host attach --grant "$LAPTOP_KEY" --as "$HOST_NAME" --advertise "$ip" --for "${MINUTES}m"
+          # The job's log can't be read through the API until the job ends, so the line to run on the laptop is also
+          # a notice: `gh api repos/<owner>/<repo>/check-runs/<job id>/annotations` returns it while the host is up.
+          set -o pipefail
+          warden host attach --grant "$LAPTOP_KEY" --as "$HOST_NAME" --advertise "$ip" --for "${MINUTES}m" 2>&1 | while IFS= read -r line; do
+            printf '%s\n' "$line"
+            case "$line" in *"warden host add "*) printf '::notice title=warden host add::%s\n' "$line";; esac
+          done
