@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ClaimErrorCode } from "@delacour/warden-core/claim-errors";
 import type { HostRecord, SshTarget } from "@delacour/warden-core/hosts/registry";
+import { ensurePrivateDir, nodePrivateFs, privateTmpDir } from "@delacour/warden-core/private-fs";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { selfCommand } from "../self-command";
 
@@ -35,26 +36,22 @@ function fitsSocket(dir: string): boolean {
 }
 
 /**
- * The fallback directory is in a shared place, so it is used only when it is a real directory that this user owns and
- * nobody else can enter. `lstat`: a symlink someone else planted is refused too.
+ * The per-user socket directory, private to `uid`. One others could write to is refused rather than tightened: a
+ * socket may already have been planted in it.
  */
-function ensurePrivateDir(dir: string, uid: number): boolean {
+function usableSharedDir(dir: string, uid: number): boolean {
 	try {
-		mkdirSync(dir, { mode: 0o700 });
+		if ((lstatSync(dir).mode & 0o022) !== 0) return false;
 	} catch {
-		// usually there already; the check below decides
+		// not there yet: `ensurePrivateDir` makes it
 	}
-	try {
-		const stat = lstatSync(dir);
-		return stat.isDirectory() && stat.uid === uid && (stat.mode & 0o077) === 0;
-	} catch {
-		return false;
-	}
+	return ensurePrivateDir(dir, { noFollow: true }, { ...nodePrivateFs, uid: () => uid }).success;
 }
 
 /**
- * Where this host's shared connection keeps its socket, with the directory made: `$WARDEN_HOME/hosts/cm`, or
- * `/tmp/warden-<uid>` when the home is too long for a socket path. Undefined = no safe place, so no shared connection.
+ * Where this host's shared connection keeps its socket, with the directory made: `$WARDEN_HOME/hosts/cm`, or the
+ * per-user socket directory (`privateTmpDir`) when the home is too long for a socket path. Undefined = no safe place,
+ * so no shared connection.
  */
 function controlSocketPath(host: HostRecord, opts: SshArgvOptions): string | undefined {
 	const name = controlName(host, opts.home);
@@ -69,8 +66,9 @@ function controlSocketPath(host: HostRecord, opts: SshArgvOptions): string | und
 	}
 	const uid = opts.uid ?? process.getuid?.();
 	if (uid === undefined) return undefined;
-	const shared = join(opts.socketRoot ?? "/tmp", `warden-${uid}`);
-	return fitsSocket(shared) && ensurePrivateDir(shared, uid) ? join(shared, name) : undefined;
+	const root = opts.socketRoot;
+	const shared = root === undefined ? privateTmpDir() : join(root, `warden-${uid}`);
+	return fitsSocket(shared) && usableSharedDir(shared, uid) ? join(shared, name) : undefined;
 }
 
 const HOSTNAME = /^[A-Za-z0-9._:%[\]-]+$/;
