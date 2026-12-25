@@ -1,6 +1,8 @@
-# A GitHub-hosted Mac as a warden host for a while: run it, then paste the `warden host add …` line from the
-# "Attach" step's log on your laptop and use the runner's simulators (`warden claim ios --host ci`, `warden ui`,
-# `warden dev --host ci`). Get the key to paste with `warden host key` on the laptop.
+# A GitHub-hosted Mac as a warden host for a while: run it, then run the `warden host add …` line on your laptop and
+# use the runner's simulators (`warden claim ios --host ci`, `warden ui`, `warden dev --host ci`). The line is in the
+# "Attach" step's log and the run's notices; from a terminal, `gh run download <run id> -n host-add` fetches it while
+# the host is up. Get the key to paste with `warden host key` on the laptop. The first claim of a profile builds its
+# golden simulator on the runner (measured 7 to 10 minutes on a hosted runner).
 #
 # The runner has no inbound port, so it joins your tailnet with a userspace tailscaled (no root, no TUN):
 # tailnet connections to its IP arrive on its loopback, where `warden host attach` runs a user-level sshd that lets
