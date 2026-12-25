@@ -173,7 +173,7 @@ describe("viewHost", () => {
 			}
 		);
 		expect(code).toBe(11);
-		const doc = JSON.parse(ctx.stdout.join(""));
+		const doc = JSON.parse(ctx.stdout.join("\n").split("\n")[0] ?? "");
 		expect(doc).toMatchObject({ leaseId: lease.id, mode: "browser", reason: "no direct path to this Mac in 5 s" });
 		expect(doc.host).toBeUndefined();
 	});
@@ -225,7 +225,11 @@ describe("viewHost", () => {
 		);
 		expect(code).toBe(11);
 		expect(ctx.stderr.join("")).toContain(`lease ${lease.id} ended`);
-		expect(JSON.parse(ctx.stdout.join(""))).toMatchObject({ leaseId: lease.id, host: "mac", watch: false });
+		expect(JSON.parse(ctx.stdout.join("\n").split("\n")[0] ?? "")).toMatchObject({
+			leaseId: lease.id,
+			host: "mac",
+			watch: false,
+		});
 		expect(f.state.closed).toBe(true);
 	});
 });

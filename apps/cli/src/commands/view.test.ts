@@ -57,6 +57,11 @@ describe("warden view", () => {
 	});
 });
 
+/** `--json` of a long-running command: the whole document is stdout's first line. */
+function firstLineDoc(ctx: TestContext): unknown {
+	return JSON.parse(ctx.stdout.join("\n").split("\n")[0] ?? "");
+}
+
 type PageCall = { leaseId: string; watch: boolean; reason?: string };
 
 function harness(argv: string[], live: "connect" | "fallback" | "no-viewer" | "crash" | "superseded", fresh = false) {
@@ -110,7 +115,7 @@ describe("warden view: live", () => {
 		expect(run?.firstLine.iceServers).toEqual([{ urls: ["stun:stun.cloudflare.com:3478"] }]);
 		expect(run?.streamArgv.slice(-5)).toEqual(["__device-stream", "--lease", "R1", "--ice", "auto"]);
 		expect(run?.streamArgv[0]).toBe("ssh");
-		expect(JSON.parse(h.ctx.stdout.join(""))).toMatchObject({ leaseId: h.lease.id, host: "mac", mode: "stream" });
+		expect(firstLineDoc(h.ctx)).toMatchObject({ leaseId: h.lease.id, host: "mac", mode: "stream" });
 		expect(h.pages).toEqual([]);
 		expect(h.released).toEqual([h.lease.id]);
 		expect(h.ctx.db.getLease(h.lease.id)).toBeUndefined();
@@ -420,7 +425,7 @@ describe("warden view: hosted (provider kind)", () => {
 		expect(viewer.spawns[0]?.cmd).toEqual(["/dev/warden-viewer"]);
 		expect(server.viewerTokens[0]?.scope).toBe("drive");
 		const [lease] = c.db.listLeases();
-		expect(JSON.parse(c.stdout.join("\n"))).toEqual({
+		expect(firstLineDoc(c)).toEqual({
 			leaseId: lease?.id,
 			remoteId: "rd1",
 			scope: "drive",
