@@ -59,7 +59,29 @@ Suite settings are defaults. A flag passed on the command line wins.
 | Relayed host | `--count` 6 at most (the relay allows 8 channels per person per runner; each device holds one) |
 | End | a pass shuts the devices down on the host (as locally: `--no-shutdown`, suite `shutdown`, CI keep them up); a failure, Ctrl-C (exit 130) or a failed install releases them and leaves them booted. Host unreachable at release: a note, and the host frees them within its TTL (90 s). Ctrl-C / SIGTERM during the claim sends no other claim and exits 130; a lease the host made anyway expires within the TTL |
 
-`warden batch` / `warden run` have no `--host` yet.
+### `run` / `batch` on a host (`--host <name|auto>`)
+
+`warden batch ios --host mini --count 2 --jobs a,b -- ./job.sh {job} {udid}` and `warden run ios --host mini --count 2 -- ./script.sh`: the devices are claimed with the host's warden (iOS waited for, as above; `WARDEN_HOST_WARM=0` skips it), the command runs **here**, and both sides are released when it ends, fails or is interrupted (Ctrl-C during the claim or wait, or a `batch`, exits 130). No `simctl` / `adb` runs here for those devices.
+
+| | |
+|---|---|
+| Env | `WARDEN_HOST`, `WARDEN_HOST_DRIVER` (JSON argv of the ssh command serving that device's driver), `WARDEN_UDID` (the host's device id; `{udid}` in `batch`), `WARDEN_UDIDS`, `WARDEN_LEASE_IDS` (the lease ids here, in `WARDEN_UDIDS` order), with `--app` `WARDEN_APP_PATH` (on the host) and `WARDEN_APP_HASH`. `batch`: per job, its own device. `run`: `WARDEN_UDID` / `WARDEN_HOST_DRIVER` are the first device's, device `<i>` is `WARDEN_UDID_<i>` + `WARDEN_HOST_DRIVER_<i>` |
+| No `WARDEN_LEASE_ID` | a condition recorded on it would be undone with this machine's tools: name the device by `--udid "$WARDEN_UDID"` |
+| Takes | `--count`, `--profile`, `--runtime`, `--max`, `--wait` / `--no-wait`, `--priority`, `--ttl`, `--label`, `--app` with `--project` / `--variant` / `--kind` / `--bundle-id` / `--no-eas` / `--no-build`; `batch`: `--jobs` / `--jobs-from`, `--retry`, `--passes`, `--job-timeout`, `--logs`, `--no-tui`, `--json`, presets |
+| Refused (exit 1, before any claim) | `--port`, `--serve` / `--serve-ready`, `--record`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--physical` / `--serial` / `--udid`, `--keychain-acl`, `--install-mode` / `--reset-keychain` / `--clean`; a preset with `ports`, `serve`, `record`, `biometrics`, `keychainAcl` (iOS), `reclaim` other than `none`, `app.installMode` / `app.resetKeychain` |
+| `--port` | the host's device can't reach a port here (only `dev --host` forwards one, for Metro); a relayed host says the `dev --host` tunnel line |
+| Skipped | a preset's `slim` / `headless` (a note each), driver warm-up, failure screenshots, elastic workers |
+| Relayed host | `--count` 6 at most |
+| `--app` | a simulator / release build: a dev client has no Metro there |
+
+A job drives its own device:
+
+```bash
+warden app install build/App.app --udid "$WARDEN_UDID" --launch
+warden ui snapshot -i   # picks WARDEN_UDID
+```
+
+A job's `warden` must be the lease's owner, as for local devices: under an agent session or CI it is; from a plain terminal, start the run with a session id (`WARDEN_SESSION_ID=my-run warden batch …`), else the job gets `device_foreign`.
 
 **Preflight (fails before any claim):** `@delacour/warden-e2e` resolves (the repo's copy at warden's version, else the one warden ships). No bun install needed: warden runs the specs as bun itself (`BUN_BE_BUN=1`), or with `WARDEN_BUN` when set. **What runs:** `bun test --preload @delacour/warden-e2e/preload --timeout <spec timeout + 30s> <files>`.
 

@@ -7,7 +7,14 @@ import type { EnsureOptions } from "../commands/app";
 import type { RemoteRun } from "../commands/batch";
 import type { CommandContext } from "../context";
 import { releaseDevices } from "../device-lease";
-import { type BuildApp, childEnv, INTERRUPTED, type LeaseArgs, type LeaseSession } from "../lease-session";
+import {
+	type BuildApp,
+	buildAppIntoCache,
+	childEnv,
+	INTERRUPTED,
+	type LeaseArgs,
+	type LeaseSession,
+} from "../lease-session";
 import { note } from "../output";
 import { ensureOnHost, type HostEnsureDeps } from "./app";
 import {
@@ -50,8 +57,8 @@ export type HostRunOptions = {
 	platform: Platform;
 	/** claim flags passed on to the host; the device count comes from the run */
 	claim: HostClaimFlags;
-	/** the build to send: resolved into this machine's cache, then installed there */
-	app: EnsureOptions;
+	/** the build to send: resolved into this machine's cache, then installed there; undefined: claim only */
+	app?: EnsureOptions | undefined;
 	/** false: send the app without first waiting for a claimed iOS device to answer (`--no-warm`, `warmDrivers: false`) */
 	warm?: boolean;
 };
@@ -67,6 +74,29 @@ export type HostRunDeps = {
 	/** wait until the claimed iOS devices answer (default: `awaitHostDevices`) */
 	ready?: HostClaimDeps["ready"];
 };
+
+/** What a command that takes `--host` injects for it (tests); the rest defaults to the real effects. */
+export type HostSideDeps = {
+	/** build the run's app into the cache, no device (default: `buildAppIntoCache`) */
+	buildApp?: BuildApp;
+	/** send and install a build on a host's device (default: `installOnHost`) */
+	installOnHost?: HostEnsureDeps["install"];
+	/** start the host's detached keepalive (default: `ensureKeepalive`) */
+	keepalive?: (ctx: CommandContext, host: string) => void;
+	/** wait until the claimed iOS devices answer (default: `awaitHostDevices`) */
+	hostReady?: HostClaimDeps["ready"];
+};
+
+export function hostRunDeps(deps: HostSideDeps & Pick<HostRunDeps, "pid" | "every">): HostRunDeps {
+	return {
+		pid: deps.pid,
+		every: deps.every,
+		buildApp: deps.buildApp ?? buildAppIntoCache,
+		...(deps.installOnHost ? { install: deps.installOnHost } : {}),
+		...(deps.keepalive ? { keepalive: deps.keepalive } : {}),
+		...(deps.hostReady ? { ready: deps.hostReady } : {}),
+	};
+}
 
 /** Env a spec must not inherit from this shell: each names something on this machine. */
 const LOCAL_ONLY_ENV: readonly string[] = [
@@ -97,6 +127,31 @@ function outcomeOf(claimed: readonly HostClaimed[]): ClaimOutcome {
 			action: "reuse",
 		})),
 		reclaimed: [],
+	};
+}
+
+/** The session a claimed (and prepared) set of a host's devices runs as. */
+function sessionOf(
+	ctx: CommandContext,
+	claimed: readonly HostClaimed[],
+	appHash: string | undefined,
+	release: () => Promise<void>
+): LeaseSession {
+	const outcome = outcomeOf(claimed);
+	const env = childEnv(ctx.env, outcome, []);
+	for (const name of LOCAL_ONLY_ENV) delete env[name];
+	// with no app, this shell's build is not what is on the host's device
+	delete env[ENV_NAMES.appPath];
+	delete env.WARDEN_APP_HASH;
+	if (appHash !== undefined) env.WARDEN_APP_HASH = appHash;
+	return {
+		outcome,
+		claims: [outcome],
+		ports: [],
+		env,
+		leaseIds: claimed.map((c) => c.lease.id),
+		release,
+		claimMore: async () => err("a host run claims every device up front"),
 	};
 }
 
@@ -133,7 +188,16 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 				.catch(() => undefined);
 		});
 
-	/** The app sent and installed through one lease, and what that device's jobs get; returns the build's hash. */
+	/** What the jobs of one lease's device get to reach it. */
+	const register = (ctx: CommandContext, lease: HostLease): Result<void> => {
+		const argv = hostDriverArgv(ctx, lease);
+		if (!argv.success) return argv;
+		driverArgvs.set(lease.resource.id, argv.data);
+		leasesByDevice.set(lease.resource.id, lease);
+		return ok(undefined);
+	};
+
+	/** The app sent and installed through one lease; returns the build's hash. */
 	const installOne = async (
 		ctx: CommandContext,
 		lease: HostLease,
@@ -144,23 +208,20 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 			...(deps.install ? { install: deps.install } : {}),
 		});
 		if (!ensured.success) return err(`app on ${lease.resource.name} (${o.host}): ${ensured.error}`);
-		const argv = hostDriverArgv(ctx, lease);
-		if (!argv.success) return argv;
 		appPaths.set(lease.resource.id, ensured.data.hostPath);
-		driverArgvs.set(lease.resource.id, argv.data);
-		leasesByDevice.set(lease.resource.id, lease);
 		return ok(ensured.data.hash);
 	};
 
-	/** The build (resolved once) on each device in turn. */
+	/** The build (resolved once) on each device in turn; with no app, nothing is sent. */
 	const install = async (
 		ctx: CommandContext,
 		leases: readonly HostLease[],
+		app: EnsureOptions,
 		aborted: () => boolean
 	): Promise<Result<{ hash: string }>> => {
 		let built: ReturnType<BuildApp> | undefined;
 		const resolve: HostEnsureDeps["resolve"] = (buildCtx) => {
-			built ??= deps.buildApp(buildCtx, o.owner, o.platform, o.app);
+			built ??= deps.buildApp(buildCtx, o.owner, o.platform, app);
 			return built;
 		};
 		let hash = "";
@@ -170,7 +231,22 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 			if (!installed.success) return installed;
 			hash = installed.data;
 		}
-		return aborted() ? err(INTERRUPTED) : ok({ hash });
+		return ok({ hash });
+	};
+
+	/** Each claimed device made reachable, then given the app; the build's hash (undefined with no app). */
+	const prepare = async (
+		ctx: CommandContext,
+		leases: readonly HostLease[],
+		aborted: () => boolean
+	): Promise<Result<{ hash?: string }>> => {
+		for (const lease of leases) {
+			const registered = register(ctx, lease);
+			if (!registered.success) return registered;
+		}
+		const sent = o.app === undefined ? ok({}) : await install(ctx, leases, o.app, aborted);
+		if (!sent.success) return sent;
+		return aborted() ? err(INTERRUPTED) : sent;
 	};
 
 	const claimInput = (ctx: CommandContext, args: LeaseArgs, signal: AbortSignal | undefined): HostClaimInput => ({
@@ -206,24 +282,12 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 		try {
 			(deps.keepalive ?? ensureKeepalive)(ctx, o.host);
 			stop = beat(ctx, leases);
-			const installed = await install(ctx, leases, aborted);
-			if (!installed.success) {
+			const prepared = await prepare(ctx, leases, aborted);
+			if (!prepared.success) {
 				await releaseAll();
-				return installed;
+				return prepared;
 			}
-			const outcome = outcomeOf(claimed.data.claimed);
-			const env = childEnv(ctx.env, outcome, []);
-			for (const name of LOCAL_ONLY_ENV) delete env[name];
-			env.WARDEN_APP_HASH = installed.data.hash;
-			return ok({
-				outcome,
-				claims: [outcome],
-				ports: [],
-				env,
-				leaseIds: leases.map((l) => l.id),
-				release: releaseAll,
-				claimMore: async () => err("a host run claims every device up front"),
-			});
+			return ok(sessionOf(ctx, claimed.data.claimed, prepared.data.hash, releaseAll));
 		} catch (error) {
 			await releaseAll();
 			return err(message(error));

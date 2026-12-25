@@ -693,17 +693,10 @@ async function leaseTarget(
 		reportError(ctx, "e2e", "--host installs the app on the host's device: set e2e.<suite>.app or pass --app");
 		return { ok: false, exit: 1 };
 	}
-	const { hostRun } = await import("../hosts/session");
+	const { hostRun, hostRunDeps } = await import("../hosts/session");
 	const remote = hostRun(
 		{ name: "e2e", host, platform, owner: resolveOwner(ctx), claim: run.hostClaim, app, warm: hostWarm },
-		{
-			pid: deps.pid,
-			every: deps.every,
-			buildApp: deps.buildApp ?? buildAppIntoCache,
-			...(deps.installOnHost ? { install: deps.installOnHost } : {}),
-			...(deps.keepalive ? { keepalive: deps.keepalive } : {}),
-			...(deps.hostReady ? { ready: deps.hostReady } : {}),
-		}
+		hostRunDeps(deps)
 	);
 	return { ok: true, args: run.args, remote };
 }
