@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { RELAY_NO_TUNNEL } from "../../apps/cli/src/hosts/tunnel";
 import type { CellId, CellResult } from "./matrix";
 import { type Child, type Deps, type MatrixConfig, parseArgs, parseJson, type RunResult, runMatrix } from "./run";
 
@@ -31,6 +32,7 @@ function answer(words: string): RunResult {
 	}
 	if (words.startsWith("ui snapshot")) return ok({ data: { lines: ["welcome-title", "welcome-next"] } });
 	if (words.startsWith("app ensure") && words.includes("--kind dev")) return ok({ hash: "fp1:dev", source: "cache" });
+	if (words.startsWith("dev ios")) return bad(`loop ${RELAY_NO_TUNNEL}`);
 	if (words.startsWith("release")) return ok({ released: ["L1"], hostReleased: ["R1"] });
 	if (words.includes("list devices booted")) return ok({ devices: {} });
 	return ok({});
@@ -44,7 +46,10 @@ type Fake = {
 	files: Map<string, string>;
 };
 
-function fake(override: (words: string) => RunResult | undefined = () => undefined): Fake {
+function fake(
+	override: (words: string) => RunResult | undefined = () => undefined,
+	route: MatrixConfig["route"] = "ssh"
+): Fake {
 	const calls: Call[] = [];
 	const events: string[] = [];
 	const files = new Map<string, string>();
@@ -79,12 +84,26 @@ function fake(override: (words: string) => RunResult | undefined = () => undefin
 			if (words.startsWith("host attach")) {
 				return child("attach", JSON.stringify({ name: "loop", port: 4022, hostKey: "ssh-ed25519 HOST" }, null, 2));
 			}
+			if (words.startsWith("host uplink")) return child("uplink", "");
 			return child("view", JSON.stringify({ url: "http://127.0.0.1:5000/tok/" }));
 		},
 		async fetchBytes(url) {
 			events.push(`fetch ${url}`);
 			return { success: true, data: PNG };
 		},
+		relay: {
+			start: () => {
+				events.push("relay start");
+				return {
+					url: "http://127.0.0.1:6000",
+					relayUrl: "ws://127.0.0.1:6000",
+					hostId: "h1",
+					connected: () => true,
+					stop: () => void events.push("relay stop"),
+				};
+			},
+		},
+		enroll: (home, pin) => void files.set(`${home}/enrollment`, JSON.stringify(pin)),
 		async portOpen() {
 			return false;
 		},
@@ -108,6 +127,7 @@ function fake(override: (words: string) => RunResult | undefined = () => undefin
 		bun: "/bin/bun",
 		env: { PATH: "/usr/bin", WARDEN_BACKGROUND: "0", WARDEN_CAPACITY_HEADROOM_GB: "1", NPM_TOKEN: "secret" },
 		seedBuilds: "/home/.warden/builds",
+		route,
 	};
 	return { deps, config, calls, events, files };
 }
@@ -285,11 +305,97 @@ describe("runMatrix", () => {
 	});
 });
 
+describe("runMatrix over the relay", () => {
+	const relayed = (override?: (words: string) => RunResult | undefined) => fake(override, "relay");
+
+	test("runs every ssh cell plus the refused dev --host, and stops the uplink before the relay", async () => {
+		const ssh = fake();
+		const over = relayed();
+		const plain = await runMatrix(ssh.deps, ssh.config);
+		const { cells, exitCode } = await runMatrix(over.deps, over.config);
+		expect(failed(cells)).toEqual([]);
+		expect(exitCode).toBe(0);
+		expect(cells.map((c): string => c.id).filter((id) => id !== "dev-refused")).toEqual(
+			plain.cells.map((c): string => c.id)
+		);
+		expect(plain.cells.map((c) => c.id)).not.toContain("dev-refused");
+		expect(over.events.indexOf("kill uplink")).toBeGreaterThan(over.events.indexOf("release L1"));
+		expect(over.events.indexOf("relay stop")).toBeGreaterThan(over.events.indexOf("kill uplink"));
+	});
+
+	test("the host is enrolled to the fake relay and the laptop adds it with --cloud, no sshd", async () => {
+		const f = relayed();
+		await runMatrix(f.deps, f.config);
+		expect(JSON.parse(f.files.get("/work/host/enrollment") ?? "{}")).toMatchObject({
+			hostId: "h1",
+			relayUrl: "ws://127.0.0.1:6000",
+			apiUrl: "http://127.0.0.1:6000",
+			organizationId: "org-1",
+		});
+		expect(find(f, "host add").words).toBe("host add loop --cloud --host-id h1 --json");
+		expect(find(f, "host add").env).toMatchObject({ WARDEN_API_URL: "http://127.0.0.1:6000" });
+		expect(find(f, "host add").env.WARDEN_TOKEN).toBeDefined();
+		expect(find(f, "host uplink").env.WARDEN_HOME).toBe("/work/host");
+		expect(f.calls.some((c) => c.words.startsWith("host attach") || c.words.startsWith("host key"))).toBe(false);
+	});
+
+	test("the spec's driver dials the relay with the CLI, not this script", async () => {
+		const f = relayed((w) =>
+			w.startsWith("host ls")
+				? ok({
+						hosts: [
+							{
+								name: "loop",
+								ssh: { hostname: "relay" },
+								relay: { apiUrl: "http://127.0.0.1:6000", hostId: "h1" },
+								addedAt: 1,
+							},
+						],
+					})
+				: undefined
+		);
+		await runMatrix(f.deps, f.config);
+		const spec = f.calls.find((c) => c.argv.includes("--preload"));
+		const driver = JSON.parse(spec?.env.WARDEN_HOST_DRIVER ?? "[]") as string[];
+		expect(driver.slice(0, 3)).toEqual(["/bin/bun", "/repo/apps/cli/src/cli.ts", "__relay-dial"]);
+		expect(driver.join(" ")).toContain("__driver-serve --lease R1");
+	});
+
+	test("dev --host that is not refused fails its cell", async () => {
+		for (const answered of [ok({}), bad("metro did not start")]) {
+			const f = relayed((w) => (w.startsWith("dev ios") ? answered : undefined));
+			const { cells } = await runMatrix(f.deps, f.config);
+			expect(failed(cells)).toEqual(["dev-refused"]);
+		}
+	});
+
+	test("an uplink that exits before connecting fails attach and still stops the relay", async () => {
+		const f = relayed();
+		const spawn = f.deps.spawn;
+		f.deps.spawn = (argv, opts) => {
+			const child = spawn(argv, opts);
+			return argv.includes("uplink") ? { ...child, exitCode: () => 1, stderr: () => "not starting" } : child;
+		};
+		const start = f.deps.relay.start;
+		f.deps.relay = { start: (o) => ({ ...start(o), connected: () => false }) };
+		const { cells } = await runMatrix(f.deps, f.config);
+		expect(failed(cells)).toEqual(["attach"]);
+		expect(cells.find((c) => c.id === "attach")?.detail).toContain("not starting");
+		expect(f.events).toContain("relay stop");
+	});
+});
+
 describe("parseArgs", () => {
+	test("takes the route, ssh when none is named", () => {
+		expect(parseArgs(["--work", "/w"])).toMatchObject({ data: { route: "ssh" } });
+		expect(parseArgs(["--work", "/w", "--route", "relay"])).toMatchObject({ data: { route: "relay" } });
+		expect(parseArgs(["--work", "/w", "--route", "carrier-pigeon"]).success).toBe(false);
+	});
+
 	test("reads the work dir, the builds to seed and the deadline", () => {
 		expect(parseArgs(["--work", "/w", "--seed-builds", "/b", "--deadline-min", "30"])).toEqual({
 			success: true,
-			data: { workDir: "/w", seedBuilds: "/b", deadlineMin: 30 },
+			data: { workDir: "/w", seedBuilds: "/b", deadlineMin: 30, route: "ssh" },
 		});
 	});
 

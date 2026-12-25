@@ -14,6 +14,7 @@ export type CellId =
 	| "spec"
 	| "view-frame"
 	| "app-dev"
+	| "dev-refused"
 	| "release"
 	| "device-isolation"
 	| "device-gone"
@@ -100,6 +101,40 @@ export function report<Id extends string>(cells: readonly CellResult<Id>[], abor
 		aborted,
 		cells: Object.fromEntries(cells.map(({ id, ...rest }) => [id, rest])),
 	};
+}
+
+type ReportedCell = { status: string; ms: number };
+
+/** One leg's `host-matrix.json`, or undefined when it wrote none. */
+export type LegReport = { leg: string; report: { cells: Record<string, ReportedCell> } | undefined };
+
+const isCell = (value: unknown): value is ReportedCell =>
+	typeof value === "object" &&
+	value !== null &&
+	typeof Reflect.get(value, "status") === "string" &&
+	typeof Reflect.get(value, "ms") === "number";
+
+/** A `host-matrix.json` document; throws on text that is not JSON. */
+export function parseReport(text: string): LegReport["report"] {
+	const document: unknown = JSON.parse(text);
+	const cells: unknown = typeof document === "object" && document !== null ? Reflect.get(document, "cells") : undefined;
+	if (typeof cells !== "object" || cells === null) return undefined;
+	return { cells: Object.fromEntries(Object.entries(cells).flatMap(([id, c]) => (isCell(c) ? [[id, c]] : []))) };
+}
+
+export function sideBySideMarkdown(legs: readonly LegReport[]): string {
+	const ids = [...new Set(legs.flatMap((l) => Object.keys(l.report?.cells ?? {})))];
+	const shown = (leg: LegReport, id: string): string => {
+		if (leg.report === undefined) return "no report";
+		const cell = leg.report.cells[id];
+		return cell === undefined ? "-" : `${cell.status} ${cell.ms} ms`;
+	};
+	return [
+		`| cell | ${legs.map((l) => l.leg).join(" | ")} |`,
+		`|---|${legs.map(() => "---|").join("")}`,
+		...ids.map((id) => `| ${id} | ${legs.map((l) => shown(l, id)).join(" | ")} |`),
+		"",
+	].join("\n");
 }
 
 const oneLine = (text: string): string => text.replace(/\s*[\r\n]+\s*/g, " ");

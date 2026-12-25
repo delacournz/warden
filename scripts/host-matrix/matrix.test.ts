@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { type CellDef, errorAnnotation, exitCodeOf, report, runCells, summaryMarkdown } from "./matrix";
+import {
+	type CellDef,
+	errorAnnotation,
+	exitCodeOf,
+	report,
+	runCells,
+	sideBySideMarkdown,
+	summaryMarkdown,
+} from "./matrix";
 
 function clock(step = 10): () => number {
 	let t = 0;
@@ -118,6 +126,33 @@ describe("output", () => {
 				"|---|---|---|---|",
 				"| claim | pass | 1200 |  |",
 				"| push | fail | 5 | a \\| b c |",
+				"",
+			].join("\n")
+		);
+	});
+
+	test("two legs share one table, a row per cell of either, and a missing report says so", () => {
+		const ssh = report(cells, false);
+		const relay = report(
+			[
+				{ id: "claim", status: "pass", ms: 7 },
+				{ id: "extra", status: "pass", ms: 1 },
+			],
+			false
+		);
+		expect(
+			sideBySideMarkdown([
+				{ leg: "ssh", report: ssh },
+				{ leg: "relay", report: relay },
+				{ leg: "tailnet", report: undefined },
+			])
+		).toBe(
+			[
+				"| cell | ssh | relay | tailnet |",
+				"|---|---|---|---|",
+				"| claim | pass 1200 ms | pass 7 ms | no report |",
+				"| push | fail 5 ms | - | no report |",
+				"| extra | - | pass 1 ms | no report |",
 				"",
 			].join("\n")
 		);
