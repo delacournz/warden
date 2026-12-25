@@ -261,6 +261,18 @@ describe("runMatrix", () => {
 		expect(failed(cells)).toEqual(["app-dev"]);
 	});
 
+	test("a host that answers no version is asked why: host add drops the served command's error", async () => {
+		const why = "host-warden: host attach did not hand the served warden PATH, DEVELOPER_DIR";
+		const f = fake((w) => {
+			if (w.startsWith("host add")) return ok({ host: { name: "loop" }, warden: null });
+			return w.startsWith("host doctor") ? bad(`warden host: loop: \`warden version\` exited 1: ${why}`) : undefined;
+		});
+		const { cells } = await runMatrix(f.deps, f.config);
+		expect(failed(cells)).toEqual(["host-add"]);
+		expect(cells.find((c) => c.id === "host-add")?.detail).toContain(why);
+		expect(statuses(cells)).toMatchObject({ "host-doctor": "skipped", "attach-stop": "pass" });
+	});
+
 	test("a claim that fails releases whatever this run may hold, and stops the sshd", async () => {
 		const f = fake((w) => (w.startsWith("claim") ? bad("QUEUE_TIMEOUT") : undefined));
 		const { cells } = await runMatrix(f.deps, f.config);
