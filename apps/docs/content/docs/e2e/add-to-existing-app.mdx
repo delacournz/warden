@@ -8,7 +8,7 @@ icon: FlaskConical
 warden is an end-to-end testing framework for Expo (React Native) apps, for coding agents. Specs are TypeScript files (`*.e2e.ts`) that drive your app on a real iOS simulator or Android emulator; `warden e2e` leases the devices, installs your app and runs the specs on all of them at once.
 
 <Callout type="warn">
-`warden e2e` needs an Expo app: the Expo SDK, including a prebuilt or dev-client Expo project. A bare React Native app (only `react-native` in `package.json`) cannot run `warden e2e` today. It can use [`warden dev`](/docs/sims/dev) (Metro and the app on a leased simulator) and [`warden ui`](/docs/sims/ui) (drive the app by hand).
+`warden e2e` needs an Expo app: the Expo SDK, including a prebuilt or dev-client Expo project. A bare React Native app (only `react-native` in `package.json`) cannot run `warden e2e` today. It can use [`warden dev`](/docs/sims/dev) (Metro and the app on a leased simulator) and [`warden ui`](/docs/sims/ui) (drive the app by hand). An app that is not React Native (SwiftUI, Gradle, Flutter) is set up differently: see [Native apps](/docs/sims/native-apps).
 </Callout>
 
 ## Paste this into your coding agent
