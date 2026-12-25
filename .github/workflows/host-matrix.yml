@@ -4,6 +4,15 @@
 # `summary` job shows them side by side; each leg's `host-matrix.json` names the cell that failed. Nightly, by hand, and on
 # pull requests that touch the host paths. Not a required check, and not part of signoff.
 #
+# Two more legs:
+# - `android` (claim → APK push → `ui snapshot`) runs only on a Mac of our own, named by the repo variable
+#   WARDEN_ANDROID_RUNNER (or the `android-runner` input), never assumed on a GitHub-hosted image. No variable: the job
+#   is skipped. No SDK or AVD there: its cells are `skipped` and the job is green.
+# - `tailnet` (nightly and by hand only: two Macs at once) drives a host on a second runner over a real tailnet, both
+#   joined with a userspace tailscaled as remote-host.yml does. Needs the TS_AUTHKEY secret, a reusable ephemeral key
+#   (both runners join with it) whose tag the tailnet ACLs let reach itself on tcp:22022. No secret: skipped. The two
+#   jobs run at once and swap the laptop's public key and the `host add` line as this run's artifacts.
+#
 # The app comes from the e2e action with `build-only`, so e2e.yml's build caches are restored (never saved here).
 # Runner and fork rule as in e2e.yml.
 name: host-matrix
@@ -13,6 +22,10 @@ on:
     inputs:
       runner:
         description: runs-on label (empty = the repo variable WARDEN_E2E_RUNNER, else xcode-27)
+        type: string
+        default: ""
+      android-runner:
+        description: runs-on label for the android leg (empty = the repo variable WARDEN_ANDROID_RUNNER, else no android leg)
         type: string
         default: ""
   schedule:
@@ -203,9 +216,352 @@ jobs:
         run: |
           case "${HM_WORK:-}" in /tmp/hm.*) rm -rf "$HM_WORK" ;; esac
 
+  android:
+    if: >-
+      (inputs.android-runner || vars.WARDEN_ANDROID_RUNNER) != '' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ inputs.android-runner || vars.WARDEN_ANDROID_RUNNER }}
+    # A cold Gradle release build (45) + the matrix.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run warden from this checkout
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$HOME/.local/bin/warden"
+          chmod +x "$HOME/.local/bin/warden"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      # the same test as run.ts: without both it skips every cell, so nothing is built either
+      - name: Look for an SDK and an AVD
+        id: avd
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+          avds=$( ([ -x "$sdk/emulator/emulator" ] && "$sdk/emulator/emulator" -list-avds) | grep -Evc '^$|^(INFO|WARNING|ERROR) *\|' || true)
+          if [ "${avds:-0}" -gt 0 ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=host-matrix android::no Android SDK or AVD on this runner: every cell is skipped"
+          fi
+
+      - name: Install dependencies
+        env:
+          # Same rule as the job's `if`: a pull request from a fork never gets the token.
+          NPM_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
+        run: bun install --frozen-lockfile
+
+      # For the host's ABI, as the laptop side asks for it: the matrix pushes this and never builds.
+      - name: Build the example APK
+        if: steps.avd.outputs.ready == 'true'
+        timeout-minutes: 45
+        working-directory: apps/example
+        env:
+          ANDROID_HOME: ${{ steps.avd.outputs.sdk }}
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in arm64) abi=arm64-v8a ;; *) abi=x86_64 ;; esac
+          WARDEN_ANDROID_ABI="$abi" warden app ensure android --kind release --no-install --no-eas
+
+      - name: Pick a short work directory
+        run: echo "HM_WORK=$(mktemp -d /tmp/hm.XXXXXX)" >> "$GITHUB_ENV"
+
+      - name: Run the host matrix
+        timeout-minutes: 30
+        run: |
+          bun scripts/host-matrix/run.ts --work "$HM_WORK" --platform android \
+            --seed-builds "$HOME/.warden/builds" --deadline-min 25
+
+      - name: Check nothing was left running
+        if: always()
+        env:
+          SDK: ${{ steps.avd.outputs.sdk }}
+        run: |
+          set -euo pipefail
+          work="${HM_WORK:-}"
+          [ -n "$work" ] || exit 0
+          if pgrep -f "$work/host/attach/sshd_config" > /dev/null; then
+            pkill -f "$work/host/attach/sshd_config" || true
+            echo "::error title=host-matrix::the attach sshd was still running"
+            exit 1
+          fi
+          udid=$(cat "$work/claimed-udid" 2>/dev/null || true)
+          if [ -n "$udid" ] && "$SDK/platform-tools/adb" devices | grep -q "^${udid}[[:space:]]"; then
+            "$SDK/platform-tools/adb" -s "$udid" emu kill || true
+            echo "::error title=host-matrix::the claimed emulator $udid was still running"
+            exit 1
+          fi
+
+      - name: Upload the matrix results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-matrix-android
+          path: |
+            ${{ env.HM_WORK }}/host-matrix.json
+            ${{ env.HM_WORK }}/logs
+            ${{ env.HM_WORK }}/shim-calls.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Remove the work directory
+        if: always()
+        run: |
+          case "${HM_WORK:-}" in /tmp/hm.*) rm -rf "$HM_WORK" ;; esac
+
+  tailnet-gate:
+    # not on pull requests: two Macs for as long as the slower one takes
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      enabled: ${{ steps.secret.outputs.enabled }}
+    steps:
+      - id: secret
+        env:
+          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+        run: |
+          if [ -n "$TS_AUTHKEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tailnet leg skipped: the TS_AUTHKEY secret is not set" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  tailnet-host:
+    needs: [tailnet-gate]
+    if: needs.tailnet-gate.outputs.enabled == 'true'
+    runs-on: ${{ inputs.runner || vars.WARDEN_E2E_RUNNER || 'xcode-27' }}
+    # Waiting out a cold build on the laptop side (up to 90) + the matrix there.
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run warden from this checkout
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$HOME/.local/bin/warden"
+          chmod +x "$HOME/.local/bin/warden"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        env:
+          NPM_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
+        run: bun install --frozen-lockfile
+
+      - name: Join the tailnet (userspace)
+        env:
+          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+          TS_SOCKET: ${{ runner.temp }}/tailscaled.sock
+        run: |
+          brew install tailscale
+          tailscaled --tun=userspace-networking --state=mem: --socket="$TS_SOCKET" >"$RUNNER_TEMP/tailscaled.log" 2>&1 &
+          for _ in $(seq 30); do tailscale --socket="$TS_SOCKET" status >/dev/null 2>&1 && break; sleep 1; done
+          tailscale --socket="$TS_SOCKET" up --auth-key="$TS_AUTHKEY" --hostname="warden-host-$GITHUB_RUN_ID"
+
+      # Before the laptop asks: a first claim would otherwise build it inside the claim (7 to 10 min on a hosted runner).
+      - name: Build the golden simulator
+        timeout-minutes: 30
+        env:
+          # the hosted runner's 7 GB: warden's default headroom leaves no room for any simulator
+          WARDEN_CAPACITY_HEADROOM_GB: "1"
+        run: |
+          warden doctor --fetch-helper
+          warden golden ensure
+
+      - name: Wait for the laptop's key
+        timeout-minutes: 100
+        run: |
+          set -euo pipefail
+          fetch() { gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "tailnet-$1-$GITHUB_RUN_ATTEMPT" -D "$RUNNER_TEMP/$1" >/dev/null 2>&1; }
+          until fetch key; do
+            if fetch "done"; then echo "the laptop job ended before it published a key" >&2; exit 1; fi
+            sleep 15
+          done
+
+      - name: Attach
+        env:
+          TS_SOCKET: ${{ runner.temp }}/tailscaled.sock
+          WARDEN_CAPACITY_HEADROOM_GB: "1"
+          WARDEN_TELEMETRY_DISABLED: "1"
+          DO_NOT_TRACK: "1"
+        run: |
+          set -euo pipefail
+          key="$(cat "$RUNNER_TEMP/key/laptop-key.pub")"
+          case "$key" in "ssh-ed25519 "*) ;; *) echo "not an ed25519 public key" >&2; exit 1 ;; esac
+          ip="$(tailscale --socket="$TS_SOCKET" ip -4 | head -n1)"
+          echo "::add-mask::$ip"
+          # as run.ts does for its loopback host: what host-warden.ts restores and checks for every served command
+          bun scripts/host-matrix/serve-env.ts
+          WARDEN_HOST_MATRIX_ENV=1 nohup bun scripts/host-matrix/host-warden.ts host attach --grant "$key" --as ci \
+            --port 22022 --advertise "$ip" --for 70m >"$RUNNER_TEMP/attach.log" 2>&1 &
+          echo $! >"$RUNNER_TEMP/attach.pid"
+          for _ in $(seq 60); do grep -q "warden host add " "$RUNNER_TEMP/attach.log" && break; kill -0 "$(cat "$RUNNER_TEMP/attach.pid")" 2>/dev/null || break; sleep 1; done
+          grep -m1 -o "warden host add .*" "$RUNNER_TEMP/attach.log" >"$RUNNER_TEMP/host-add.txt" || { cat "$RUNNER_TEMP/attach.log"; exit 1; }
+
+      - name: Publish the host add line
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tailnet-host-add-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/host-add.txt
+          retention-days: 1
+
+      - name: Keep the host up until the laptop is done
+        timeout-minutes: 75
+        run: |
+          until gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "tailnet-done-$GITHUB_RUN_ATTEMPT" -D "$RUNNER_TEMP/done" >/dev/null 2>&1; do
+            kill -0 "$(cat "$RUNNER_TEMP/attach.pid")" 2>/dev/null || { echo "host attach ended early" >&2; exit 1; }
+            sleep 15
+          done
+
+      - name: Stop the host
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/attach.pid" ]; then kill "$(cat "$RUNNER_TEMP/attach.pid")" 2>/dev/null || true; fi
+          cp "$HOME/.warden/attach/serve.log" "$RUNNER_TEMP/serve.log" 2>/dev/null || true
+
+      - name: Upload the host's logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-matrix-tailnet-host
+          path: |
+            ${{ runner.temp }}/serve.log
+            ${{ runner.temp }}/attach.log
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+  tailnet-laptop:
+    needs: [tailnet-gate]
+    if: needs.tailnet-gate.outputs.enabled == 'true'
+    runs-on: ${{ inputs.runner || vars.WARDEN_E2E_RUNNER || 'xcode-27' }}
+    timeout-minutes: 160
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run warden from this checkout
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$HOME/.local/bin/warden"
+          chmod +x "$HOME/.local/bin/warden"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Build the example app
+        uses: ./.github/actions/e2e
+        with:
+          working-directory: apps/example
+          suite: conditions
+          build-only: "true"
+          args: --all
+          save-cache: "false"
+          artifacts: none
+          warden-version: none
+          artifact-name: host-matrix-build-tailnet
+
+      - name: Join the tailnet (userspace)
+        env:
+          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+          TS_SOCKET: ${{ runner.temp }}/tailscaled.sock
+        run: |
+          brew install tailscale
+          tailscaled --tun=userspace-networking --state=mem: --socket="$TS_SOCKET" >"$RUNNER_TEMP/tailscaled.log" 2>&1 &
+          for _ in $(seq 30); do tailscale --socket="$TS_SOCKET" status >/dev/null 2>&1 && break; sleep 1; done
+          tailscale --socket="$TS_SOCKET" up --auth-key="$TS_AUTHKEY" --hostname="warden-laptop-$GITHUB_RUN_ID"
+
+      # in the laptop home run.ts uses, so `host add --granted` finds the same key
+      - name: Make the laptop's key
+        run: |
+          set -euo pipefail
+          HM_WORK="$(mktemp -d /tmp/hm.XXXXXX)"
+          echo "HM_WORK=$HM_WORK" >> "$GITHUB_ENV"
+          mkdir -p "$HM_WORK/laptop"
+          WARDEN_HOME="$HM_WORK/laptop" warden host key --json | jq -er .publicKey > "$RUNNER_TEMP/laptop-key.pub"
+
+      - name: Publish the laptop's key
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tailnet-key-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/laptop-key.pub
+          retention-days: 1
+
+      - name: Wait for the host
+        timeout-minutes: 45
+        run: |
+          until gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "tailnet-host-add-$GITHUB_RUN_ATTEMPT" -D "$RUNNER_TEMP/host-add" >/dev/null 2>&1; do
+            sleep 15
+          done
+          echo "::add-mask::$(sed -n 's/.*@\([0-9.]*\):.*/\1/p' "$RUNNER_TEMP/host-add/host-add.txt")"
+
+      - name: Run the host matrix
+        timeout-minutes: 55
+        env:
+          TS_SOCKET: ${{ runner.temp }}/tailscaled.sock
+        run: |
+          # userspace tailscaled has no tun device: ssh reaches the tailnet through `tailscale nc`
+          bun scripts/host-matrix/run.ts --work "$HM_WORK" --seed-builds "$HOME/.warden/builds" --deadline-min 50 \
+            --host-add "$(cat "$RUNNER_TEMP/host-add/host-add.txt")" \
+            --proxy-command "tailscale --socket=$TS_SOCKET nc %h %p"
+
+      # always: the host job waits for this, whatever happened here
+      - name: Say this side is done
+        if: always()
+        run: date > "$RUNNER_TEMP/done.txt"
+
+      - name: Publish that this side is done
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tailnet-done-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/done.txt
+          retention-days: 1
+
+      - name: Upload the matrix results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-matrix-tailnet
+          path: |
+            ${{ env.HM_WORK }}/host-matrix.json
+            ${{ env.HM_WORK }}/logs
+            ${{ env.HM_WORK }}/spec
+            ${{ env.HM_WORK }}/shim-calls.log
+            ${{ env.HM_WORK }}/frame.png
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+      - name: Remove the work directory
+        if: always()
+        run: |
+          case "${HM_WORK:-}" in /tmp/hm.*) rm -rf "$HM_WORK" ;; esac
+
   summary:
-    needs: [loopback]
-    # skipped with the legs (a pull request from a fork)
+    needs: [loopback, android, tailnet-laptop]
+    # skipped with the loopback legs (a pull request from a fork)
     if: always() && needs.loopback.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -231,12 +587,33 @@ jobs:
           name: host-matrix-relay
           path: ${{ runner.temp }}/legs/relay
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.android.result != 'skipped'
+        continue-on-error: true
+        with:
+          name: host-matrix-android
+          path: ${{ runner.temp }}/legs/android
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.tailnet-laptop.result != 'skipped'
+        continue-on-error: true
+        with:
+          name: host-matrix-tailnet
+          path: ${{ runner.temp }}/legs/tailnet
+
+      # a leg whose job was skipped gets no column
       - name: Show the legs side by side
+        env:
+          ANDROID: ${{ needs.android.result }}
+          TAILNET: ${{ needs.tailnet-laptop.result }}
         run: |
+          legs=(ssh relay)
+          [ "$ANDROID" = skipped ] || legs+=(android)
+          [ "$TAILNET" = skipped ] || legs+=(tailnet)
+          args=()
+          for leg in "${legs[@]}"; do args+=("$leg=$RUNNER_TEMP/legs/$leg/host-matrix.json"); done
           {
             echo "## host matrix"
             echo
-            bun scripts/host-matrix/summary.ts \
-              "ssh=$RUNNER_TEMP/legs/ssh/host-matrix.json" \
-              "relay=$RUNNER_TEMP/legs/relay/host-matrix.json"
+            bun scripts/host-matrix/summary.ts "${args[@]}"
           } >> "$GITHUB_STEP_SUMMARY"

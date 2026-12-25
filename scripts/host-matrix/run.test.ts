@@ -4,6 +4,11 @@ import type { CellId, CellResult } from "./matrix";
 import { type Child, type Deps, type MatrixConfig, parseArgs, parseJson, type RunResult, runMatrix } from "./run";
 
 const UDID = "SIM-UDID-1";
+
+type Target =
+	| { route: "ssh" }
+	| { route: "relay" }
+	| Pick<Extract<MatrixConfig, { route: "host-add" }>, "route" | "hostAdd" | "proxyCommand">;
 const PNG = new Uint8Array([
 	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 1, 0, 0, 0, 2, 0,
 ]);
@@ -48,7 +53,8 @@ type Fake = {
 
 function fake(
 	override: (words: string) => RunResult | undefined = () => undefined,
-	route: MatrixConfig["route"] = "ssh"
+	target: Target = { route: "ssh" },
+	platform: MatrixConfig["platform"] = "ios"
 ): Fake {
 	const calls: Call[] = [];
 	const events: string[] = [];
@@ -127,7 +133,8 @@ function fake(
 		bun: "/bin/bun",
 		env: { PATH: "/usr/bin", WARDEN_BACKGROUND: "0", WARDEN_CAPACITY_HEADROOM_GB: "1", NPM_TOKEN: "secret" },
 		seedBuilds: "/home/.warden/builds",
-		route,
+		platform,
+		...target,
 	};
 	return { deps, config, calls, events, files };
 }
@@ -306,7 +313,7 @@ describe("runMatrix", () => {
 });
 
 describe("runMatrix over the relay", () => {
-	const relayed = (override?: (words: string) => RunResult | undefined) => fake(override, "relay");
+	const relayed = (override?: (words: string) => RunResult | undefined) => fake(override, { route: "relay" });
 
 	test("runs every ssh cell plus the refused dev --host, and stops the uplink before the relay", async () => {
 		const ssh = fake();
@@ -385,7 +392,136 @@ describe("runMatrix over the relay", () => {
 	});
 });
 
+describe("runMatrix on Android", () => {
+	const SDK = "/sdk/emulator/emulator";
+	const android = (override: (words: string) => RunResult | undefined = () => undefined) => {
+		const f = fake(
+			(w) => {
+				const answered = override(w);
+				if (answered) return answered;
+				if (w === `${SDK} -list-avds`) return { code: 0, stdout: "INFO    | x\nPixel_8\n", stderr: "" };
+				if (w.startsWith("claim")) {
+					return ok({ leases: [{ leaseId: "L1", remoteLeaseId: "R1", udid: "emulator-5554", name: "Pixel 8" }] });
+				}
+				if (w.endsWith("adb devices")) return { code: 0, stdout: "List of devices attached\n", stderr: "" };
+				return undefined;
+			},
+			{ route: "ssh" },
+			"android"
+		);
+		f.config.env.ANDROID_HOME = "/sdk";
+		f.files.set(SDK, "");
+		return f;
+	};
+
+	test("claims an emulator, pushes the cached APK, snapshots and releases", async () => {
+		const f = android();
+		const { cells, exitCode } = await runMatrix(f.deps, f.config);
+		expect(failed(cells)).toEqual([]);
+		expect(exitCode).toBe(0);
+		expect(cells.map((c) => c.id)).toEqual([
+			"host-key",
+			"attach",
+			"host-add",
+			"host-doctor",
+			"claim",
+			"app-install",
+			"ui-open",
+			"ui-snapshot",
+			"release",
+			"device-isolation",
+			"device-gone",
+			"attach-stop",
+		]);
+		expect(find(f, "claim").words).toStartWith("claim android --host loop");
+		expect(find(f, "app ensure").words).toBe("app ensure android --lease L1 --kind release --no-build --no-eas --json");
+	});
+
+	test("the laptop's adb is the logging shim: no SDK variable points past it, and the host keeps them", async () => {
+		const f = android();
+		await runMatrix(f.deps, f.config);
+		expect(find(f, "claim").env.ANDROID_HOME).toBeUndefined();
+		expect(find(f, "host attach").env.ANDROID_HOME).toBe("/sdk");
+		expect(f.files.get("/work/shim/adb")).toContain("/sdk/platform-tools/adb");
+	});
+
+	test("a host that reports no adb or emulator fails host-doctor", async () => {
+		const f = android((w) =>
+			w.startsWith("host doctor")
+				? ok({ ok: true, checks: [{ name: "android", ok: true, warning: true, detail: "adb not found" }] })
+				: undefined
+		);
+		const { cells } = await runMatrix(f.deps, f.config);
+		expect(failed(cells)).toEqual(["host-doctor"]);
+		expect(cells.find((c) => c.id === "host-doctor")?.detail).toContain("adb not found");
+	});
+
+	test("an emulator still listed after release fails device-gone", async () => {
+		const f = android((w) =>
+			w.endsWith("adb devices") ? { code: 0, stdout: "emulator-5554\tdevice\n", stderr: "" } : undefined
+		);
+		const { cells } = await runMatrix(f.deps, f.config);
+		expect(failed(cells)).toEqual(["device-gone"]);
+	});
+
+	test("with no SDK or no AVD every cell is skipped, the run is green and nothing is started", async () => {
+		const noSdk = android();
+		noSdk.files.delete(SDK);
+		const noAvd = android((w) => (w.endsWith("-list-avds") ? { code: 0, stdout: "\n", stderr: "" } : undefined));
+		for (const [f, why] of [
+			[noSdk, "no Android SDK"],
+			[noAvd, "no AVD"],
+		] as const) {
+			const { cells, exitCode } = await runMatrix(f.deps, f.config);
+			expect(exitCode).toBe(0);
+			expect(cells.every((c) => c.status === "skipped" && c.detail?.includes(why))).toBe(true);
+			expect(f.calls.some((c) => c.words.startsWith("host "))).toBe(false);
+		}
+	});
+});
+
+describe("runMatrix against a host on another machine", () => {
+	const remote = () =>
+		fake(
+			(w) =>
+				w.startsWith("host ls")
+					? ok({ hosts: [{ name: "ci", ssh: { user: "runner", hostname: "100.64.0.1", port: 2222 }, addedAt: 1 }] })
+					: undefined,
+			{
+				route: "host-add",
+				hostAdd: { name: "ci", args: ["--ssh", "runner@100.64.0.1:2222", "--host-key", "k", "--granted"] },
+				proxyCommand: "tailscale nc %h %p",
+			}
+		);
+
+	test("adds the given host through the proxy and drives it, starting and checking nothing on this machine", async () => {
+		const f = remote();
+		const { cells, exitCode } = await runMatrix(f.deps, f.config);
+		expect(failed(cells)).toEqual([]);
+		expect(exitCode).toBe(0);
+		expect(find(f, "host add").words).toBe(
+			"host add ci --ssh runner@100.64.0.1:2222 --host-key k --granted --proxy-command tailscale nc %h %p --json"
+		);
+		const ids = cells.map((c) => c.id);
+		for (const local of ["attach", "attach-stop", "device-gone", "app-dev"] as const) expect(ids).not.toContain(local);
+		expect(ids).toEqual(expect.arrayContaining(["claim", "app-simulator", "spec", "view-frame", "release"]));
+		expect(find(f, "claim").words).toContain("--host ci --wait 20m");
+	});
+});
+
 describe("parseArgs", () => {
+	test("takes a platform and a host add line, which fixes the route", () => {
+		expect(parseArgs(["--work", "/w", "--platform", "android"])).toMatchObject({ data: { platform: "android" } });
+		const line = "warden host add ci --ssh a@b --host-key k --granted";
+		expect(parseArgs(["--work", "/w", "--host-add", line, "--proxy-command", "nc %h %p"])).toMatchObject({
+			data: { route: "host-add", hostAdd: { name: "ci" }, proxyCommand: "nc %h %p" },
+		});
+		expect(parseArgs(["--work", "/w", "--host-add", "nonsense"]).success).toBe(false);
+		expect(parseArgs(["--work", "/w", "--host-add", line, "--route", "relay"]).success).toBe(false);
+		expect(parseArgs(["--work", "/w", "--platform", "android", "--route", "relay"]).success).toBe(false);
+		expect(parseArgs(["--work", "/w", "--proxy-command", "nc"]).success).toBe(false);
+	});
+
 	test("takes the route, ssh when none is named", () => {
 		expect(parseArgs(["--work", "/w"])).toMatchObject({ data: { route: "ssh" } });
 		expect(parseArgs(["--work", "/w", "--route", "relay"])).toMatchObject({ data: { route: "relay" } });
@@ -395,7 +531,7 @@ describe("parseArgs", () => {
 	test("reads the work dir, the builds to seed and the deadline", () => {
 		expect(parseArgs(["--work", "/w", "--seed-builds", "/b", "--deadline-min", "30"])).toEqual({
 			success: true,
-			data: { workDir: "/w", seedBuilds: "/b", deadlineMin: 30, route: "ssh" },
+			data: { workDir: "/w", seedBuilds: "/b", deadlineMin: 30, route: "ssh", platform: "ios" },
 		});
 	});
 
