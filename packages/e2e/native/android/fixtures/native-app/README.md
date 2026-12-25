@@ -8,7 +8,7 @@ A one-screen app in plain Android views (Java; no React Native, no Compose, no n
 bun packages/e2e/native/android/scripts/fixtures/build-native-app.ts   # from the repo root -> packages/e2e/native/android/dist-fixture/native-fixture.apk
 ```
 
-No Gradle, no network. Needs an Android SDK (`ANDROID_HOME`: build-tools with `aapt2`, `d8`, `zipalign`, `apksigner`, and a `platforms/android-30+`) and a JDK. The APK is debuggable and signed with a key generated for the build; neither is committed. Intermediates go to a new `warden-native-fixture-*` directory under the system temp dir on each build.
+No Gradle, no network. Needs an Android SDK (`ANDROID_HOME`: build-tools with `aapt2`, `d8`, `zipalign`, `apksigner`, and a `platforms/android-30+`) and a JDK (`JAVA_HOME`, else `java`, `javac` and `keytool` on `PATH`). The APK is debuggable and signed with a key generated for the build; neither is committed. Intermediates go to a new `warden-native-fixture-*` directory under the system temp dir on each build.
 
 The package is `nz.co.warden.fixture.nativeapp` (`native` alone is a Java keyword). The launcher activity is `.MainActivity`.
 
@@ -21,24 +21,26 @@ The package is `nz.co.warden.fixture.nativeapp` (`native` alone is a Java keywor
 | `EditText` | `native_input` | `Message field` | hint `Type here` |
 | `TextView` | `native_echo` | `Echoed message` | `echo:` then what was typed |
 
-## Selectors, from the code
+## Selectors
 
-`packages/e2e/src/driver/android/uiautomator.ts`: `id` is `resource-id` without `<pkg>:id/`; `label` is `content-desc`. Both Android snapshot paths (`warden-uiad` and the `uiautomator dump` fallback) build elements from these same attributes. `screen/nodes.ts`: the accessible name is `content-desc`, else the text. `screen/selector.ts`: `id=` is exact, `label=` / `text=` / `value=` are case-insensitive substrings.
+Confirmed on 2026-12-25 with warden `0.22.0-alpha.20261225155616` (built from `develop` 623085d) on emulator `warden-pixel-10-1`, with the run below: once on a local device (`--udid`) and once through a loopback warden host (`claim android --host`, `app install --lease`), with identical results.
 
-| Selector | Expected | Why |
+| Selector | Result | Why |
 |---|---|---|
-| `id=native_increment` | matches | stripped resource-id |
-| `id=nz.co.warden.fixture.nativeapp:id/native_increment` | no match | the prefix is stripped before comparing |
-| `label="Increment counter"` | matches | content-desc is the name |
-| `label="Add one"` | no match | the name is content-desc, not the text |
-| `text="Add one"` | matches | `text=` looks at content-desc, text and value |
-| `text="Increment counter"` | matches | same |
+| `id=native_increment` | matches | `id` is the bare `resource-id` name, compared exactly |
+| `id=nz.co.warden.fixture.nativeapp:id/native_increment` | matches nothing | the `<package>:id/` prefix is stripped before comparing |
+| `label="Increment counter"` | matches | `label=` is a case-insensitive substring of the `contentDescription` |
+| `label="Add one"` | matches nothing | with a description set, `label=` does not see the visible text |
+| `text="Add one"` | matches | `text=` matches the visible text |
+| `text="Increment counter"` | matches | and the description |
 | `role=button label=increment` | matches | `Button` is `button` |
 | `id=native_count text="count 1"` | matches after one press | how to read the counter |
-| `get id=native_count text` | prints `Counter value`, not `count 1` | `get text` is the name first |
-| `get id=native_input value` | prints the typed text | inputs carry their text as `value` |
+| `get id=native_count text` | prints `Counter value` | `ui get <sel> text` prints the `contentDescription` when one is set, not the visible text |
+| `get id=native_input value` | prints `hello` after the fill | inputs carry their text as `value` |
 
-None of these has been confirmed on a device yet.
+The mapping is in `packages/e2e/src/driver/android/uiautomator.ts` and the matching in `packages/e2e/src/screen/selector.ts`.
+
+Not run: a `*.e2e.ts` spec against this app, a Compose app, the build on Linux.
 
 ## Device run
 
