@@ -15,8 +15,10 @@ export type DevSessionRecord = {
 	/** the `warden dev` process; a dead pid makes the record stale */
 	pid: number;
 	platform: "ios" | "android";
-	/** simulator udid / emulator serial */
+	/** simulator udid / emulator serial (a `--host` session: the host's) */
 	deviceId: string;
+	/** `dev --host`: the host the device is on; Metro and the log are here */
+	host?: string;
 	port: number;
 	metroUrl: string;
 	/** where `metro.log` / `warden.log` / broker files live */
@@ -42,6 +44,7 @@ export function parseDevSession(value: unknown): DevSessionRecord | undefined {
 	if (r.platform !== "ios" && r.platform !== "android") return undefined;
 	if (r.brokerSocket !== undefined && !nonEmpty(r.brokerSocket)) return undefined;
 	if (r.controlSocket !== undefined && !nonEmpty(r.controlSocket)) return undefined;
+	if (r.host !== undefined && !nonEmpty(r.host)) return undefined;
 	return {
 		version: 1,
 		leaseId: r.leaseId as string,
@@ -55,6 +58,7 @@ export function parseDevSession(value: unknown): DevSessionRecord | undefined {
 		startedAt: r.startedAt as string,
 		...(nonEmpty(r.brokerSocket) ? { brokerSocket: r.brokerSocket } : {}),
 		...(nonEmpty(r.controlSocket) ? { controlSocket: r.controlSocket } : {}),
+		...(nonEmpty(r.host) ? { host: r.host } : {}),
 	};
 }
 
@@ -152,7 +156,8 @@ export function updateDevSession(
 }
 
 function describeSession(session: DevSessionRecord): string {
-	return `${session.deviceId} (${session.platform}, :${session.port}, ${session.projectRoot})`;
+	const where = session.host === undefined ? "" : ` on ${session.host}`;
+	return `${session.deviceId}${where} (${session.platform}, :${session.port}, ${session.projectRoot})`;
 }
 
 /**

@@ -33,7 +33,7 @@ type Env = Record<string, string | undefined>;
 export const metroLogUnavailable = (logDir: string): MetroLogsError => ({
 	code: "metro_log_unavailable",
 	message: `no Metro log at ${join(logDir, "metro.log")}`,
-	hint: "Metro output is only recorded by the `warden dev` dashboard (a terminal, no --no-tui / --json); run it there",
+	hint: "Metro output is recorded by the `warden dev` dashboard (a terminal, no --no-tui / --json) and by `dev --host` with --json or without a terminal",
 });
 
 /** The tail of `path` (at most `MAX_METRO_LOG_BYTES`), cut to whole lines, with the file's size and mtime. */

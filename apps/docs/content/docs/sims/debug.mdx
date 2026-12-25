@@ -43,7 +43,7 @@ warden ui reload
 
 Every command takes `--udid` (default: the only live dev session) and `--json`.
 
-`warden dev logs` reads Metro's terminal output, which only the dashboard records. A `--json` or `--no-tui` run answers `metro_log_unavailable`.
+`warden dev logs` reads Metro's terminal output, which the dashboard records. A `--json` or `--no-tui` run answers `metro_log_unavailable`, except `warden dev --host`, which records it with `--json` or without a terminal ([Hosts](/docs/sims/hosts)).
 
 ## Logpoints
 
