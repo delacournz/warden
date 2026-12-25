@@ -1,7 +1,8 @@
 import type { BatchPreset } from "@delacour/warden-core/batch/preset";
+import { DEFAULT_E2E_KIND } from "@delacour/warden-core/builds/kinds";
 import type { Platform } from "@delacour/warden-core/types";
 import type { ClaimFlagValues, PhysicalOptionValues } from "../claim-flags";
-import type { AppFlagValues } from "../lease-session";
+import type { AppFlagValues, LeaseArgs } from "../lease-session";
 
 /**
  * What `warden run --host` / `warden batch --host` can't do. A host run claims and installs over the host's warden:
@@ -51,8 +52,28 @@ const REFUSALS: readonly Refusal[] = [
 	{ on: (i) => i.opts.clean === true, what: "--clean" },
 ];
 
+export const HOST_NO_DEV =
+	"--host can't run a dev build (it needs Metro, which a host run has none of): use --kind simulator (the default) or release, or a --variant that embeds its JS";
+
+/** A dev build asked for by flag or preset; `--variant` wins over the preset's `app.kind`, as `--kind` does. */
+function wantsDevBuild({ opts, preset }: HostFlagInput): boolean {
+	if (opts.variant === "dev") return true;
+	const kind = opts.kind ?? (opts.variant === undefined ? preset?.kind : undefined);
+	return kind === "dev";
+}
+
+/**
+ * The build `--app` sends to a host. With neither a kind nor a variant it is the preset's `app.kind`, else the
+ * `simulator` build as `e2e --host`: the project's own build is its dev build on a default project.
+ */
+export function hostApp(app: NonNullable<LeaseArgs["app"]>, preset: BatchPreset | undefined): LeaseArgs["app"] {
+	if (app.kind !== undefined || app.variant !== undefined) return app;
+	return { ...app, kind: preset?.kind ?? DEFAULT_E2E_KIND };
+}
+
 /** The first flag or preset setting a host run can't honour, as the error to print. `--port` is judged apart. */
 export function hostFlagRefusal(input: HostFlagInput): string | undefined {
+	if (wantsDevBuild(input)) return HOST_NO_DEV;
 	const found = REFUSALS.find((r) => r.on(input));
 	return found ? `--host does not support ${found.what}` : undefined;
 }

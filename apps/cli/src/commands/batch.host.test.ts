@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { putHost } from "@delacour/warden-core/hosts/registry";
@@ -12,7 +12,13 @@ import { type Harness, harness } from "./batch.testing";
 let ctx: TestContext;
 afterEach(() => ctx?.cleanup());
 
-type HostHarness = Harness & { installed: string[]; keptAlive: string[]; built: number };
+type HostHarness = Harness & {
+	installed: string[];
+	keptAlive: string[];
+	built: number;
+	/** the build each run asked for */
+	asked: Array<{ kind?: string; variant?: string }>;
+};
 
 function setup(argv: string[], opts: { relayed?: boolean; config?: string } = {}): FakeHost {
 	const host = fakeHost();
@@ -29,10 +35,11 @@ function setup(argv: string[], opts: { relayed?: boolean; config?: string } = {}
 }
 
 function hostHarness(opts: Parameters<typeof harness>[0] = {}): HostHarness {
-	const out: HostHarness = Object.assign(harness(opts), { installed: [], keptAlive: [], built: 0 });
+	const out: HostHarness = Object.assign(harness(opts), { installed: [], keptAlive: [], built: 0, asked: [] });
 	out.deps.hostReady = async () => new Map();
-	out.deps.buildApp = async () => {
+	out.deps.buildApp = async (_ctx, _owner, _platform, app) => {
 		out.built++;
+		out.asked.push(app);
 		return { success: true, data: { appPath: "/cache/App.app", hash: "h1", source: "cache", installed: false } };
 	};
 	out.deps.installOnHost = async (_ctx, lease) => {
@@ -53,6 +60,13 @@ const until = async (cond: () => boolean): Promise<void> => {
 
 const BASE = ["ios", "--host", "mini", "--count", "2", "--jobs", "a,b"];
 const CMD = ["--", "echo", "{job}", "{udid}"];
+
+const preset = (app: string): void => {
+	writeFileSync(
+		join(ctx.cwd, "warden.config.ts"),
+		`export default { batches: { e2e: { platform: "ios", app: ${app}, jobs: ["a"], cmd: ["true"] } } };\n`
+	);
+};
 
 describe("warden batch --host", () => {
 	test("claims on the host and gives each job its device there", async () => {
@@ -94,6 +108,48 @@ describe("warden batch --host", () => {
 		expect(h.built).toBe(1);
 		expect(h.installed.sort()).toEqual(["HOST-UDID-1", "HOST-UDID-2"]);
 		expect(h.jobs()[0]?.opts.env.WARDEN_APP_PATH).toBe("/host/uploads/h1/App.app");
+	});
+
+	test.each([
+		[["--app"], { kind: "simulator" }],
+		[["--app", "--kind", "release"], { kind: "release" }],
+		[["--app", "--variant", "e2e"], { variant: "e2e" }],
+	])("%p builds what runs without Metro", async (flags, build) => {
+		setup([...BASE, ...flags, ...CMD]);
+		const h = hostHarness();
+		expect(await run(h)).toBe(0);
+		expect(h.asked).toHaveLength(1);
+		expect(h.asked[0]).toMatchObject(build);
+		if ("variant" in build) expect(h.asked[0]?.kind).toBeUndefined();
+	});
+
+	test.each([[["--app", "--kind", "dev"]], [["--app", "--variant", "dev"]]])(
+		"%p is refused before any claim: a dev build needs Metro",
+		async (flags) => {
+			const host = setup([...BASE, ...flags, ...CMD]);
+			const h = hostHarness();
+			expect(await run(h)).toBe(1);
+			expect(said()).toContain("needs Metro");
+			expect(said()).toContain("--kind simulator");
+			expect(host.remote).toEqual([]);
+			expect(h.built).toBe(0);
+		}
+	);
+
+	test("a preset's app.kind is the build sent", async () => {
+		setup(["e2e", "--host", "mini"]);
+		preset(`{ kind: "release" }`);
+		const h = hostHarness();
+		expect(await run(h)).toBe(0);
+		expect(h.asked[0]).toMatchObject({ kind: "release" });
+	});
+
+	test.each([[`{ kind: "dev" }`], [`{ variant: "dev" }`]])("a preset's app %s is refused", async (app) => {
+		const host = setup(["e2e", "--host", "mini"]);
+		preset(app);
+		expect(await run(hostHarness())).toBe(1);
+		expect(said()).toContain("needs Metro");
+		expect(host.remote).toEqual([]);
 	});
 
 	test("a failing job still releases", async () => {

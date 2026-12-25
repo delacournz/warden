@@ -261,7 +261,7 @@ warden ui snapshot -i
 
 A job may only drive a device its own `warden` owns. An agent session or CI is the same owner in every job. From a plain terminal, give the run a session id (`WARDEN_SESSION_ID=my-run warden batch …`), or the job gets `device_foreign`.
 
-`--app` sends and installs the project's build first. Use a simulator or release build: a dev client has no Metro there. What would need your machine is refused before anything is claimed: ports, `serve`, `--record`, physical devices, biometrics, camera, headless and slim flags, the Keychain ACL shim and install modes. A runner reached through the relay takes at most 6 devices.
+`--app` sends and installs the project's build first. Unless you pass `--kind release` or a `--variant`, it is the `simulator` build, as for `e2e --host`. A dev build is refused (`--kind dev`, `--variant dev`): it needs Metro, which a host run does not have. What would need your machine is refused before anything is claimed: ports, `serve`, `--record`, physical devices, biometrics, camera, headless and slim flags, the Keychain ACL shim and install modes. A runner reached through the relay takes at most 6 devices.
 
 ## Run a dev client on a host
 

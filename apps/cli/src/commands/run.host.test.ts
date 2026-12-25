@@ -119,6 +119,13 @@ describe("warden run --host", () => {
 		expect(await running).toBe(0);
 	});
 
+	test("--app --kind dev is refused before any claim", async () => {
+		const host = setup(["ios", "--host", "mini", "--app", "--kind", "dev", "--", "true"]);
+		expect(await run(harness())).toBe(1);
+		expect(said()).toContain("needs Metro");
+		expect(host.remote).toEqual([]);
+	});
+
 	test("Ctrl-C while the command runs releases and exits 130", async () => {
 		const host = setup(ARGV);
 		const h = harness();

@@ -5,7 +5,7 @@ import type { LeaseArgs } from "../lease-session";
 import { note, reportError } from "../output";
 import type { HostClaimFlags } from "./claim";
 import { hostForCommand, lookupHost } from "./remote";
-import { HOST_NO_PORT, type HostFlagInput, hostFlagRefusal } from "./run-flags";
+import { HOST_NO_PORT, type HostFlagInput, hostApp, hostFlagRefusal } from "./run-flags";
 import { type HostRunDeps, hostRun } from "./session";
 import { RELAY_NO_TUNNEL } from "./tunnel";
 
@@ -66,7 +66,7 @@ export async function hostSide(ctx: CommandContext, input: HostSideInput, deps: 
 			platform,
 			owner: resolveOwner(ctx),
 			claim: claimOf(input.opts),
-			...(input.app ? { app: input.app } : {}),
+			...(input.app ? { app: hostApp(input.app, input.preset) } : {}),
 		},
 		deps
 	);

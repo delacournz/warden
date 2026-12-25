@@ -72,7 +72,7 @@ Suite settings are defaults. A flag passed on the command line wins.
 | `--port` | the host's device can't reach a port here (only `dev --host` forwards one, for Metro); a relayed host says the `dev --host` tunnel line |
 | Skipped | a preset's `slim` / `headless` (a note each), driver warm-up, failure screenshots, elastic workers |
 | Relayed host | `--count` 6 at most |
-| `--app` | a simulator / release build: a dev client has no Metro there |
+| `--app` | with no `--kind` / `--variant` (or preset `app.kind`), the `simulator` build, as `e2e --host`; `release` and a `--variant` also work. `--kind dev`, `--variant dev` and a preset asking for either are refused (no Metro there) |
 
 A job drives its own device:
 
