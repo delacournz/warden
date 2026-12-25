@@ -111,6 +111,7 @@ async function deviceLogService(
 		deps: deps ?? realNativeLogDeps(ctx.exec, androidTools(ctx.env).adb),
 		device: { platform: driver.platform, id: driver.id },
 		held: () => leasedDevice(ctx, lease).success,
+		leasedAt: () => ctx.store().getLease(lease)?.acquiredAt,
 	});
 }
 

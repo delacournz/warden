@@ -6,3 +6,4 @@
 - A host with an older warden leaves a one-line `native.log` saying it is too old to send it. The spec result is the same.
 - Large replies from a relayed runner (a screenshot, a log) are sent in frames within the relay's size limit.
 - A `native.log` cut at its size limit now starts with a line saying how much was cut.
+- The host reads nothing from before your lease began, so a reused device does not show its previous holder's logs or crash reports.

@@ -39,6 +39,8 @@ export type NativeLogWindow = {
 	/** when the attempt started (ms since epoch) */
 	sinceMs: number;
 	nowMs: number;
+	/** nothing logged or crashed before this is read, slack included (the caller's lease began then) */
+	floorMs?: number;
 	timeoutMs?: number;
 	/** `error` keeps errors and faults only (crash reports and the crash buffer are kept whole); default everything */
 	level?: "all" | "error";
@@ -172,7 +174,9 @@ async function iosNativeLog(
 		capture.problems.push(`native log: ${proc.error}`);
 		return capture;
 	}
-	const seconds = Math.ceil((win.nowMs - win.sinceMs) / 1000) + SLACK_S;
+	const asked = Math.ceil((win.nowMs - win.sinceMs) / 1000) + SLACK_S;
+	const seconds =
+		win.floorMs === undefined ? asked : Math.max(Math.min(asked, Math.floor((win.nowMs - win.floorMs) / 1000)), 1);
 	const predicate = iosPredicate(proc.exe, win.level);
 	const show = await deps.exec(
 		[
@@ -206,7 +210,8 @@ async function iosNativeLog(
 	} else {
 		capture.problems.push(`native log: ${failed("log show", show)}`);
 	}
-	for (const report of deps.fs.listReports(deps.reportsDir)) {
+	// oldest first: `readdir` order is not age order
+	for (const report of [...deps.fs.listReports(deps.reportsDir)].sort((a, b) => a.mtimeMs - b.mtimeMs)) {
 		if (!report.name.startsWith(proc.exe ?? "") || !report.name.endsWith(".ips") || report.mtimeMs < win.sinceMs)
 			continue;
 		deps.fs.copy(join(deps.reportsDir, report.name), join(win.dir, report.name));
@@ -231,14 +236,19 @@ async function androidNativeLog(
 	const capture: NativeCapture = { files: [], problems: [], tail: [] };
 	const adb = (...args: string[]) => deps.exec([deps.adb, "-s", target.serial, ...args], { timeoutMs });
 	const pidArg = target.pkg === undefined ? [] : await androidPidArg(target.serial, target.pkg, deps, timeoutMs);
-	const since = ((win.sinceMs - SLACK_S * 1000) / 1000).toFixed(3);
+	const epoch = (ms: number) => (ms / 1000).toFixed(3);
+	const since = epoch(Math.max(win.sinceMs - SLACK_S * 1000, win.floorMs ?? 0));
 	const severity = win.level === "error" ? ["*:E"] : [];
+	// the crash buffer first: it is small, and a slow main log must not leave it without time
+	const floor = win.floorMs === undefined ? [] : ["-T", epoch(win.floorMs)];
+	const crash = await adb("logcat", "-d", "-b", "crash", "-v", "epoch", ...floor);
 	const main = await adb("logcat", "-d", "-v", "epoch", ...pidArg, "-T", since, ...severity);
-	const crash = await adb("logcat", "-d", "-b", "crash", "-v", "epoch");
 	if (main.exitCode !== 0 && crash.exitCode !== 0) {
 		capture.problems.push(`native log: ${failed("logcat", main)}`);
 		return capture;
 	}
+	// the crash buffer alone is not the log: say why the rest is missing
+	if (main.exitCode !== 0) capture.problems.push(`native log: ${failed("logcat", main)}`);
 	const sections = [
 		main.exitCode === 0 ? main.stdout : "",
 		crash.exitCode === 0 ? `--- crash buffer ---\n${crash.stdout}` : "",
