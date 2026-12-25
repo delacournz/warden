@@ -381,7 +381,8 @@ async function claimHostCommand(
 		for (const off of offs) off();
 	});
 	if (stop.signal.aborted) {
-		const claimed = outcome.success ? outcome.data.claimed.map((c) => c.lease) : [];
+		// a repeat claim's leases (same idempotency key) belong to the claim that first returned them
+		const claimed = outcome.success ? outcome.data.claimed.filter((c) => !c.existing).map((c) => c.lease) : [];
 		return abandonHostClaim(ctx, hostName, claimed);
 	}
 	if (!outcome.success) return reportHostFailure(ctx, "claim", outcome.error);

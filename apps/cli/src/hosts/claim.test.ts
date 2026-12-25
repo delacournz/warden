@@ -151,6 +151,15 @@ describe("claimOnHost", () => {
 		expect(hostLeases(ctx.db.listLeases())).toHaveLength(1);
 	});
 
+	test("a repeat claim marks the lease as one the caller already held; a first claim does not", async () => {
+		const ctx = context(() => ({ stdout: claimed() }));
+		const first = await claimOnHost(ctx, { ...input, idempotencyKey: "same", remoteArgs: [] });
+		const again = await claimOnHost(ctx, { ...input, idempotencyKey: "same", remoteArgs: [] });
+		if (!(first.success && again.success)) throw new Error("claim failed");
+		expect(first.data.claimed[0]?.existing).toBeUndefined();
+		expect(again.data.claimed[0]?.existing).toBe(true);
+	});
+
 	test("a remote lease recorded here for another owner fails the claim and releases only the new ones", async () => {
 		const remotes: string[][] = [];
 		const ctx = context((remote) => (remote[0] === "claim" ? { stdout: claimed(2) } : { stdout: "{}" }), remotes);
@@ -424,6 +433,24 @@ describe("claimOnHost, interrupted", () => {
 		expect(!r.success && r.error).toBe(INTERRUPTED);
 		expect(remotes.at(-1)).toEqual(["release", "R1", "--json"]);
 		expect(ctx.db.listLeases()).toEqual([]);
+	});
+
+	test("a repeat claim stopped the same way leaves the first claim's lease on the host alone", async () => {
+		const remotes: string[][] = [];
+		const controller = new AbortController();
+		let claimsSeen = 0;
+		const ctx = context((remote) => {
+			if (remote[0] !== "claim") return { stdout: "{}" };
+			if (++claimsSeen === 1) return { stdout: claimed() };
+			controller.abort();
+			return { exitCode: 143, stdout: claimed() };
+		}, remotes);
+		const first = await claimOnHost(ctx, { ...input, idempotencyKey: "same" });
+		expect(first.success).toBe(true);
+		const again = await claimOnHost(ctx, { ...input, idempotencyKey: "same", signal: controller.signal });
+		expect(!again.success && again.error).toBe(INTERRUPTED);
+		expect(remotes.filter((r) => r[0] === "release")).toEqual([]);
+		expect(hostLeases(ctx.db.listLeases())).toHaveLength(1);
 	});
 });
 

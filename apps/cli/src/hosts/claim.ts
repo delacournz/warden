@@ -86,7 +86,12 @@ export type HostClaimDeps = {
 	keepalive?: (ctx: CommandContext, host: string) => void;
 };
 
-export type HostClaimed = { lease: HostLease; action: string };
+export type HostClaimed = {
+	lease: HostLease;
+	action: string;
+	/** the caller already held it: a repeat claim with the same idempotency key. Not this call's to release */
+	existing?: true;
+};
 
 type RemoteClaimed = { leaseId: string; platform: Platform; udid: string; name: string; action: string };
 
@@ -185,10 +190,14 @@ async function abandonClaim(
 	host: HostRecord,
 	answered: readonly RemoteClaimed[]
 ): Promise<Result<never>> {
-	const ids = answered.map((r) => r.leaseId);
+	// a repeat claim (same idempotency key) is answered with leases an earlier claim holds here: those stay
+	const store = ctx.store();
+	const fresh = answered.filter((r) => store.findLeaseByResource(hostResource(host, r)) === undefined);
+	const ids = fresh.map((r) => r.leaseId);
 	const released =
 		ids.length > 0 && (await wardenJson(ctx, host, ["release", ...ids, "--json"], { timeoutMs: 60_000 })).success;
-	if (!released) {
+	// with no answer the host may have leased under ids this side never saw; a failed release leaves those it named
+	if (!released && (answered.length === 0 || fresh.length > 0)) {
 		note(
 			ctx,
 			`${host.name}: the claim was stopped; a lease the host made for it anyway expires after ${remoteTtl(ctx.env)}`
@@ -314,7 +323,7 @@ function recordClaimed(
 			if (existing.resource.kind !== "host-device" || !sameOwner(existing.owner, input.owner)) {
 				throw new Error(`${host.name}: remote lease ${r.leaseId} is already recorded here for another owner`);
 			}
-			return { lease: { ...existing, resource: existing.resource }, action: r.action };
+			return { lease: { ...existing, resource: existing.resource }, action: r.action, existing: true };
 		}
 		const lease = store.insertLease(
 			{

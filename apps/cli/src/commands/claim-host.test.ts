@@ -145,4 +145,17 @@ describe("warden claim --host, waiting for the device", () => {
 		expect(held.waited).toEqual([]);
 		expect(ctx.db.listLeases()).toEqual([]);
 	});
+
+	test("Ctrl-C during a repeat claim's wait keeps the lease the first claim returned", async () => {
+		const remotes: string[][] = [];
+		const ctx = context(["ios", "--host", "mac", "--idempotency-key", "k1", "--json"], remotes);
+		ctx.env.WARDEN_HOST_WARM = undefined;
+		expect(await interruptible().command.run(ctx)).toBe(0);
+		const [held] = ctx.db.listLeases();
+		expect(held?.resource.kind).toBe("host-device");
+		const { command } = interruptible((signal) => signal());
+		expect(await command.run(again(ctx, ["ios", "--host", "mac", "--idempotency-key", "k1", "--json"]))).toBe(130);
+		expect(remotes.filter((r) => r[0] === "release")).toEqual([]);
+		expect(ctx.db.listLeases().map((l) => l.id)).toEqual([held?.id ?? ""]);
+	});
 });
