@@ -72,7 +72,24 @@ function setup(extra: Partial<E2eEnv> = {}, onCall?: Parameters<typeof fakeDrive
 	return { c, driver, events, recorded };
 }
 
+describe("a gpx route on a host's device", () => {
+	test("is refused: the path is on this machine", async () => {
+		const { c, driver } = setup({ host: "mini", hostDriver: ["ssh", "mini"] });
+		const failure = await c.location.route({ gpx: "fixtures/walk.gpx" }).catch((e: unknown) => e);
+		expect((failure as E2eError).message).toContain("on a host");
+		expect(driver.callsOf("location")).toHaveLength(0);
+	});
+});
+
 describe("device.camera.set", () => {
+	test("on a host's device it is refused: a feed staged here never reaches it", async () => {
+		const { c, driver } = setup({ host: "mini", hostDriver: ["ssh", "mini"] });
+		const failure = await c.camera.set("fixtures/a.png").catch((e: unknown) => e);
+		expect(failure).toBeInstanceOf(E2eError);
+		expect((failure as E2eError).message).toContain("on a host");
+		expect(driver.callsOf("camera")).toHaveLength(0);
+	});
+
 	test("stages the asset relative to the spec, defaults to the back camera, records and emits", async () => {
 		const { c, driver, events, recorded } = setup();
 		const state = await c.camera.set("fixtures/a.png");

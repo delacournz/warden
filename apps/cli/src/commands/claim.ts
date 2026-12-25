@@ -299,29 +299,6 @@ async function claimRemoteCommand(
 export type ClaimDeps = { view?: ViewDeps };
 
 /**
- * The host `--host` names: `auto` picks one of the organization's runners (`resolveAutoHost`); any other name is a
- * local host, else the organization's runner of that name (`resolveHost`). Undefined after printing why not.
- */
-async function hostFor(
-	ctx: CommandContext,
-	name: string,
-	platform: Platform
-): Promise<{ ok: true; name: string } | { ok: false; code: number }> {
-	const { AUTO_HOST } = await import("../hosts/cloud");
-	const { reportAutoHostFailure, reportHostFailure, resolveAutoHost, resolveHost } = await import("../hosts/remote");
-	if (name === AUTO_HOST) {
-		const auto = await resolveAutoHost(ctx, platform);
-		if (!auto.success) return { ok: false, code: reportAutoHostFailure(ctx, "claim", auto.error) };
-		if (auto.data.note !== undefined) note(ctx, auto.data.note);
-		return { ok: true, name: auto.data.host.name };
-	}
-	const resolved = await resolveHost(ctx, name);
-	if (!resolved.success) return { ok: false, code: reportHostFailure(ctx, "claim", resolved.error) };
-	if (resolved.data.note !== undefined) note(ctx, resolved.data.note);
-	return { ok: true, name: resolved.data.host.name };
-}
-
-/**
  * `claim --host <name|auto>`: the host's warden claims (allocation, boot and capacity are the host's), each device it
  * leased is a local `host-device` lease, and a keepalive renews the host's short leases while the local ones live.
  * With `--view`, the device then opens in the viewer (`warden view`) and closing it releases the lease, here and there.
@@ -336,7 +313,7 @@ async function claimHostCommand(
 	deps: ClaimDeps
 ): Promise<number> {
 	const { color } = ctx.ui;
-	const host = await hostFor(ctx, hostArg, platform);
+	const host = await (await import("../hosts/remote")).hostForCommand(ctx, "claim", hostArg, platform);
 	if (!host.ok) return host.code;
 	const hostName = host.name;
 	if (!opts.json) heading(ctx, "claim", `${platform} · host ${hostName}`);

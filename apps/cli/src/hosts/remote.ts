@@ -25,6 +25,8 @@ export type RunOnHostOptions = {
 	onLine?: (line: string) => void;
 	/** a relayed runner's own refusal (stderr + exit 2, no JSON) comes back as `hostRefused`, for `reportHostFailure` */
 	passRefusal?: true;
+	/** aborting ends the ssh (or relay dial) */
+	signal?: AbortSignal;
 };
 
 /** The claim code (so the exit code) each relay failure carries. Only `unreachable` is retried. */
@@ -141,6 +143,7 @@ export async function runOnHost(
 	const result = await ctx.exec(argv, {
 		timeoutMs: opts.timeoutMs ?? 60_000,
 		...(opts.onLine ? { onLine: opts.onLine } : {}),
+		...(opts.signal ? { signal: opts.signal } : {}),
 	});
 	const failure = hostTransportFailure(host, result.exitCode, result.stderr);
 	return failure !== undefined ? err(failure) : ok(result);
@@ -354,4 +357,23 @@ export async function resolveAutoHost(
 	const recorded = await recordRunner(ctx, name, runner, authed.data);
 	if (!recorded.success) return fail(recorded.error);
 	return ok({ host: recorded.data, note: `--host ${AUTO_HOST}: using runner ${name}` });
+}
+
+/** `--host <name|auto>` for a command: the host's name here (its note printed), or the exit code of why there is none. */
+export async function hostForCommand(
+	ctx: CommandContext,
+	scope: string,
+	name: string,
+	platform: Platform
+): Promise<{ ok: true; name: string } | { ok: false; code: number }> {
+	if (name === AUTO_HOST) {
+		const auto = await resolveAutoHost(ctx, platform);
+		if (!auto.success) return { ok: false, code: reportAutoHostFailure(ctx, scope, auto.error) };
+		if (auto.data.note !== undefined) note(ctx, auto.data.note);
+		return { ok: true, name: auto.data.host.name };
+	}
+	const resolved = await resolveHost(ctx, name);
+	if (!resolved.success) return { ok: false, code: reportHostFailure(ctx, scope, resolved.error) };
+	if (resolved.data.note !== undefined) note(ctx, resolved.data.note);
+	return { ok: true, name: resolved.data.host.name };
 }

@@ -14,6 +14,8 @@ import {
 } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
+import { INTERRUPTED } from "../lease-session";
+import { note } from "../output";
 import { hostRefused, isRetryableHostFailure, lookupHost, remoteFailure, wardenJson } from "./remote";
 
 /** How long a lease on the host lives without a renewal: short, so a laptop that vanishes frees the device soon. */
@@ -67,6 +69,8 @@ export type HostClaimInput = {
 	remoteArgs: readonly string[];
 	/** each line the host prints while it waits (queue, boot); its JSON answer is held back */
 	onWait?: (line: string) => void;
+	/** an interrupted run: ends the claim's ssh, sends no other, and releases what the host answered with */
+	signal?: AbortSignal;
 };
 
 export type HostClaimDeps = { uuid?: () => string; retryDelayMs?: number; sleep?: (ms: number) => Promise<void> };
@@ -152,10 +156,48 @@ async function claimWithRetries(
 			timeoutMs: 30 * 60_000,
 			passRefusal: true,
 			...(onLine ? { onLine } : {}),
+			...(input.signal ? { signal: input.signal } : {}),
 		});
 		if (ran.success || !isRetryableHostFailure(ran.error) || attempt >= CLAIM_TRIES) return ran;
 		await sleep(deps.retryDelayMs ?? RETRY_DELAY_MS);
+		// the Ctrl-C that killed ssh reads as unreachable
+		if (input.signal?.aborted) return ran;
 	}
+}
+
+/**
+ * The end of an interrupted claim: release what the host answered with. With no answer (ssh was killed) the host may
+ * still lease a device, under ids this side never saw: its TTL frees it.
+ */
+async function abandonClaim(
+	ctx: CommandContext,
+	host: HostRecord,
+	answered: readonly RemoteClaimed[]
+): Promise<Result<never>> {
+	const ids = answered.map((r) => r.leaseId);
+	const released =
+		ids.length > 0 && (await wardenJson(ctx, host, ["release", ...ids, "--json"], { timeoutMs: 60_000 })).success;
+	if (!released) {
+		note(
+			ctx,
+			`${host.name}: the claim was stopped; a lease the host made for it anyway expires after ${remoteTtl(ctx.env)}`
+		);
+	}
+	return err(INTERRUPTED);
+}
+
+/** {@link claimWithRetries}, except that an interrupted run never sends it, or gives back what it got. */
+async function claimUnlessInterrupted(
+	ctx: CommandContext,
+	host: HostRecord,
+	args: readonly string[],
+	input: HostClaimInput,
+	deps: HostClaimDeps
+): ReturnType<typeof wardenJson> {
+	if (input.signal?.aborted) return err(INTERRUPTED);
+	const ran = await claimWithRetries(ctx, host, args, input, deps);
+	if (!input.signal?.aborted) return ran;
+	return abandonClaim(ctx, host, (ran.success && parseClaimed(ran.data.json)) || []);
 }
 
 /**
@@ -187,7 +229,7 @@ export async function claimOnHost(
 		...(input.label !== undefined ? ["--label", input.label] : []),
 		...input.remoteArgs,
 	];
-	const ran = await claimWithRetries(ctx, host, args, input, deps);
+	const ran = await claimUnlessInterrupted(ctx, host, args, input, deps);
 	if (!ran.success) return ran;
 	const { exitCode, json } = ran.data;
 	const remote = exitCode === 0 ? parseClaimed(json) : undefined;

@@ -12,7 +12,7 @@ import { type ClockRecorder, leaseClockRecorder } from "./clock-recorder";
 import type { Driver, DriverResult } from "./driver.types";
 import { type OpenIosDeviceDriverOptions, openIosDeviceDriver } from "./ios/device/device-driver";
 import { type OpenIosDriverOptions, openIosDriver } from "./ios/ios-driver";
-import { stdioTransport } from "./ios/simd-transport";
+import { stdioTransport, wardenSafeSpawn } from "./ios/simd-transport";
 import { lazyLeaseNetworkProxy, type NetworkProxyPort } from "./network-proxy";
 import { connectRemoteDriver } from "./remote/remote-client";
 
@@ -140,7 +140,8 @@ export function deviceOptions(env: E2eEnv, deps: OpenDriverDeps, debug: boolean)
  */
 async function openHostDriver(env: E2eEnv, cmd: readonly string[]): DriverResult<Driver> {
 	const client = await connectRemoteDriver({
-		transport: stdioTransport({ cmd }),
+		// on a relayed host the command starts with warden itself
+		transport: stdioTransport({ cmd, spawn: wardenSafeSpawn }),
 		label: env.host ?? "host",
 		readyTimeoutMs: 30_000,
 	});
