@@ -146,9 +146,8 @@ describe("runMatrix", () => {
 		expect(laptop.WARDEN_GOLDEN).toBe("0");
 		expect(host.WARDEN_GOLDEN).toBe("0");
 		expect(JSON.parse(f.files.get("/work/host/host-matrix-env.json") ?? "{}")).toMatchObject({
-			PATH: "/usr/bin",
-			WARDEN_CAPACITY_HEADROOM_GB: "1",
-			WARDEN_GOLDEN: "0",
+			restore: { WARDEN_CAPACITY_HEADROOM_GB: "1", WARDEN_GOLDEN: "0" },
+			expect: { PATH: "/usr/bin" },
 		});
 		expect(f.files.get("/work/shim/xcrun")).toContain("exit 97");
 	});

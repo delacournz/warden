@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 /**
  * The matrix's host-side `warden`. `host attach` writes a forced command that re-runs the script it was started as,
- * and sshd hands that command a bare env. This restores what the host needs (PATH, DEVELOPER_DIR, capacity headroom)
- * from `$WARDEN_HOME/host-matrix-env.json`, which `run.ts` writes.
+ * and sshd hands that command a bare env. `attach` bakes its own tool env into the command: this refuses to serve
+ * without it, so the matrix fails if that stops. It restores only the matrix's own settings (capacity headroom, no
+ * golden, no telemetry) from `$WARDEN_HOME/host-matrix-env.json`, which `run.ts` writes.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOST_ENV_FILE, HOST_ENV_MARKER, pickHostEnv } from "./host-env";
+import { HOST_ENV_FILE, HOST_ENV_MARKER, missingToolEnv, pickHostEnv } from "./host-env";
 
 const cli = join(import.meta.dir, "..", "..", "apps", "cli", "src", "cli.ts");
 const args = process.argv.slice(2);
@@ -42,4 +43,10 @@ if (!existsSync(file) || !existsSync(cli)) {
 	process.exit(1);
 }
 const saved: unknown = JSON.parse(readFileSync(file, "utf8"));
-process.exit(await reExec({ ...process.env, ...pickHostEnv(saved), [HOST_ENV_MARKER]: "1" }));
+const missing = missingToolEnv(saved, process.env);
+if (missing.length > 0) {
+	process.stderr.write(`host-warden: host attach did not hand the served warden ${missing.join(", ")}\n`);
+	process.exit(1);
+}
+const restore: unknown = typeof saved === "object" && saved !== null ? Reflect.get(saved, "restore") : undefined;
+process.exit(await reExec({ ...process.env, ...pickHostEnv(restore), [HOST_ENV_MARKER]: "1" }));
