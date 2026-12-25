@@ -20,6 +20,9 @@ on:
       minutes:
         description: "How long to keep the host up (at most 120)"
         default: "60"
+      version:
+        description: "warden to install on the runner: an npm version or dist-tag (`latest`, `alpha`, `0.22.0`)"
+        default: latest
 
 permissions:
   contents: read
@@ -32,10 +35,12 @@ jobs:
       LAPTOP_KEY: ${{ inputs.laptop_key }}
       HOST_NAME: ${{ inputs.name }}
       MINUTES: ${{ inputs.minutes }}
+      WARDEN_VERSION: ${{ inputs.version }}
     steps:
       - name: Install warden
         run: |
-          npm install --global @delacour/warden
+          case "$WARDEN_VERSION" in ''|*[!A-Za-z0-9.-]*) echo "version must be an npm version or dist-tag" >&2; exit 1;; esac
+          npm install --global "@delacour/warden@$WARDEN_VERSION"
           warden version
           warden doctor --fetch-helper
 
