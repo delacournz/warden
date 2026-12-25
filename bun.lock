@@ -261,6 +261,16 @@
         "typescript": "^5.9.3",
       },
     },
+    "scripts/host-matrix": {
+      "name": "@delacour/warden-host-matrix",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@delacour/warden-core": "workspace:*",
+        "@delacour/warden-tsconfig": "workspace:*",
+        "@delacour/warden-types": "workspace:*",
+        "typescript": "^5.9.3",
+      },
+    },
     "scripts/release": {
       "name": "@delacour/warden-release",
       "version": "0.1.0",
@@ -550,6 +560,8 @@
     "@delacour/warden-e2e-bench": ["@delacour/warden-e2e-bench@workspace:packages/e2e-bench"],
 
     "@delacour/warden-example": ["@delacour/warden-example@workspace:apps/example"],
+
+    "@delacour/warden-host-matrix": ["@delacour/warden-host-matrix@workspace:scripts/host-matrix"],
 
     "@delacour/warden-perf": ["@delacour/warden-perf@workspace:packages/perf"],
 
