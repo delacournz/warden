@@ -1,4 +1,4 @@
-import { type DevSessionDeps, type DevSessionError, findDevSession } from "../dev-session";
+import { type DevSessionDeps, type DevSessionError, findDevSession, hostBrokerMissing } from "../dev-session";
 import type { BrokerError, BrokerResult } from "./broker.types";
 
 export type ProfileKind = "cpu" | "heap" | "react";
@@ -80,6 +80,9 @@ export function brokerSocketFor(
 		deps.sessions
 	);
 	if (!found.success) return { success: false, error: lookupError(found.error) };
+	if (found.data.host !== undefined) {
+		return { success: false, error: { code: "broker_unreachable", ...hostBrokerMissing(found.data.host) } };
+	}
 	const socket = found.data.brokerSocket;
 	if (socket === undefined) {
 		return {

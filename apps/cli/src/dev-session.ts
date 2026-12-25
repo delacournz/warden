@@ -171,6 +171,14 @@ function describeSession(session: DevSessionRecord): string {
 		: `${session.deviceId} on ${session.host} (${facts}, lease ${session.leaseId})`;
 }
 
+/** Why a `--host` session serves no devtools call: it starts no broker, and `dev enable` refuses it. */
+export function hostBrokerMissing(host: string): { message: string; hint: string } {
+	return {
+		message: `the \`dev --host\` session (${host}) has no devtools broker`,
+		hint: "`warden dev logs` reads its Metro output; devtools need a `warden dev` session on this Mac",
+	};
+}
+
 /**
  * The one live session matching `query` (`udid` = device id, `projectRoot` compared resolved). No match is
  * `no_dev_session`; more than one is `ambiguous_dev_session`, naming each so the caller can pass `--udid`.

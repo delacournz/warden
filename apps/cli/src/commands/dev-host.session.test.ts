@@ -255,6 +255,22 @@ describe("warden dev --host: the session", () => {
 		});
 	});
 
+	test("devtools lookups say a host session has no broker, not how to enable one", async () => {
+		const ctx = hostContext();
+		await session(ctx, fakeMetro(BUNDLE_OK, []), async () => {
+			const errors: ({ message: string; hint?: string } | undefined)[] = [];
+			for (const query of [{}, { udid: "HOST-UDID" }]) {
+				const broker = await resolveBroker({ env: ctx.env, ...query });
+				const profile = brokerSocketFor(ctx.env, query);
+				errors.push(broker.success ? undefined : broker.error, profile.success ? undefined : profile.error);
+			}
+			for (const error of errors) {
+				expect(error?.message).toContain("`dev --host` session (mac) has no devtools broker");
+				expect(error?.hint).not.toContain("enable");
+			}
+		});
+	});
+
 	test("dev enable says a host session has no controls", async () => {
 		const ctx = hostContext();
 		await session(ctx, fakeMetro(BUNDLE_OK, []), async () => {
