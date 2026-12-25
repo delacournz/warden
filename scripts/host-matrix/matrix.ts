@@ -13,6 +13,7 @@ export type CellId =
 	| "ui-wait"
 	| "spec"
 	| "view-frame"
+	| "app-dev"
 	| "release"
 	| "device-isolation"
 	| "device-gone"

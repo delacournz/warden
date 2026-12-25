@@ -1,7 +1,7 @@
 # The runner as its own warden host over a user-level sshd (loopback, a `WARDEN_HOME` per side): claim → push → drive →
-# one spec → view frame → release on a real simulator, one result cell each (scripts/host-matrix/run.ts). The summary
-# table and `host-matrix.json` name the cell that failed. Nightly, by hand, and on pull requests that touch the host
-# paths. Not a required check, and not part of signoff.
+# one spec → view frame → dev-client push → release on a real simulator, one result cell each
+# (scripts/host-matrix/run.ts). The summary table and `host-matrix.json` name the cell that failed. Nightly, by hand, and
+# on pull requests that touch the host paths. Not a required check, and not part of signoff.
 #
 # The app comes from the e2e action with `build-only`, so e2e.yml's build caches are restored (never saved here).
 # Runner and fork rule as in e2e.yml.
@@ -42,8 +42,8 @@ jobs:
   loopback:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ inputs.runner || vars.WARDEN_E2E_RUNNER || 'xcode-27' }}
-    # A cold native build (~70 min, warden stops it at 90) + the matrix's 45 min.
-    timeout-minutes: 140
+    # A cold native build (~70 min, warden stops it at 90) + a cold dev client (40) + the matrix's 45 min.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,6 +107,36 @@ jobs:
           artifacts: none
           warden-version: none
           artifact-name: host-matrix-build
+
+      # The `app-dev` cell pushes the example app's Debug dev client and never builds it: built here into a cache only
+      # this workflow writes (the simulator builds above are e2e.yml's), keyed on the native fingerprint.
+      - name: Fingerprint the dev client
+        id: dev-client
+        working-directory: apps/example
+        run: |
+          set -euo pipefail
+          fingerprint=$(warden app fingerprint ios --kind dev --json | jq -er '.fingerprints.ios')
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the dev client
+        id: dev-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.warden/builds/*/ios/*/dev
+          key: host-matrix-dev-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ steps.dev-client.outputs.fingerprint }}
+
+      - name: Build the dev client
+        if: steps.dev-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 40
+        working-directory: apps/example
+        run: warden app ensure ios --kind dev --no-install --no-eas
+
+      - name: Save the dev client
+        if: steps.dev-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.warden/builds/*/ios/*/dev
+          key: ${{ steps.dev-cache.outputs.cache-primary-key }}
 
       # Short on purpose: ssh keeps its control socket under the laptop side's WARDEN_HOME, and a Unix socket path is
       # capped at 104 bytes. Under $RUNNER_TEMP `warden host add` fails with "too long for Unix domain socket".
