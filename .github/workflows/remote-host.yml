@@ -64,8 +64,8 @@ jobs:
           case "$MINUTES" in ''|*[!0-9]*) echo "minutes must be a number" >&2; exit 1;; esac
           [ "$MINUTES" -le 120 ] || MINUTES=120
           ip="$(tailscale --socket="$TS_SOCKET" ip -4 | head -n1)"
-          # A running step's log can't be read through the API, so attach runs in the background and this step ends
-          # with the line to run on the laptop as a notice: `gh api repos/<owner>/<repo>/check-runs/<job id>/annotations`.
+          # A running job's log and notices can't be read through the API, so attach runs in the background and the
+          # line to run on the laptop is also an artifact: `gh run download <run id> -n host-add` while the host is up.
           nohup warden host attach --grant "$LAPTOP_KEY" --as "$HOST_NAME" --advertise "$ip" --for "${MINUTES}m" >"$RUNNER_TEMP/attach.log" 2>&1 &
           echo $! >"$RUNNER_TEMP/attach.pid"
           for _ in $(seq 60); do grep -q "warden host add " "$RUNNER_TEMP/attach.log" && break; kill -0 "$(cat "$RUNNER_TEMP/attach.pid")" 2>/dev/null || break; sleep 1; done
@@ -73,6 +73,14 @@ jobs:
           line="$(grep -m1 "warden host add " "$RUNNER_TEMP/attach.log" || true)"
           [ -n "$line" ] || { echo "warden host attach printed no host add line" >&2; exit 1; }
           echo "::notice title=warden host add::$line"
+          printf '%s\n' "$line" >"$RUNNER_TEMP/host-add.txt"
+
+      - name: Publish the host add line
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-add
+          path: ${{ runner.temp }}/host-add.txt
+          retention-days: 1
 
       - name: Keep the host up
         run: |
