@@ -25,6 +25,8 @@ npm i -g @delacour/warden && warden host enroll
 
 `warden host enroll` asks for the code at a hidden prompt. It also reads it from a file (`--token-file <file>`) or from stdin, but never as an argument: an argument shows in `ps` and your shell history, so warden refuses it. It sends the code, the warden version, the operating system, the processor type and the Mac's memory and core counts. It sends no name: the runner is named in the web app, and renamed there.
 
+A code works only on the warden that made it. `warden host enroll` prints the API it will ask before it reads the code: `--api <url>`, else `$WARDEN_API_URL`, else the one your `warden login` account uses, else `https://api.warden.co.nz`. Copy the install line from the web app as it is: outside production it carries the right `--api`.
+
 warden then keeps two things on the Mac:
 
 - A **host credential**, in `~/.warden/hosts/uplink.token` (under `$WARDEN_HOME` when that is set), mode 0600, readable by that user only. It is never printed, logged or put in `--json` output.
@@ -123,6 +125,7 @@ What a member sees on the laptop, and what an owner finds on the Mac. A member g
 | `the relay: …` (exit 12) | Any other refusal from the relay, in its own words, such as too many commands open at once | Do what it says; wait for your other commands on that runner to finish |
 | `warden host uplink: refused: …` (exit 2) | The runner itself refused the command: you are signed in to another organization, the command is too long, or the runner or you have too many channels open (32 per runner, 8 per person) | Switch organization with `warden login`, or wait for your other commands to finish |
 | On the Mac: `another uplink for this runner took over (is it enrolled on another Mac too?)` | The same credential connected from somewhere else; the newest connection wins and this one stops | Keep one: `warden host service stop` on the other Mac, or enroll each Mac as its own runner |
+| On the Mac: `warden-api at … refused the enrollment code (HTTP 401: …)` | The code was used, is older than 15 minutes, or was made on another warden than the one named | Pass `--api <url>` for the warden that made the code, or ask for a new code |
 | On the Mac: `this runner's credential was revoked: warden host unenroll, then warden host enroll with a new code from the web app` | An owner or admin removed the runner in the web app. The service stops and stays stopped; the credential file is left for you to remove | `warden host unenroll`, then `warden host enroll` with a new code |
 | On the Mac: `the relay refused this runner's credential: warden host unenroll, then warden host enroll with a new code from the web app` | The relay does not accept the credential | `warden host unenroll`, then `warden host enroll` with a new code |
 | On the Mac: `not starting: this Mac is not enrolled as a runner: run warden host enroll first` | The service started with no enrollment on this Mac | `warden host enroll` with a code from the web app |
