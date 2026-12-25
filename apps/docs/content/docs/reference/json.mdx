@@ -62,6 +62,7 @@ A failed `--json` run that printed nothing of its own prints the failure envelop
 | `warden e2e --json-lines` | [`warden.e2e.event`](https://warden.co.nz/schemas/warden.e2e.event/1.json) | one event per line |
 | e2e attempt results | [`warden.e2e.result`](https://warden.co.nz/schemas/warden.e2e.result/1.json) | `<attempt>/results.jsonl` |
 | `warden app ensure` | [`warden.app.ensure`](https://warden.co.nz/schemas/warden.app.ensure/1.json) | stdout |
+| `warden app install`, `warden app ensure --artifact` | [`warden.app.install`](https://warden.co.nz/schemas/warden.app.install/1.json) | stdout |
 | `warden dev --json` | [`warden.dev`](https://warden.co.nz/schemas/warden.dev/1.json) | first stdout line |
 
 The URL pattern is `https://warden.co.nz/schemas/<schema>/<version>.json`. [`index.json`](https://warden.co.nz/schemas/index.json) lists every contract with its command and output. The other commands' `--json` output is not versioned yet; its shape can change in a minor release.

@@ -228,6 +228,18 @@ async function packageName(exec: Exec, aapt2: string, apk: string): AsyncResult<
 	return ok(/package: name='([^']+)'/.exec(res.data.stdout)?.[1]);
 }
 
+/** The package of `apk` from the SDK's `aapt2`; undefined without an SDK or when it cannot say. */
+export async function apkPackageName(
+	exec: Exec,
+	apk: string,
+	env: Record<string, string | undefined>
+): Promise<string | undefined> {
+	const found = findTools({ env, ...(env.HOME ? { home: env.HOME } : {}) });
+	if (!("tools" in found) || found.tools.aapt2 === undefined) return undefined;
+	const name = await packageName(exec, found.tools.aapt2, apk);
+	return name.success ? name.data : undefined;
+}
+
 function stageFile(from: string, stageDir: string, entry: string): void {
 	const to = join(stageDir, entry);
 	mkdirSync(dirname(to), { recursive: true });

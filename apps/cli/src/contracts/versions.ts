@@ -13,6 +13,7 @@ export const SCHEMA_VERSIONS = {
 	"warden.e2e.event": 1,
 	"warden.e2e.result": 1,
 	"warden.app.ensure": 1,
+	"warden.app.install": 1,
 	"warden.dev": 1,
 	"warden.pods.install": 1,
 	"warden.desktop": 1,
