@@ -456,6 +456,24 @@ describe("claimOnHost, waiting for the device", () => {
 		expect(lines).toContain("warden-iphone-1: ready after 96 s");
 	});
 
+	test("the host's keepalive is started before the wait: a holder killed while it waits is cleaned up after", async () => {
+		const ctx = warming(claimed());
+		const order: string[] = [];
+		const r = await claimOnHost(
+			ctx,
+			{ ...input, remoteArgs: [] },
+			{
+				keepalive: (_ctx, host) => void order.push(`keepalive ${host}`),
+				ready: async () => {
+					order.push("wait");
+					return new Map();
+				},
+			}
+		);
+		expect(r.success).toBe(true);
+		expect(order).toEqual(["keepalive mac", "wait"]);
+	});
+
 	test("WARDEN_HOST_WARM=0 hands the device back as soon as the host answers", async () => {
 		const ctx = context(() => ({ stdout: claimed() }));
 		ctx.env.WARDEN_HOST_WARM = "0";

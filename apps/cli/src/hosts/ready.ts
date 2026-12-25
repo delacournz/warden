@@ -161,7 +161,7 @@ async function pause(w: Wait, wait: number): Promise<boolean> {
 	if (!w.said) {
 		w.said = true;
 		w.opts.onWait?.(
-			`${w.lease.resource.name}: not answering yet (a simulator that has just booted can take a minute or two); waiting up to ${formatDuration(w.budget)}`
+			`${w.lease.resource.name}: not answering yet (a simulator that has just booted can take a few minutes); waiting up to ${formatDuration(w.budget)}`
 		);
 	}
 	await w.sleep(wait, w.opts.signal);

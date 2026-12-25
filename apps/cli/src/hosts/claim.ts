@@ -82,6 +82,8 @@ export type HostClaimDeps = {
 	sleep?: (ms: number) => Promise<void>;
 	/** wait until the claimed iOS devices answer (default: `awaitHostDevices`) */
 	ready?: typeof awaitHostDevices;
+	/** start the host's detached keepalive before that wait (default: `ensureKeepalive`) */
+	keepalive?: (ctx: CommandContext, host: string) => void;
 };
 
 export type HostClaimed = { lease: HostLease; action: string };
@@ -268,6 +270,9 @@ async function waitForClaimed(
 	claimed: readonly HostClaimed[]
 ): Promise<void> {
 	if (input.platform !== "ios" || input.warm === false || !hostWarmAllowed(ctx.env)) return;
+	// the wait can take minutes and the caller starts its keepalive only afterwards: one started now releases the
+	// leases, there and here, of a holder that is killed while it waits
+	(deps.keepalive ?? (await import("./keepalive")).ensureKeepalive)(ctx, input.host);
 	const wait = deps.ready ?? (await import("./ready")).awaitHostDevices;
 	await wait(
 		ctx,

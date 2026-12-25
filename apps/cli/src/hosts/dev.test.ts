@@ -17,6 +17,7 @@ type Log = string[];
 
 function deps(log: Log, over: Partial<HostDevDeps> = {}): HostDevDeps {
 	return {
+		onSignal: () => () => {},
 		claim: async () => {
 			log.push("claim");
 			return ok(LEASE);
@@ -73,6 +74,90 @@ describe("runHostDev", () => {
 			"metro:stop",
 			"release:L1,P1",
 		]);
+	});
+
+	test("Ctrl-C while the device is claimed and waited for releases it and starts nothing", async () => {
+		const log: Log = [];
+		const handlers = new Map<string, () => void>();
+		const r = await runHostDev(
+			"ios",
+			deps(log, {
+				onSignal: (name, handler) => {
+					handlers.set(name, handler);
+					return () => void handlers.delete(name);
+				},
+				claim: async (signal) => {
+					log.push("claim");
+					handlers.get("SIGINT")?.();
+					log.push(`aborted:${signal.aborted}`);
+					return ok(LEASE);
+				},
+			})
+		);
+		expect(r).toEqual({ success: true, data: { kind: "signal" } });
+		expect(log).toEqual(["claim", "aborted:true", "release:L1"]);
+		expect([...handlers.keys()]).toEqual([]);
+	});
+
+	test("Ctrl-C while the app is sent stops Metro, releases both leases and opens no tunnel", async () => {
+		const log: Log = [];
+		const handlers = new Map<string, () => void>();
+		const r = await runHostDev(
+			"ios",
+			deps(log, {
+				onSignal: (name, handler) => {
+					handlers.set(name, handler);
+					return () => void handlers.delete(name);
+				},
+				ensureApp: async () => {
+					log.push("ensure");
+					handlers.get("SIGTERM")?.();
+					return ok({ source: "cache", hash: "abc" });
+				},
+			})
+		);
+		expect(r).toEqual({ success: true, data: { kind: "signal" } });
+		expect(log).toEqual(["claim", "port", "metro:8081", "ensure", "metro:stop", "release:L1,P1"]);
+	});
+
+	test("a claim that Ctrl-C ended is a clean stop, not a failure", async () => {
+		const log: Log = [];
+		const handlers = new Map<string, () => void>();
+		const r = await runHostDev(
+			"ios",
+			deps(log, {
+				onSignal: (name, handler) => {
+					handlers.set(name, handler);
+					return () => void handlers.delete(name);
+				},
+				claim: async () => {
+					handlers.get("SIGINT")?.();
+					return err("interrupted");
+				},
+			})
+		);
+		expect(r).toEqual({ success: true, data: { kind: "signal" } });
+		expect(log).toEqual([]);
+	});
+
+	test("the bring-up's signal handlers are gone before the session is held", async () => {
+		const log: Log = [];
+		const handlers = new Map<string, () => void>();
+		let atHold: string[] = ["unset"];
+		await runHostDev(
+			"ios",
+			deps(log, {
+				onSignal: (name, handler) => {
+					handlers.set(name, handler);
+					return () => void handlers.delete(name);
+				},
+				hold: async (): Promise<HostDevEnd> => {
+					atHold = [...handlers.keys()];
+					return { kind: "signal" };
+				},
+			})
+		);
+		expect(atHold).toEqual([]);
 	});
 
 	test("a failed step releases what was taken and stops what started", async () => {
