@@ -15,7 +15,7 @@ warden works with apps that have no Expo, React Native or JavaScript: it leases 
 ## Install a built app
 
 ```bash
-U=$(warden claim ios --json | jq -r '.leases[0].udid')       # android: .serial
+U=$(warden claim ios --json | jq -r '.leases[0].udid')       # android: `claim android`, same field (it holds the serial)
 warden app install build/MyApp.app --udid $U --json           # or --lease <leaseId>, also a host's device
 warden ui open com.example.myapp --udid $U
 warden ui snapshot -i --udid $U
