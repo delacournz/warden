@@ -1,6 +1,8 @@
-# A GitHub-hosted Mac as a warden host for a while: run it, then paste the `warden host add …` line from the
-# "Attach" step's log on your laptop and use the runner's simulators (`warden claim ios --host ci`, `warden ui`,
-# `warden dev --host ci`). Get the key to paste with `warden host key` on the laptop.
+# A GitHub-hosted Mac as a warden host for a while: run it, then run the `warden host add …` line on your laptop and
+# use the runner's simulators (`warden claim ios --host ci`, `warden ui`, `warden dev --host ci`). The line is in the
+# "Attach" step's log and the run's notices; from a terminal, `gh run download <run id> -n host-add` fetches it while
+# the host is up. Get the key to paste with `warden host key` on the laptop. The first claim of a profile builds its
+# golden simulator on the runner (measured 7 to 10 minutes on a hosted runner).
 #
 # The runner has no inbound port, so it joins your tailnet with a userspace tailscaled (no root, no TUN):
 # tailnet connections to its IP arrive on its loopback, where `warden host attach` runs a user-level sshd that lets
@@ -20,22 +22,30 @@ on:
       minutes:
         description: "How long to keep the host up (at most 120)"
         default: "60"
+      version:
+        description: "warden to install on the runner: an npm version or dist-tag (`latest`, `alpha`, `0.22.0`)"
+        default: latest
+      runner:
+        description: "runs-on label for the host, e.g. xcode-27"
+        default: macos-15
 
 permissions:
   contents: read
 
 jobs:
   host:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 130
     env:
       LAPTOP_KEY: ${{ inputs.laptop_key }}
       HOST_NAME: ${{ inputs.name }}
       MINUTES: ${{ inputs.minutes }}
+      WARDEN_VERSION: ${{ inputs.version }}
     steps:
       - name: Install warden
         run: |
-          npm install --global @delacour/warden
+          case "$WARDEN_VERSION" in ''|*[!A-Za-z0-9.-]*) echo "version must be an npm version or dist-tag" >&2; exit 1;; esac
+          npm install --global "@delacour/warden@$WARDEN_VERSION"
           warden version
           warden doctor --fetch-helper
 
@@ -56,4 +66,41 @@ jobs:
           case "$MINUTES" in ''|*[!0-9]*) echo "minutes must be a number" >&2; exit 1;; esac
           [ "$MINUTES" -le 120 ] || MINUTES=120
           ip="$(tailscale --socket="$TS_SOCKET" ip -4 | head -n1)"
-          warden host attach --grant "$LAPTOP_KEY" --as "$HOST_NAME" --advertise "$ip" --for "${MINUTES}m"
+          # A running job's log and notices can't be read through the API, so attach runs in the background and the
+          # line to run on the laptop is also an artifact: `gh run download <run id> -n host-add` while the host is up.
+          export MINUTES ATTACH_IP="$ip"
+          nohup sh -c 'warden host attach --grant "$LAPTOP_KEY" --as "$HOST_NAME" --advertise "$ATTACH_IP" --for "${MINUTES}m"; echo $? >"$RUNNER_TEMP/attach.exit"' >"$RUNNER_TEMP/attach.log" 2>&1 &
+          echo $! >"$RUNNER_TEMP/attach.pid"
+          for _ in $(seq 60); do grep -q "warden host add " "$RUNNER_TEMP/attach.log" && break; kill -0 "$(cat "$RUNNER_TEMP/attach.pid")" 2>/dev/null || break; sleep 1; done
+          # what this step echoes is counted, so the last step echoes every later line once
+          shown="$(wc -l <"$RUNNER_TEMP/attach.log" | tr -d ' ')"
+          if [ "$shown" -gt 0 ]; then head -n "$shown" "$RUNNER_TEMP/attach.log"; fi
+          echo "$shown" >"$RUNNER_TEMP/attach.shown"
+          line="$(grep -m1 "warden host add " "$RUNNER_TEMP/attach.log" || true)"
+          [ -n "$line" ] || { echo "warden host attach printed no host add line" >&2; exit 1; }
+          echo "::notice title=warden host add::$line"
+          printf '%s\n' "$line" >"$RUNNER_TEMP/host-add.txt"
+
+      - name: Publish the host add line
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-add
+          path: ${{ runner.temp }}/host-add.txt
+          retention-days: 1
+
+      - name: Keep the host up
+        run: |
+          shown="$(cat "$RUNNER_TEMP/attach.shown")"
+          echo_new() {
+            total="$(wc -l <"$RUNNER_TEMP/attach.log" | tr -d ' ')"
+            [ "$total" -gt "$shown" ] || return 0
+            sed -n "$((shown + 1)),${total}p" "$RUNNER_TEMP/attach.log"
+            shown="$total"
+          }
+          while kill -0 "$(cat "$RUNNER_TEMP/attach.pid")" 2>/dev/null; do
+            sleep 5
+            echo_new
+          done
+          echo_new
+          # attach's own exit code: 0 when --for ran out, anything else fails the job
+          exit "$(cat "$RUNNER_TEMP/attach.exit" 2>/dev/null || echo 1)"
