@@ -324,7 +324,10 @@ describe("tarExtractViewer", () => {
 		writeFileSync(join(dest, "keep"), "x");
 		const result = await tarExtractViewer(bunExec, "win32-x64")(makeTgz([{ name: "readme", content: "hi" }]), dest);
 		expect(!result.success && result.error).toStartWith("warden-viewer-win32-x64.tgz has no warden-viewer.exe; ");
-		expect(!result.success && result.error).toEndWith("apps/desktop/src-tauri/target/release/warden-viewer.exe");
+		// the Windows viewer also serves WSL, where the same command would build a Linux binary
+		expect(!result.success && result.error).toEndWith(
+			"set WARDEN_VIEWER_PATH to a viewer built on Windows, not in a WSL shell (there it builds for Linux): `bun run --cwd apps/desktop tauri:build -- --no-bundle` in a warden checkout, then apps/desktop/src-tauri/target/release/warden-viewer.exe (from WSL: its /mnt/<drive>/… path)"
+		);
 		expect(readdirSync(dest)).toEqual(["keep"]);
 		expect(readdirSync(join(top, "viewer"))).toEqual(["0.4.0"]);
 	});

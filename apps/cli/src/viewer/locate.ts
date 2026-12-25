@@ -70,7 +70,12 @@ export async function fetchViewer(input: FetchViewerInput): AsyncResult<FetchedA
  */
 function buildItHint(target: ViewerTarget): string {
 	const built = `apps/desktop/src-tauri/target/release/${basename(VIEWER_BINARY[target])}`;
-	return `set WARDEN_VIEWER_PATH to a viewer built in a warden checkout: \`bun run --cwd apps/desktop tauri:build -- --no-bundle\`, then ${built}`;
+	const build = "`bun run --cwd apps/desktop tauri:build -- --no-bundle`";
+	// the Windows viewer also serves WSL, where that command would build a Linux binary
+	if (target === "win32-x64") {
+		return `set WARDEN_VIEWER_PATH to a viewer built on Windows, not in a WSL shell (there it builds for Linux): ${build} in a warden checkout, then ${built} (from WSL: its /mnt/<drive>/… path)`;
+	}
+	return `set WARDEN_VIEWER_PATH to a viewer built in a warden checkout: ${build}, then ${built}`;
 }
 
 /**
