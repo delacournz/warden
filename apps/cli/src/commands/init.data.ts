@@ -74,3 +74,15 @@ test("the app opens", async ({ app }) => {
 	// await expect(screen.getByTestId("home")).toBeVisible({ timeout: 30_000 });
 });
 `;
+
+/** Written by runs of a spec by hand (`bun test --preload @delacour/warden-e2e/preload`), in the project. */
+const BY_HAND_OUTPUT = ".warden-e2e";
+
+/** `.gitignore` with warden's line added, keeping what is there; undefined when the output is already ignored. */
+export function withWardenIgnores(existing = ""): string | undefined {
+	const ignored = existing.split("\n").some((line) => line.trim().replace(/^\/|\/$/g, "") === BY_HAND_OUTPUT);
+	if (ignored) return undefined;
+	const eol = existing.includes("\r\n") ? "\r\n" : "\n";
+	const gap = existing === "" || existing.endsWith("\n") ? "" : eol;
+	return `${existing}${gap}${BY_HAND_OUTPUT}/${eol}`;
+}

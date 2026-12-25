@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Exec } from "@delacour/warden-core/exec";
 import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import { VIEWER_BINARY, type ViewerTarget, viewerAsset, viewerTarget } from "../npm/viewer";
@@ -65,6 +65,15 @@ export async function fetchViewer(input: FetchViewerInput): AsyncResult<FetchedA
 }
 
 /**
+ * For a release whose viewer tarball has no executable (a from-source warden downloads its version's release, which
+ * can be older than the viewer it expects).
+ */
+function buildItHint(target: ViewerTarget): string {
+	const built = `apps/desktop/src-tauri/target/release/${basename(VIEWER_BINARY[target])}`;
+	return `set WARDEN_VIEWER_PATH to a viewer built in a warden checkout: \`bun run --cwd apps/desktop tauri:build -- --no-bundle\`, then ${built}`;
+}
+
+/**
  * Unpack a viewer tarball (`checkedTarExtract`): read through before `tar` runs, walked after, then moved into place.
  * Modes are kept as packed (less setuid / setgid / sticky and group / other write), so a signed `.app` keeps the
  * execute bits it was signed with. A filesystem error (a Windows drive under WSL refusing a `chmod`) is returned, not
@@ -72,7 +81,14 @@ export async function fetchViewer(input: FetchViewerInput): AsyncResult<FetchedA
  */
 export function tarExtractViewer(exec: Exec, target: ViewerTarget): ExtractAsset {
 	const asset = viewerAsset(target);
-	const extract = checkedTarExtract({ exec, asset, required: VIEWER_BINARY[target], label: "viewer", modes: "keep" });
+	const extract = checkedTarExtract({
+		exec,
+		asset,
+		required: VIEWER_BINARY[target],
+		missingHint: buildItHint(target),
+		label: "viewer",
+		modes: "keep",
+	});
 	return async (tgz, destDir) => {
 		try {
 			return await extract(tgz, destDir);

@@ -25,6 +25,48 @@ function setup(argv: string[], expo: Record<string, unknown>, dependencies: Reco
 const read = (c: TestContext, file: string) => readFileSync(join(c.cwd, file), "utf8");
 
 describe("warden init", () => {
+	const lines = (c: TestContext) => read(c, ".gitignore").split("\n");
+
+	test("ignores .warden-e2e/, where by-hand spec runs write: once, however often init runs", async () => {
+		const c = setup(["--bundle-id", "com.demo.fresh"], { slug: "fresh" });
+		expect(await initCommand.run(c)).toBe(0);
+		expect(lines(c).filter((l) => l === ".warden-e2e/")).toHaveLength(1);
+		const first = read(c, ".gitignore");
+		expect(await initCommand.run(c)).toBe(0);
+		c.argv = ["--force"];
+		expect(await initCommand.run(c)).toBe(0);
+		expect(read(c, ".gitignore")).toBe(first);
+	});
+
+	test.each([
+		["no trailing newline", "node_modules/\n.expo/"],
+		["a trailing newline", "node_modules/\n.expo/\n"],
+	])("an existing .gitignore with %s keeps its lines", async (_name, content) => {
+		const c = setup(["--bundle-id", "com.demo.fresh"], { slug: "fresh" });
+		writeFileSync(join(c.cwd, ".gitignore"), content);
+		expect(await initCommand.run(c)).toBe(0);
+		expect(read(c, ".gitignore").startsWith("node_modules/\n.expo/\n")).toBe(true);
+		expect(lines(c)).toContain(".warden-e2e/");
+		expect(read(c, ".gitignore").endsWith(".warden-e2e/\n")).toBe(true);
+	});
+
+	test.each([".warden-e2e/", ".warden-e2e", "/.warden-e2e/"])(
+		"%s already ignored: .gitignore is not touched",
+		async (line) => {
+			const c = setup(["--bundle-id", "com.demo.fresh"], { slug: "fresh" });
+			writeFileSync(join(c.cwd, ".gitignore"), `node_modules/\r\n${line}\r\n`);
+			expect(await initCommand.run(c)).toBe(0);
+			expect(read(c, ".gitignore")).toBe(`node_modules/\r\n${line}\r\n`);
+		}
+	);
+
+	test("--dry-run writes no .gitignore", async () => {
+		const c = setup(["--bundle-id", "com.demo.fresh", "--dry-run"], { slug: "fresh" });
+		expect(await initCommand.run(c)).toBe(0);
+		expect(existsSync(join(c.cwd, ".gitignore"))).toBe(false);
+		expect(c.stderr.join("\n")).toContain("would write .gitignore");
+	});
+
 	test("a fresh app: bundle id into app.json, warden.config.ts and a first spec; names what to install", async () => {
 		const c = setup(["--bundle-id", "com.demo.fresh"], { slug: "fresh", version: "1.0.0" });
 		expect(await initCommand.run(c)).toBe(0);
@@ -70,7 +112,7 @@ describe("warden init", () => {
 		expect(read(c, "warden.config.ts")).toContain('{ ios: "com.a.ios", android: "com.a.droid" }');
 		expect(JSON.parse(c.stdout.join("\n"))).toEqual({
 			root: c.cwd,
-			written: ["warden.config.ts", "e2e/smoke.e2e.ts"],
+			written: ["warden.config.ts", "e2e/smoke.e2e.ts", ".gitignore"],
 			skipped: [],
 			install: [],
 		});
@@ -91,7 +133,7 @@ describe("warden init", () => {
 		expect(await initCommand.run(c)).toBe(0);
 		expect(read(c, "warden.config.ts")).toBe("export default {};\n");
 		expect(existsSync(join(c.cwd, "e2e/smoke.e2e.ts"))).toBe(false);
-		expect(JSON.parse(c.stdout.join("\n"))).toMatchObject({ written: [], skipped: ["warden.config.ts"] });
+		expect(JSON.parse(c.stdout.join("\n"))).toMatchObject({ written: [".gitignore"], skipped: ["warden.config.ts"] });
 
 		c.argv = ["--force"];
 		expect(await initCommand.run(c)).toBe(0);
@@ -104,7 +146,7 @@ describe("warden init", () => {
 		expect(await initCommand.run(c)).toBe(0);
 		expect(read(c, "warden.config.json")).toBe("{}\n");
 		expect(existsSync(join(c.cwd, "warden.config.ts"))).toBe(false);
-		expect(JSON.parse(c.stdout.join("\n")).written).toEqual(["e2e/smoke.e2e.ts"]);
+		expect(JSON.parse(c.stdout.join("\n")).written).toEqual(["e2e/smoke.e2e.ts", ".gitignore"]);
 	});
 
 	test("--bundle-id that is not an app id for a platform it would fill → exit 1 naming the flag, nothing written", async () => {

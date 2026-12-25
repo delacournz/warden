@@ -323,7 +323,8 @@ describe("tarExtractViewer", () => {
 		mkdirSync(dest, { recursive: true });
 		writeFileSync(join(dest, "keep"), "x");
 		const result = await tarExtractViewer(bunExec, "win32-x64")(makeTgz([{ name: "readme", content: "hi" }]), dest);
-		expect(result).toEqual({ success: false, error: "warden-viewer-win32-x64.tgz has no warden-viewer.exe" });
+		expect(!result.success && result.error).toStartWith("warden-viewer-win32-x64.tgz has no warden-viewer.exe; ");
+		expect(!result.success && result.error).toEndWith("apps/desktop/src-tauri/target/release/warden-viewer.exe");
 		expect(readdirSync(dest)).toEqual(["keep"]);
 		expect(readdirSync(join(top, "viewer"))).toEqual(["0.4.0"]);
 	});

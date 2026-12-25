@@ -42,3 +42,4 @@ yarn-error.*
 
 # e2e results (by-hand runs)
 .e2e/
+.warden-e2e/
