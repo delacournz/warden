@@ -69,10 +69,13 @@ export type Session = {
 	readonly results: ResultsWriter;
 	/** builds `app`/`device`/`screen` for each attempt (T4/T6); settable so tests can fake it */
 	fixtures: FixtureFactory | undefined;
-	/** how a failed attempt's `native.log` / crash reports are read; absent in unit tests (nothing is spawned) */
+	/**
+	 * how a failed attempt's `native.log` / crash reports are read; absent for a device on a host, and in unit tests
+	 * (nothing is spawned)
+	 */
 	nativeLog: NativeLogDeps | undefined;
 	/**
-	 * Present for iOS runs with recovery wired: after a test failed with a lost HID connection, reboots the sim and
+	 * Present for iOS runs with recovery wired (never for a device on a host): after a test failed with a lost HID connection, reboots the sim and
 	 * reopens the driver and devtools, once per session. Resolves `true` when the test is worth running again.
 	 */
 	recoverHid: (() => Promise<boolean>) | undefined;
@@ -229,7 +232,13 @@ export function createSession(opts: SessionOptions = {}): Session {
 	const openFacet = opts.devtools ?? openDevtools;
 	let attempt: AttemptContext | undefined;
 
-	const hid = opts.hidRecovery ?? defaultHidRecovery;
+	// A host's device (`WARDEN_HOST_DRIVER`) is not on this machine: the native-log reader and the sim reboot run
+	// `simctl` / `adb` here, which would miss it or hit a local device with the same id
+	const onHost = resolved.hostDriver !== undefined;
+	const nativeLogDeps = opts.nativeLog ?? defaultNativeLog;
+	const nativeLog = onHost ? undefined : nativeLogDeps;
+	let hostNoted = false;
+	const hid = onHost ? undefined : (opts.hidRecovery ?? defaultHidRecovery);
 	let hidRecovered = false;
 	const note = (line: string): void => (opts.log ?? writeLine)(line);
 
@@ -387,11 +396,19 @@ export function createSession(opts: SessionOptions = {}): Session {
 	 * is not ours to configure); `WARDEN_NATIVE_LOG_PRIVATE=0` opts out. Best effort, noted on failure.
 	 */
 	async function nativePrivateData(): Promise<void> {
-		const deps = opts.nativeLog ?? defaultNativeLog;
-		if (deps === undefined || resolved.platform !== "ios" || resolved.deviceKind === "physical") return;
+		if (nativeLog === undefined || resolved.platform !== "ios" || resolved.deviceKind === "physical") return;
 		if (process.env[NATIVE_PRIVATE_DATA_ENV] === "0") return;
-		const problem = await enableNativePrivateData(resolved.udid, deps.exec);
+		const problem = await enableNativePrivateData(resolved.udid, nativeLog.exec);
 		if (problem !== undefined) note(problem);
+	}
+
+	/** Once per session, and only where a reader is wired: why a failure on a host has no native evidence. */
+	function noteNoNativeLog(): void {
+		if (!onHost || nativeLogDeps === undefined || hostNoted) return;
+		hostNoted = true;
+		note(
+			`native log: not collected for a device on a host (${resolved.host ?? "unnamed"}): a failure has no native.log or crash reports`
+		);
 	}
 
 	const session: Session = {
@@ -399,7 +416,7 @@ export function createSession(opts: SessionOptions = {}): Session {
 		out,
 		results,
 		fixtures: opts.fixtures ?? defaultFixtures,
-		nativeLog: opts.nativeLog ?? defaultNativeLog,
+		nativeLog,
 		recoverHid: hid === undefined || resolved.platform !== "ios" ? undefined : recoverHid,
 		recoverAxWedge: resolved.platform !== "ios" || resolved.deviceKind === "physical" ? undefined : recoverAxWedge,
 		resetDevice,
@@ -431,6 +448,7 @@ export function createSession(opts: SessionOptions = {}): Session {
 					return reenroll(current).then(async (driver) => {
 						await switchKeychainAcl(driver);
 						await nativePrivateData();
+						noteNoNativeLog();
 						return driver;
 					});
 				},

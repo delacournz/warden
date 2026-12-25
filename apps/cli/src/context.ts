@@ -66,6 +66,7 @@ export type FailureCode = UiErrorCode | FailureExtra["code"] | "negative_answer"
 export type FailureExtra =
 	| { code: "ambiguous_device"; hint: string; details: Record<string, unknown> }
 	| { code: "device_locked"; hint: string }
+	| { code: "usage" }
 	| (ClaimErrorKind & { hint: string })
 	| FailureDetail;
 

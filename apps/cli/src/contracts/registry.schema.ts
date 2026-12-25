@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { appEnsureSchema } from "./app.schema";
+import { appEnsureSchema, appInstallSchema } from "./app.schema";
 import { claimSchema } from "./claim.schema";
 import { failureSchema } from "./common.schema";
 import { desktopSchema } from "./desktop.schema";
@@ -89,6 +89,20 @@ export const CONTRACTS: readonly Contract[] = [
 		"warden.app.ensure",
 		appEnsureSchema,
 		"the app build resolved and installed"
+	),
+	entry(
+		"app install",
+		"warden.app.install",
+		"warden.app.install",
+		appInstallSchema,
+		"a prebuilt .app or .apk installed on a leased device"
+	),
+	entry(
+		"app ensure",
+		"warden.app.install",
+		"warden.app.install",
+		appInstallSchema,
+		"with `--artifact`: the same document as `app install`"
 	),
 	entry("dev", "warden.dev", "warden.dev", devSchema, "the one ready line once device, app and Metro are up"),
 	entry(

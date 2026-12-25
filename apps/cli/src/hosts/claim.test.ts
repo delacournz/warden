@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import type { Owner } from "@delacour/warden-core/types";
+import { INTERRUPTED } from "../lease-session";
 import { type TestContext, testContext } from "../testing";
 import { claimOnHost, heartbeatHostLeases, hostClaimArgs, hostLeases, releaseHostLeases, remoteTtl } from "./claim";
 
@@ -384,3 +385,44 @@ describe("releaseViewedLease (warden view closing a host lease)", () => {
 function assertNever(): never {
 	throw new Error("expected a host lease");
 }
+
+describe("claimOnHost, interrupted", () => {
+	const input = { host: "mac", platform: "ios" as const, owner: OWNER, ttlMs: 60_000, remoteArgs: [] };
+	const claims = (remotes: string[][]) => remotes.filter((r) => r[0] === "claim");
+
+	test("sends nothing once aborted", async () => {
+		const remotes: string[][] = [];
+		const ctx = context(() => ({ stdout: claimed() }), remotes);
+		const r = await claimOnHost(ctx, { ...input, signal: AbortSignal.abort() });
+		expect(!r.success && r.error).toBe(INTERRUPTED);
+		expect(remotes).toEqual([]);
+	});
+
+	test("an abort while waiting to retry sends no other claim, and says the host's lease expires", async () => {
+		const remotes: string[][] = [];
+		const controller = new AbortController();
+		const ctx = context(() => ({ exitCode: 255, stderr: "ssh: connection refused" }), remotes);
+		const r = await claimOnHost(
+			ctx,
+			{ ...input, signal: controller.signal },
+			{ retryDelayMs: 0, sleep: async () => controller.abort() }
+		);
+		expect(!r.success && r.error).toBe(INTERRUPTED);
+		expect(claims(remotes)).toHaveLength(1);
+		expect(ctx.stderr.join("\n")).toContain("expires after 90s");
+	});
+
+	test("releases a lease the host answered with although ssh was killed", async () => {
+		const remotes: string[][] = [];
+		const controller = new AbortController();
+		const ctx = context((remote) => {
+			if (remote[0] !== "claim") return { stdout: "{}" };
+			controller.abort();
+			return { exitCode: 143, stdout: claimed() };
+		}, remotes);
+		const r = await claimOnHost(ctx, { ...input, signal: controller.signal });
+		expect(!r.success && r.error).toBe(INTERRUPTED);
+		expect(remotes.at(-1)).toEqual(["release", "R1", "--json"]);
+		expect(ctx.db.listLeases()).toEqual([]);
+	});
+});

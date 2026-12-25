@@ -627,6 +627,8 @@ export function createDeviceConditions(deps: DeviceConditionsDeps): DeviceCondit
 				...(options.speedMps === undefined ? {} : { speedMps: options.speedMps }),
 			};
 			if ("gpx" in points) {
+				// the path is on this machine, and the host's driver reads its own disk
+				if (env.hostDriver !== undefined) throw invalid("a gpx route is not supported for a device on a host yet");
 				await applyLocation({ kind: "gpx", path: resolve(points.gpx), ...pace });
 				return;
 			}
@@ -891,6 +893,8 @@ export function createDeviceConditions(deps: DeviceConditionsDeps): DeviceCondit
 
 	/** A feed copied under the device's camera dir; a missing or unsupported file is an `INVALID_ARGUMENT` naming the code. */
 	function stage(facing: CameraFacing, source: string, loop: boolean): CameraCondition[CameraFacing] {
+		// staged under this machine's warden home, which the host's driver never reads
+		if (env.hostDriver !== undefined) throw invalid("camera feeds are not supported for a device on a host yet");
 		const staged = stageCameraFeed({ wardenHome: home, udid: env.udid, facing, source, loop });
 		if (!staged.success) {
 			throw invalid(`camera failed: ${staged.error.code}: ${staged.error.message}`);

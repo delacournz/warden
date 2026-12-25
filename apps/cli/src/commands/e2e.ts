@@ -60,6 +60,7 @@ import { type LaunchPlan, specBundleId, specDevClientScheme, specLaunchArgs } fr
 import { annotations, commonFailure, githubTarget, stepSummary, testEvent, testTotals } from "../e2e/report-output";
 import { type E2eTiming, runTiming, timingLine } from "../e2e/timing";
 import { exitGate, type RunShape, type SpecVerdict, type Verdicts, verdicts } from "../e2e/verdicts";
+import type { HostClaimFlags } from "../hosts/claim";
 import { type AppFlagValues, buildAppIntoCache, withLeaseOptions } from "../lease-session";
 import { emit, note, reportError, success, warn } from "../output";
 import { canPrompt, pickPhysicalArgs, reportPick } from "../physical-pick";
@@ -73,6 +74,7 @@ import {
 	defaultBatchDeps,
 	type MetroPlan,
 	parseBatchArgs,
+	type RemoteRun,
 	runSession,
 	type SessionHooks,
 	type SessionResult,
@@ -115,6 +117,8 @@ export type E2eOpts = ClaimFlagValues &
 		a11y?: true;
 		/** `--keychain-acl` / `--no-keychain-acl`: iOS sims enforce Keychain access control (over the suite's `keychainAcl`) */
 		keychainAcl?: boolean;
+		/** `--host <name|auto>`: run on a host's devices */
+		host?: string;
 	};
 
 export type E2eReport = {
@@ -490,8 +494,9 @@ function shutsDownOnPass(ctx: CommandContext, suite: Suite, opts: E2eOpts, physi
 	return (suite.config.shutdown ?? (isCi(ctx.env) ? "idle" : "always")) === "always";
 }
 
-/** `--headless` / `--no-headless` > the suite's (else top-level) `headless` > `WARDEN_HEADLESS`. */
+/** `--headless` / `--no-headless` > the suite's (else top-level) `headless` > `WARDEN_HEADLESS`; never for a `--host` run, whose windows are the host's. */
 function suiteHeadless(ctx: CommandContext, suite: Suite, opts: E2eOpts, passed: ReadonlySet<string>): boolean {
+	if (opts.host !== undefined) return false;
 	return resolveHeadless({
 		flag: passed.has("headless") ? opts.headless : undefined,
 		config: suite.headless,
@@ -574,28 +579,19 @@ async function e2e(
 		await publishNotRun(ctx, deps, suite, specs, opts, passed, base, headless);
 		return 0;
 	}
+	const on = await hostTarget(ctx, suite, selection.platform, opts, passed, kind.data);
+	if (!on.ok) return on.exit;
 	const run = await preparedRun(ctx, deps, suite, selection.platform, specs, { ...opts, headless }, passed, kind.data);
 	if (!run.success) return fail(run.error);
 	if (opts.buildOnly) return buildOnly(ctx, deps, base, run.data.args.app, run.data.physical, opts);
-	const leasable = await leaseArgs(ctx, selection.platform, run.data, opts);
+	const leasable = await leaseTarget(ctx, deps, selection.platform, on.host, run.data, opts);
 	if (!leasable.ok) return leasable.exit;
-	const { shape, plan: jobs, argvOf, spec, physical } = run.data;
-	const { args } = leasable;
+	const { shape, plan: jobs, argvOf } = run.data;
+	const { args, remote } = leasable;
 	const runs = shardRuns(jobs, { argvOf, readFile: deps.readFile });
-	const session = await runSession(
-		ctx,
-		deps,
-		args,
-		jobs.jobs,
-		jobs.argvs.get(jobs.jobs[0] ?? "") ?? [],
-		sessionHooks(suite, specs, shape, spec, runs, {
-			platform: selection.platform,
-			shutdown: shutsDownOnPass(ctx, suite, opts, physical),
-			physical,
-			...warmHooks(ctx, deps, suite, opts, physical && selection.platform === "ios"),
-			...jsonLinesHook(ctx, opts),
-		})
-	);
+	const hooks = runHooks(ctx, deps, suite, specs, run.data, runs, selection.platform, opts, remote);
+	const argv = jobs.argvs.get(jobs.jobs[0] ?? "") ?? [];
+	const session = await runSession(ctx, deps, args, jobs.jobs, argv, hooks);
 	const result = await verdicts(specs, session, shape, {
 		readFile: deps.readFile,
 		ci: inCi(ctx.env),
@@ -610,6 +606,114 @@ async function e2e(
 	if (early !== undefined) return early;
 	printVerdict(ctx, report);
 	return result.ok ? 0 : 1;
+}
+
+/** The session's hooks for this run; on a host's devices with no slim, setup or warm-up of anything here. */
+function runHooks(
+	ctx: CommandContext,
+	deps: BatchDeps,
+	suite: Suite,
+	specs: readonly SelectedSpec[],
+	{ shape, spec, physical }: RunPlan & { spec: SpecPlan },
+	runs: ShardRuns,
+	platform: Platform,
+	opts: E2eOpts,
+	remote: RemoteRun | undefined
+): SessionHooks {
+	const hooks = sessionHooks(suite, specs, shape, spec, runs, {
+		platform,
+		shutdown: shutsDownOnPass(ctx, suite, opts, physical),
+		physical,
+		...warmHooks(ctx, deps, suite, opts, physical && platform === "ios"),
+		...jsonLinesHook(ctx, opts),
+	});
+	if (remote === undefined) return hooks;
+	if (slimsDevices(suite.config, platform)) note(ctx, "warden e2e: slim is not applied on a host's devices");
+	return { ...hooks, remote, setup: undefined, warmDrivers: undefined, residentSocket: undefined };
+}
+
+/**
+ * `--host`: what a host run can't do is refused before anything is claimed or built, then the host is resolved.
+ * `host: undefined` = a run on this machine.
+ */
+async function hostTarget(
+	ctx: CommandContext,
+	suite: Suite,
+	platform: Platform,
+	opts: E2eOpts,
+	passed: ReadonlySet<string>,
+	kind: RunKind
+): Promise<{ ok: true; host?: string } | { ok: false; exit: number }> {
+	if (opts.host === undefined) return { ok: true };
+	const refuse = (message: string) => {
+		reportError(ctx, "e2e", message);
+		return { ok: false as const, exit: 1 };
+	};
+	const { hostRunRefusal, HOST_NO_METRO } = await import("../e2e/host-run");
+	const legs = selectLegs(suite.config, opts, passed);
+	const refused = hostRunRefusal({
+		suite,
+		opts,
+		passed,
+		platform,
+		legs: legs.success && (legs.data?.length ?? 0) > 0,
+	});
+	if (refused !== undefined) return refuse(refused);
+	const { hostForCommand, lookupHost } = await import("../hosts/remote");
+	const host = await hostForCommand(ctx, "e2e", opts.host, platform);
+	if (!host.ok) return { ok: false, exit: host.code };
+	if (kind.metro === "dev" || suite.config.metro?.enabled === true) {
+		const record = lookupHost(ctx, host.name);
+		if (record.success && record.data.relay !== undefined) {
+			const { RELAY_NO_TUNNEL } = await import("../hosts/tunnel");
+			return refuse(`${host.name} ${RELAY_NO_TUNNEL}`);
+		}
+		return refuse(HOST_NO_METRO);
+	}
+	return { ok: true, host: host.name };
+}
+
+/**
+ * What the session leases: on a host, the run's args with the host side that claims, installs and drives them; else
+ * this machine's devices after `leaseArgs`' checks (which look at this machine, so a host run skips them).
+ */
+async function leaseTarget(
+	ctx: CommandContext,
+	deps: BatchDeps,
+	platform: Platform,
+	host: string | undefined,
+	run: RunPlan,
+	opts: E2eOpts
+): Promise<{ ok: true; args: BatchArgs; remote?: RemoteRun } | { ok: false; exit: number }> {
+	if (host === undefined) return leaseArgs(ctx, platform, run, opts);
+	const { app } = run.args;
+	if (app === undefined) {
+		reportError(ctx, "e2e", "--host installs the app on the host's device: set e2e.<suite>.app or pass --app");
+		return { ok: false, exit: 1 };
+	}
+	const { hostRun } = await import("../hosts/session");
+	const remote = hostRun(
+		{ name: "e2e", host, platform, owner: resolveOwner(ctx), claim: run.hostClaim, app },
+		{
+			pid: deps.pid,
+			every: deps.every,
+			buildApp: deps.buildApp ?? buildAppIntoCache,
+			...(deps.installOnHost ? { install: deps.installOnHost } : {}),
+			...(deps.keepalive ? { keepalive: deps.keepalive } : {}),
+		}
+	);
+	return { ok: true, args: run.args, remote };
+}
+
+/** The claim flags a host claim passes on, from the run's merged flag / suite values. */
+function hostClaimOf({ profile, runtime, max, wait, priority }: HostClaimFlags): HostClaimFlags {
+	return {
+		...(profile !== undefined ? { profile } : {}),
+		...(runtime !== undefined ? { runtime } : {}),
+		...(max !== undefined ? { max } : {}),
+		...(wait !== undefined ? { wait } : {}),
+		...(priority !== undefined ? { priority } : {}),
+	};
 }
 
 /**
@@ -871,6 +975,7 @@ async function runPlan(
 		plan,
 		argvOf,
 		physical: claims.every((flags) => flags.request.physical !== undefined),
+		hostClaim: hostClaimOf(merged),
 	});
 }
 
@@ -949,6 +1054,8 @@ type RunPlan = {
 	argvOf: (files: readonly string[]) => string[];
 	/** every device of the run is a physical phone/tablet */
 	physical: boolean;
+	/** what `--host` passes to the host's claim */
+	hostClaim: HostClaimFlags;
 };
 
 /** The spec runner, resolved before any device is leased: `bun`, the preload, the app and the spec env. */
@@ -1156,6 +1263,10 @@ export function createE2eCommand(deps: BatchDeps): Command {
 					"iOS simulators: Keychain items with access control prompt for Face ID / passcode on read, like a phone (suite keychainAcl)"
 				)
 				.option("--no-keychain-acl", "leave the Keychain ACL shim off even when the suite sets keychainAcl")
+				.option(
+					"--host <name|auto>",
+					"run on another Mac's devices (a host, your organization's runner, or `auto`): claim, install and drive there, specs run here"
+				)
 				.option("--no-warm", "skip pre-warming the iOS socket helper per device (default: on; suite warmDrivers)")
 				.addHelpText(
 					"after",

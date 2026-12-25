@@ -503,6 +503,47 @@ describe("stream check", () => {
 	});
 });
 
+describe("docs check", () => {
+	const docs = SIGNOFF_CHECKS.find((check) => check.context === "docs");
+
+	test("runs for the docs app, its workspace dependency and anything that can move the install tree", () => {
+		for (const file of [
+			"apps/docs/src/router.tsx",
+			"apps/docs/content/docs/index.mdx",
+			"packages/e2e-bench/src/cli.ts",
+			"apps/desktop/package.json",
+			"package.json",
+			"bun.lock",
+			"bunfig.toml",
+			"patches/react-native-pulsar@1.7.0.patch",
+		]) {
+			expect(applicable([file])).toContain("docs");
+		}
+	});
+
+	test("does not run for other apps' source or for markdown", () => {
+		expect(applicable(["apps/cli/src/cli.ts", "apps/desktop/src/main.tsx"])).not.toContain("docs");
+		expect(applicable(["apps/docs/AGENTS.md"])).not.toContain("docs");
+	});
+
+	test("builds the docs, path-gated and never required", () => {
+		expect(docs?.always).toBe(false);
+		expect(docs?.run.map((command) => command.argv.join(" "))).toEqual([
+			"bun run --filter=@delacour/warden-docs build",
+		]);
+		expect(REQUIRED_CONTEXTS).not.toContain(`${UMBRELLA_CONTEXT}/docs`);
+	});
+
+	test("the ci.yml docs job runs the same build on a full install, and settle waits on it", async () => {
+		const { jobs } = await ciWorkflow();
+		const steps = (jobs.docs?.steps ?? []).map((step) => (step.run ?? "").trim());
+		// A filtered install hoists a different tree from the one apps/docs/Dockerfile builds with.
+		expect(steps).toContain("bun install --frozen-lockfile");
+		for (const command of docs?.run ?? []) expect(steps).toContain(command.argv.join(" "));
+		expect(jobs.settle?.needs).toContain("docs");
+	});
+});
+
 type Workflow = {
 	on: Record<string, { inputs?: Record<string, unknown> } | null>;
 	jobs: Record<string, { name?: string; if?: string; needs?: string | string[]; steps?: { run?: string }[] }>;

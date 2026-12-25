@@ -5,6 +5,7 @@ import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { selfCommand } from "../self-command";
+import { toolEnv } from "../viewer/desktop-record";
 import { SERVE_LOG_ENV } from "./attach-log";
 import { type GrantOutcome, grantKey } from "./grant";
 import { shellQuote } from "./ssh";
@@ -133,14 +134,34 @@ function freePort(host: string): Promise<number> {
 	});
 }
 
+export type AttachWrapperInput = {
+	home: string;
+	/** the warden argv the forced command runs */
+	warden: readonly string[];
+	serveLog: string;
+	/** the attaching shell's environment: only its tool settings (`toolEnv`) are copied */
+	env: Readonly<Record<string, string | undefined>>;
+};
+
 /**
- * The forced command's warden, with this `WARDEN_HOME` and the live log baked in (sshd hands sessions a clean env).
+ * The forced command's script. sshd hands sessions a bare env (`PATH=/usr/bin:/bin:…`, no `ANDROID_HOME`), so the
+ * attaching shell's tool settings are baked in beside this `WARDEN_HOME` and the live log: without them the served
+ * warden finds no `adb` / `emulator` and every Android claim fails. Never a token or a session variable.
  */
-function writeWrapper(dir: string, home: string, warden: readonly string[], serveLog: string): string {
+export function attachWrapper(input: AttachWrapperInput): string {
+	const vars: Array<[string, string]> = [
+		...Object.entries(toolEnv(input.env)),
+		["WARDEN_HOME", input.home],
+		[SERVE_LOG_ENV, input.serveLog],
+	];
+	const env = vars.map(([key, value]) => `${key}=${shellQuote(value)}`).join(" ");
+	const cmd = input.warden.map(shellQuote).join(" ");
+	return `#!/bin/sh\nexec env ${env} ${cmd} "$@"\n`;
+}
+
+function writeWrapper(dir: string, input: AttachWrapperInput): string {
 	const path = join(dir, "warden");
-	const cmd = warden.map(shellQuote).join(" ");
-	const env = `WARDEN_HOME=${shellQuote(home)} ${SERVE_LOG_ENV}=${shellQuote(serveLog)}`;
-	writeFileSync(path, `#!/bin/sh\nexec env ${env} ${cmd} "$@"\n`);
+	writeFileSync(path, attachWrapper(input));
 	chmodSync(path, 0o755);
 	return path;
 }
@@ -209,7 +230,7 @@ export async function startAttach(
 	rmSync(authorized, { force: true });
 	const serveLog = join(dir, "serve.log");
 	rmSync(serveLog, { force: true });
-	const wrapper = writeWrapper(dir, home, opts.warden ?? selfCommand(), serveLog);
+	const wrapper = writeWrapper(dir, { home, warden: opts.warden ?? selfCommand(), serveLog, env: ctx.env });
 	// replace: whoever runs attach owns this machine's warden, so the key they hand it takes over its machine id.
 	const granted = grantKey(
 		ctx,

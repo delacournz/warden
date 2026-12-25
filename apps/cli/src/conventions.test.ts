@@ -150,6 +150,7 @@ describe("conventions", () => {
 				reason: "best-effort recording warning inside a sink with no failure state",
 			},
 			{ file: "src/commands/dev-host.ts", count: 1, reason: "relays a remote host's wait line verbatim, dim" },
+			{ file: "src/hosts/session.ts", count: 1, reason: "relays a remote host's wait line verbatim, dim" },
 		];
 		expectOnlyAllowed(
 			hits(SRC_FILES, /\bctx\.err\(\s*(?:ctx\.ui\.|ui\.)?color\.(?:red|yellow|green|dim)\(/),

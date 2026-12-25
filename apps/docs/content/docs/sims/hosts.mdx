@@ -159,6 +159,8 @@ warden host setup mini
 warden host doctor mini
 ```
 
+`host doctor` also reports the host's iOS tools (`simctl`) and Android tools (`adb`, `emulator`). A missing one is a warning that claims for that platform will fail there, so a host that serves only one platform still passes.
+
 `host setup` uses your normal ssh key once, for a plain shell: it installs warden at `~/.local/bin/warden` (no sudo), runs `warden doctor --fetch-helper` there, and grants this laptop's own warden key (`~/.warden/hosts/id_ed25519`, made on first use). From then on the laptop only uses that key for warden commands. It keeps the shell key so that running `warden host setup <name>` again (to upgrade the host to this laptop's version) logs in with it, not with the warden key. A host set up before warden kept the shell key falls back to ssh's own default keys, or you pass `--setup-identity <key>`. Add `--golden` to also build the iOS golden image on the host. A dev or local build of warden has no release to download: pass `--binary <path>` to a warden built for the host.
 
 ssh gives the laptop's commands a bare environment, so a grant saves the `PATH`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `JAVA_HOME` and `DEVELOPER_DIR` of the shell that runs it, and nothing else, to `~/.warden/host-env.json` on the host. An Android SDK in `~/Library/Android/sdk` (macOS) or `~/Android/Sdk` (Linux) is found without any of them, for a tool that is not on `PATH`. `host setup` runs over ssh, where your shell profile is not read: if the SDK is somewhere else, open a terminal on the host with `ANDROID_HOME` set and run `warden host grant --key <the laptop's public key>` there (`warden host key` prints it on the laptop).
@@ -177,7 +179,7 @@ warden host key
 warden host attach --grant "ssh-ed25519 AAAA… warden:…" --advertise 100.64.0.9 --for 60m
 ```
 
-`host attach` prints the `warden host add … --granted` line to run on the laptop. `--granted` means the runner already lets your key in, so there is no `host setup` step. The runner is reached on your tailnet (`--tailscale`, or `--advertise` with a userspace tailscaled), or through a bastion it dials out to (`--jump user@bastion --jump-port 2201`). The warden repo has an example workflow, `.github/workflows/remote-host.yml`, that keeps a macOS runner attached for up to two hours.
+`host attach` prints the `warden host add … --granted` line to run on the laptop. `--granted` means the runner already lets your key in, so there is no `host setup` step. Run it from a shell where `adb devices` and `xcrun simctl list` work: the runner's warden gets that shell's `PATH`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `JAVA_HOME` and `DEVELOPER_DIR`, and nothing else from it. The runner is reached on your tailnet (`--tailscale`, or `--advertise` with a userspace tailscaled), or through a bastion it dials out to (`--jump user@bastion --jump-port 2201`). The warden repo has an example workflow, `.github/workflows/remote-host.yml`, that keeps a macOS runner attached for up to two hours.
 
 ## Claim a device on a host
 
@@ -209,7 +211,7 @@ warden ui open com.example.app
 warden ui snapshot -i
 ```
 
-`app ensure` builds or fetches the app here, sends it to the host once per content hash, and installs it there. A build that holds a symlink, a hard link or a special file is refused before anything is sent (copy it with `cp -RL` first). `warden ui` runs its driver on the host, over ssh or the relay. Verbs that run local tools (screenshots, rotation, network conditions, devtools) don't reach a host's device yet, and neither does `warden e2e`.
+`app ensure` builds or fetches the app here, sends it to the host once per content hash, and installs it there. A build that holds a symlink, a hard link or a special file is refused before anything is sent (copy it with `cp -RL` first). `warden ui` runs its driver on the host, over ssh or the relay. Verbs that run local tools (screenshots, rotation, network conditions, devtools) don't reach a host's device yet.
 
 To watch or drive it yourself, open it live in the desktop viewer:
 
@@ -224,6 +226,17 @@ The host streams the device over WebRTC at about 60 fps, straight to the viewer 
 `--ice auto` (the default) also asks Cloudflare's public STUN server for your public address, so two machines on different networks can find each other, and while you are signed in it adds warden cloud's TURN servers as a fallback path; `--ice lan` makes no outside request. You can also bring your own TURN server with `WARDEN_STREAM_ICE_SERVERS`.
 
 If no direct path connects within 5 seconds (15 seconds on a viewer's first launch after its download), or there is no viewer for your OS, `warden view` says why and opens the screenshot page instead: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
+
+### Run a suite on a host
+
+```bash
+warden e2e mobile --host mac --count 2
+warden e2e mobile --host auto
+```
+
+`warden e2e` claims the devices with the host's warden, builds the app on your machine, sends and installs it on each device, runs the specs on your machine against the host's drivers, and releases the devices on both sides, also after a failure or Ctrl-C. The report and evidence are written on your machine; native logs and crash reports are not collected from the host.
+
+It runs simulator and release builds, not the dev client, and takes at most 6 devices on a runner reached through the relay. It needs an app to install (the suite's `app`, or `--app`), and refuses before claiming anything what would run on your machine or be silently dropped: Metro, `--perf`, `--record`, ports, `serve`, a suite `setup`, physical devices, biometrics, camera, conditions, accessibility injection, the Keychain ACL shim, install modes and `devices` legs.
 
 ## Run a dev client on a host
 

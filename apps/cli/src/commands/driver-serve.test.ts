@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { getInstall, recordInstall } from "@delacour/warden-core/builds/cache";
 import { el, fakeDriver, snapshotOf } from "@delacour/warden-e2e/driver/driver.testing";
 import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import type { TransportFactory } from "@delacour/warden-e2e/driver/ios/simd-transport";
 import { connectRemoteDriver } from "@delacour/warden-e2e/driver/remote/remote-client";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { UiDevice } from "../agent-ui/device";
-import { type TestContext, testContext } from "../testing";
+import { fakeExec, type TestContext, testContext } from "../testing";
 import { createDriverServeCommand, type DriverServeDeps } from "./driver-serve";
 
 const ctxs: TestContext[] = [];
@@ -85,6 +88,65 @@ describe("warden __driver-serve", () => {
 		expect(await createDriverServeCommand(deps).run(ctx)).toBe(2);
 		expect(opened).toEqual([]);
 		expect(ctx.stderr.join("\n")).toContain("no lease nope");
+	});
+
+	test("app.install forgets the host's record of the build it replaces", async () => {
+		const ctx = context([]);
+		const lease = ctx.db.insertLease(
+			{ resource: { kind: "device", platform: "ios", id: "U1", name: "iphone" }, owner: ME, ttlMs: 60_000 },
+			ctx.now()
+		);
+		ctx.argv = ["--lease", lease.id];
+		const uploaded = join(ctx.env.WARDEN_HOME ?? "", "uploads", "a".repeat(64), "Demo.app");
+		mkdirSync(uploaded, { recursive: true });
+		writeFileSync(join(uploaded, "Info.plist"), "plist");
+		ctx.exec = fakeExec([["plutil -extract CFBundleIdentifier", { stdout: "com.demo\n" }]]);
+		for (const bundleId of ["com.demo", "com.other"]) {
+			recordInstall(ctx.db, { platform: "ios", deviceId: "U1", bundleId, hash: "K", installedAt: 1 });
+		}
+		const driver = fakeDriver({ screens: [screen] });
+		const { deps, transport } = wire(driver);
+		const served = createDriverServeCommand(deps).run(ctx);
+		const client = await connectRemoteDriver({ transport, label: "pipe", readyTimeoutMs: 5000 });
+		if (!client.success) throw new Error(client.error.message);
+		const done = await client.data.driver().app.install(uploaded);
+		expect(done.success ? "installed" : done.error.message).toBe("installed");
+		expect(driver.calls.some((c) => c.method === "app.install")).toBe(true);
+		expect(getInstall(ctx.db, "ios", "U1", "com.demo")).toBeUndefined();
+		expect(getInstall(ctx.db, "ios", "U1", "com.other")).toBeDefined();
+		await client.data.close();
+		await served;
+	});
+
+	test("the client follows capabilities the served driver narrows mid-connection", async () => {
+		const ctx = context([]);
+		const lease = ctx.db.insertLease(
+			{
+				resource: { kind: "device", platform: "android", id: "emulator-5554", name: "pixel" },
+				owner: ME,
+				ttlMs: 60_000,
+			},
+			ctx.now()
+		);
+		ctx.argv = ["--lease", lease.id];
+		const fake = fakeDriver({ screens: [screen] });
+		let pinch = true;
+		// as the Android driver does: a getter, narrower once it gives up on its resident server
+		const driver: Driver = Object.defineProperty({ ...fake }, "capabilities", {
+			enumerable: true,
+			get: () => ({ ...fake.capabilities, pinch }),
+		});
+		const { deps, transport } = wire(driver);
+		const served = createDriverServeCommand(deps).run(ctx);
+		const client = await connectRemoteDriver({ transport, label: "pipe", readyTimeoutMs: 5000 });
+		if (!client.success) throw new Error(client.error.message);
+		const remote = client.data.driver();
+		expect(remote.capabilities.pinch).toBe(true);
+		pinch = false;
+		await remote.snapshot();
+		expect(remote.capabilities.pinch).toBe(false);
+		await client.data.close();
+		await served;
 	});
 
 	test("another owner's lease exits 2", async () => {

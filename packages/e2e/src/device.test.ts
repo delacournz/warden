@@ -62,6 +62,26 @@ const withAlert = (...labels: string[]): Snapshot => snapshotOf([alertOf(...labe
 /** the y of the button's row centre in a snapshot with an alert at row 0 */
 const rowCentre = (index: number): { x: number; y: number } => ({ x: 195, y: index * 50 + 22 });
 
+describe("device.perf on a host's device", () => {
+	test("is refused without running the laptop's warden on the host's udid", async () => {
+		const calls: string[][] = [];
+		const driver = fakeDriver({ screens: [snapshotOf([])] });
+		const device = createDevice({
+			session: { out: "/tmp/out" },
+			driver,
+			env: { ...env, host: "mini", hostDriver: ["ssh", "mini"], wardenBin: ["/bin/warden"] },
+			clock: fakeClock(),
+			perfExec: async (args) => {
+				calls.push([...args]);
+				return { code: 0, stdout: "{}", stderr: "" };
+			},
+		});
+		const failure = await device.perf.start().catch((e: unknown) => e);
+		expect(String(failure)).toContain("on a host");
+		expect(calls).toEqual([]);
+	});
+});
+
 describe("device.alert", () => {
 	test("accept presses the first heuristic match by list order", async () => {
 		const { device, driver } = setup({ screens: [withAlert("Cancel", "Allow Once", "Allow While Using App")] });

@@ -413,15 +413,21 @@ export function createDevice({
 		return devtools;
 	};
 
+	const perfUnavailable = (): string | undefined => {
+		// `warden perf` runs on this machine, and the udid is a device of the host's
+		if (env.hostDriver !== undefined) return "not supported for a device on a host yet";
+		if (env.wardenBin === undefined && perfExec === undefined)
+			return "WARDEN_BIN is not set (run the spec with `warden e2e`)";
+		return undefined;
+	};
+	const unavailable = perfUnavailable();
 	const perf = createDevicePerf({
 		exec: perfExec ?? spawnWarden(env.wardenBin),
 		udid: env.udid,
 		budgets: parseBudgets(env.perfBudgets),
 		attemptDir: () => session.attemptDir,
 		addFile: (relative) => session.attempt?.files.add(relative),
-		...(env.wardenBin === undefined && perfExec === undefined
-			? { unavailable: "WARDEN_BIN is not set (run the spec with `warden e2e`)" }
-			: {}),
+		...(unavailable === undefined ? {} : { unavailable }),
 	});
 
 	const a11y = createDeviceA11y({

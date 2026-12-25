@@ -42,12 +42,13 @@ export type SimdProcess = {
 /** `env` is added to the caller's own environment: for values that must not show on a command line. */
 export type SimdSpawn = (cmd: readonly string[], env?: Readonly<Record<string, string>>) => SimdProcess;
 
-export const bunSpawn: SimdSpawn = (cmd, env) => {
+/** `env` is the child's whole environment; undefined = the one this process started with. */
+function pipedProcess(cmd: readonly string[], env?: Record<string, string | undefined>): SimdProcess {
 	const proc = Bun.spawn([...cmd], {
 		stdin: "pipe",
 		stdout: "pipe",
 		stderr: "pipe",
-		...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+		...(env === undefined ? {} : { env }),
 	});
 	return {
 		write(data) {
@@ -64,6 +65,18 @@ export const bunSpawn: SimdSpawn = (cmd, env) => {
 		stderr: proc.stderr,
 		exited: proc.exited,
 	};
+}
+
+export const bunSpawn: SimdSpawn = (cmd, env) =>
+	pipedProcess(cmd, env === undefined ? undefined : { ...process.env, ...env });
+
+/**
+ * For a command that may be warden itself: the env as it is now without `BUN_BE_BUN`, which a spec process starts
+ * with and would make a compiled warden run as bun.
+ */
+export const wardenSafeSpawn: SimdSpawn = (cmd) => {
+	const { BUN_BE_BUN: _bunMode, ...env } = process.env;
+	return pipedProcess(cmd, env);
 };
 
 async function pump(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
