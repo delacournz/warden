@@ -135,10 +135,13 @@ warden e2e smoke                                       # --no-build: fail instea
 
 | Native view | Selector | Status |
 |---|---|---|
-| SwiftUI `.accessibilityIdentifier("home-title")`, UIKit `accessibilityIdentifier` | `id=home-title` | not yet validated on a native app |
-| Android View `android:id="@+id/home_title"` (resource-id, package prefix dropped) | `id=home_title` | parsing is tested; not yet validated on a native app |
-| Android `contentDescription` | `label=` | same |
+| SwiftUI `.accessibilityIdentifier("home-title")`, UIKit `accessibilityIdentifier` | `id=home-title` | validated: SwiftUI app, `ui press id=…` on a host's simulator |
+| Android View `android:id="@+id/home_title"` (resource-id, package prefix dropped) | `id=home_title` (never `id=<package>:id/home_title`: 0 matches) | validated: plain View app, emulator here and on a host |
+| Android `contentDescription` | `label=` (exact), `text=` (also matches the visible text) | validated, same run |
+| Android visible text of a view that has a `contentDescription` | `text=Add one`; `label=Add one` does not match | validated, same run |
 | Jetpack Compose `testTag` (with `testTagsAsResourceId`) | `id=` | not yet validated |
 | Flutter `Semantics` | — | not yet validated |
+
+Android: a view with a `contentDescription` shows that as its name in `snapshot` and `ui get <sel> text` prints it, not the visible text (a counter labelled `Counter value` reads `Counter value`, not `count 2`). To read or wait on changing text, match it (`ui wait text "count 2"`, `ui wait 'id=native_count text=count 2'`), or leave `contentDescription` off views whose text you assert. `ui get <sel> value` reads what a text field holds.
 
 `warden ui snapshot -i` shows what each view exposes. Grammar: ui.md "Selector grammar". Specs: `screen.getByTestId("home-title")`.

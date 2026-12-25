@@ -138,10 +138,13 @@ Specs need no `package.json`: the installed `warden` supplies `@delacour/warden-
 
 | Native view | Selector | Status |
 |---|---|---|
-| SwiftUI `.accessibilityIdentifier("home-title")`, UIKit `accessibilityIdentifier` | `id=home-title` | Not yet validated on a native app |
-| Android View `android:id="@+id/home_title"` | `id=home_title` | Parsing is tested; not yet validated on a native app |
-| Android `contentDescription` | `label=` | Parsing is tested; not yet validated on a native app |
+| SwiftUI `.accessibilityIdentifier("home-title")`, UIKit `accessibilityIdentifier` | `id=home-title` | Validated: a SwiftUI app, `ui press id=…` on a host's simulator |
+| Android View `android:id="@+id/home_title"` | `id=home_title` (not `id=<package>:id/home_title`, which matches nothing) | Validated: a plain View app, on an emulator here and on a host |
+| Android `contentDescription` | `label=` (exact), `text=` (also matches the visible text) | Validated in the same run |
+| Android visible text of a view that has a `contentDescription` | `text=Add one`; `label=Add one` does not match | Validated in the same run |
 | Jetpack Compose `testTag` with `testTagsAsResourceId` | `id=` | Not yet validated |
 | Flutter `Semantics` | | Not yet validated |
+
+On Android, a view with a `contentDescription` shows that as its name in `snapshot`, and `ui get <selector> text` prints it instead of the visible text: a counter labelled `Counter value` reads `Counter value`, not `count 2`. To read or wait on changing text, match the text (`ui wait text "count 2"`, `ui wait 'id=native_count text=count 2'`), or leave `contentDescription` off views whose text you assert. `ui get <selector> value` reads what a text field holds.
 
 `warden ui snapshot -i` shows what each view exposes. In specs, `screen.getByTestId("home-title")` matches the same identifier.
