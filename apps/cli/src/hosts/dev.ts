@@ -21,7 +21,10 @@ export type HostDevEnd =
 export type HostDevReady = { lease: HostLease; localPort: number; remotePort: number; metroUrl: string };
 
 export type HostDevDeps = {
-	claim: () => Promise<Result<HostLease>>;
+	/** Ctrl-C / SIGTERM while the session comes up (`hold` has its own once it is up) */
+	onSignal: HoldDeps["onSignal"];
+	/** `signal` aborts when the bring-up is interrupted: the claim and its wait for the device end early */
+	claim: (signal: AbortSignal) => Promise<Result<HostLease>>;
 	/** a Metro port here, leased */
 	leasePort: () => Promise<Result<{ port: number; leaseId: string }>>;
 	startMetro: (port: number) => Promise<Result<HostDevMetro>>;
@@ -52,38 +55,65 @@ async function teardown(deps: HostDevDeps, taken: Taken): Promise<void> {
 	if (taken.leaseIds.length > 0) await deps.release(taken.leaseIds);
 }
 
-async function bringUp(platform: Platform, deps: HostDevDeps, taken: Taken): Promise<Result<HostDevReady>> {
-	const lease = await deps.claim();
+/** The error of a bring-up that Ctrl-C / SIGTERM ended; `runHostDev` reports it as a clean stop. */
+const STOPPED = "interrupted";
+
+/**
+ * Each step in turn; whatever a step took is in `taken` before the next one starts, so an interrupt (checked after
+ * every step) leaves nothing that `teardown` does not know about.
+ */
+async function bringUp(
+	platform: Platform,
+	deps: HostDevDeps,
+	taken: Taken,
+	signal: AbortSignal
+): Promise<Result<HostDevReady>> {
+	const lease = await deps.claim(signal);
 	if (!lease.success) return lease;
 	taken.leaseIds.push(lease.data.id);
+	if (signal.aborted) return err(STOPPED);
 	const port = await deps.leasePort();
 	if (!port.success) return port;
 	taken.leaseIds.push(port.data.leaseId);
 	// Metro warms up while the build travels to the host
 	const [metro, app] = await Promise.all([deps.startMetro(port.data.port), deps.ensureApp(lease.data)]);
 	if (metro.success) taken.metro = metro.data;
+	if (signal.aborted) return err(STOPPED);
 	if (!metro.success) return metro;
 	if (!app.success) return app;
 	const tunnel = await deps.openTunnel(port.data.port);
 	if (!tunnel.success) return tunnel;
 	taken.tunnel = tunnel.data;
+	if (signal.aborted) return err(STOPPED);
 	const url = hostMetroUrl(platform, tunnel.data.remotePort);
 	const launched = await deps.launch(lease.data, url);
 	if (!launched.success) return err(`dev client on ${lease.data.resource.host}: ${launched.error}`);
 	return ok({ lease: lease.data, localPort: port.data.port, remotePort: tunnel.data.remotePort, metroUrl: url });
 }
 
-/** Bring the session up, hold it, and always take it down again; the error of the step that failed. */
+/**
+ * Bring the session up, hold it, and always take it down again; the error of the step that failed. Ctrl-C / SIGTERM
+ * while it comes up is a clean stop like one while it is held: the device was claimed minutes ago by then (a new
+ * simulator is waited for), and a process killed there would leave its leases, here and on the host, to their TTL.
+ */
 export async function runHostDev(platform: Platform, deps: HostDevDeps): Promise<Result<HostDevEnd>> {
 	const taken: Taken = { leaseIds: [] };
+	const stop = new AbortController();
+	const offs = [deps.onSignal("SIGINT", () => stop.abort()), deps.onSignal("SIGTERM", () => stop.abort())];
+	const unhook = (): void => {
+		for (const off of offs.splice(0)) off();
+	};
 	try {
-		const up = await bringUp(platform, deps, taken);
+		const up = await bringUp(platform, deps, taken, stop.signal);
+		unhook();
+		if (stop.signal.aborted) return ok({ kind: "signal" });
 		if (!up.success) return up;
 		deps.ready(up.data);
 		const { metro, tunnel } = taken;
 		if (metro === undefined || tunnel === undefined) return err("dev --host: nothing to hold");
 		return ok(await deps.hold(metro, tunnel, up.data.lease));
 	} finally {
+		unhook();
 		await teardown(deps, taken);
 	}
 }

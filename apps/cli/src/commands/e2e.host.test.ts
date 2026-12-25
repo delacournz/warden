@@ -72,13 +72,22 @@ function setupHost(argv: string[], opts: HostOptions = {}): HostFake {
 /** stderr plus what was logged above a spinner. */
 const said = (): string => [...ctx.stderr, ...(ctx.ui as ScriptedUi).events].join("\n");
 
-type HostHarness = Harness & { installed: string[]; keptAlive: string[] };
+type HostHarness = Harness & {
+	installed: string[];
+	keptAlive: string[];
+	/** each wait for the claimed devices to answer, by udid */
+	waited: string[][];
+};
 
 function hostHarness(
 	opts: Parameters<typeof harness>[0] & { install?: (udid: string) => Promise<string | undefined> } = {}
 ): HostHarness {
 	const h = harness(opts);
-	const out: HostHarness = Object.assign(h, { installed: [], keptAlive: [] });
+	const out: HostHarness = Object.assign(h, { installed: [], keptAlive: [], waited: [] });
+	h.deps.hostReady = async (_ctx, leases) => {
+		out.waited.push(leases.map((l) => l.resource.id));
+		return new Map();
+	};
 	h.deps.buildApp = async () => ({
 		success: true,
 		data: { appPath: "/cache/App.app", hash: "h1", source: "cache", installed: false },
@@ -142,6 +151,34 @@ describe("warden e2e --host", () => {
 		expect(h.tickers.every((t) => t.stopped)).toBe(true);
 	});
 
+	test("each claimed device is waited for before the app is sent to it", async () => {
+		setupHost(["--host", "mini", "--app", "--count", "2"]);
+		ctx.env = { ...ctx.env, WARDEN_HOST_WARM: undefined };
+		const h = hostHarness();
+		expect(await run(h)).toBe(0);
+		expect(h.waited).toEqual([["HOST-UDID-1", "HOST-UDID-2"]]);
+		expect(h.installed).toEqual(["HOST-UDID-1", "HOST-UDID-2"]);
+	});
+
+	test("--no-warm sends the app without waiting for the device", async () => {
+		setupHost(["--host", "mini", "--app", "--no-warm"]);
+		ctx.env = { ...ctx.env, WARDEN_HOST_WARM: undefined };
+		const h = hostHarness();
+		expect(await run(h)).toBe(0);
+		expect(h.waited).toEqual([]);
+		expect(h.installed).toEqual(["HOST-UDID-1"]);
+	});
+
+	test("a suite with warmDrivers: false sends the app without waiting for the device", async () => {
+		await resuite({ warmDrivers: false });
+		setupHost(["--host", "mini", "--app"]);
+		ctx.env = { ...ctx.env, WARDEN_HOST_WARM: undefined };
+		const h = hostHarness();
+		expect(await run(h)).toBe(0);
+		expect(h.waited).toEqual([]);
+		expect(h.installed).toEqual(["HOST-UDID-1"]);
+	});
+
 	test("--no-shutdown releases and leaves the host's device up", async () => {
 		const fake = setupHost(["--host", "mini", "--app", "--no-shutdown"]);
 		expect(await run(hostHarness())).toBe(0);
@@ -200,6 +237,21 @@ describe("warden e2e --host", () => {
 			},
 		});
 		expect(await run(h)).toBe(130);
+		expect(h.jobs()).toEqual([]);
+		expect(releases(fake)).toEqual([["release", "R1", "--json"]]);
+		expect(ctx.db.listLeases()).toEqual([]);
+	});
+
+	test("Ctrl-C while the device is waited for releases it and runs nothing", async () => {
+		const fake = setupHost(["--host", "mini", "--app"]);
+		ctx.env = { ...ctx.env, WARDEN_HOST_WARM: undefined };
+		const h = hostHarness();
+		h.deps.hostReady = async () => {
+			h.signals.get("SIGINT")?.();
+			return new Map();
+		};
+		expect(await run(h)).toBe(130);
+		expect(h.installed).toEqual([]);
 		expect(h.jobs()).toEqual([]);
 		expect(releases(fake)).toEqual([["release", "R1", "--json"]]);
 		expect(ctx.db.listLeases()).toEqual([]);

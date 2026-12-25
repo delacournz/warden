@@ -196,6 +196,8 @@ The host's lease is short (90 s by default; set `WARDEN_REMOTE_TTL` on the lapto
 
 A claim that can't reach the host is tried three times with the same idempotency key, so a claim that landed before the link dropped is returned rather than made twice.
 
+An iOS claim returns once the simulator answers. A simulator that a slow host has just booted can take a few minutes before it answers anything, and an app launched in that time may not stay up. So `warden claim --host`, `warden dev --host` and `warden e2e --host` read the screen once through the host's driver and keep trying for up to 4 minutes, saying so while they wait (`<host>: <device>: not answering yet …`, then `ready after 68 s`). If the device still hasn't answered, the claim succeeds with a warning that the first app launch may not stay up. A driver the host refuses outright (five quick refusals in a row) ends the wait early with the same kind of warning. Set `WARDEN_HOST_WARM=0` to skip the wait; `warden e2e --host --no-warm` and a suite's `warmDrivers: false` skip it for that run. Ctrl-C during the claim or the wait releases the device on the host and exits 130.
+
 A lease on a host can also end without a release. `warden events` records it as `host_lost`, and a `warden run` or `warden dev` holding it stops with `LEASE_LOST`:
 
 | Reason | When |
@@ -251,7 +253,7 @@ warden dev ios --host mac
 
 Metro and the project stay on your laptop. `warden dev --host` claims a device on the host, starts Metro here, sends and installs the dev build there, and opens one `ssh -R` so Metro answers on the host's loopback. The dev client is pointed at it, and fast refresh and devtools ride the same port. The host leases its end of the forward and frees it as soon as the ssh closes.
 
-Output is plain (no dashboard). Ctrl-C stops Metro, closes the tunnel and releases the device here and on the host. `--udid`, `--lease`, `--install-mode`, `--hud` and `--devtools` don't apply to a host run yet, and only Expo dev clients are supported.
+Output is plain (no dashboard). Ctrl-C stops Metro, closes the tunnel and releases the device here and on the host, also while the session is still coming up. `--udid`, `--lease`, `--install-mode`, `--hud` and `--devtools` don't apply to a host run yet, and only Expo dev clients are supported.
 
 ## Run warden commands on a host
 

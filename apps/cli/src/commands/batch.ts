@@ -80,6 +80,7 @@ import { readE2ePackageVersion, stageBundledRuntime } from "../e2e/e2e-runtime";
 import { residentSocket, warmConnect } from "../e2e/warm-connect";
 import { claimLateWorkers, type ElasticPlan, type LateWorker, planElastic } from "../elastic";
 import type { HostEnsureDeps } from "../hosts/app";
+import type { HostClaimDeps } from "../hosts/claim";
 import { defaultLeaseHealthDeps } from "../lease-health";
 import {
 	type AppFlagValues,
@@ -202,6 +203,8 @@ export type BatchDeps = LeaseSessionDeps & {
 	installOnHost?: HostEnsureDeps["install"];
 	/** `warden e2e --host`: start the host's detached keepalive (default: `ensureKeepalive`) */
 	keepalive?: (ctx: CommandContext, host: string) => void;
+	/** `warden e2e --host`: wait until the claimed iOS devices answer (default: `awaitHostDevices`) */
+	hostReady?: HostClaimDeps["ready"];
 };
 
 /** Commander option values of `warden batch`. */

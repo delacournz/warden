@@ -149,7 +149,8 @@ function hostDevDeps(ctx: CommandContext, deps: DevDeps, req: HostDevRequest, bu
 	const pid = deps.pid ?? process.pid;
 	let held: string[] = [];
 	return ok({
-		claim: async () => {
+		onSignal: deps.onSignal,
+		claim: async (signal) => {
 			const { claimOnHost, hostClaimArgs } = await import("../hosts/claim");
 			const r = await claimOnHost(ctx, {
 				host: req.host,
@@ -159,6 +160,7 @@ function hostDevDeps(ctx: CommandContext, deps: DevDeps, req: HostDevRequest, bu
 				pid,
 				remoteArgs: hostClaimArgs(req.flags),
 				onWait: (line) => ctx.err(ctx.ui.color.dim(`${req.host}: ${line}`)),
+				signal,
 				...(req.flags.label !== undefined ? { label: req.flags.label } : {}),
 			});
 			if (!r.success) return r;

@@ -12,6 +12,7 @@ import { note } from "../output";
 import { ensureOnHost, type HostEnsureDeps } from "./app";
 import {
 	claimOnHost,
+	type HostClaimDeps,
 	type HostClaimed,
 	type HostClaimFlags,
 	type HostClaimInput,
@@ -51,6 +52,8 @@ export type HostRunOptions = {
 	claim: HostClaimFlags;
 	/** the build to send: resolved into this machine's cache, then installed there */
 	app: EnsureOptions;
+	/** false: send the app without first waiting for a claimed iOS device to answer (`--no-warm`, `warmDrivers: false`) */
+	warm?: boolean;
 };
 
 export type HostRunDeps = {
@@ -61,6 +64,8 @@ export type HostRunDeps = {
 	install?: HostEnsureDeps["install"];
 	/** start the host's detached keepalive (default: `ensureKeepalive`) */
 	keepalive?: (ctx: CommandContext, host: string) => void;
+	/** wait until the claimed iOS devices answer (default: `awaitHostDevices`) */
+	ready?: HostClaimDeps["ready"];
 };
 
 /** Env a spec must not inherit from this shell: each names something on this machine. */
@@ -178,6 +183,7 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 		onWait: (line) => ctx.err(ctx.ui.color.dim(`${o.host}: ${line}`)),
 		...(signal ? { signal } : {}),
 		...(args.flags.label !== undefined ? { label: args.flags.label } : {}),
+		...(o.warm === false ? { warm: false } : {}),
 	});
 
 	const claim = async (
@@ -189,7 +195,7 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 		if (!host.success) return host;
 		const refused = relayedCountRefusal(o.host, host.data.relay !== undefined, args.flags.request.count);
 		if (refused !== undefined) return err(refused);
-		const claimed = await claimOnHost(ctx, claimInput(ctx, args, signal));
+		const claimed = await claimOnHost(ctx, claimInput(ctx, args, signal), deps.ready ? { ready: deps.ready } : {});
 		if (!claimed.success) return claimed;
 		const leases = claimed.data.claimed.map((c) => c.lease);
 		let stop = (): void => {};

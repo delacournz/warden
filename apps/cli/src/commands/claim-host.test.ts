@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import { type TestContext, testContext } from "../testing";
-import { claimCommand } from "./claim";
+import { type ClaimDeps, claimCommand, createClaimCommand } from "./claim";
 import { heartbeatCommand } from "./heartbeat";
 import { lsCommand } from "./ls";
 import { releaseCommand } from "./release";
@@ -16,12 +16,12 @@ const CLAIMED = JSON.stringify({
 	leases: [{ leaseId: "R1", platform: "ios", udid: "U1", name: "warden-iphone-1", action: "boot" }],
 });
 
-function context(argv: string[], remotes: string[][] = []): TestContext {
+function context(argv: string[], remotes: string[][] = [], claim?: () => ExecResult): TestContext {
 	const ctx = testContext(argv, {
 		exec: async (cmd: readonly string[]): Promise<ExecResult> => {
 			const remote = cmd.slice(cmd.indexOf("--") + 2);
 			remotes.push(remote);
-			if (remote[0] === "claim") return { exitCode: 0, stdout: CLAIMED, stderr: "" };
+			if (remote[0] === "claim") return claim?.() ?? { exitCode: 0, stdout: CLAIMED, stderr: "" };
 			if (remote[0] === "heartbeat") return { exitCode: 0, stdout: '{"heartbeat":["R1"],"unknown":[]}', stderr: "" };
 			return {
 				exitCode: 0,
@@ -86,5 +86,76 @@ describe("warden claim --host", () => {
 		expect(doc.shutdown).toEqual(["HOST-UDID"]);
 		expect(doc.notes).toContain("on the host: kept U2: booted by someone else");
 		expect(ctx.db.listLeases()).toHaveLength(0);
+	});
+});
+
+/** A claim command whose signals and device wait the test holds. */
+function interruptible(wait: (signal: () => void) => void = () => {}) {
+	const handlers = new Map<string, () => void>();
+	const waited: string[][] = [];
+	const signal = () => handlers.get("SIGINT")?.();
+	const deps: ClaimDeps = {
+		onSignal: (name, handler) => {
+			handlers.set(name, handler);
+			return () => void handlers.delete(name);
+		},
+		hostReady: async (_ctx, leases) => {
+			waited.push(leases.map((l) => l.resource.id));
+			wait(signal);
+			return new Map();
+		},
+	};
+	return { command: createClaimCommand(deps), handlers, waited, signal };
+}
+
+describe("warden claim --host, waiting for the device", () => {
+	test("the claim returns after the device was waited for, and listens for no signal afterwards", async () => {
+		const ctx = context(["ios", "--host", "mac", "--json"]);
+		ctx.env.WARDEN_HOST_WARM = undefined;
+		const { command, handlers, waited } = interruptible();
+		expect(await command.run(ctx)).toBe(0);
+		expect(waited).toEqual([["U1"]]);
+		expect(JSON.parse(ctx.stdout.join("")).udids).toEqual(["U1"]);
+		expect([...handlers.keys()]).toEqual([]);
+	});
+
+	test("Ctrl-C while the device is waited for releases it there and here and exits 130", async () => {
+		const remotes: string[][] = [];
+		const ctx = context(["ios", "--host", "mac", "--json"], remotes);
+		ctx.env.WARDEN_HOST_WARM = undefined;
+		const { command, handlers } = interruptible((signal) => signal());
+		expect(await command.run(ctx)).toBe(130);
+		expect(remotes.at(-1)).toEqual(["release", "R1", "--json"]);
+		expect(ctx.db.listLeases()).toEqual([]);
+		expect(ctx.stdout.join("")).not.toContain("udids");
+		expect(ctx.stderr.join("\n")).toContain("interrupted");
+		expect([...handlers.keys()]).toEqual([]);
+	});
+
+	test("Ctrl-C while the host claims sends no second claim, leaves no lease and exits 130", async () => {
+		const remotes: string[][] = [];
+		const held = interruptible();
+		// the terminal's Ctrl-C ends the ssh child too
+		const ctx = context(["ios", "--host", "mac"], remotes, () => {
+			held.signal();
+			return { exitCode: 255, stdout: "", stderr: "" };
+		});
+		expect(await held.command.run(ctx)).toBe(130);
+		expect(remotes.filter((r) => r[0] === "claim")).toHaveLength(1);
+		expect(held.waited).toEqual([]);
+		expect(ctx.db.listLeases()).toEqual([]);
+	});
+
+	test("Ctrl-C during a repeat claim's wait keeps the lease the first claim returned", async () => {
+		const remotes: string[][] = [];
+		const ctx = context(["ios", "--host", "mac", "--idempotency-key", "k1", "--json"], remotes);
+		ctx.env.WARDEN_HOST_WARM = undefined;
+		expect(await interruptible().command.run(ctx)).toBe(0);
+		const [held] = ctx.db.listLeases();
+		expect(held?.resource.kind).toBe("host-device");
+		const { command } = interruptible((signal) => signal());
+		expect(await command.run(again(ctx, ["ios", "--host", "mac", "--idempotency-key", "k1", "--json"]))).toBe(130);
+		expect(remotes.filter((r) => r[0] === "release")).toEqual([]);
+		expect(ctx.db.listLeases().map((l) => l.id)).toEqual([held?.id ?? ""]);
 	});
 });

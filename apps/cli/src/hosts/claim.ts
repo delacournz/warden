@@ -16,6 +16,7 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { INTERRUPTED } from "../lease-session";
 import { note } from "../output";
+import { type awaitHostDevices, hostWarmAllowed } from "./ready";
 import { hostRefused, isRetryableHostFailure, lookupHost, remoteFailure, wardenJson } from "./remote";
 
 /** How long a lease on the host lives without a renewal: short, so a laptop that vanishes frees the device soon. */
@@ -71,11 +72,26 @@ export type HostClaimInput = {
 	onWait?: (line: string) => void;
 	/** an interrupted run: ends the claim's ssh, sends no other, and releases what the host answered with */
 	signal?: AbortSignal;
+	/** false: hand an iOS device back without waiting for it to answer (`e2e --no-warm`, a suite's `warmDrivers: false`) */
+	warm?: boolean;
 };
 
-export type HostClaimDeps = { uuid?: () => string; retryDelayMs?: number; sleep?: (ms: number) => Promise<void> };
+export type HostClaimDeps = {
+	uuid?: () => string;
+	retryDelayMs?: number;
+	sleep?: (ms: number) => Promise<void>;
+	/** wait until the claimed iOS devices answer (default: `awaitHostDevices`) */
+	ready?: typeof awaitHostDevices;
+	/** start the host's detached keepalive before that wait (default: `ensureKeepalive`) */
+	keepalive?: (ctx: CommandContext, host: string) => void;
+};
 
-export type HostClaimed = { lease: HostLease; action: string };
+export type HostClaimed = {
+	lease: HostLease;
+	action: string;
+	/** the caller already held it: a repeat claim with the same idempotency key. Not this call's to release */
+	existing?: true;
+};
 
 type RemoteClaimed = { leaseId: string; platform: Platform; udid: string; name: string; action: string };
 
@@ -174,10 +190,14 @@ async function abandonClaim(
 	host: HostRecord,
 	answered: readonly RemoteClaimed[]
 ): Promise<Result<never>> {
-	const ids = answered.map((r) => r.leaseId);
+	// a repeat claim (same idempotency key) is answered with leases an earlier claim holds here: those stay
+	const store = ctx.store();
+	const fresh = answered.filter((r) => store.findLeaseByResource(hostResource(host, r)) === undefined);
+	const ids = fresh.map((r) => r.leaseId);
 	const released =
 		ids.length > 0 && (await wardenJson(ctx, host, ["release", ...ids, "--json"], { timeoutMs: 60_000 })).success;
-	if (!released) {
+	// with no answer the host may have leased under ids this side never saw; a failed release leaves those it named
+	if (!released && (answered.length === 0 || fresh.length > 0)) {
 		note(
 			ctx,
 			`${host.name}: the claim was stopped; a lease the host made for it anyway expires after ${remoteTtl(ctx.env)}`
@@ -204,7 +224,8 @@ async function claimUnlessInterrupted(
  * `warden claim <platform> --host <name>`: the host's warden claims (`--json`, an idempotency key, a short
  * `--ttl` the keepalive renews), then each device it leased is recorded here as a `host-device` lease owned by
  * the caller. An unreachable host is retried with the same key, so a claim that landed before the link dropped
- * is handed back, not claimed twice.
+ * is handed back, not claimed twice. An iOS device is then waited for until it answers a read (`awaitHostDevices`),
+ * unless `warm` is false or `WARDEN_HOST_WARM=0`.
  */
 export async function claimOnHost(
 	ctx: CommandContext,
@@ -243,7 +264,30 @@ export async function claimOnHost(
 		}
 		return recorded;
 	}
+	await waitForClaimed(ctx, input, deps, recorded.data);
 	return ok({ host, claimed: recorded.data });
+}
+
+/**
+ * Wait until the iOS devices just claimed answer a read, unless the caller or `WARDEN_HOST_WARM=0` says not to. The
+ * outcome is a warning at most (said through `onWait`); an interrupted caller releases what it is handed.
+ */
+async function waitForClaimed(
+	ctx: CommandContext,
+	input: HostClaimInput,
+	deps: HostClaimDeps,
+	claimed: readonly HostClaimed[]
+): Promise<void> {
+	if (input.platform !== "ios" || input.warm === false || !hostWarmAllowed(ctx.env)) return;
+	// the wait can take minutes and the caller starts its keepalive only afterwards: one started now releases the
+	// leases, there and here, of a holder that is killed while it waits
+	(deps.keepalive ?? (await import("./keepalive")).ensureKeepalive)(ctx, input.host);
+	const wait = deps.ready ?? (await import("./ready")).awaitHostDevices;
+	await wait(
+		ctx,
+		claimed.map((c) => c.lease),
+		{ ...(input.onWait ? { onWait: input.onWait } : {}), ...(input.signal ? { signal: input.signal } : {}) }
+	);
 }
 
 function hostResource(host: HostRecord, r: RemoteClaimed): HostDeviceResource {
@@ -279,7 +323,7 @@ function recordClaimed(
 			if (existing.resource.kind !== "host-device" || !sameOwner(existing.owner, input.owner)) {
 				throw new Error(`${host.name}: remote lease ${r.leaseId} is already recorded here for another owner`);
 			}
-			return { lease: { ...existing, resource: existing.resource }, action: r.action };
+			return { lease: { ...existing, resource: existing.resource }, action: r.action, existing: true };
 		}
 		const lease = store.insertLease(
 			{

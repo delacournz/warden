@@ -151,6 +151,15 @@ describe("claimOnHost", () => {
 		expect(hostLeases(ctx.db.listLeases())).toHaveLength(1);
 	});
 
+	test("a repeat claim marks the lease as one the caller already held; a first claim does not", async () => {
+		const ctx = context(() => ({ stdout: claimed() }));
+		const first = await claimOnHost(ctx, { ...input, idempotencyKey: "same", remoteArgs: [] });
+		const again = await claimOnHost(ctx, { ...input, idempotencyKey: "same", remoteArgs: [] });
+		if (!(first.success && again.success)) throw new Error("claim failed");
+		expect(first.data.claimed[0]?.existing).toBeUndefined();
+		expect(again.data.claimed[0]?.existing).toBe(true);
+	});
+
 	test("a remote lease recorded here for another owner fails the claim and releases only the new ones", async () => {
 		const remotes: string[][] = [];
 		const ctx = context((remote) => (remote[0] === "claim" ? { stdout: claimed(2) } : { stdout: "{}" }), remotes);
@@ -424,5 +433,161 @@ describe("claimOnHost, interrupted", () => {
 		expect(!r.success && r.error).toBe(INTERRUPTED);
 		expect(remotes.at(-1)).toEqual(["release", "R1", "--json"]);
 		expect(ctx.db.listLeases()).toEqual([]);
+	});
+
+	test("a repeat claim stopped the same way leaves the first claim's lease on the host alone", async () => {
+		const remotes: string[][] = [];
+		const controller = new AbortController();
+		let claimsSeen = 0;
+		const ctx = context((remote) => {
+			if (remote[0] !== "claim") return { stdout: "{}" };
+			if (++claimsSeen === 1) return { stdout: claimed() };
+			controller.abort();
+			return { exitCode: 143, stdout: claimed() };
+		}, remotes);
+		const first = await claimOnHost(ctx, { ...input, idempotencyKey: "same" });
+		expect(first.success).toBe(true);
+		const again = await claimOnHost(ctx, { ...input, idempotencyKey: "same", signal: controller.signal });
+		expect(!again.success && again.error).toBe(INTERRUPTED);
+		expect(remotes.filter((r) => r[0] === "release")).toEqual([]);
+		expect(hostLeases(ctx.db.listLeases())).toHaveLength(1);
+	});
+});
+
+describe("claimOnHost, waiting for the device", () => {
+	/** `testContext` turns the wait off (`WARDEN_HOST_WARM=0`); these tests turn it back on. */
+	const warming = (stdout: string, remotes: string[][] = []) => {
+		const ctx = context(() => ({ stdout }), remotes);
+		ctx.env.WARDEN_HOST_WARM = undefined;
+		return ctx;
+	};
+	const READY = { kind: "ready", ms: 0, tries: 1 } as const;
+
+	test("each device the host claimed is waited for before the claim is handed back", async () => {
+		const ctx = warming(claimed(2));
+		const lines: string[] = [];
+		const waitedFor: string[][] = [];
+		const r = await claimOnHost(
+			ctx,
+			{ ...input, remoteArgs: ["--count", "2"], onWait: (line) => lines.push(line) },
+			{
+				ready: async (_ctx, leases, opts) => {
+					waitedFor.push(leases.map((l) => l.resource.id));
+					opts?.onWait?.("warden-iphone-1: ready after 96 s");
+					return new Map(leases.map((l) => [l.id, READY]));
+				},
+			}
+		);
+		expect(r.success).toBe(true);
+		expect(waitedFor).toEqual([["UDID-1", "UDID-2"]]);
+		expect(lines).toContain("warden-iphone-1: ready after 96 s");
+	});
+
+	test("the host's keepalive is started before the wait: a holder killed while it waits is cleaned up after", async () => {
+		const ctx = warming(claimed());
+		const order: string[] = [];
+		const r = await claimOnHost(
+			ctx,
+			{ ...input, remoteArgs: [] },
+			{
+				keepalive: (_ctx, host) => void order.push(`keepalive ${host}`),
+				ready: async () => {
+					order.push("wait");
+					return new Map();
+				},
+			}
+		);
+		expect(r.success).toBe(true);
+		expect(order).toEqual(["keepalive mac", "wait"]);
+	});
+
+	test("WARDEN_HOST_WARM=0 hands the device back as soon as the host answers", async () => {
+		const ctx = context(() => ({ stdout: claimed() }));
+		ctx.env.WARDEN_HOST_WARM = "0";
+		let waits = 0;
+		const r = await claimOnHost(
+			ctx,
+			{ ...input, remoteArgs: [] },
+			{
+				ready: async () => {
+					waits++;
+					return new Map();
+				},
+			}
+		);
+		expect(r.success).toBe(true);
+		expect(waits).toBe(0);
+	});
+
+	test("a caller that warms nothing (warm: false) is not made to wait", async () => {
+		const ctx = warming(claimed());
+		let waits = 0;
+		const r = await claimOnHost(
+			ctx,
+			{ ...input, warm: false, remoteArgs: [] },
+			{
+				ready: async () => {
+					waits++;
+					return new Map();
+				},
+			}
+		);
+		expect(r.success).toBe(true);
+		expect(waits).toBe(0);
+	});
+
+	test("a device that never answered is still claimed: the wait's warning is all there is", async () => {
+		const ctx = warming(claimed());
+		const r = await claimOnHost(
+			ctx,
+			{ ...input, remoteArgs: [] },
+			{
+				ready: async (_ctx, leases) =>
+					new Map(
+						leases.map((l) => [l.id, { kind: "not-ready", ms: 240_000, tries: 40, error: "E_TIMEOUT" } as const])
+					),
+			}
+		);
+		expect(r.success).toBe(true);
+		expect(hostLeases(ctx.db.listLeases())).toHaveLength(1);
+	});
+
+	test("a run interrupted during the wait gets its leases back, to release them", async () => {
+		const remotes: string[][] = [];
+		const ctx = warming(claimed(), remotes);
+		const controller = new AbortController();
+		const r = await claimOnHost(
+			ctx,
+			{ ...input, remoteArgs: [], signal: controller.signal },
+			{
+				ready: async (_ctx, leases) => {
+					controller.abort();
+					return new Map(leases.map((l) => [l.id, { kind: "interrupted" } as const]));
+				},
+			}
+		);
+		expect(r.success).toBe(true);
+		expect(r.success && r.data.claimed.map((c) => c.lease.resource.remoteLeaseId)).toEqual(["R1"]);
+		expect(remotes.filter((remote) => remote[0] === "release")).toEqual([]);
+	});
+
+	test("an Android claim is not waited for", async () => {
+		const android = JSON.stringify({
+			leases: [{ leaseId: "R1", platform: "android", udid: "emulator-5554", name: "warden-pixel-1", action: "boot" }],
+		});
+		const ctx = warming(android);
+		let waits = 0;
+		const r = await claimOnHost(
+			ctx,
+			{ ...input, platform: "android", remoteArgs: [] },
+			{
+				ready: async () => {
+					waits++;
+					return new Map();
+				},
+			}
+		);
+		expect(r.success).toBe(true);
+		expect(waits).toBe(0);
 	});
 });

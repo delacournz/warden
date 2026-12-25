@@ -584,7 +584,7 @@ async function e2e(
 	const run = await preparedRun(ctx, deps, suite, selection.platform, specs, { ...opts, headless }, passed, kind.data);
 	if (!run.success) return fail(run.error);
 	if (opts.buildOnly) return buildOnly(ctx, deps, base, run.data.args.app, run.data.physical, opts);
-	const leasable = await leaseTarget(ctx, deps, selection.platform, on.host, run.data, opts);
+	const leasable = await leaseTarget(ctx, deps, selection.platform, on.host, run.data, opts, warmsDevices(suite, opts));
 	if (!leasable.ok) return leasable.exit;
 	const { shape, plan: jobs, argvOf } = run.data;
 	const { args, remote } = leasable;
@@ -676,6 +676,7 @@ async function hostTarget(
 /**
  * What the session leases: on a host, the run's args with the host side that claims, installs and drives them; else
  * this machine's devices after `leaseArgs`' checks (which look at this machine, so a host run skips them).
+ * `hostWarm: false` (`--no-warm`, a suite's `warmDrivers: false`): a host's iOS device is not waited for.
  */
 async function leaseTarget(
 	ctx: CommandContext,
@@ -683,7 +684,8 @@ async function leaseTarget(
 	platform: Platform,
 	host: string | undefined,
 	run: RunPlan,
-	opts: E2eOpts
+	opts: E2eOpts,
+	hostWarm: boolean
 ): Promise<{ ok: true; args: BatchArgs; remote?: RemoteRun } | { ok: false; exit: number }> {
 	if (host === undefined) return leaseArgs(ctx, platform, run, opts);
 	const { app } = run.args;
@@ -693,13 +695,14 @@ async function leaseTarget(
 	}
 	const { hostRun } = await import("../hosts/session");
 	const remote = hostRun(
-		{ name: "e2e", host, platform, owner: resolveOwner(ctx), claim: run.hostClaim, app },
+		{ name: "e2e", host, platform, owner: resolveOwner(ctx), claim: run.hostClaim, app, warm: hostWarm },
 		{
 			pid: deps.pid,
 			every: deps.every,
 			buildApp: deps.buildApp ?? buildAppIntoCache,
 			...(deps.installOnHost ? { install: deps.installOnHost } : {}),
 			...(deps.keepalive ? { keepalive: deps.keepalive } : {}),
+			...(deps.hostReady ? { ready: deps.hostReady } : {}),
 		}
 	);
 	return { ok: true, args: run.args, remote };
@@ -837,6 +840,11 @@ async function preparedRun(
 	return run.success ? ok({ ...run.data, spec: spec.data }) : run;
 }
 
+/** Whether the run warms its devices: off with a suite's `warmDrivers: false` or `--no-warm`. */
+function warmsDevices(suite: Suite, opts: E2eOpts): boolean {
+	return suite.config.warmDrivers !== false && opts.warm !== false;
+}
+
 /**
  * The socket-helper warm-up: on unless the suite sets `warmDrivers: false` or `--no-warm` is passed. Without
  * it, a helper that is already running for a device still serves that device's jobs (`resident`).
@@ -849,7 +857,7 @@ function warmHooks(
 	phones: boolean
 ): { warm: WarmConnect | undefined; resident: ((udid: string) => Promise<string | undefined>) | undefined } {
 	// an iPhone's jobs reach the runner host only through the warm step's socket: it is never skipped
-	if (!phones && (suite.config.warmDrivers === false || opts.warm === false)) {
+	if (!(phones || warmsDevices(suite, opts))) {
 		return { warm: undefined, resident: deps.residentSocket?.(ctx) };
 	}
 	return { warm: deps.warmConnect(ctx), resident: undefined };
