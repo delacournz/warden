@@ -163,6 +163,21 @@ describe("device log window service", () => {
 		expect(fake.calls.find((c) => !c.includes(" crash "))).toContain(`-T ${main}`);
 	});
 
+	test("past ten crash reports the newest are kept, whatever order they are listed in, and the rest counted", async () => {
+		// ages in seconds, listed out of order as `readdir` may
+		const ages = [3, 11, 0, 7, 12, 1, 9, 5, 2, 10, 4, 8, 6];
+		const reports = Object.fromEntries(
+			ages.map((age) => [`Example-${age}.ips`, { mtimeMs: NOW - age * 1000, text: MINE }])
+		);
+		const fake = iosDeps({ reports });
+		const answered = await service(fake).window({ ...request, lastMs: 60_000 });
+		if (!answered.success) throw new Error(answered.error.message);
+		expect(answered.data.reports.map((r) => r.name)).toEqual(
+			[9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map((age) => `Example-${age}.ips`)
+		);
+		expect(answered.data.problems).toContain("native log: left out 3 older crash report(s), 10 are sent at most");
+	});
+
 	test("level error narrows the predicate", async () => {
 		const fake = iosDeps();
 		await service(fake).window({ ...request, level: "error" });
@@ -207,7 +222,7 @@ describe("device log window service", () => {
 		const fake = iosDeps({
 			log: "x".repeat(1_500_000),
 			reports: {
-				"Example-1.ips": { mtimeMs: NOW, text: `HEAD1${MINE}${"a".repeat(3_000_000)}` },
+				"Example-1.ips": { mtimeMs: NOW - 1_000, text: `HEAD1${MINE}${"a".repeat(3_000_000)}` },
 				"Example-2.ips": { mtimeMs: NOW, text: `HEAD2${MINE}${"b".repeat(1000)}` },
 			},
 		});
@@ -217,7 +232,8 @@ describe("device log window service", () => {
 		expect(reports.map((r) => r.name)).toEqual(["Example-1.ips", "Example-2.ips"]);
 		expect(reports[0]?.text.startsWith("HEAD1")).toBe(true);
 		expect(reports[0]?.text).toContain("--- truncated:");
-		expect(reports[1]?.text).toContain("--- truncated:");
+		// the newest takes its share first: it is whole, the older one has what is left
+		expect(reports[1]?.text.endsWith("b".repeat(1000))).toBe(true);
 		const total = [log ?? "", ...reports.map((r) => r.text)].reduce((sum, text) => sum + bytes(text), 0);
 		expect(total).toBeLessThanOrEqual(DEVICE_LOG_MAX_BYTES + 200);
 	});

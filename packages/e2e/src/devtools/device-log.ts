@@ -95,14 +95,21 @@ function target(device: DeviceLogServiceOptions["device"], app: string | undefin
 		: { platform: "android", serial: device.id, ...(app === undefined ? {} : { pkg: app }) };
 }
 
-/** Reports cut to share `room` bytes, each keeping its start: the header and the crashed thread are there. */
+/**
+ * The newest {@link MAX_REPORTS} of `reports` (oldest first), cut to share `room` bytes, each keeping its start: the
+ * header and the crashed thread are there. The newest takes its share first.
+ */
 function fitReports(reports: DeviceLogReply["reports"], room: number): DeviceLogReply["reports"] {
 	let left = room;
-	return reports.slice(-MAX_REPORTS).map(({ name, text }) => {
-		const head = keepHead(text, Math.max(left, 0));
-		left -= Buffer.byteLength(head, "utf8");
-		return { name, text: head };
-	});
+	return reports
+		.slice(-MAX_REPORTS)
+		.reverse()
+		.map(({ name, text }) => {
+			const head = keepHead(text, Math.max(left, 0));
+			left -= Buffer.byteLength(head, "utf8");
+			return { name, text: head };
+		})
+		.reverse();
 }
 
 /**
@@ -161,14 +168,16 @@ async function collect(options: DeviceLogServiceOptions, request: DeviceLogReque
 	);
 	const kept = log === undefined ? undefined : keepTail(log, DEVICE_LOG_MAX_BYTES);
 	const room = DEVICE_LOG_MAX_BYTES - Buffer.byteLength(kept ?? "", "utf8");
+	const dropped = reports.length - MAX_REPORTS;
+	const notes = [
+		...(others > 0 ? [`native log: left out ${others} crash report(s) that do not name this simulator`] : []),
+		...(dropped > 0 ? [`native log: left out ${dropped} older crash report(s), ${MAX_REPORTS} are sent at most`] : []),
+	];
 	return {
 		...(kept !== undefined ? { log: kept } : {}),
 		reports: fitReports(reports, room),
 		tail: capture.tail,
-		problems:
-			others === 0
-				? capture.problems
-				: [...capture.problems, `native log: left out ${others} crash report(s) that do not name this simulator`],
+		problems: [...capture.problems, ...notes],
 	};
 }
 

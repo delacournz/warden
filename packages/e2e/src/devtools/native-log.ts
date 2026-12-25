@@ -210,7 +210,8 @@ async function iosNativeLog(
 	} else {
 		capture.problems.push(`native log: ${failed("log show", show)}`);
 	}
-	for (const report of deps.fs.listReports(deps.reportsDir)) {
+	// oldest first: `readdir` order is not age order
+	for (const report of [...deps.fs.listReports(deps.reportsDir)].sort((a, b) => a.mtimeMs - b.mtimeMs)) {
 		if (!report.name.startsWith(proc.exe ?? "") || !report.name.endsWith(".ips") || report.mtimeMs < win.sinceMs)
 			continue;
 		deps.fs.copy(join(deps.reportsDir, report.name), join(win.dir, report.name));
