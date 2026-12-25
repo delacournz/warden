@@ -243,7 +243,7 @@ warden e2e mobile --host auto
 
 It runs simulator and release builds, not the dev client, and takes at most 6 devices on a runner reached through the relay. It needs an app to install (the suite's `app`, or `--app`), and refuses before claiming anything what would run on your machine or be silently dropped: Metro, `--perf`, `--record`, ports, `serve`, a suite `setup`, physical devices, biometrics, camera, conditions, accessibility injection, the Keychain ACL shim, install modes and `devices` legs.
 
-## Run a dev client on a host
+## Run your app from a host
 
 Over ssh only:
 
@@ -251,9 +251,11 @@ Over ssh only:
 warden dev ios --host mac
 ```
 
-Metro and the project stay on your laptop. `warden dev --host` claims a device on the host, starts Metro here, sends and installs the dev build there, and opens one `ssh -R` so Metro answers on the host's loopback. The dev client is pointed at it, and fast refresh and devtools ride the same port. The host leases its end of the forward and frees it as soon as the ssh closes.
+Metro and the project stay on your laptop. `warden dev --host` claims a device on the host, starts Metro here, sends and installs the dev build there, and opens one `ssh -R` so Metro answers on the host's loopback. The app is pointed at it, and fast refresh and devtools ride the same port. The host leases its end of the forward and frees it as soon as the ssh closes.
 
-Output is plain (no dashboard). Ctrl-C stops Metro, closes the tunnel and releases the device here and on the host, also while the session is still coming up. `--udid`, `--lease`, `--install-mode`, `--hud` and `--devtools` don't apply to a host run yet, and only Expo dev clients are supported.
+Output is plain (no dashboard). Ctrl-C stops Metro, closes the tunnel and releases the device here and on the host, also while the session is still coming up. `--udid`, `--lease`, `--install-mode`, `--hud` and `--devtools` don't apply to a host run yet.
+
+Both Expo dev clients and bare React Native apps work. A bare app on an iOS simulator is relaunched with `-RCT_jsLocation`. A bare Android debug build on an emulator only dials `10.0.2.2:8081`, so warden forwards the host's port 8081 and stops with `port 8081 is in use on <name>` when something else holds it: one bare Android session per host. An app built with a different `reactNativeDevServerPort`, or with a saved debug server host in its dev menu, does not reach your Metro.
 
 ## Run warden commands on a host
 
