@@ -72,11 +72,13 @@ export type DeviceLogServiceOptions = {
 	readFile?: (path: string) => string;
 };
 
-/** Whether a crash report names a simulator other than `udid`: two leases can run the same app on one Mac. */
-function ofAnotherSimulator(report: string, udid: string): boolean {
+/**
+ * Whether a crash report is of a process on simulator `udid`. The reports directory holds every crash of the serving
+ * machine's user (its own apps, other leases running the same app), so one that does not name this simulator stays.
+ */
+function ofSimulator(report: string, udid: string): boolean {
 	const named = report.matchAll(/CoreSimulator(?:\.SimDevice\.|\\?\/Devices\\?\/)([0-9A-Za-z-]+)/g);
-	const ids = [...named].map((match) => match[1]);
-	return ids.length > 0 && !ids.includes(udid);
+	return [...named].some((match) => match[1] === udid);
 }
 
 function target(device: DeviceLogServiceOptions["device"], app: string): NativeTarget {
@@ -101,6 +103,7 @@ async function collect(options: DeviceLogServiceOptions, request: DeviceLogReque
 	const nowMs = (options.now ?? Date.now)();
 	let log: string | undefined;
 	const reports: DeviceLogReply["reports"] = [];
+	let others = 0;
 	const capture = await captureNativeLog(
 		target(options.device, request.app),
 		{
@@ -112,7 +115,8 @@ async function collect(options: DeviceLogServiceOptions, request: DeviceLogReque
 				},
 				copy: (from, to) => {
 					const text = read(from);
-					if (!ofAnotherSimulator(text, options.device.id)) reports.push({ name: basename(to), text });
+					if (ofSimulator(text, options.device.id)) reports.push({ name: basename(to), text });
+					else others += 1;
 				},
 			},
 		},
@@ -130,7 +134,10 @@ async function collect(options: DeviceLogServiceOptions, request: DeviceLogReque
 		...(kept !== undefined ? { log: kept } : {}),
 		reports: fitReports(reports, room),
 		tail: capture.tail,
-		problems: capture.problems,
+		problems:
+			others === 0
+				? capture.problems
+				: [...capture.problems, `native log: left out ${others} crash report(s) that do not name this simulator`],
 	};
 }
 

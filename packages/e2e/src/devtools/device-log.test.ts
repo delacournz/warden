@@ -8,6 +8,7 @@ import type { NativeLogDeps } from "./native-log";
 
 const ok = (stdout: string): ExecResult => ({ exitCode: 0, stdout, stderr: "" });
 const NOW = 1_000_000;
+const MINE = '"coalitionName":"com.apple.CoreSimulator.SimDevice.U-1"';
 const request = { device: "U-1", app: "dev.example.app", lastMs: 12_400 };
 
 type Report = { mtimeMs: number; text: string };
@@ -103,8 +104,8 @@ describe("device log window service", () => {
 		const fake = iosDeps({
 			log: "x".repeat(1_500_000),
 			reports: {
-				"Example-1.ips": { mtimeMs: NOW, text: `HEAD1${"a".repeat(3_000_000)}` },
-				"Example-2.ips": { mtimeMs: NOW, text: `HEAD2${"b".repeat(1000)}` },
+				"Example-1.ips": { mtimeMs: NOW, text: `HEAD1${MINE}${"a".repeat(3_000_000)}` },
+				"Example-2.ips": { mtimeMs: NOW, text: `HEAD2${MINE}${"b".repeat(1000)}` },
 			},
 		});
 		const answered = await service(fake).window(request);
@@ -118,16 +119,20 @@ describe("device log window service", () => {
 		expect(total).toBeLessThanOrEqual(DEVICE_LOG_MAX_BYTES + 200);
 	});
 
-	test("a crash report of another simulator is left out", async () => {
+	test("only a crash report naming this simulator is sent; the others are counted", async () => {
+		const report = (text: string) => ({ mtimeMs: NOW, text });
 		const fake = iosDeps({
 			reports: {
-				"Example-mine.ips": { mtimeMs: NOW, text: '"coalitionName":"com.apple.CoreSimulator.SimDevice.U-1"' },
-				"Example-theirs.ips": { mtimeMs: NOW, text: '"coalitionName":"com.apple.CoreSimulator.SimDevice.U-9"' },
-				"Example-path.ips": { mtimeMs: NOW, text: '"procPath":"\\/x\\/CoreSimulator\\/Devices\\/U-9\\/a"' },
+				"Example-mine.ips": report(MINE),
+				"Example-path.ips": report('"procPath":"\\/x\\/CoreSimulator\\/Devices\\/U-1\\/a"'),
+				"Example-theirs.ips": report('"coalitionName":"com.apple.CoreSimulator.SimDevice.U-9"'),
+				"Example-host.ips": report('"procPath":"/Applications/Example.app/Contents/MacOS/Example"'),
 			},
 		});
 		const answered = await service(fake).window(request);
-		expect(answered.success && answered.data.reports.map((r) => r.name)).toEqual(["Example-mine.ips"]);
+		if (!answered.success) throw new Error(answered.error.message);
+		expect(answered.data.reports.map((r) => r.name)).toEqual(["Example-mine.ips", "Example-path.ips"]);
+		expect(answered.data.problems).toEqual(["native log: left out 2 crash report(s) that do not name this simulator"]);
 	});
 });
 

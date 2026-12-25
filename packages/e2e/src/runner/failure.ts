@@ -203,7 +203,9 @@ export async function captureHostNativeArtifacts(
 	if (ms <= 0) return { files: [], problems: [`native log: ${SPENT}`] };
 	const failed = (why: string): FailureCapture => ({ files: [], problems: [`native log: ${why}`] });
 	try {
-		const query = { app: app.bundleId, lastMs: Math.max(Date.now() - win.sinceMs, 0), timeoutMs: ms };
+		// whole milliseconds: the host refuses anything else
+		const lastMs = Math.max(Math.ceil(Date.now() - win.sinceMs), 0);
+		const query = { app: app.bundleId, lastMs, timeoutMs: Math.ceil(ms) };
 		const answered = await limited(driver.deviceLog(query, { timeoutMs: ms }), ms);
 		if (!answered.success) {
 			const { code, message: why } = answered.error;
