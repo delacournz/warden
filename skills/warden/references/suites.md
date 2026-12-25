@@ -29,7 +29,7 @@ warden e2e example --build-only            # build the app this run would instal
 | `--no-shutdown` | keep devices up after a pass (default: shut down those warden created, locally and under CI; suite `shutdown`) |
 | `--dev` | the dev client (kind `dev`) on a Metro warden starts: the suite's `metro` block, or the defaults when it has none. Not with `--kind` / `--variant` |
 | `--kind dev\|simulator\|release` | build kind the devices get (default: the suite's `app.kind`, else `simulator`; `release` on a physical run). `dev` starts Metro like `--dev` |
-| `--no-warm` | skip the iOS driver warm-up (never skipped for an iPhone: its jobs reach the runner host through it) |
+| `--no-warm` | skip the iOS driver warm-up (never skipped for an iPhone: its jobs reach the runner host through it). With `--host`: don't wait for the host's simulator to answer before the app is sent |
 | `--host <name\|auto>` | run on a host's devices (see "On a host" below; hosts.md for setting one up) |
 | `--physical` / `--serial <serial...>` / `--udid <udid...>` | run on physical phones/tablets, see "Physical devices". `--serial` is Android, `--udid` is iOS (CoreDevice UDID); naming devices implies `--physical`. Win over the suite's `physical` |
 | `--perf [captures]` | profile every attempt: bare = metrics, frames, logs; or `--perf=react,js`, `all` (names: `all js react native metrics frames logs`). Reports land in the attempt's `perf/` dir; suite/top-level `perf.budgets` make a breach fail the test (`PERF_BUDGET`) |
@@ -47,7 +47,7 @@ Suite settings are defaults. A flag passed on the command line wins.
 
 ### On a host (`--host <name|auto>`)
 
-`warden e2e <suite> --host mini [--count N]` claims the devices with the host's warden, builds the app here, sends and installs it on each, runs the specs here against each device's driver on the host, and releases there and here. The batch dir, `results.jsonl` and `e2e-report.json` are written here as for a local run (`failure.png` and `screen-at-failure.txt` come from the host's device; no `native.log` or crash reports).
+`warden e2e <suite> --host mini [--count N]` claims the devices with the host's warden (an iOS device is waited for until it answers, up to 4 min: hosts.md "Claim on a host"), builds the app here, sends and installs it on each, runs the specs here against each device's driver on the host, and releases there and here. The batch dir, `results.jsonl` and `e2e-report.json` are written here as for a local run (`failure.png` and `screen-at-failure.txt` come from the host's device; no `native.log` or crash reports).
 
 | | |
 |---|---|

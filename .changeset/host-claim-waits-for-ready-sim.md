@@ -1,0 +1,7 @@
+---
+"@delacour/warden": minor
+---
+
+- `warden claim ios --host`, `warden dev ios --host` and `warden e2e --host` wait until the host's simulator answers a screen read before they go on (up to 4 minutes, with a line saying so). An app launched on a simulator that a slow host had just booted did not always stay up, so the first spec or the first `warden ui open` could find the home screen.
+- A device that has not answered in that time is a warning, not a failed claim.
+- `WARDEN_HOST_WARM=0` skips the wait. `warden e2e --host --no-warm` and a suite's `warmDrivers: false` skip it for that run.
