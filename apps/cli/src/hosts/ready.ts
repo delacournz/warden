@@ -16,8 +16,13 @@ const BEAT_EVERY_MS = 30_000;
 const FINAL_BEAT_AFTER_MS = 15_000;
 /** one read: the helper's own query gives up after 10 s, the ssh connection and the helper's start come on top */
 const READ_TIMEOUT_MS = 45_000;
-/** A driver that cannot be opened this many times in a row is given up on: that is not a simulator still starting. */
+/** A driver that is refused this many times in a row is given up on: that is not a simulator still starting. */
 const UNREACHABLE_TRIES = 5;
+/**
+ * A connection that fails within this is a refusal (no such lease on the host, another protocol, ssh refused). One
+ * that fails later ran into a timeout, as on a host still starting the simulator's helper: that one is waited for.
+ */
+const REFUSAL_WITHIN_MS = 10_000;
 
 /** `WARDEN_HOST_WARM=0`: a claim on a host hands its device back as soon as the host says it booted. */
 export function hostWarmAllowed(env: Record<string, string | undefined>): boolean {
@@ -96,9 +101,9 @@ function onceAborted(signal: AbortSignal | undefined): { aborted: Promise<void>;
 }
 
 /**
- * What one read came to. `silent`: the driver opened and the device did not answer, which is what a simulator still
- * starting looks like. `unreachable`: the driver on the host could not be opened at all (no such lease there, ssh
- * down, another protocol), which waiting does not cure.
+ * What one read came to. `silent`: the device did not answer, or its driver was slow to fail, which is what a
+ * simulator still starting looks like. `unreachable`: the host refused the driver outright (no such lease there, ssh
+ * refused, another protocol), which waiting does not cure.
  */
 type Read =
 	| { kind: "answered" }
@@ -115,8 +120,12 @@ async function connectAndRead(
 	connect: NonNullable<HostReadyDeps["connect"]>,
 	aborted: Promise<void>
 ): Promise<Read> {
+	const asked = ctx.now();
 	const probe = await connect(ctx, lease).catch((error: unknown) => err(message(error)));
-	if (!probe.success) return { kind: "unreachable", error: probe.error };
+	if (!probe.success) {
+		const refused = ctx.now() - asked < REFUSAL_WITHIN_MS;
+		return { kind: refused ? "unreachable" : "silent", error: probe.error };
+	}
 	try {
 		const shot = await Promise.race([probe.data.snapshot(), aborted.then(() => undefined)]);
 		if (shot === undefined) return { kind: "interrupted" };

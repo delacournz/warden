@@ -128,6 +128,32 @@ describe("awaitHostDevices", () => {
 		expect(lines.at(-1)).toContain("mac: no lease R1");
 	});
 
+	test("a driver that is slow to fail is waited for like a silent device: the host may still be starting it", async () => {
+		const { ctx, sleep, clock } = rig();
+		const lines: string[] = [];
+		const l = lease(ctx, 1);
+		let connects = 0;
+		const waited = await awaitHostDevices(
+			ctx,
+			[l],
+			{ onWait: (line) => lines.push(line) },
+			{
+				// seven connections that each give up after 30 s (the helper is not up yet), then one that answers
+				connect: async () => {
+					if (++connects > 7) return ok({ snapshot: async () => ok(undefined), close: async () => {} });
+					clock.t += 30_000;
+					return err("mac: the driver was not ready within 30 s");
+				},
+				sleep,
+				beat: async () => {},
+				budgetMs: 600_000,
+			}
+		);
+		expect(waited.get(l.id)?.kind).toBe("ready");
+		expect(connects).toBe(8);
+		expect(lines.join("\n")).not.toContain("cannot be reached");
+	});
+
 	test("a read the device did not answer starts that count again", async () => {
 		const { ctx, sleep } = rig();
 		const l = lease(ctx, 1);
