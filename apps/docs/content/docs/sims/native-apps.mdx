@@ -1,0 +1,147 @@
+---
+title: Native apps (SwiftUI, Kotlin, Flutter)
+sidebarTitle: Native apps
+description: Use warden with a native iOS or Android project. Install a built .app or .apk on a leased device, or configure a fingerprint and build command for cached builds and specs.
+icon: Hammer
+---
+
+warden works with apps that have no Expo, React Native or JavaScript: it leases the device, installs your build, drives it with [`warden ui`](/docs/sims/ui) and runs specs.
+
+| You have | Route |
+|---|---|
+| A built `.app` or `.apk` | [Install it](#install-a-built-app), no config |
+| A repo, and you want builds cached by source and `warden e2e` | [Configure the project](#configure-the-project) |
+
+## Install a built app
+
+```bash
+U=$(warden claim ios --json | jq -r '.leases[0].udid')       # android: .serial
+warden app install build/MyApp.app --udid $U --json           # or --lease <leaseId>, also a host's device
+warden ui open com.example.myapp --udid $U
+warden ui snapshot -i --udid $U
+warden ui close --release
+```
+
+Pass exactly one of `--udid` or `--lease`. The command installs only; `ui open` launches. `warden app ensure [ios|android] --artifact <path>` is the same command.
+
+| Refused | Fix |
+|---|---|
+| `.ipa` or `.aab` | Pass the `.app` directory or an `.apk` |
+| A device (`iphoneos`) build on a simulator, or the reverse | Build with `-sdk iphonesimulator` (`-sdk iphoneos`, signed, for an iPhone) |
+| `abi_mismatch`: the APK has no native code for the device's ABI | Build that ABI into the APK |
+| `device_not_leased` or `device_foreign` (exit 2) | Claim the device first |
+| A differently-signed copy is installed | Uninstall it yourself on your leased device |
+
+## Configure the project
+
+Put `warden.config.ts` at the project root. A native repo has no `node_modules`, so export a plain object with no imports. `warden init` is for Expo apps only.
+
+- **Set `fingerprint.command` and `build.<platform>`.** `framework` has no native value (leave it out), so both defaults are Expo's.
+- **The fingerprint command** prints a bare hex hash or `{"hash":"…"}`. It must cover every input of the build and no build output. A missed input installs a stale build.
+- **There is no artifact path setting.** The build command must leave the app where warden looks:
+
+| Platform | Location under the project root |
+|---|---|
+| iOS | `ios/build/Build/Products/<Config>-iphonesimulator/*.app` (pass `-derivedDataPath ios/build`) |
+| Android | `android/app/build/outputs/apk/**/<config>/*.apk` |
+
+`<Config>` is `build.configuration`: `Debug` by default, or `Release`. Gitignore `ios/build/` and `android/app/build/`.
+
+### SwiftUI or Xcode
+
+```ts title="warden.config.ts"
+export default {
+	projects: [
+		{
+			name: "ios-app",
+			bundleId: { ios: "com.example.myapp" },
+			fingerprint: {
+				command:
+					"git ls-files -z -co --exclude-standard -- MyApp MyApp.xcodeproj | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1",
+			},
+			build: {
+				ios: "xcodebuild -project MyApp.xcodeproj -scheme MyApp -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build build",
+			},
+			variants: { native: {} },
+		},
+	],
+	e2e: {
+		smoke: { project: "ios-app", specsDir: "e2e", platform: "ios", app: { variant: "native" } },
+	},
+};
+```
+
+For a workspace use `-workspace MyApp.xcworkspace`. Add local packages and `.xcconfig` files to the fingerprint paths.
+
+### Kotlin and Gradle
+
+A Gradle project at the repo root writes to `app/build/`, so the build command copies the APK to where warden looks. A Gradle project already under `android/` needs no copy.
+
+```ts title="warden.config.ts"
+export default {
+	projects: [
+		{
+			name: "android-app",
+			bundleId: { android: "com.example.myapp" },
+			fingerprint: {
+				command:
+					"git ls-files -z -co --exclude-standard -- app/src '*.gradle' '*.gradle.kts' gradle.properties gradle | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1",
+			},
+			build: {
+				android:
+					"./gradlew :app:assembleDebug && mkdir -p android/app/build/outputs/apk/debug && cp app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/",
+			},
+			variants: { native: {} },
+		},
+	],
+	e2e: {
+		smoke: { project: "android-app", specsDir: "e2e", platform: "android", app: { variant: "native" } },
+	},
+};
+```
+
+Add every other module's directory to the fingerprint paths.
+
+### Flutter
+
+Use the same pattern: run `flutter build`, then copy the output into the location above (remove the old `.app` there first). warden does not search Flutter's `build/` directory. This route is not yet validated; [installing the built app](#install-a-built-app) is the fallback.
+
+## Build, cache and run
+
+```bash
+warden app fingerprint ios --json                      # { "fingerprints": { "ios": "<fp>" } }
+warden app ensure ios --udid $U --json                 # installed, else cache, else local build
+warden ui open com.example.myapp --udid $U             # `ui open` alone installs nothing
+warden builds import CI/MyApp.app --hash <fp>          # use a CI artifact as this fingerprint's build
+warden e2e smoke --build-only                          # no device
+warden e2e smoke                                       # --no-build fails instead of building
+```
+
+<Callout type="warn">
+The suite's `app` must be `{ variant: "native" }`, with `variants: { native: {} }` on the project. `app: true` picks the `simulator` build kind, which bundles JavaScript and fails with `repack: no entry file`.
+</Callout>
+
+Specs need no `package.json`: the installed `warden` supplies `@delacour/warden-e2e`. A spec with no `paths` or `entries` runs on every change. Building, caching and spec selection are verified for native projects; a live spec run on a native app is not yet validated.
+
+## What does not apply
+
+| Not for native apps | Why |
+|---|---|
+| `warden dev` | Metro and the Expo dev client. It does not refuse a repo without `package.json`: it claims a device and installs before it can fail |
+| `warden repack`, `--kind simulator` | They swap a JavaScript bundle into the app |
+| `--kind dev` or `release`, `e2e --dev`, suite `metro`, `ui open --metro` | Kind builds ignore `build.<platform>` and run Expo's command; `dev` starts Metro |
+| `ui eval`, `tree`, `route`, `logs`, `exceptions`, `network log`, `reload`, `logpoint`, `devtools` | They need Metro: `devtools_unavailable` (exit 3) |
+| `warden init` | Needs `app.json` or `app.config.*` |
+| `warden e2e` on a physical iPhone | A variant is a simulator build. Use `app install` with a signed `iphoneos` `.app` and `warden ui` |
+
+## Selectors
+
+| Native view | Selector | Status |
+|---|---|---|
+| SwiftUI `.accessibilityIdentifier("home-title")`, UIKit `accessibilityIdentifier` | `id=home-title` | Not yet validated on a native app |
+| Android View `android:id="@+id/home_title"` | `id=home_title` | Parsing is tested; not yet validated on a native app |
+| Android `contentDescription` | `label=` | Parsing is tested; not yet validated on a native app |
+| Jetpack Compose `testTag` with `testTagsAsResourceId` | `id=` | Not yet validated |
+| Flutter `Semantics` | | Not yet validated |
+
+`warden ui snapshot -i` shows what each view exposes. In specs, `screen.getByTestId("home-title")` matches the same identifier.

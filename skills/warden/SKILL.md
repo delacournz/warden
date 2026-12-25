@@ -40,6 +40,7 @@ Open the reference file for details before acting; this file only routes.
 | profile an app: CPU, memory, frames, startup, JS, React, native; before/after diffs | [references/perf.md](references/perf.md) |
 | hosted devices (warden cloud): login, credits, `warden billing`, out-of-credits errors | [references/cloud.md](references/cloud.md) |
 | another Mac's devices over ssh or the relay: `warden host add/setup/doctor/run/fetch/attach/uplink`, org runners (`host enroll/unenroll/service`), grants, `HOST_*` errors | [references/hosts.md](references/hosts.md) |
+| set up a native project (SwiftUI / Xcode, Kotlin / Gradle, Flutter, a CI-built `.app` / `.apk`): config, what does not apply, selectors | [references/native.md](references/native.md) |
 | use a real phone / tablet: claim, allowlist, iPhone signing, Android quirks, privacy | [references/physical.md](references/physical.md) |
 | an error code, a dropped tap, a sheet, a stale helper, Metro refused | [references/troubleshooting.md](references/troubleshooting.md) |
 
