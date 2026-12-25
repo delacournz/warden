@@ -81,23 +81,44 @@ function realSleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** One read over a connection of its own: undefined when the device answered, else why not. Never throws. */
+const INTERRUPTED_READ = "interrupted";
+
+/** Resolves when `signal` aborts (at once when it already has); `off` drops the listener. */
+function onceAborted(signal: AbortSignal | undefined): { aborted: Promise<void>; off: () => void } {
+	if (signal === undefined) return { aborted: new Promise<void>(() => {}), off: () => {} };
+	let listener = (): void => {};
+	const aborted = new Promise<void>((resolve) => {
+		listener = resolve;
+		if (signal.aborted) resolve();
+		else signal.addEventListener("abort", listener, { once: true });
+	});
+	return { aborted, off: () => signal.removeEventListener("abort", listener) };
+}
+
+/**
+ * One read over a connection of its own: undefined when the device answered, else why not. Never throws. An
+ * interrupt ends it without waiting for the device: a read of a simulator that is not up yet can take 45 s.
+ */
 async function readOnce(
 	ctx: CommandContext,
 	lease: HostLease,
-	connect: NonNullable<HostReadyDeps["connect"]>
+	connect: NonNullable<HostReadyDeps["connect"]>,
+	signal: AbortSignal | undefined
 ): Promise<string | undefined> {
+	const stop = onceAborted(signal);
 	try {
 		const probe = await connect(ctx, lease);
 		if (!probe.success) return probe.error;
 		try {
-			const shot = await probe.data.snapshot();
+			const shot = await Promise.race([probe.data.snapshot(), stop.aborted.then(() => err(INTERRUPTED_READ))]);
 			return shot.success ? undefined : shot.error;
 		} finally {
 			await probe.data.close().catch(() => {});
 		}
 	} catch (error) {
 		return message(error);
+	} finally {
+		stop.off();
 	}
 }
 
@@ -172,7 +193,8 @@ async function awaitOne(
 		said: false,
 	};
 	for (let tries = 1; !opts.signal?.aborted; tries++) {
-		const error = await readOnce(ctx, lease, connect);
+		const error = await readOnce(ctx, lease, connect, opts.signal);
+		if (opts.signal?.aborted) break;
 		const ms = ctx.now() - started;
 		const wait = tries === 1 ? FIRST_RETRY_WAIT_MS : RETRY_WAIT_MS;
 		if (error === undefined || ms + wait > w.budget) return finish(w, ms, tries, error);

@@ -179,6 +179,35 @@ describe("awaitHostDevices", () => {
 		expect(log.filter((line) => line.startsWith("connect"))).toHaveLength(1);
 	});
 
+	test("an interrupt during a read ends the wait at once and closes that connection", async () => {
+		const { ctx, sleep } = rig();
+		const controller = new AbortController();
+		const log: string[] = [];
+		const l = lease(ctx, 1);
+		const waited = await awaitHostDevices(
+			ctx,
+			[l],
+			{ signal: controller.signal },
+			{
+				connect: async () =>
+					ok({
+						// a read the device never answers
+						snapshot: () => {
+							queueMicrotask(() => controller.abort());
+							return new Promise<never>(() => {});
+						},
+						close: async () => {
+							log.push("close");
+						},
+					}),
+				sleep,
+				beat: async () => {},
+			}
+		);
+		expect(waited.get(l.id)).toEqual({ kind: "interrupted" });
+		expect(log).toEqual(["close"]);
+	});
+
 	test("a read that took long is followed by a renewal before the wait returns", async () => {
 		const { ctx, sleep, clock } = rig();
 		const beats: number[] = [];
