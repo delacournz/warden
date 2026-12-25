@@ -213,6 +213,16 @@ export function snapshotFromWire(wire: WireSnapshot): Snapshot {
 	return { ...wire, flat: preorder(wire.elements) };
 }
 
+/** Most PNG bytes one screenshot may carry over the driver channel: no device's screen comes near it. */
+export const SCREENSHOT_MAX_BYTES = 32_000_000;
+
+/** The refusal for a screenshot of `bytes` over {@link SCREENSHOT_MAX_BYTES}, else undefined. */
+export function oversizeScreenshot(bytes: number): DriverError | undefined {
+	if (bytes <= SCREENSHOT_MAX_BYTES) return undefined;
+	const message = `the screenshot is ${bytes} bytes, over the ${SCREENSHOT_MAX_BYTES} byte limit`;
+	return { code: "E_IO", message, retryable: false, detail: { reason: "oversize", bytes } };
+}
+
 /** A screenshot's bytes cross as base64. */
 export type WireScreenshot = { path?: string; pngBase64?: string };
 

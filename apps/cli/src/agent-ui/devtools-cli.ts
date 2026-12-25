@@ -523,7 +523,10 @@ function stopCollector(ctx: CommandContext, deps: UiDeps, device: UiDevice) {
  * the other forms read or edit those files, so they work after the collector has ended too.
  */
 export function uiLogs(ctx: CommandContext, deps: UiDeps, words: string[], opts: LogsOptionValues): Promise<number> {
-	return runUi(ctx, deps, "logs", opts, async (device) => {
+	return runUi(ctx, deps, "logs", opts, async (device, env) => {
+		if (device.lease.resource.kind === "host-device") {
+			return (await import("./host-logs")).hostLogs(ctx, device, env, words, opts);
+		}
 		const [action, ...rest] = words;
 		if (action === "start") return startCollector(ctx, deps, device, opts);
 		if (action === "stop") return stopCollector(ctx, deps, device);

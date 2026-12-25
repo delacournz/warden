@@ -20,6 +20,7 @@ import {
 	type LogOp,
 	OPTIONAL_OPS,
 	type OptionalOp,
+	oversizeScreenshot,
 	REMOTE_PROTOCOL,
 	type ReadyEvent,
 	type RemoteResponse,
@@ -454,7 +455,14 @@ async function invoke(method: Callable, op: string, args: readonly unknown[]): D
 	const result = await method(...wireArgs);
 	// auditNatively answers a plain NativeAuditResult (a missing engine is `skipped`, never an error)
 	if (op === "auditNatively") return { success: true, data: result };
-	return result.success ? { success: true, data: toWire(op, result.data) } : result;
+	if (!result.success) return result;
+	const oversize = op === "screenshot" ? oversizeOf(result.data) : undefined;
+	return oversize ? { success: false, error: oversize } : { success: true, data: toWire(op, result.data) };
+}
+
+function oversizeOf(shot: unknown): DriverError | undefined {
+	const png = isRecord(shot) ? shot.png : undefined;
+	return png instanceof Uint8Array ? oversizeScreenshot(png.length) : undefined;
 }
 
 /** What crosses the wire for `op`'s data: snapshots without `flat`, screenshots as base64. */

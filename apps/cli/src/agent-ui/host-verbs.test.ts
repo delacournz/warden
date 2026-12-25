@@ -1,0 +1,237 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Owner, Platform } from "@delacour/warden-core/types";
+import type { DeviceLogReply } from "@delacour/warden-e2e/devtools/device-log";
+import { fakeDriver, snapshotOf } from "@delacour/warden-e2e/driver/driver.testing";
+import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
+import type { TransportFactory } from "@delacour/warden-e2e/driver/ios/simd-transport";
+import { connectRemoteDriver } from "@delacour/warden-e2e/driver/remote/remote-client";
+import { SCREENSHOT_MAX_BYTES } from "@delacour/warden-e2e/driver/remote/remote-protocol";
+import { ok } from "@delacour/warden-types/result";
+import { OWNER_ENV } from "../simctl.testing";
+import { type TestContext, testContext } from "../testing";
+import { uiHardware, uiScreenshot } from "./controls";
+import { uiEval, uiLogs } from "./devtools-cli";
+import { defaultUiDeps, type UiDeps } from "./driver";
+import { uiDir } from "./paths";
+import { updateState } from "./state";
+
+const ctxs: TestContext[] = [];
+afterEach(() => {
+	for (const ctx of ctxs.splice(0)) ctx.cleanup();
+});
+
+const ME: Owner = { kind: "agent", sessionId: OWNER_ENV.WARDEN_SESSION_ID ?? "", cwd: "/" };
+
+/** A context holding a lease on host `mac`'s device `U1`, recording every command run on this machine. */
+function hostContext(platform: Platform = "ios") {
+	const ctx = testContext([]);
+	ctxs.push(ctx);
+	ctx.env = { ...ctx.env, ...OWNER_ENV };
+	const calls: string[][] = [];
+	ctx.exec = async (cmd) => {
+		calls.push([...cmd]);
+		return { exitCode: 0, stdout: "", stderr: "" };
+	};
+	ctx.db.insertLease(
+		{
+			resource: {
+				kind: "host-device",
+				host: "mac",
+				remoteLeaseId: "R1",
+				platform,
+				id: "U1",
+				name: "warden-iphone-1",
+			},
+			owner: ME,
+			ttlMs: 60_000,
+		},
+		ctx.now()
+	);
+	return { ctx, calls };
+}
+
+const depsWith = (driver: Driver): UiDeps => ({
+	...defaultUiDeps,
+	sleep: async () => {},
+	driver: async () => ok(driver),
+});
+
+type Sent = { op: string; args: unknown[] };
+
+/** A host's `__driver-serve` answering every request with `answer`, through the real remote client. */
+async function served(answer: (op: string) => unknown, sent: Sent[] = []): Promise<Driver> {
+	const transport: TransportFactory = async (handlers) => {
+		queueMicrotask(() =>
+			handlers.onLine(
+				JSON.stringify({
+					event: "ready",
+					protocol: 1,
+					platform: "ios",
+					id: "U1",
+					pid: 1,
+					capabilities: {
+						pinch: true,
+						maxPointers: 2,
+						unicodeText: true,
+						nativeSettle: true,
+						alerts: true,
+						reachability: true,
+					},
+					optional: [],
+				})
+			)
+		);
+		return {
+			success: true,
+			data: {
+				send: (data) => {
+					const { id, op, args } = JSON.parse(data);
+					sent.push({ op, args });
+					queueMicrotask(() => handlers.onLine(JSON.stringify({ id, result: answer(op) })));
+				},
+				close: async () => {},
+			},
+		};
+	};
+	const client = await connectRemoteDriver({ transport, label: "mac" });
+	if (!client.success) throw new Error(client.error.message);
+	return client.data.driver();
+}
+
+const unknownOp = (op: string) => ({
+	success: false,
+	error: { code: "E_BAD_REQUEST", message: `unknown op \`${op}\``, retryable: false },
+});
+
+const reply: DeviceLogReply = {
+	log: [
+		'{"eventType":"logEvent","messageType":"Default","timestamp":"2026-12-25 10:00:01.000","eventMessage":"started"}',
+		'{"eventType":"logEvent","messageType":"Error","timestamp":"2026-12-25 10:00:02.000","eventMessage":"boom"}',
+		"",
+	].join("\n"),
+	reports: [{ name: "Demo-1.ips", text: "crash" }],
+	tail: [],
+	problems: ["native log: left out 1 crash report(s) that do not name this simulator"],
+};
+
+const answering = (sent: Sent[] = []) => served(() => ({ success: true, data: reply }), sent);
+
+const out = (ctx: TestContext) => JSON.parse(ctx.stdout.join("\n"));
+
+const query = (sent: Sent[]) => sent[0]?.args[0] as Record<string, unknown>;
+
+describe("warden ui home and screen screenshot on a host's device", () => {
+	test("home presses the button through the host's driver, with no command here", async () => {
+		const { ctx, calls } = hostContext();
+		const driver = fakeDriver({ screens: [snapshotOf([], { platform: "ios" })], id: "U1" });
+		expect(await uiHardware(ctx, depsWith(driver), "home", { record: false })).toBe(0);
+		expect(driver.callsOf("pressButton")).toHaveLength(1);
+		expect(calls).toEqual([]);
+	});
+
+	test("a screenshot's bytes are written on this machine where the local verb writes them", async () => {
+		const { ctx, calls } = hostContext();
+		const png = Buffer.from("PNG-bytes");
+		const driver = await served((op) =>
+			op === "screenshot"
+				? { success: true, data: { pngBase64: png.toString("base64") } }
+				: { success: false, error: { code: "E_UNSUPPORTED", message: op, retryable: false } }
+		);
+		await uiScreenshot(ctx, depsWith(driver), undefined, { record: false });
+		expect(readFileSync(join(uiDir(ctx, "U1"), "shots", "001.png"), "utf8")).toBe("PNG-bytes");
+		expect(calls).toEqual([]);
+	});
+});
+
+describe("an oversize screenshot", () => {
+	test("is a typed refusal and writes nothing, also from a host that does not cap it", async () => {
+		const { ctx } = hostContext();
+		const pngBase64 = Buffer.alloc(SCREENSHOT_MAX_BYTES + 1).toString("base64");
+		const driver = await served(() => ({ success: true, data: { pngBase64 } }));
+		expect(await uiScreenshot(ctx, depsWith(driver), undefined, { json: true, record: false })).toBe(1);
+		expect(out(ctx).error).toMatchObject({ code: "failed", details: { driver: "E_IO" } });
+		expect(out(ctx).error.message).toContain("over the 32000000 byte limit");
+		expect(existsSync(join(uiDir(ctx, "U1"), "shots", "001.png"))).toBe(false);
+	});
+});
+
+describe("warden ui logs on a host's device", () => {
+	test("reads the device's log window for the open app and writes it here", async () => {
+		const { ctx, calls } = hostContext();
+		updateState(ctx, "U1", (state) => ({ ...state, app: "com.demo" }));
+		const sent: Sent[] = [];
+		expect(await uiLogs(ctx, depsWith(await answering(sent)), [], { json: true, record: false })).toBe(0);
+
+		expect(sent[0]?.op).toBe("nativeLog.window");
+		expect(query(sent)).toMatchObject({ device: "U1", app: "com.demo", lastMs: 300_000 });
+		expect(query(sent).level).toBeUndefined();
+		const { result, warnings } = out(ctx);
+		expect(result).toMatchObject({ action: "logs", source: "device", app: "com.demo", total: 2 });
+		expect(result.lines).toEqual(["10:00:01.000 default started", "10:00:02.000 error boom"]);
+		expect(readFileSync(result.file, "utf8")).toBe(reply.log ?? "");
+		expect(existsSync(join(uiDir(ctx, "U1"), "Demo-1.ips"))).toBe(true);
+		expect(warnings).toEqual(reply.problems);
+		expect(calls).toEqual([]);
+	});
+
+	test("without an open app it asks for the whole device; --since, --level error, --grep and n apply", async () => {
+		const { ctx } = hostContext();
+		const sent: Sent[] = [];
+		const driver = await answering(sent);
+		await uiLogs(ctx, depsWith(driver), ["1"], {
+			json: true,
+			record: false,
+			since: "30s",
+			level: "error",
+			grep: "BOOM",
+		});
+		expect(query(sent)).toMatchObject({ lastMs: 30_000, level: "error" });
+		expect(query(sent).app).toBeUndefined();
+		expect(out(ctx).result).toMatchObject({ total: 1, lines: ["10:00:02.000 error boom"] });
+	});
+
+	test.each([
+		["start", ["start"], {}],
+		["clear", ["clear"], {}],
+		["--level warn", [], { level: "warn" }],
+		["--bodies", [], { bodies: true as const }],
+		["--metro", [], { metro: "http://localhost:8081" }],
+	])("%s does not map: a usage error that asks the host nothing", async (_name, words, opts) => {
+		const { ctx } = hostContext();
+		const sent: Sent[] = [];
+		expect(await uiLogs(ctx, depsWith(await answering(sent)), words, { json: true, record: false, ...opts })).toBe(1);
+		expect(out(ctx).error.code).toBe("usage");
+		expect(sent).toEqual([]);
+	});
+});
+
+describe("a host whose warden is too old", () => {
+	test.each([
+		["home", (ctx: TestContext, deps: UiDeps) => uiHardware(ctx, deps, "home", { json: true, record: false })],
+		[
+			"screen screenshot",
+			(ctx: TestContext, deps: UiDeps) => uiScreenshot(ctx, deps, undefined, { json: true, record: false }),
+		],
+		["logs", (ctx: TestContext, deps: UiDeps) => uiLogs(ctx, deps, [], { json: true, record: false })],
+	])("%s is refused as unsupported, naming the host", async (_verb, run) => {
+		const { ctx } = hostContext();
+		expect(await run(ctx, depsWith(await served(unknownOp)))).toBe(1);
+		const { error } = out(ctx);
+		expect(error.code).toBe("unsupported");
+		expect(error.message).toContain("warden on mac is too old");
+		expect(error.hint).toContain("mac");
+	});
+});
+
+describe("warden ui eval on a host's device", () => {
+	test("stays refused, saying it needs a dev --host session", async () => {
+		const { ctx } = hostContext();
+		expect(await uiEval(ctx, depsWith(await served(unknownOp)), "1+1", { json: true, record: false })).toBe(1);
+		const { error } = out(ctx);
+		expect(error.code).toBe("usage");
+		expect(error.hint).toContain("warden dev --host");
+		expect(error.hint).toContain("Metro tunnel");
+	});
+});

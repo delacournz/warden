@@ -216,7 +216,7 @@ warden ui open com.example.app
 warden ui snapshot -i
 ```
 
-`app ensure` builds or fetches the app here, sends it to the host once per content hash, and installs it there. A build that holds a symlink, a hard link or a special file is refused before anything is sent (copy it with `cp -RL` first). `warden ui` runs its driver on the host, over ssh or the relay. Verbs that run local tools (screenshots, rotation, network conditions, devtools) don't reach a host's device yet.
+`app ensure` builds or fetches the app here, sends it to the host once per content hash, and installs it there. A build that holds a symlink, a hard link or a special file is refused before anything is sent (copy it with `cp -RL` first). `warden ui` runs its driver on the host, over ssh or the relay. Screenshots are saved on your machine, `home` presses the host device's button, and `warden ui logs` reads the device's own log (the app you opened, else the whole device, last 5 minutes; `--since`, `--level error`, `--grep`, `--limit`), not the JavaScript console. Rotation, video, network conditions and devtools (`eval`, `tree`) don't reach a host's device yet.
 
 To watch or drive it yourself, open it live in the desktop viewer:
 

@@ -24,6 +24,7 @@ import type { DetectsAlerts } from "../observation-cache";
 import type { DrivesScreenReader } from "../screen-reader";
 import type { RepeatingKeys, SelectsAll, SetsText } from "../typing";
 import {
+	oversizeScreenshot,
 	REMOTE_PROTOCOL,
 	type ReadyEvent,
 	type RemoteOp,
@@ -88,6 +89,27 @@ export type ConnectRemoteOptions = RemoteTarget & {
 };
 
 type Pending = { resolve: (result: Result<unknown, DriverError>) => void; timer: ReturnType<typeof setTimeout> };
+
+/** The bytes a host answered a screenshot with, capped, and written to `path` on this machine when one is asked for. */
+async function keepScreenshot(
+	data: ReturnType<typeof screenshotFromWire>,
+	path: string | undefined
+): DriverResult<ReturnType<typeof screenshotFromWire>> {
+	// a host that does not cap it itself
+	const oversize = oversizeScreenshot(data.png?.length ?? 0);
+	if (oversize) return { success: false, error: oversize };
+	if (path === undefined) return { success: true, data };
+	if (data.png === undefined) {
+		return { success: false, error: driverError("E_INTERNAL", "the served driver answered no screenshot bytes") };
+	}
+	try {
+		await Bun.write(path, data.png);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		return { success: false, error: driverError("E_IO", `cannot write ${path}: ${message}`) };
+	}
+	return { success: true, data: { path } };
+}
 
 /**
  * Connect to a served driver (socket or transport) and wait for its `ready` event (protocol checked). Every request gets an id and a
@@ -227,18 +249,7 @@ export async function connectRemoteDriver(options: ConnectRemoteOptions): Promis
 		const { path, ...rest } = opts ?? {};
 		const shot = await call<WireScreenshot>("screenshot", Object.keys(rest).length > 0 ? rest : undefined);
 		if (!shot.success) return shot;
-		const data = screenshotFromWire(shot.data);
-		if (path === undefined) return { success: true, data };
-		if (data.png === undefined) {
-			return { success: false, error: driverError("E_INTERNAL", "the served driver answered no screenshot bytes") };
-		}
-		try {
-			await Bun.write(path, data.png);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			return { success: false, error: driverError("E_IO", `cannot write ${path}: ${message}`) };
-		}
-		return { success: true, data: { path } };
+		return keepScreenshot(screenshotFromWire(shot.data), path);
 	};
 
 	const liveTouchOf = (offered: ReadonlySet<string>): Partial<LiveTouch> =>
