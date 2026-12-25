@@ -49,6 +49,7 @@ APK=packages/e2e/native/android/dist-fixture/native-fixture.apk
 U=$(warden claim android --json | jq -r '.leases[0].udid')
 warden app install "$APK" --udid "$U" --json
 warden ui open nz.co.warden.fixture.nativeapp --udid "$U"
+warden ui wait id=native_count --timeout 15000 --udid "$U"
 warden ui snapshot -i --udid "$U"
 warden ui get id=native_count text --udid "$U"
 warden ui press id=native_increment --udid "$U"
