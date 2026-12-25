@@ -74,7 +74,11 @@ export function brokerSocketFor(
 	query: ProfileClientQuery,
 	deps: ProfileClientDeps = defaultDeps
 ): BrokerResult<string> {
-	const found = findDevSession(env, query.udid === undefined ? {} : { udid: query.udid }, deps.sessions);
+	const found = findDevSession(
+		env,
+		query.udid === undefined ? { preferLocal: true } : { udid: query.udid },
+		deps.sessions
+	);
 	if (!found.success) return { success: false, error: lookupError(found.error) };
 	const socket = found.data.brokerSocket;
 	if (socket === undefined) {

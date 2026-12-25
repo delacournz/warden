@@ -1715,7 +1715,14 @@ export const defaultDevDeps: DevDeps = {
 	spawn(cmd, env, cwd, stdout) {
 		if (typeof stdout === "object" && stdout.kind === "tee") {
 			const out = stdout.to === "stderr" ? process.stderr : process.stdout;
-			return spawnTee(cmd, env, cwd, stdout.onData, (chunk) => void out.write(chunk));
+			return spawnTee(
+				cmd,
+				env,
+				cwd,
+				stdout.onData,
+				(chunk) => void out.write(chunk),
+				(chunk) => void process.stderr.write(chunk)
+			);
 		}
 		if (typeof stdout === "object") {
 			const { cols, rows, onData } = stdout;

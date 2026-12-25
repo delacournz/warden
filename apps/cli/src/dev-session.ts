@@ -68,7 +68,12 @@ export type DevSessionError = { code: DevSessionErrorCode; message: string; hint
 
 export type DevSessionDeps = { isAlive: (pid: number) => boolean };
 
-export type DevSessionQuery = { udid?: string; projectRoot?: string };
+export type DevSessionQuery = {
+	udid?: string;
+	projectRoot?: string;
+	/** for what only works on this Mac (controls, the broker): with no `udid`, a `--host` session gives way to a local one */
+	preferLocal?: true;
+};
 
 type Env = Record<string, string | undefined>;
 
@@ -172,10 +177,12 @@ export function findDevSession(
 	const listed = listDevSessions(env, deps);
 	if (!listed.success) return listed;
 	const root = query.projectRoot === undefined ? undefined : resolve(query.projectRoot);
-	const matches = listed.data.filter(
+	const matching = listed.data.filter(
 		(s) =>
 			(query.udid === undefined || s.deviceId === query.udid) && (root === undefined || resolve(s.projectRoot) === root)
 	);
+	const local = query.preferLocal && query.udid === undefined ? matching.filter((s) => s.host === undefined) : [];
+	const matches = local.length > 0 ? local : matching;
 	const [first, ...rest] = matches;
 	if (first === undefined) {
 		return {

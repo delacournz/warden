@@ -66,7 +66,7 @@ function controlTarget(
 	opts: DevControlOpts,
 	deps: DevSessionDeps
 ): { udid: string; socket: string } | undefined {
-	const session = findDevSession(ctx.env, opts.udid === undefined ? {} : { udid: opts.udid }, deps);
+	const session = findDevSession(ctx.env, opts.udid === undefined ? { preferLocal: true } : { udid: opts.udid }, deps);
 	if (!session.success) {
 		const { message, hint } = session.error;
 		reportError(ctx, scope, hint === undefined ? message : `${message} (${hint})`);

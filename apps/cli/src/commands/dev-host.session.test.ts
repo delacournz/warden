@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import { ok } from "@delacour/warden-types/result";
+import { resolveBroker } from "../agent-ui/broker-client";
+import { brokerSocketFor } from "../dev-broker/profile-client";
 import { listDevSessions, writeDevSession } from "../dev-session";
 import { BUNDLE_OK, BUNDLE_SYNTAX_ERROR } from "../dev-tui/metro-log.testing";
 import { type HostLease, hostLeases } from "../hosts/claim";
@@ -183,6 +185,34 @@ describe("warden dev --host: the session", () => {
 		const outputs: DevSpawnOutput[] = [];
 		await session(ctx, fakeMetro(BUNDLE_OK, outputs), async () => {}, false);
 		expect(outputs).toMatchObject([{ kind: "tee", to: "stdout" }]);
+	});
+
+	test("a command for this Mac's session still needs no --udid beside a host one", async () => {
+		const ctx = hostContext();
+		writeDevSession(ctx.env, {
+			version: 1,
+			leaseId: "L-local",
+			pid: process.pid,
+			platform: "ios",
+			deviceId: "UDID-LOCAL",
+			port: 8101,
+			metroUrl: "http://127.0.0.1:8101",
+			logDir: "/nowhere",
+			projectRoot: ctx.cwd,
+			startedAt: "2026-01-01T00:00:00.000Z",
+			controlSocket: "/nowhere/control.sock",
+			brokerSocket: "/nowhere/broker.sock",
+		});
+		await session(ctx, fakeMetro(BUNDLE_OK, []), async () => {
+			const reader = hostContext();
+			reader.env = ctx.env;
+			await devControl(reader, "status", [], {}, { isAlive: () => true });
+			expect(reader.stderr.join("\n")).not.toContain("running dev sessions");
+			expect(reader.stderr.join("\n")).toContain("/nowhere/control.sock");
+			expect(brokerSocketFor(ctx.env, {})).toEqual({ success: true, data: "/nowhere/broker.sock" });
+			const broker = await resolveBroker({ env: ctx.env });
+			expect(!broker.success && broker.error.code).not.toBe("ambiguous_device");
+		});
 	});
 
 	test("dev enable says a host session has no controls", async () => {

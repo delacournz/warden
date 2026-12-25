@@ -120,7 +120,11 @@ export async function resolveBroker(
 	deps: BrokerClientDeps = {}
 ): Promise<Result<BrokerHandle, UiError>> {
 	if (target.handle !== undefined) return ok(target.handle);
-	const found = findDevSession(target.env, target.udid === undefined ? {} : { udid: target.udid }, sessionDeps(deps));
+	const found = findDevSession(
+		target.env,
+		target.udid === undefined ? { preferLocal: true } : { udid: target.udid },
+		sessionDeps(deps)
+	);
 	if (!found.success) {
 		const { code, message, hint } = found.error;
 		if (code === "ambiguous_dev_session") {

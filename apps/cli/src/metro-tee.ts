@@ -18,7 +18,7 @@ function pump(stream: ReadableStream<Uint8Array>, sinks: readonly ((chunk: Uint8
 }
 
 /**
- * Metro on pipes: what it prints goes on to `show` as it came and to `record` (the session's `metro.log`). Its stdin
+ * Metro on pipes: what it prints goes on to `show` (stderr to `showError`) as it came and to `record` (the session's `metro.log`). Its stdin
  * stays the caller's. Not for an interactive terminal: piped, Expo takes no key commands.
  */
 export function spawnTee(
@@ -26,10 +26,11 @@ export function spawnTee(
 	env: Record<string, string | undefined>,
 	cwd: string,
 	record: (chunk: Uint8Array) => void,
-	show: (chunk: Uint8Array) => void
+	show: (chunk: Uint8Array) => void,
+	showError: (chunk: Uint8Array) => void = show
 ): MetroProc {
 	const proc = Bun.spawn(cmd, { cwd, env, stdin: "inherit", stdout: "pipe", stderr: "pipe" });
-	const pumps = [pump(proc.stdout, [show, record]), pump(proc.stderr, [show, record])];
+	const pumps = [pump(proc.stdout, [show, record]), pump(proc.stderr, [showError, record])];
 	const exited = proc.exited.then(async (code) => {
 		await Promise.race([Promise.all(pumps.map((p) => p.done)), Bun.sleep(DRAIN_MS)]);
 		for (const p of pumps) p.stop();
