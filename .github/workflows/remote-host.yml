@@ -74,7 +74,7 @@ jobs:
           for _ in $(seq 60); do grep -q "warden host add " "$RUNNER_TEMP/attach.log" && break; kill -0 "$(cat "$RUNNER_TEMP/attach.pid")" 2>/dev/null || break; sleep 1; done
           # what this step echoes is counted, so the last step echoes every later line once
           shown="$(wc -l <"$RUNNER_TEMP/attach.log" | tr -d ' ')"
-          head -n "$shown" "$RUNNER_TEMP/attach.log"
+          if [ "$shown" -gt 0 ]; then head -n "$shown" "$RUNNER_TEMP/attach.log"; fi
           echo "$shown" >"$RUNNER_TEMP/attach.shown"
           line="$(grep -m1 "warden host add " "$RUNNER_TEMP/attach.log" || true)"
           [ -n "$line" ] || { echo "warden host attach printed no host add line" >&2; exit 1; }
