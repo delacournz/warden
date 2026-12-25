@@ -220,7 +220,8 @@ jobs:
     if: >-
       (inputs.android-runner || vars.WARDEN_ANDROID_RUNNER) != '' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ inputs.android-runner || vars.WARDEN_ANDROID_RUNNER }}
+    # the fallback only keeps the expression from being empty: with neither set, the `if` above skips the job
+    runs-on: ${{ inputs.android-runner || vars.WARDEN_ANDROID_RUNNER || 'ubuntu-24.04' }}
     # A cold Gradle release build (45) + the matrix.
     timeout-minutes: 90
     steps:
