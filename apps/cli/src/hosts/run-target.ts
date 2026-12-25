@@ -20,14 +20,13 @@ export type HostSideInput = HostFlagInput & {
 
 export type HostSide = { ok: true; remote: RemoteRun } | { ok: false; exit: number };
 
-/** The claim flags the host's claim takes; the count comes from the run's parsed (and clamped) args. */
-function claimOf({ profile, runtime, max, wait, priority }: HostClaimFlags): HostClaimFlags {
+/** The claim flags the host's claim takes; the count and priority come from the run's parsed (and clamped) args. */
+function claimOf({ profile, runtime, max, wait }: HostClaimFlags): HostClaimFlags {
 	return {
 		...(profile !== undefined ? { profile } : {}),
 		...(runtime !== undefined ? { runtime } : {}),
 		...(max !== undefined ? { max } : {}),
 		...(wait !== undefined ? { wait } : {}),
-		...(priority !== undefined ? { priority } : {}),
 	};
 }
 

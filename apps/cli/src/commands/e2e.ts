@@ -702,13 +702,12 @@ async function leaseTarget(
 }
 
 /** The claim flags a host claim passes on, from the run's merged flag / suite values. */
-function hostClaimOf({ profile, runtime, max, wait, priority }: HostClaimFlags): HostClaimFlags {
+function hostClaimOf({ profile, runtime, max, wait }: HostClaimFlags): HostClaimFlags {
 	return {
 		...(profile !== undefined ? { profile } : {}),
 		...(runtime !== undefined ? { runtime } : {}),
 		...(max !== undefined ? { max } : {}),
 		...(wait !== undefined ? { wait } : {}),
-		...(priority !== undefined ? { priority } : {}),
 	};
 }
 

@@ -119,6 +119,17 @@ describe("warden run --host", () => {
 		expect(await running).toBe(0);
 	});
 
+	test("queues on the host at normal, as locally", async () => {
+		const host = setup(["ios", "--host", "mini", "--", "true"]);
+		const h = harness();
+		const running = run(h);
+		await until(() => h.spawned.length > 0);
+		h.finish(0);
+		await running;
+		const claim = host.remote.find((a) => a[0] === "claim") ?? [];
+		expect(claim[claim.indexOf("--priority") + 1]).toBe("normal");
+	});
+
 	test("--app --kind dev is refused before any claim", async () => {
 		const host = setup(["ios", "--host", "mini", "--app", "--kind", "dev", "--", "true"]);
 		expect(await run(harness())).toBe(1);

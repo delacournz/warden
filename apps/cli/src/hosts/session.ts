@@ -1,8 +1,10 @@
 import type { ClaimOutcome } from "@delacour/warden-core/claim";
 import { HEARTBEAT_INTERVAL_MS } from "@delacour/warden-core/config.defaults";
+import { PRIORITY } from "@delacour/warden-core/queue";
 import type { Owner, Platform } from "@delacour/warden-core/types";
 import { ENV_NAMES } from "@delacour/warden-e2e/env";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
+import { resolvePriority } from "../claim-flags";
 import type { EnsureOptions } from "../commands/app";
 import type { RemoteRun } from "../commands/batch";
 import type { CommandContext } from "../context";
@@ -49,13 +51,28 @@ function relayedCountRefusal(host: string, relayed: boolean, count: number): str
 	return `${host} is relayed: a run there takes --count ${RELAYED_MAX_DEVICES} at most (relay channels)`;
 }
 
+/**
+ * The run's effective queue priority (`--priority`, else `WARDEN_PRIORITY`, else the command's default), as the host
+ * claim's `--priority`: the host applies its own default otherwise. A host's key grant takes names only, so a number
+ * is sent as the named level at or below it.
+ */
+function hostPriority(flags: LeaseArgs["flags"], env: Record<string, string | undefined>): Result<string> {
+	const priority = resolvePriority(flags, env);
+	if (!priority.success) return priority;
+	const [name] = Object.entries(PRIORITY)
+		.filter(([, value]) => value <= priority.data)
+		.sort(([, a], [, b]) => b - a)
+		.map(([level]) => level);
+	return ok(name ?? "low");
+}
+
 export type HostRunOptions = {
 	/** the command running it, for its notes: `e2e` */
 	name: string;
 	host: string;
 	owner: Owner;
 	platform: Platform;
-	/** claim flags passed on to the host; the device count comes from the run */
+	/** claim flags passed on to the host; the device count and priority come from the run */
 	claim: HostClaimFlags;
 	/** the build to send: resolved into this machine's cache, then installed there; undefined: claim only */
 	app?: EnsureOptions | undefined;
@@ -249,13 +266,18 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 		return aborted() ? err(INTERRUPTED) : sent;
 	};
 
-	const claimInput = (ctx: CommandContext, args: LeaseArgs, signal: AbortSignal | undefined): HostClaimInput => ({
+	const claimInput = (
+		ctx: CommandContext,
+		args: LeaseArgs,
+		signal: AbortSignal | undefined,
+		priority: string
+	): HostClaimInput => ({
 		host: o.host,
 		platform: o.platform,
 		owner: o.owner,
 		ttlMs: args.flags.ttlMs,
 		pid: deps.pid,
-		remoteArgs: hostClaimArgs({ ...o.claim, count: String(args.flags.request.count) }),
+		remoteArgs: hostClaimArgs({ ...o.claim, count: String(args.flags.request.count), priority }),
 		onWait: (line) => ctx.err(ctx.ui.color.dim(`${o.host}: ${line}`)),
 		...(signal ? { signal } : {}),
 		...(args.flags.label !== undefined ? { label: args.flags.label } : {}),
@@ -271,7 +293,10 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 		if (!host.success) return host;
 		const refused = relayedCountRefusal(o.host, host.data.relay !== undefined, args.flags.request.count);
 		if (refused !== undefined) return err(refused);
-		const claimed = await claimOnHost(ctx, claimInput(ctx, args, signal), deps.ready ? { ready: deps.ready } : {});
+		const priority = hostPriority(args.flags, ctx.env);
+		if (!priority.success) return priority;
+		const input = claimInput(ctx, args, signal, priority.data);
+		const claimed = await claimOnHost(ctx, input, deps.ready ? { ready: deps.ready } : {});
 		if (!claimed.success) return claimed;
 		const leases = claimed.data.claimed.map((c) => c.lease);
 		let stop = (): void => {};

@@ -136,6 +136,28 @@ describe("warden batch --host", () => {
 		}
 	);
 
+	test.each([
+		["the default", [], undefined, "low"],
+		["--priority", ["--priority", "high"], undefined, "high"],
+		["WARDEN_PRIORITY", [], "interactive", "interactive"],
+		["--priority over WARDEN_PRIORITY", ["--priority", "normal"], "high", "normal"],
+		["a number, as the named level below it", ["--priority", "25"], undefined, "high"],
+	])("queues on the host at %s", async (_what, flags, env, sent) => {
+		const host = setup([...BASE, ...flags, ...CMD]);
+		ctx.env = { ...ctx.env, WARDEN_PRIORITY: env };
+		expect(await run(hostHarness())).toBe(0);
+		const claim = claims(host)[0] ?? [];
+		expect(claim[claim.indexOf("--priority") + 1]).toBe(sent);
+	});
+
+	test("an unreadable WARDEN_PRIORITY claims nothing", async () => {
+		const host = setup([...BASE, ...CMD]);
+		ctx.env = { ...ctx.env, WARDEN_PRIORITY: "urgent" };
+		expect(await run(hostHarness())).toBe(1);
+		expect(said()).toContain("WARDEN_PRIORITY=urgent");
+		expect(claims(host)).toEqual([]);
+	});
+
 	test("a preset's app.kind is the build sent", async () => {
 		setup(["e2e", "--host", "mini"]);
 		preset(`{ kind: "release" }`);

@@ -71,6 +71,7 @@ Suite settings are defaults. A flag passed on the command line wins.
 | Refused (exit 1, before any claim) | `--port`, `--serve` / `--serve-ready`, `--record`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--physical` / `--serial` / `--udid`, `--keychain-acl`, `--install-mode` / `--reset-keychain` / `--clean`; a preset with `ports`, `serve`, `record`, `biometrics`, `keychainAcl` (iOS), `reclaim` other than `none`, `app.installMode` / `app.resetKeychain` |
 | `--port` | the host's device can't reach a port here (only `dev --host` forwards one, for Metro); a relayed host says the `dev --host` tunnel line |
 | Skipped | a preset's `slim` / `headless` (a note each), driver warm-up, failure screenshots, elastic workers |
+| Queue priority | on the host as here: `--priority`, else `WARDEN_PRIORITY`, else `run` `normal` / `batch` and `e2e` `low`; a number is sent as the named level at or below it |
 | Relayed host | `--count` 6 at most |
 | `--app` | with no `--kind` / `--variant` (or preset `app.kind`), the `simulator` build, as `e2e --host`; `release` and a `--variant` also work. `--kind dev`, `--variant dev` and a preset asking for either are refused (no Metro there) |
 
