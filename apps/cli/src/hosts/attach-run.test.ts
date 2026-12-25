@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { ok } from "@delacour/warden-types/result";
 import { fakeExec, type TestContext, testContext } from "../testing";
-import { attachOptions } from "./attach-run";
+import { attachHost, attachOptions } from "./attach-run";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -42,5 +43,29 @@ describe("attachOptions", () => {
 		expect(await why({ ...base, jump: "b" })).toContain("--jump-port");
 		expect(await why({ ...base, jumpPort: "1" })).toContain("need --jump");
 		expect(await why({ ...base, port: "99999" })).toContain("not a port");
+	});
+});
+
+describe("warden host attach --json", () => {
+	test("the whole document is stdout's first line: it keeps running after it", async () => {
+		const ctx = context();
+		const code = await attachHost(ctx, { ...base, json: true }, async () =>
+			ok({
+				port: 4022,
+				hostKey: "ssh-ed25519 HOST",
+				add: "warden host add ci me@127.0.0.1 --port 4022 --granted",
+				granted: { fingerprint: "SHA256:f", machineId: "m", user: "u", authorizedKeys: "/nowhere" },
+				serveLog: `${ctx.cwd}/serve.log`,
+				exited: Promise.resolve(0),
+				stop: async () => {},
+			})
+		);
+		expect(code).toBe(1);
+		expect(JSON.parse(ctx.stdout.join("\n").split("\n")[0] ?? "")).toEqual({
+			name: "ci",
+			port: 4022,
+			hostKey: "ssh-ed25519 HOST",
+			add: "warden host add ci me@127.0.0.1 --port 4022 --granted",
+		});
 	});
 });

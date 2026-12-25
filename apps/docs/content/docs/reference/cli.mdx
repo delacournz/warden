@@ -6,7 +6,7 @@ icon: Terminal
 
 This is the exhaustive list of `warden` commands and flags; use it to look up an option, and `warden <command> --help` for the version you have installed.
 
-With `--json`, stdout holds exactly one JSON document, success or failure, and everything else (progress, Metro, a child command's output) goes to stderr. A failure that has no report of its own prints `{"ok":false,"schemaVersion":1,"command":"<command>","error":{"code":"usage"|"failed","message":"…"}}`, with the exit code unchanged: `usage` for an unknown option or a missing argument, `failed` for the rest. `warden ui` and `warden perf` failures carry their own codes (`stale_ref`, `device_not_leased`, …). `warden dev`, `warden run` and `warden view` keep running, so their document is the first stdout line. Versioned outputs carry `schemaVersion` and have a published JSON Schema: see [JSON output](/docs/reference/json).
+With `--json`, stdout holds exactly one JSON document, success or failure, and everything else (progress, Metro, a child command's output) goes to stderr. A failure that has no report of its own prints `{"ok":false,"schemaVersion":1,"command":"<command>","error":{"code":"usage"|"failed","message":"…"}}`, with the exit code unchanged: `usage` for an unknown option or a missing argument, `failed` for the rest. `warden ui` and `warden perf` failures carry their own codes (`stale_ref`, `device_not_leased`, …). `warden dev`, `warden run`, `warden view`, `warden host attach` and `warden claim --remote --view` keep running, so their document is the first stdout line. Versioned outputs carry `schemaVersion` and have a published JSON Schema: see [JSON output](/docs/reference/json).
 
 ## Quick reference
 
@@ -73,7 +73,7 @@ Lease iOS sims / Android emulators — reuse, boot or create — booted and read
 | `--slim` / `--no-slim` | config `slim`, `WARDEN_SLIM=0`, else on | iOS: boot and keep the claimed sims slim (see [`warden sim slim`](#warden-sim-slim-udid)); `--no-slim` leaves every daemon running. Ignored on Android. Also on `run`, `dev`, `batch` and `e2e` |
 | `--headless` / `--no-headless` | `WARDEN_HEADLESS`, else off | iOS: close the claimed sims' Simulator.app windows instead of tiling them; `--no-headless` overrides config and env. See [Headless e2e](/docs/sims/headless) |
 | `--host <name\|auto>` | | claim on another Mac: a host you added (`warden host add`), your organization's runner of that name, or `auto` (the least busy online runner). See [Hosts and runners](/docs/sims/hosts) |
-| `--view` | | with `--host` or `--remote`: open the device in the viewer and stay until it closes; closing releases it. One device, no `--json` |
+| `--view` | | with `--host` or `--remote`: open the device in the viewer and stay until it closes; closing releases it. With `--host`: one device, no `--json` |
 
 ### `warden capacity` / `warden queue`
 

@@ -2,4 +2,4 @@
 "@delacour/warden": patch
 ---
 
-- `warden view --json` prints its document on one line, the first on stdout, like every command that keeps running.
+- `warden view`, `warden host attach` and `warden claim --remote --view` print their `--json` document on one line, the first on stdout, as they keep running after it.
