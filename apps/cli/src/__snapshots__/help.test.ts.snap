@@ -283,6 +283,9 @@ Options:
                          "dev", "simulator", "release")
   --no-eas               --app: don't download EAS builds
   --no-build             --app: don't build locally on a cache miss
+  --host <name|auto>     claim the devices on a warden host (warden host add), a
+                         runner of your organization, or auto; the command runs
+                         here
   -h, --help             display help for command
 
 Example:
@@ -561,6 +564,9 @@ Options:
                               every job (preset keychainAcl)
   --no-keychain-acl           WARDEN_KEYCHAIN_ACL=0 for every job, even when the
                               preset sets keychainAcl
+  --host <name|auto>          claim the devices on a warden host (warden host
+                              add), a runner of your organization, or auto; the
+                              command runs here
   -h, --help                  display help for command
 
 Examples:
