@@ -242,6 +242,21 @@ describe("warden e2e --host", () => {
 		expect(ctx.db.listLeases()).toEqual([]);
 	});
 
+	test("Ctrl-C while the device is waited for releases it and runs nothing", async () => {
+		const fake = setupHost(["--host", "mini", "--app"]);
+		ctx.env = { ...ctx.env, WARDEN_HOST_WARM: undefined };
+		const h = hostHarness();
+		h.deps.hostReady = async () => {
+			h.signals.get("SIGINT")?.();
+			return new Map();
+		};
+		expect(await run(h)).toBe(130);
+		expect(h.installed).toEqual([]);
+		expect(h.jobs()).toEqual([]);
+		expect(releases(fake)).toEqual([["release", "R1", "--json"]]);
+		expect(ctx.db.listLeases()).toEqual([]);
+	});
+
 	test("Ctrl-C while the host claims sends no second claim and exits 130", async () => {
 		const h: HostHarness = hostHarness();
 		const fake = setupHost(["--host", "mini", "--app"], {

@@ -22,7 +22,9 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import type { ClaimJson } from "../contracts/claim.schema";
 import { SCHEMA_VERSIONS } from "../contracts/versions";
+import type { HostClaimDeps, HostLease } from "../hosts/claim";
 import type { RelayAdmission } from "../hosts/policy-claim";
+import type { ForwardedSignal } from "../lease-session";
 import { emit, heading, note, reportError, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import { canPrompt, pickPhysical, reportPick } from "../physical-pick";
@@ -296,7 +298,35 @@ async function claimRemoteCommand(
 }
 
 /** What `claim` reaches beyond the context; tests inject the viewer. */
-export type ClaimDeps = { view?: ViewDeps };
+export type ClaimDeps = {
+	view?: ViewDeps;
+	/** `--host`: Ctrl-C / SIGTERM while the host claims and the device is waited for (default: on `process`) */
+	onSignal?: (signal: ForwardedSignal, handler: () => void) => () => void;
+	/** `--host`: wait until the claimed iOS devices answer (default: `awaitHostDevices`) */
+	hostReady?: HostClaimDeps["ready"];
+};
+
+/**
+ * End a `claim --host` that Ctrl-C / SIGTERM stopped: what the host had already leased is released there and here
+ * (the device stays up for the next claim), and the command exits 130.
+ */
+async function abandonHostClaim(ctx: CommandContext, host: string, leases: readonly HostLease[]): Promise<number> {
+	if (leases.length > 0) {
+		const [{ releaseHostLeases }, { releaseDevices }] = await Promise.all([
+			import("../hosts/claim"),
+			import("../device-lease"),
+		]);
+		const there = await releaseHostLeases(ctx, leases, {});
+		for (const line of there.notes) note(ctx, line);
+		await releaseDevices(
+			ctx,
+			leases.map((l) => l.id),
+			{ touch: false }
+		);
+	}
+	reportError(ctx, "claim", leases.length > 0 ? `interrupted: released on ${host}` : "interrupted");
+	return 130;
+}
 
 /**
  * `claim --host <name|auto>`: the host's warden claims (allocation, boot and capacity are the host's), each device it
@@ -321,23 +351,39 @@ async function claimHostCommand(
 	const { reportHostFailure } = await import("../hosts/remote");
 	const idempotencyKey = idempotencyKeyOf(ctx, opts);
 	const pid = leasePidFor(owner);
+	// the wait for the device can take minutes: Ctrl-C then must not leave a lease the caller was never told about
+	const stop = new AbortController();
+	const onSignal = deps.onSignal ?? (await import("../lease-session")).processOnSignal;
+	const offs = [onSignal("SIGINT", () => stop.abort()), onSignal("SIGTERM", () => stop.abort())];
 	const outcome = await withSpinner(ctx, `claiming on ${hostName}…`, async (sctx, spinner) => {
-		const result = await claimOnHost(sctx, {
-			host: hostName,
-			platform,
-			owner,
-			ttlMs: flags.ttlMs,
-			remoteArgs: hostClaimArgs(opts),
-			onWait: (line) => sctx.err(color.dim(`${hostName}: ${line}`)),
-			...(flags.label !== undefined ? { label: flags.label } : {}),
-			...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
-			...(pid !== undefined ? { pid } : {}),
-		});
-		if (result.success)
+		const result = await claimOnHost(
+			sctx,
+			{
+				host: hostName,
+				platform,
+				owner,
+				ttlMs: flags.ttlMs,
+				remoteArgs: hostClaimArgs(opts),
+				onWait: (line) => sctx.err(color.dim(`${hostName}: ${line}`)),
+				signal: stop.signal,
+				...(flags.label !== undefined ? { label: flags.label } : {}),
+				...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+				...(pid !== undefined ? { pid } : {}),
+			},
+			deps.hostReady ? { ready: deps.hostReady } : {}
+		);
+		if (stop.signal.aborted) spinner.fail("claim stopped");
+		else if (result.success)
 			spinner.succeed(`claimed ${result.data.claimed.map((c) => c.lease.resource.name).join(", ")} on ${hostName}`);
 		else spinner.fail("claim failed");
 		return result;
+	}).finally(() => {
+		for (const off of offs) off();
 	});
+	if (stop.signal.aborted) {
+		const claimed = outcome.success ? outcome.data.claimed.map((c) => c.lease) : [];
+		return abandonHostClaim(ctx, hostName, claimed);
+	}
 	if (!outcome.success) return reportHostFailure(ctx, "claim", outcome.error);
 	(await import("../hosts/keepalive")).ensureKeepalive(ctx, hostName);
 	const leases = outcome.data.claimed.map(({ lease, action }) => ({

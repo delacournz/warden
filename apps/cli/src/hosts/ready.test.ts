@@ -179,6 +179,37 @@ describe("awaitHostDevices", () => {
 		expect(log.filter((line) => line.startsWith("connect"))).toHaveLength(1);
 	});
 
+	test("a read that took long is followed by a renewal before the wait returns", async () => {
+		const { ctx, sleep, clock } = rig();
+		const beats: number[] = [];
+		const l = lease(ctx, 1);
+		const started = clock.t;
+		let reads = 0;
+		const waited = await awaitHostDevices(
+			ctx,
+			[l],
+			{},
+			{
+				// each read takes 40 s; the second one answers
+				connect: async () =>
+					ok({
+						snapshot: async () => {
+							clock.t += 40_000;
+							return ++reads < 2 ? err(TIMEOUT) : ok(undefined);
+						},
+						close: async () => {},
+					}),
+				sleep,
+				beat: async () => {
+					beats.push(clock.t - started);
+				},
+			}
+		);
+		expect(waited.get(l.id)).toEqual({ kind: "ready", ms: 82_000, tries: 2 });
+		// after the first read and its 2 s pause, then once more as the wait ends: the caller's keepalive starts later
+		expect(beats).toEqual([42_000, 82_000]);
+	});
+
 	test("a long wait renews the host's lease every 30 s and the local lease when it ends", async () => {
 		const { ctx, sleep, clock } = rig();
 		const beats: string[][] = [];

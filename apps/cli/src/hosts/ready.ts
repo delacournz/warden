@@ -12,6 +12,8 @@ const FIRST_RETRY_WAIT_MS = 2_000;
 const RETRY_WAIT_MS = 5_000;
 /** the host's lease lasts 90 s (`remoteTtl`): renewed this often while a wait runs */
 const BEAT_EVERY_MS = 30_000;
+/** A wait that ends this long after the host's lease was last renewed renews it once more. */
+const FINAL_BEAT_AFTER_MS = 15_000;
 /** one read: the helper's own query gives up after 10 s, the ssh connection and the helper's start come on top */
 const READ_TIMEOUT_MS = 45_000;
 
@@ -115,8 +117,12 @@ type Wait = {
 	said: boolean;
 };
 
-/** End the wait: the local lease is renewed, and `error` (the last read's) decides ready or not. */
-function finish(w: Wait, ms: number, tries: number, error: string | undefined): HostReadiness {
+/**
+ * End the wait: both leases are renewed (the host's only when its last renewal is not recent: the caller's keepalive
+ * starts after this returns), and `error` (the last read's) decides ready or not.
+ */
+async function finish(w: Wait, ms: number, tries: number, error: string | undefined): Promise<HostReadiness> {
+	if (w.ctx.now() - w.lastBeat >= FINAL_BEAT_AFTER_MS) await w.beat(w.ctx, [w.lease]).catch(() => {});
 	w.ctx.store().heartbeat([w.lease.id], w.ctx.now());
 	const name = w.lease.resource.name;
 	if (error === undefined) {
