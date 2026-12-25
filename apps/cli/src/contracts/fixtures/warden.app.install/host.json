@@ -1,0 +1,11 @@
+{
+	"schemaVersion": 1,
+	"appPath": "/work/Demo.app",
+	"platform": "ios",
+	"bundleId": "com.demo",
+	"leaseId": "L1",
+	"deviceId": "HU1",
+	"installed": true,
+	"host": "mac",
+	"hostPath": "/h/uploads/abc/Demo.app"
+}

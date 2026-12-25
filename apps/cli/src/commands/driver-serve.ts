@@ -1,3 +1,5 @@
+import { readArtifact } from "@delacour/warden-core/builds/artifact";
+import { forgetInstall } from "@delacour/warden-core/builds/cache";
 import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
 import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
 import { sameOwner } from "@delacour/warden-core/types";
@@ -66,6 +68,29 @@ export function leasedDevice(
 	return ok({ udid, platform, name, lease, action: "own", source: "lease" });
 }
 
+/**
+ * `driver` whose `app.install` also forgets this machine's record of what `app ensure` last installed for that app: a
+ * laptop's build replaced it, so the next ensure here must not call the recorded build installed.
+ */
+function forgettingInstalls(ctx: CommandContext, device: UiDevice, driver: Driver): Driver {
+	const install: Driver["app"]["install"] = async (path) => {
+		const done = await driver.app.install(path);
+		const artifact = await readArtifact(ctx.exec, path, ctx.env);
+		if (artifact.success && artifact.data.bundleId !== undefined) {
+			forgetInstall(ctx.store(), device.platform, device.udid, artifact.data.bundleId);
+		}
+		return done;
+	};
+	return {
+		...driver,
+		// read per response, not copied once: the Android driver narrows it when it gives up on its resident server
+		get capabilities() {
+			return driver.capabilities;
+		},
+		app: { ...driver.app, install },
+	};
+}
+
 async function serve(ctx: CommandContext, deps: DriverServeDeps, opts: { lease?: string }): Promise<number> {
 	if (opts.lease === undefined) {
 		reportError(ctx, SCOPE, "--lease is required");
@@ -81,9 +106,10 @@ async function serve(ctx: CommandContext, deps: DriverServeDeps, opts: { lease?:
 		reportError(ctx, SCOPE, `cannot open ${device.data.udid}: ${opened.error}`);
 		return EXIT_ENGINE;
 	}
-	const { serveDriverStdio } = await import("@delacour/warden-e2e/driver/remote/remote-server");
+	const { defaultPathRoots, serveDriverStdio } = await import("@delacour/warden-e2e/driver/remote/remote-server");
 	const server = serveDriverStdio({
-		driver: opened.data,
+		driver: forgettingInstalls(ctx, device.data, opened.data),
+		pathRoots: defaultPathRoots(opened.data.id, ctx.env),
 		input: deps.input?.() ?? Bun.stdin.stream(),
 		write: deps.write ?? stdoutWrite(),
 		...(device.data.platform === "android" ? { alertIn: "android" as const } : {}),

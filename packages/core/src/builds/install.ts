@@ -282,30 +282,13 @@ export async function abiMismatch(check: AbiCheck): Promise<string | undefined> 
 	);
 }
 
-/** The reason of an `adb install` failure; a signature clash gets its own message and is never fixed by uninstalling. */
-function installFailure(
-	argv: string[],
-	res: { exitCode: number; stdout: string; stderr: string },
-	target: InstallTarget,
-	bundleId: string
-): string {
-	if (target.platform === "android" && /INSTALL_FAILED_UPDATE_INCOMPATIBLE/.test(res.stdout + res.stderr)) {
-		return (
-			`install failed: a differently-signed copy of ${bundleId} is installed on ${target.deviceId}; ` +
-			"uninstall it yourself (warden never uninstalls it for you), then retry"
-		);
-	}
-	return `install failed: ${execError(argv, res)}`;
-}
-
-/** `installApp`, keeping what the confirming probe found (iOS: the new bundle container, 17-7). */
-export async function installAndProbe(
+/** `simctl install` / `adb install` (an APK's ABIs checked first), without confirming the app afterwards. */
+async function runInstall(
 	deps: InstallerDeps,
 	target: InstallTarget,
 	appPath: string,
-	bundleId: string
-): AsyncResult<InstalledApp> {
-	if (isPhoneIos(target)) return installOnPhone(phoneDeps(deps), target.deviceId, appPath, bundleId);
+	bundleId: string | undefined
+): AsyncResult<void> {
 	if (target.platform === "android") {
 		const mismatch = await abiMismatch({
 			exec: deps.exec,
@@ -320,6 +303,50 @@ export async function installAndProbe(
 	const res = await deps.exec(argv, { timeoutMs: INSTALL_TIMEOUT_MS });
 	// `adb install` can exit 0 while printing `Failure [INSTALL_…]`
 	if (res.exitCode !== 0 || /Failure \[/.test(res.stdout)) return err(installFailure(argv, res, target, bundleId));
+	return ok(undefined);
+}
+
+/**
+ * Install a prebuilt artifact whose app id may be unknown: with one, `installApp`; without (an APK no `aapt2` here can
+ * read), the install alone, with nothing to confirm afterwards. iOS always needs the id.
+ */
+export async function installArtifact(
+	deps: InstallerDeps,
+	target: InstallTarget,
+	appPath: string,
+	bundleId: string | undefined
+): AsyncResult<void> {
+	if (bundleId !== undefined) return installApp(deps, target, appPath, bundleId);
+	if (target.platform !== "android") return err(`${basename(appPath)}: no CFBundleIdentifier in Info.plist`);
+	return runInstall(deps, target, appPath, undefined);
+}
+
+/** The reason of an `adb install` failure; a signature clash gets its own message and is never fixed by uninstalling. */
+function installFailure(
+	argv: string[],
+	res: { exitCode: number; stdout: string; stderr: string },
+	target: InstallTarget,
+	bundleId: string | undefined
+): string {
+	if (target.platform === "android" && /INSTALL_FAILED_UPDATE_INCOMPATIBLE/.test(res.stdout + res.stderr)) {
+		return (
+			`install failed: a differently-signed copy of ${bundleId ?? "this app"} is installed on ${target.deviceId}; ` +
+			"uninstall it yourself (warden never uninstalls it for you), then retry"
+		);
+	}
+	return `install failed: ${execError(argv, res)}`;
+}
+
+/** `installApp`, keeping what the confirming probe found (iOS: the new bundle container, 17-7). */
+export async function installAndProbe(
+	deps: InstallerDeps,
+	target: InstallTarget,
+	appPath: string,
+	bundleId: string
+): AsyncResult<InstalledApp> {
+	if (isPhoneIos(target)) return installOnPhone(phoneDeps(deps), target.deviceId, appPath, bundleId);
+	const installed = await runInstall(deps, target, appPath, bundleId);
+	if (!installed.success) return installed;
 	const present = await probeApp(deps, target, bundleId);
 	if (!present.success) return present;
 	if (!present.data.present) {

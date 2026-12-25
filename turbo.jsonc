@@ -116,6 +116,18 @@
 			"outputs": []
 		},
 
+		// host-matrix/run.ts imports apps/cli/src/hosts (ssh argv, the frame check) and spawns apps/cli/src/cli.ts.
+		"@delacour/warden-host-matrix#typecheck": {
+			"dependsOn": ["transit", "@delacour/warden#transit"],
+			"cache": true,
+			"outputs": []
+		},
+		"@delacour/warden-host-matrix#test": {
+			"dependsOn": ["transit", "@delacour/warden#transit"],
+			"cache": true,
+			"outputs": []
+		},
+
 		// changeset-config.test imports apps/cli/scripts/release and reads every workspace
 		// package.json, the changeset config and the workflows; workflows.test reads .github/workflows;
 		// e2e-action.test runs .github/actions/e2e/artifacts.sh and reads its action.yml;

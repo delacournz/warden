@@ -177,7 +177,7 @@ warden host key
 warden host attach --grant "ssh-ed25519 AAAA… warden:…" --advertise 100.64.0.9 --for 60m
 ```
 
-`host attach` prints the `warden host add … --granted` line to run on the laptop. `--granted` means the runner already lets your key in, so there is no `host setup` step. The runner is reached on your tailnet (`--tailscale`, or `--advertise` with a userspace tailscaled), or through a bastion it dials out to (`--jump user@bastion --jump-port 2201`). The warden repo has an example workflow, `.github/workflows/remote-host.yml`, that keeps a macOS runner attached for up to two hours.
+`host attach` prints the `warden host add … --granted` line to run on the laptop. `--granted` means the runner already lets your key in, so there is no `host setup` step. Run it from a shell where `adb devices` and `xcrun simctl list` work: the runner's warden gets that shell's `PATH`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `JAVA_HOME` and `DEVELOPER_DIR`, and nothing else from it. The runner is reached on your tailnet (`--tailscale`, or `--advertise` with a userspace tailscaled), or through a bastion it dials out to (`--jump user@bastion --jump-port 2201`). The warden repo has an example workflow, `.github/workflows/remote-host.yml`, that keeps a macOS runner attached for up to two hours.
 
 ## Claim a device on a host
 

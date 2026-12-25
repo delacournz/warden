@@ -1,0 +1,161 @@
+# The runner as its own warden host over a user-level sshd (loopback, a `WARDEN_HOME` per side): claim → push → drive →
+# one spec → view frame → release on a real simulator, one result cell each (scripts/host-matrix/run.ts). The summary
+# table and `host-matrix.json` name the cell that failed. Nightly, by hand, and on pull requests that touch the host
+# paths. Not a required check, and not part of signoff.
+#
+# The app comes from the e2e action with `build-only`, so e2e.yml's build caches are restored (never saved here).
+# Runner and fork rule as in e2e.yml.
+name: host-matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: runs-on label (empty = the repo variable WARDEN_E2E_RUNNER, else xcode-27)
+        type: string
+        default: ""
+  schedule:
+    - cron: "17 14 * * *"
+  pull_request:
+    branches: [develop]
+    paths:
+      - apps/cli/src/hosts/**
+      - apps/cli/src/commands/host*.ts
+      - apps/cli/src/commands/driver-serve.ts
+      - packages/core/src/hosts/**
+      - packages/e2e/src/driver/remote/**
+      - scripts/host-matrix/**
+      - .github/workflows/host-matrix.yml
+
+permissions:
+  contents: read
+  # bun install pulls @delacournz/* from GitHub Packages with the job token.
+  packages: read
+  # the e2e action's `job timing` line reads this job's start from the jobs API.
+  actions: read
+
+concurrency:
+  group: host-matrix-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  loopback:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ inputs.runner || vars.WARDEN_E2E_RUNNER || 'xcode-27' }}
+    # A cold native build (~70 min, warden stops it at 90) + the matrix's 45 min.
+    timeout-minutes: 140
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run warden from this checkout
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$HOME/.local/bin/warden"
+          chmod +x "$HOME/.local/bin/warden"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      # warden-simd from this checkout, as e2e.yml builds it: the same cache keys, restored and never saved.
+      - name: Pick the newest Xcode for the helper build
+        id: xcode
+        run: |
+          set -euo pipefail
+          xcode=$( (ls -d /Applications/Xcode_*.app /Applications/Xcode-*.app 2>/dev/null || true) | sort -V | tail -1)
+          if [ -n "$xcode" ]; then echo "developer-dir=$xcode/Contents/Developer" >> "$GITHUB_OUTPUT"; export DEVELOPER_DIR="$xcode/Contents/Developer"; fi
+          echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+          git ls-files -s packages/e2e/native/idb.lock.json packages/e2e/native/ios/Package.swift packages/e2e/native/ios/Sources \
+            packages/e2e/native/ios-inject packages/e2e/native/scripts/build.ts packages/e2e/native/scripts/deps.ts \
+            packages/e2e/native/scripts/inject.ts packages/e2e/package.json > "$RUNNER_TEMP/simd-inputs"
+          echo "sources=$(shasum -a 256 "$RUNNER_TEMP/simd-inputs" | cut -c1-40)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore warden-simd
+        id: simd-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/e2e/native/dist
+          key: warden-simd-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ steps.xcode.outputs.sources }}
+
+      - name: Build warden-simd from this checkout
+        if: steps.simd-cache.outputs.cache-hit != 'true'
+        env:
+          # Same rule as the job's `if`: a pull request from a fork never gets the token.
+          NPM_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
+          DEVELOPER_DIR: ${{ steps.xcode.outputs.developer-dir }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEVELOPER_DIR" ]; then unset DEVELOPER_DIR; fi
+          bun install --frozen-lockfile
+          bun run --cwd packages/e2e native:deps
+          bun run --cwd packages/e2e native:build
+
+      # Prepares the runner (runtime probe, capacity headroom), installs dependencies, restores the app build cache and
+      # builds on a miss. `conditions` installs the same app as `example` without building a golden simulator.
+      - name: Build the example app
+        uses: ./.github/actions/e2e
+        with:
+          working-directory: apps/example
+          suite: conditions
+          build-only: "true"
+          # without it `warden e2e` builds for the specs the diff needs, which on a nightly run is none
+          args: --all
+          save-cache: "false"
+          artifacts: none
+          warden-version: none
+          artifact-name: host-matrix-build
+
+      # Short on purpose: ssh keeps its control socket under the laptop side's WARDEN_HOME, and a Unix socket path is
+      # capped at 104 bytes. Under $RUNNER_TEMP `warden host add` fails with "too long for Unix domain socket".
+      - name: Pick a short work directory
+        run: echo "HM_WORK=$(mktemp -d /tmp/hm.XXXXXX)" >> "$GITHUB_ENV"
+
+      - name: Run the host matrix
+        timeout-minutes: 45
+        run: |
+          bun scripts/host-matrix/run.ts --work "$HM_WORK" \
+            --seed-builds "$HOME/.warden/builds" --deadline-min 40
+
+      # Also when the matrix was killed before its own cleanup cells: no attach sshd and no booted claimed simulator.
+      - name: Check nothing was left running
+        if: always()
+        run: |
+          set -euo pipefail
+          # unset when an earlier step failed: nothing was started
+          work="${HM_WORK:-}"
+          [ -n "$work" ] || exit 0
+          if pgrep -f "$work/host/attach/sshd_config" > /dev/null; then
+            pkill -f "$work/host/attach/sshd_config" || true
+            echo "::error title=host-matrix::the attach sshd was still running"
+            exit 1
+          fi
+          udid=$(cat "$work/claimed-udid" 2>/dev/null || true)
+          if [ -n "$udid" ] && xcrun simctl list devices booted | grep -qF "$udid"; then
+            xcrun simctl shutdown "$udid" || true
+            echo "::error title=host-matrix::the claimed simulator $udid was still booted"
+            exit 1
+          fi
+
+      # Listed files only: the two WARDEN_HOME dirs beside them hold private ssh keys.
+      - name: Upload the matrix results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-matrix
+          path: |
+            ${{ env.HM_WORK }}/host-matrix.json
+            ${{ env.HM_WORK }}/logs
+            ${{ env.HM_WORK }}/spec
+            ${{ env.HM_WORK }}/shim-calls.log
+            ${{ env.HM_WORK }}/frame.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # The work directory holds both sides' private ssh keys and is outside $RUNNER_TEMP, so nothing else removes it.
+      - name: Remove the work directory
+        if: always()
+        run: |
+          case "${HM_WORK:-}" in /tmp/hm.*) rm -rf "$HM_WORK" ;; esac

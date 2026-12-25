@@ -42,6 +42,8 @@ export type AppDeps = {
 	lockPollMs?: number;
 	/** the platform halves of a repack (default: the real iOS / Android repackers) */
 	repackers?: Record<Platform, ApplyRepack>;
+	/** `app install` on a host's device: send the artifact and install it there (default: `hosts/install`) */
+	installOnHost?: (ctx: CommandContext, lease: HostLease, appPath: string) => Promise<Result<string>>;
 };
 
 export const defaultAppDeps: AppDeps = { pid: process.pid, sleep: (ms) => Bun.sleep(ms), pidAlive: processAlive };
@@ -384,7 +386,25 @@ type EnsureOpts = ProjectOpts & {
 	installMode?: InstallMode;
 	resetKeychain?: true;
 	clean?: true;
+	artifact?: string;
 };
+
+/** The flags of `app ensure` that find or build a project's app: `--artifact` brings its own, so they are refused. */
+function artifactConflict(opts: EnsureOpts): string | undefined {
+	const set: Array<[flag: string, typed: boolean]> = [
+		["--project", opts.project !== undefined],
+		["--kind", opts.kind !== undefined],
+		["--variant", opts.variant !== undefined],
+		["--bundle-id", opts.bundleId !== undefined],
+		["--no-install", !opts.install],
+		["--no-eas", !opts.eas],
+		["--no-build", !opts.build],
+		["--install-mode", opts.installMode !== undefined],
+		["--reset-keychain", opts.resetKeychain === true],
+		["--clean", opts.clean === true],
+	];
+	return set.find(([, typed]) => typed)?.[0];
+}
 
 function projectOptions(opts: ProjectOpts): Pick<EnsureOptions, "project" | "bundleId" | "variant"> {
 	return {
@@ -508,6 +528,15 @@ async function ensureEntry(
 	platformArg: string | undefined,
 	opts: EnsureOpts
 ): Promise<number> {
+	if (opts.artifact !== undefined) {
+		const conflict = artifactConflict(opts);
+		if (conflict !== undefined) {
+			reportError(ctx, "app ensure", `${conflict} can't be combined with --artifact`, { code: "usage" });
+			return 1;
+		}
+		const { installCmd } = await import("./app-install");
+		return installCmd(ctx, deps, "ensure", opts.artifact, opts, platformArg);
+	}
 	if (opts.install && (opts.lease !== undefined || opts.udid !== undefined)) {
 		const owner = resolveOwner(ctx);
 		const onHost = (await import("../hosts/app")).hostLeaseFor(ctx, owner, opts);
@@ -676,8 +705,20 @@ export function createAppCommand(deps: AppDeps): Command {
 				.option("--bundle-id <id>", "override the bundle id / package")
 				.option("--variant <name>", "use this projects[].variants build (dev, e2e…)")
 				.addOption(kindOption())
+				.option("--artifact <path>", "install this .app / .apk as is, like `app install` (no project, no build)")
 				.option("--json", "machine-readable output")
 				.action(async (platform, opts) => done(await ensureEntry(ctx, deps, platform, opts)));
+			cmd
+				.command("install")
+				.description("install a prebuilt .app or .apk on a device you lease, here or on a host (no project needed)")
+				.argument("<path>", "an iOS simulator .app directory or an Android .apk")
+				.option("--udid <udid>", "this device (yours by lease)")
+				.option("--lease <id>", "device of this lease")
+				.option("--json", "machine-readable output")
+				.action(async (path, opts) => {
+					const { installCmd } = await import("./app-install");
+					done(await installCmd(ctx, deps, "install", path, opts));
+				});
 			cmd
 				.command("fingerprint")
 				.description("print the project's native fingerprint (both platforms by default)")

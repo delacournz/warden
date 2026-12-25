@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { versionOf } from "./common.schema";
+import { platformSchema, versionOf } from "./common.schema";
 
 const ensureBase = {
 	schemaVersion: versionOf("warden.app.ensure"),
@@ -35,3 +35,23 @@ export const appEnsureSchema = z.union([
 ]);
 
 export type AppEnsureJson = z.infer<typeof appEnsureSchema>;
+
+const installBase = {
+	schemaVersion: versionOf("warden.app.install"),
+	/** the artifact installed, absolute, on this machine */
+	appPath: z.string(),
+	platform: platformSchema,
+	/** read from the artifact; absent when this machine cannot (no `plutil` / `aapt2`) */
+	bundleId: z.string().optional(),
+	leaseId: z.string(),
+	deviceId: z.string(),
+	installed: z.literal(true),
+};
+
+/** `warden app install --json` (and `app ensure --artifact --json`): on a device here, or on a host's. */
+export const appInstallSchema = z.union([
+	z.strictObject(installBase),
+	z.strictObject({ ...installBase, host: z.string(), hostPath: z.string() }),
+]);
+
+export type AppInstallJson = z.infer<typeof appInstallSchema>;

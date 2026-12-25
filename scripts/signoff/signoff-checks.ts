@@ -12,8 +12,8 @@
  *
  *   `always: true`  — typecheck / check / test. Nothing can change without them being relevant, so
  *                     they run on every pull request.
- *   `always: false` — `native` (warden-simd), `viewer` (Tauri), `stream` (warden-stream), `cpu-guard`. Path-gated, so
- *                     most pull requests never run them.
+ *   `always: false` — `native` (warden-simd), `viewer` (Tauri), `stream` (warden-stream), `docs` (site build),
+ *                     `cpu-guard`. Path-gated, so most pull requests never run them.
  *
  * Only the umbrella `signoff` context is required by `develop`'s branch protection (`gh signoff
  * install`). The sub-contexts are written for the checks panel but gate nothing on their own:
@@ -167,6 +167,17 @@ export const SIGNOFF_CHECKS: readonly SignoffCheck[] = [
 		],
 		// crates/warden-rtc's target dir is shared with the viewer check (test:rust builds it too).
 		locks: ["viewer-cargo"],
+	},
+	{
+		context: "docs",
+		label: "docs (production build)",
+		always: false,
+		// Typecheck and tests resolve each package's own copy of a dependency; Nitro bundles from the root
+		// node_modules, so only a build catches a wrong version hoisted there. Any workspace's package.json can move
+		// that tree, not just apps/docs'.
+		paths: ["apps/docs/**", "packages/e2e-bench/**", "**/package.json", "bun.lock", "bunfig.toml", "patches/**"],
+		workflow: "ci.yml",
+		run: [{ argv: ["bun", "run", "--filter=@delacour/warden-docs", "build"] }],
 	},
 	{
 		context: "changeset",
