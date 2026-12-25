@@ -64,10 +64,21 @@ jobs:
           case "$MINUTES" in ''|*[!0-9]*) echo "minutes must be a number" >&2; exit 1;; esac
           [ "$MINUTES" -le 120 ] || MINUTES=120
           ip="$(tailscale --socket="$TS_SOCKET" ip -4 | head -n1)"
-          # The job's log can't be read through the API until the job ends, so the line to run on the laptop is also
-          # a notice: `gh api repos/<owner>/<repo>/check-runs/<job id>/annotations` returns it while the host is up.
-          set -o pipefail
-          warden host attach --grant "$LAPTOP_KEY" --as "$HOST_NAME" --advertise "$ip" --for "${MINUTES}m" 2>&1 | while IFS= read -r line; do
-            printf '%s\n' "$line"
-            case "$line" in *"warden host add "*) printf '::notice title=warden host add::%s\n' "$line";; esac
+          # A running step's log can't be read through the API, so attach runs in the background and this step ends
+          # with the line to run on the laptop as a notice: `gh api repos/<owner>/<repo>/check-runs/<job id>/annotations`.
+          nohup warden host attach --grant "$LAPTOP_KEY" --as "$HOST_NAME" --advertise "$ip" --for "${MINUTES}m" >"$RUNNER_TEMP/attach.log" 2>&1 &
+          echo $! >"$RUNNER_TEMP/attach.pid"
+          for _ in $(seq 60); do grep -q "warden host add " "$RUNNER_TEMP/attach.log" && break; kill -0 "$(cat "$RUNNER_TEMP/attach.pid")" 2>/dev/null || break; sleep 1; done
+          cat "$RUNNER_TEMP/attach.log"
+          line="$(grep -m1 "warden host add " "$RUNNER_TEMP/attach.log" || true)"
+          [ -n "$line" ] || { echo "warden host attach printed no host add line" >&2; exit 1; }
+          echo "::notice title=warden host add::$line"
+
+      - name: Keep the host up
+        run: |
+          shown="$(wc -l <"$RUNNER_TEMP/attach.log")"
+          while kill -0 "$(cat "$RUNNER_TEMP/attach.pid")" 2>/dev/null; do
+            sleep 5
+            tail -n "+$((shown + 1))" "$RUNNER_TEMP/attach.log"
+            shown="$(wc -l <"$RUNNER_TEMP/attach.log")"
           done
