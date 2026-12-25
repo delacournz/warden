@@ -341,7 +341,7 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 		const version = text(parseJson(added.stdout), "warden");
 		if (version) return pass(`warden ${version}`);
 		// `add` exits 0 and drops why the served `warden version` failed; `doctor` says it
-		const why = await warden(["host", "doctor", HOST]);
+		const why = await warden(["host", "doctor", hostName]);
 		return fail(`the host answered no warden version; host doctor ${errorOf(why)}`);
 	}
 

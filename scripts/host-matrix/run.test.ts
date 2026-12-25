@@ -519,6 +519,17 @@ describe("runMatrix against a host on another machine", () => {
 		expect(ids).toEqual(expect.arrayContaining(["claim", "app-simulator", "spec", "view-frame", "release"]));
 		expect(find(f, "claim").words).toContain("--host ci --wait 20m");
 	});
+
+	test("a host of another name that answers no version is the one asked why", async () => {
+		const f = remote();
+		const run = f.deps.run;
+		f.deps.run = async (argv, opts) => {
+			const result = await run(argv, opts);
+			return argv.includes("add") ? ok({ host: { name: "ci" }, warden: null }) : result;
+		};
+		await runMatrix(f.deps, f.config);
+		expect(find(f, "host doctor").words).toBe("host doctor ci --json");
+	});
 });
 
 describe("parseArgs", () => {
