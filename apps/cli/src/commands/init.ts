@@ -122,10 +122,11 @@ const isPlatform = (value: string): value is InitPlatform => PLATFORMS.some((p) 
 const hasSpecs = (dir: string): boolean =>
 	existsSync(dir) && readdirSync(dir, { recursive: true }).some((entry) => TS_SPEC.test(String(entry)));
 
-/** The app's `.gitignore` as init would leave it; undefined when nothing changes. */
-function plannedIgnores(root: string): string | undefined {
+/** The app's `.gitignore` as init would leave it; empty when nothing changes. */
+function plannedIgnores(root: string): Pick<Plan, "gitignore"> {
 	const path = join(root, ".gitignore");
-	return withWardenIgnores(existsSync(path) ? readFileSync(path, "utf8") : undefined);
+	const gitignore = withWardenIgnores(existsSync(path) ? readFileSync(path, "utf8") : undefined);
+	return gitignore === undefined ? {} : { gitignore };
 }
 
 /** What init would write for the app in `root`. */
@@ -151,12 +152,11 @@ function plan(root: string, opts: InitOpts, platform: InitPlatform): Result<Plan
 		...(foreign ? [] : [{ path: "warden.config.ts", content: wardenConfigSource(app, { platform }) }]),
 		...(hasSpecs(join(root, DEFAULT_SPECS_DIR)) ? [] : [{ path: smoke, content: SMOKE_SPEC_SOURCE }]),
 	].map((file) => ({ ...file, exists: existsSync(join(root, file.path)) }));
-	const gitignore = plannedIgnores(root);
 	return ok({
 		app,
 		files,
 		...(updated ? { appJson: `${JSON.stringify(updated, null, 2)}\n` } : {}),
-		...(gitignore !== undefined ? { gitignore } : {}),
+		...plannedIgnores(root),
 	});
 }
 
