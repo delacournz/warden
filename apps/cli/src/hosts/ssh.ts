@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ClaimErrorCode } from "@delacour/warden-core/claim-errors";
 import type { HostRecord, SshTarget } from "@delacour/warden-core/hosts/registry";
@@ -49,6 +49,20 @@ function usableSharedDir(dir: string, uid: number): boolean {
 }
 
 /**
+ * `$WARDEN_HOME/hosts/cm`, made if need be. ssh exits 255 when it cannot bind its control socket, so a directory that
+ * cannot be made or written means no shared connection.
+ */
+function usableOwnDir(dir: string): boolean {
+	try {
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		accessSync(dir, constants.W_OK | constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Where this host's shared connection keeps its socket, with the directory made: `$WARDEN_HOME/hosts/cm`, or the
  * per-user socket directory (`privateTmpDir`) when the home is too long for a socket path. Undefined = no safe place,
  * so no shared connection.
@@ -57,12 +71,7 @@ function controlSocketPath(host: HostRecord, opts: SshArgvOptions): string | und
 	const name = controlName(host, opts.home);
 	const own = join(opts.home, "hosts", "cm");
 	if (fitsSocket(own)) {
-		try {
-			mkdirSync(own, { recursive: true, mode: 0o700 });
-		} catch {
-			// ssh then runs without sharing the connection and says why
-		}
-		return join(own, name);
+		return usableOwnDir(own) ? join(own, name) : undefined;
 	}
 	const uid = opts.uid ?? process.getuid?.();
 	if (uid === undefined) return undefined;

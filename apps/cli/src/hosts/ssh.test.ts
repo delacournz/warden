@@ -1,5 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	rmdirSync,
+	statSync,
+	symlinkSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { HostRecord } from "@delacour/warden-core/hosts/registry";
 import { classifySshFailure, parseSshTarget, shellQuote, shellSplit, sshArgv } from "./ssh";
@@ -28,12 +38,18 @@ describe("parseSshTarget", () => {
 });
 
 describe("sshArgv", () => {
+	// a temp home short enough for a socket under it: sshArgv makes `hosts/cm` there
+	const home = mkdtempSync("/tmp/wsa-");
+	afterAll(() => {
+		for (const dir of [join(home, "hosts", "cm"), join(home, "hosts"), home]) if (existsSync(dir)) rmdirSync(dir);
+	});
+
 	test("strict pinned host key, batch mode, no agent / X11, no tty, keepalives, a control master", () => {
-		const argv = sshArgv(host, ["warden", "version", "--json"], { home: "/w" });
+		const argv = sshArgv(host, ["warden", "version", "--json"], { home });
 		expect(argv.slice(0, 1)).toEqual(["ssh"]);
 		const opts = argv.join(" ");
 		expect(opts).toContain("-o StrictHostKeyChecking=yes");
-		expect(opts).toContain("-o UserKnownHostsFile=/w/hosts/mac.known_hosts");
+		expect(opts).toContain(`-o UserKnownHostsFile=${join(home, "hosts", "mac.known_hosts")}`);
 		expect(opts).toContain("-o BatchMode=yes");
 		expect(opts).toContain("-o ForwardAgent=no");
 		expect(opts).toContain("-o ForwardX11=no");
@@ -49,39 +65,40 @@ describe("sshArgv", () => {
 
 	test("one control master per key: setup's shell key never carries the granted key's calls", () => {
 		const path = (argv: string[]) => argv.find((a) => a.startsWith("ControlPath="));
-		const granted = path(sshArgv(host, [], { home: "/w" }));
-		const setupKey = path(sshArgv({ ...host, identity: "/k/setup" }, [], { home: "/w" }));
+		const granted = path(sshArgv(host, [], { home }));
+		const setupKey = path(sshArgv({ ...host, identity: "/k/setup" }, [], { home }));
 		const { identity: _, ...bare } = host;
-		const sshDefault = path(sshArgv(bare, [], { home: "/w" }));
-		expect(granted).toMatch(/^ControlPath=\/w\/hosts\/cm\/[0-9a-f]{16}$/);
+		const sshDefault = path(sshArgv(bare, [], { home }));
+		expect(granted).toStartWith(`ControlPath=${join(home, "hosts", "cm")}/`);
+		expect(granted).toMatch(/\/[0-9a-f]{16}$/);
 		expect(new Set([granted, setupKey, sshDefault]).size).toBe(3);
-		expect(path(sshArgv(host, [], { home: "/w" }))).toBe(granted);
+		expect(path(sshArgv(host, [], { home }))).toBe(granted);
 	});
 
 	test("first contact accepts and pins a new host key, never a changed one", () => {
-		const opts = sshArgv(host, [], { home: "/w", trustNew: true }).join(" ");
+		const opts = sshArgv(host, [], { home, trustNew: true }).join(" ");
 		expect(opts).toContain("-o StrictHostKeyChecking=accept-new");
 	});
 
 	test("proxy command and jump host", () => {
 		const argv = sshArgv({ ...host, proxyCommand: "cloudflared access ssh --hostname %h", jump: "me@bastion" }, [], {
-			home: "/w",
+			home,
 		});
 		expect(argv).toContain("ProxyCommand=cloudflared access ssh --hostname %h");
 		expect(argv[argv.indexOf("-J") + 1]).toBe("me@bastion");
 	});
 
 	test("forwards are passed through", () => {
-		const argv = sshArgv(host, [], { home: "/w", forwards: ["-R", "8081:127.0.0.1:8081"] });
+		const argv = sshArgv(host, [], { home, forwards: ["-R", "8081:127.0.0.1:8081"] });
 		expect(argv[argv.indexOf("-R") + 1]).toBe("8081:127.0.0.1:8081");
 	});
 
 	test("no control master when asked (a long-lived stdio channel)", () => {
-		expect(sshArgv(host, [], { home: "/w", control: false }).join(" ")).not.toContain("ControlMaster");
+		expect(sshArgv(host, [], { home, control: false }).join(" ")).not.toContain("ControlMaster");
 	});
 
 	test("arguments are quoted for the remote shell", () => {
-		const argv = sshArgv(host, ["warden", "claim", "ios", "--label", "my run's"], { home: "/w" });
+		const argv = sshArgv(host, ["warden", "claim", "ios", "--label", "my run's"], { home });
 		expect(argv.slice(argv.indexOf("--") + 1)).toEqual(["warden", "claim", "ios", "--label", "'my run'\\''s'"]);
 	});
 });
@@ -93,9 +110,10 @@ describe("sshArgv control socket path", () => {
 	// every directory made here is empty once its children are gone: removed one by one, children first
 	afterAll(() => {
 		unlinkSync(join(root, "link", `warden-${uid}`));
+		unlinkSync(join(root, "nodir", "hosts"));
 		const made = [
 			...["h/hosts/cm", "h/hosts", "h", `warden-${uid}`, `owner/warden-${uid + 1}`, "owner"],
-			...[`mode/warden-${uid}`, "mode", "link", "target", "y".repeat(80), ""],
+			...[`mode/warden-${uid}`, "mode", "link", "target", "y".repeat(80), "nodir", "ro/hosts/cm", "ro/hosts", "ro", ""],
 		];
 		for (const dir of made.map((name) => join(root, name))) if (existsSync(dir)) rmdirSync(dir);
 	});
@@ -158,6 +176,22 @@ describe("sshArgv control socket path", () => {
 		const socketRoot = sandbox("link");
 		symlinkSync(sandbox("target"), join(socketRoot, `warden-${uid}`));
 		expect(controlPath({ home: longHome(80), socketRoot })).toBeUndefined();
+	});
+
+	test("a control directory that cannot be made: the connection is not shared", () => {
+		const home = sandbox("nodir");
+		// a file where the directory goes, so this holds for root too
+		writeFileSync(join(home, "hosts"), "");
+		const argv = sshArgv(host, [], { home, socketRoot: root }).join(" ");
+		expect(argv).not.toContain("ControlMaster");
+		expect(argv).not.toContain("ControlPath");
+	});
+
+	test.skipIf(uid === 0)("a control directory that cannot be written: the connection is not shared", () => {
+		const home = sandbox("ro");
+		mkdirSync(join(home, "hosts", "cm"), { recursive: true });
+		chmodSync(join(home, "hosts", "cm"), 0o500);
+		expect(controlPath({ home, socketRoot: root })).toBeUndefined();
 	});
 
 	test("no short enough place: no control master", () => {
