@@ -42,6 +42,7 @@ Org (sent as `X-Warden-Organization`): lease > `WARDEN_ORG=<slug|id>` > link > t
 ## Hosted devices
 
 - `warden claim ios --remote --json` → `{ leases: [{ leaseId, remote: true, remoteId, platform, name }], remoteIds }`; one device per claim (`--profile` = model, `--runtime` = OS). Sends the machine hash as `X-Warden-Machine` when there is one.
+- `warden ui` can't drive it yet: a `remoteId` in `--udid` / `--serial` / `WARDEN_UDID` is refused with `<id> is not a device on this Mac` (`usage`; another owner's: `device_foreign`), with `--claim` too.
 - `release` / `heartbeat` stop / extend it like any lease. `heartbeat` warns `low balance ($0.30 left)` and `stopped: out of credits`.
 - A device warden cloud stopped: `warden ls` shows `stop_reason: <reason>` in STATE (`--json`: `stopReason` on the lease); `warden release --json` → `remoteStopReasons: { <remoteId>: <reason> }`. Reasons: `user` `idle` `credits_exhausted` `error`.
 - A person watches or drives it: `warden view [leaseId|remoteId] [--watch] [--detach] [--json]` or `claim --remote --view` (macOS, Windows). `WARDEN_VIEWER_PATH` = a local build, `WARDEN_VIEWER_URL` = release mirror. Agents never need it. A local or host lease streams live in the same viewer (`warden view <leaseId>`, hosts.md); while logged in its `--ice auto` adds warden cloud TURN as a fallback path, and `--ice turn` (relay only) requires it.
