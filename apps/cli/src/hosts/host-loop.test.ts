@@ -45,8 +45,17 @@ describe.skipIf(sshdSkipReason(process.env) !== undefined)("warden host over a l
 
 		const doctor = await host(loop, ["doctor", "loop", "--json"]);
 		expect(doctor.json).toMatchObject({
-			checks: [{ name: "warden", ok: true }, { name: "leases" }, { name: "stream" }],
+			checks: [
+				{ name: "warden", ok: true },
+				{ name: "leases" },
+				{ name: "ios" },
+				{ name: "android" },
+				{ name: "stream" },
+			],
 		});
+
+		// the host answered `doctor --json` through the granted key; found or missing depends on the machine
+		expect(JSON.stringify(doctor.json)).not.toContain("could not read the host's tools");
 
 		if (record === undefined) throw new Error("no record");
 		const refused = await runOnHost(loop.laptop, record, [record.wardenPath ?? "warden", "gc", "--json"]);
