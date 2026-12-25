@@ -129,6 +129,11 @@ export async function hostLogs(
 			lines,
 		},
 		text: lines.length > 0 ? lines.join("\n") : `no matching lines (full log: ${file})`,
-		warnings: written.problems,
+		warnings: log.startsWith("--- truncated:")
+			? [
+					...written.problems,
+					"the window was too large: older lines were cut (narrow it with --since or --level error)",
+				]
+			: written.problems,
 	});
 }

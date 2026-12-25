@@ -192,6 +192,18 @@ describe("warden ui logs on a host's device", () => {
 		expect(out(ctx).result).toMatchObject({ total: 1, lines: ["10:00:02.000 error boom"] });
 	});
 
+	test("a window the host cut says so, so an empty match is not read as no such line", async () => {
+		const { ctx } = hostContext();
+		const cut = "--- truncated: 9 bytes cut from the start, cap 2000000 bytes ---\n";
+		const driver = await served(() => ({
+			success: true,
+			data: { ...reply, log: `${cut}${reply.log}`, problems: [] },
+		}));
+		await uiLogs(ctx, depsWith(driver), [], { json: true, record: false, grep: "absent" });
+		expect(out(ctx).result.total).toBe(0);
+		expect(out(ctx).warnings).toEqual([expect.stringContaining("older lines were cut")]);
+	});
+
 	test.each([
 		["start", ["start"], {}],
 		["clear", ["clear"], {}],
