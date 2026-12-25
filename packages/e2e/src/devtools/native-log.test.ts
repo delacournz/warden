@@ -6,6 +6,8 @@ import type { Exec, ExecResult } from "@delacour/warden-core/exec";
 import {
 	captureNativeLog,
 	enableNativePrivateData,
+	keepHead,
+	keepTail,
 	type NativeFs,
 	type NativeTarget,
 	realNativeFs,
@@ -274,5 +276,25 @@ describe("enableNativePrivateData", () => {
 		expect(await enableNativePrivateData("U-1", exec)).toContain("denied");
 		const hung: Exec = () => Promise.reject(new Error("boom"));
 		expect(await enableNativePrivateData("U-1", hung)).toContain("boom");
+	});
+});
+
+describe("log truncation", () => {
+	test("text within the cap is left alone", () => {
+		expect(keepTail("abc", 3)).toBe("abc");
+		expect(keepHead("abc", 3)).toBe("abc");
+	});
+
+	test("over the cap it is cut on a whole character and marked", () => {
+		const tail = keepTail(`old\n${"é".repeat(400)}\nnew\n`, 300);
+		expect(tail).toStartWith("--- truncated:");
+		expect(tail).toEndWith("new\n");
+		expect(tail).not.toContain("\uFFFD");
+		expect(Buffer.byteLength(tail)).toBeLessThanOrEqual(300);
+		const head = keepHead(`h${"é".repeat(400)}`, 300);
+		expect(head).toStartWith("hé");
+		expect(head).toContain("cut from the end");
+		expect(head).not.toContain("\uFFFD");
+		expect(Buffer.byteLength(head)).toBeLessThanOrEqual(300);
 	});
 });

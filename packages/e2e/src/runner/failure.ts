@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { deviceLogReplySchema, type ReadsDeviceLog, writeDeviceLog } from "../devtools/device-log";
 import type { DevtoolsFacet } from "../devtools/devtools.types";
-import { captureNativeLog, type NativeLogDeps, type NativeTarget } from "../devtools/native-log";
+import { captureNativeLog, NATIVE_LOG, type NativeLogDeps, type NativeTarget } from "../devtools/native-log";
 import { formatBridgeStall } from "../driver/bridge-stall";
 import type { Driver, Snapshot } from "../driver/driver.types";
 import type { E2eEnv } from "../env";
@@ -181,5 +182,40 @@ export async function captureNativeArtifacts(
 		return await limited(captureNativeLog(target, deps, { ...win, nowMs: Date.now(), timeoutMs: ms }), ms);
 	} catch (cause) {
 		return { files: [], problems: [`native log: ${message(cause)}`] };
+	}
+}
+
+/** An older host's answer to a request it does not have (`driver/remote/remote-server.ts`). */
+const UNKNOWN_OP = "unknown op";
+
+/**
+ * {@link captureNativeArtifacts} for a device on a host: the host reads the log and the crash reports, and they are
+ * written here. A host too old to do so leaves one line saying that as `native.log`. Never throws.
+ */
+export async function captureHostNativeArtifacts(
+	driver: ReadsDeviceLog,
+	app: { bundleId: string; host?: string },
+	win: { dir: string; sinceMs: number },
+	timeoutMs = CAPTURE_TIMEOUT_MS,
+	budget: CaptureBudget = unlimited
+): Promise<FailureCapture> {
+	const ms = Math.min(timeoutMs, budget());
+	if (ms <= 0) return { files: [], problems: [`native log: ${SPENT}`] };
+	const failed = (why: string): FailureCapture => ({ files: [], problems: [`native log: ${why}`] });
+	try {
+		const query = { app: app.bundleId, lastMs: Math.max(Date.now() - win.sinceMs, 0), timeoutMs: ms };
+		const answered = await limited(driver.deviceLog(query, { timeoutMs: ms }), ms);
+		if (!answered.success) {
+			const { code, message: why } = answered.error;
+			if (code !== "E_BAD_REQUEST" || !why.startsWith(UNKNOWN_OP)) return failed(`${code}: ${why}`);
+			const note = `native log not collected: warden on ${app.host ?? "the host"} is too old to send it, update it there`;
+			mkdirSync(win.dir, { recursive: true });
+			writeFileSync(join(win.dir, NATIVE_LOG), `${note}\n`);
+			return { files: [NATIVE_LOG], problems: [note] };
+		}
+		const reply = deviceLogReplySchema.safeParse(answered.data);
+		return reply.success ? writeDeviceLog(win.dir, reply.data) : failed("the host's reply was not a log window");
+	} catch (cause) {
+		return failed(message(cause));
 	}
 }

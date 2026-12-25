@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getInstall, recordInstall } from "@delacour/warden-core/builds/cache";
+import type { NativeLogDeps } from "@delacour/warden-e2e/devtools/native-log";
 import { el, fakeDriver, snapshotOf } from "@delacour/warden-e2e/driver/driver.testing";
 import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import type { TransportFactory } from "@delacour/warden-e2e/driver/ios/simd-transport";
@@ -205,5 +206,63 @@ describe("warden __driver-serve", () => {
 		expect(opened.map((d) => [d.udid, d.platform])).toEqual([["SIM-1", "ios"]]);
 		expect(driver.callsOf("tap")).toHaveLength(1);
 		expect(ctx.stdout).toEqual([]);
+	});
+
+	describe("nativeLog.window", () => {
+		const hostLog: NativeLogDeps = {
+			exec: fakeExec([
+				["xcrun simctl get_app_container SIM-1 com.demo app", { stdout: "/data/Demo.app\n" }],
+				["plutil -extract CFBundleExecutable", { stdout: "Demo\n" }],
+				["xcrun simctl spawn SIM-1 log show", { stdout: "boom\n" }],
+			]),
+			adb: "adb",
+			fs: { listReports: () => [], copy: () => {}, write: () => {} },
+			reportsDir: "/r",
+		};
+
+		async function serving() {
+			const ctx = context([]);
+			const lease = ctx.db.insertLease(
+				{
+					resource: { kind: "device", platform: "ios", id: "SIM-1", name: "warden-iphone-1" },
+					owner: ME,
+					ttlMs: 60_000,
+				},
+				ctx.now()
+			);
+			ctx.argv = ["--lease", lease.id];
+			const { deps, transport } = wire(fakeDriver({ screens: [screen], platform: "ios", id: "SIM-1" }));
+			const exit = createDriverServeCommand({ ...deps, nativeLog: hostLog }).run(ctx);
+			const client = await connectRemoteDriver({ transport, label: "pipe", readyTimeoutMs: 5000 });
+			if (!client.success) throw new Error(client.error.message);
+			const end = async () => {
+				await client.data.close();
+				await exit;
+			};
+			return { ctx, lease, client: client.data, end };
+		}
+
+		const refused = { success: false, error: { code: "E_BAD_REQUEST", detail: { reason: "not_leased" } } };
+
+		test("answers the app's log on the leased device", async () => {
+			const { client, end } = await serving();
+			const answered = await client.driver().deviceLog({ app: "com.demo", lastMs: 1000 });
+			expect(answered).toMatchObject({ success: true, data: { log: "boom\n", reports: [] } });
+			await end();
+		});
+
+		test("refuses a device that is not the session's lease", async () => {
+			const { client, end } = await serving();
+			const params = { device: "SIM-2", app: "com.demo", lastMs: 1000 };
+			expect(await client.request("nativeLog.window", params)).toMatchObject(refused);
+			await end();
+		});
+
+		test("refuses once the lease is gone", async () => {
+			const { ctx, lease, client, end } = await serving();
+			ctx.db.deleteLeases([lease.id]);
+			expect(await client.driver().deviceLog({ app: "com.demo", lastMs: 1000 })).toMatchObject(refused);
+			await end();
+		});
 	});
 });

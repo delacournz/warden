@@ -37,6 +37,8 @@ export type NativeLogWindow = {
 	sinceMs: number;
 	nowMs: number;
 	timeoutMs?: number;
+	/** `error` keeps errors and faults only (crash reports and the crash buffer are kept whole); default everything */
+	level?: "all" | "error";
 };
 
 export type NativeCapture = {
@@ -76,6 +78,8 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const SLACK_S = 5;
 /** keep the tail of a runaway log */
 const MAX_BYTES = 2_000_000;
+/** room the truncation marker takes out of a cap */
+const MARKER_BYTES = 120;
 
 export function realNativeFs(): NativeFs {
 	return {
@@ -102,8 +106,30 @@ export function realNativeLogDeps(exec: Exec, adb: string): NativeLogDeps {
 	return { exec, adb, fs: realNativeFs(), reportsDir: join(homedir(), "Library", "Logs", "DiagnosticReports") };
 }
 
-function tail(text: string): string {
-	return text.length > MAX_BYTES ? text.slice(text.length - MAX_BYTES) : text;
+const marker = (cut: number, where: "start" | "end", cap: number): string =>
+	`--- truncated: ${cut} bytes cut from the ${where}, cap ${cap} bytes ---`;
+
+/** A byte that continues a UTF-8 sequence: never cut in front of one. */
+const continues = (byte: number | undefined): boolean => ((byte ?? 0) & 0xc0) === 0x80;
+
+/** The end of `text` within `cap` UTF-8 bytes, starting on a whole line where it can, marked when cut. */
+export function keepTail(text: string, cap: number): string {
+	const bytes = Buffer.from(text, "utf8");
+	if (bytes.length <= cap) return text;
+	const from = bytes.length - Math.max(cap - MARKER_BYTES, 0);
+	const newline = bytes.indexOf(10, from);
+	let start = newline >= 0 && newline + 1 < bytes.length ? newline + 1 : from;
+	while (start < bytes.length && continues(bytes[start])) start += 1;
+	return `${marker(start, "start", cap)}\n${bytes.subarray(start).toString("utf8")}`;
+}
+
+/** The start of `text` within `cap` UTF-8 bytes, marked when cut. */
+export function keepHead(text: string, cap: number): string {
+	const bytes = Buffer.from(text, "utf8");
+	if (bytes.length <= cap) return text;
+	let end = Math.max(cap - MARKER_BYTES, 0);
+	while (end > 0 && continues(bytes[end])) end -= 1;
+	return `${bytes.subarray(0, end).toString("utf8")}\n${marker(bytes.length - end, "end", cap)}\n`;
 }
 
 function failed(what: string, res: ExecResult): string {
@@ -152,12 +178,14 @@ async function iosNativeLog(
 			"--last",
 			`${seconds}s`,
 			"--predicate",
-			`process == "${proc.exe}"`,
+			win.level === "error"
+				? `process == "${proc.exe}" AND (messageType == error OR messageType == fault)`
+				: `process == "${proc.exe}"`,
 		],
 		{ timeoutMs }
 	);
 	if (show.exitCode === 0) {
-		deps.fs.write(join(win.dir, NATIVE_LOG), tail(show.stdout));
+		deps.fs.write(join(win.dir, NATIVE_LOG), keepTail(show.stdout, MAX_BYTES));
 		capture.files.push(NATIVE_LOG);
 		capture.tail = iosTail(show.stdout);
 		const { unresolved, total } = unresolvedShare(show.stdout);
@@ -189,7 +217,8 @@ async function androidNativeLog(
 	const pidArg =
 		pid.exitCode === 0 && /^\d+/.test(pid.stdout.trim()) ? [`--pid=${pid.stdout.trim().split(/\s+/)[0]}`] : [];
 	const since = ((win.sinceMs - SLACK_S * 1000) / 1000).toFixed(3);
-	const main = await adb("logcat", "-d", "-v", "epoch", ...pidArg, "-T", since);
+	const severity = win.level === "error" ? ["*:E"] : [];
+	const main = await adb("logcat", "-d", "-v", "epoch", ...pidArg, "-T", since, ...severity);
 	const crash = await adb("logcat", "-d", "-b", "crash", "-v", "epoch");
 	if (main.exitCode !== 0 && crash.exitCode !== 0) {
 		capture.problems.push(`native log: ${failed("logcat", main)}`);
@@ -199,7 +228,7 @@ async function androidNativeLog(
 		main.exitCode === 0 ? main.stdout : "",
 		crash.exitCode === 0 ? `--- crash buffer ---\n${crash.stdout}` : "",
 	];
-	deps.fs.write(join(win.dir, NATIVE_LOG), tail(sections.filter(Boolean).join("\n")));
+	deps.fs.write(join(win.dir, NATIVE_LOG), keepTail(sections.filter(Boolean).join("\n"), MAX_BYTES));
 	capture.files.push(NATIVE_LOG);
 	capture.tail = androidTail(sections.filter(Boolean).join("\n"));
 	return capture;
