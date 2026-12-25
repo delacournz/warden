@@ -137,7 +137,7 @@ warden e2e smoke                                       # --no-build: fail instea
 |---|---|---|
 | SwiftUI `.accessibilityIdentifier("home-title")`, UIKit `accessibilityIdentifier` | `id=home-title` | validated: SwiftUI app, `ui press id=…` on a host's simulator |
 | Android View `android:id="@+id/home_title"` (resource-id, package prefix dropped) | `id=home_title` (never `id=<package>:id/home_title`: 0 matches) | validated: plain View app, emulator here and on a host |
-| Android `contentDescription` | `label=` (exact), `text=` (also matches the visible text) | validated, same run |
+| Android `contentDescription` | `label=` (substring, any case; `label=/^Increment counter$/` for exact), `text=` (also matches the visible text) | validated, same run |
 | Android visible text of a view that has a `contentDescription` | `text=Add one`; `label=Add one` does not match | validated, same run |
 | Jetpack Compose `testTag` (with `testTagsAsResourceId`) | `id=` | not yet validated |
 | Flutter `Semantics` | — | not yet validated |
