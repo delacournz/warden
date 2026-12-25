@@ -2235,8 +2235,8 @@ the uplink as a LaunchAgent
 Options:
   --token-file <file>  read the enrollment code from this file (default: hidden
                        prompt, or stdin)
-  --api <url>          warden-api (default: $WARDEN_API_URL, else the hosted
-                       one)
+  --api <url>          the warden-api that made the code (default:
+                       $WARDEN_API_URL, else your login's, else the hosted one)
   --no-service         do not install or start the LaunchAgent (run warden host
                        uplink yourself)
   --json               machine-readable output
