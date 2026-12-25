@@ -5,6 +5,7 @@ import {
 	mkdtempSync,
 	readdirSync,
 	realpathSync,
+	rmdirSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -36,7 +37,12 @@ export type HostLoop = {
 	stop(): Promise<void>;
 };
 
-export async function startHostLoop(): Promise<HostLoop> {
+export type HostLoopOptions = {
+	/** pad the laptop's WARDEN_HOME to this many characters (default: short, like ~/.warden) */
+	laptopHomeLength?: number;
+};
+
+export async function startHostLoop(options: HostLoopOptions = {}): Promise<HostLoop> {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "whl-")));
 	const hostHome = join(root, "host-home");
 	const installDir = join(root, "bin");
@@ -52,7 +58,10 @@ export async function startHostLoop(): Promise<HostLoop> {
 	const laptop = testContext([], { exec: bunExec });
 	laptop.env.USER = "tester";
 	// a short laptop home, like ~/.warden: its control sockets fit macOS's 104 bytes, so the masters are exercised
-	const laptopHome = mkdtempSync("/tmp/whl-");
+	const laptopBase = mkdtempSync("/tmp/whl-");
+	const length = options.laptopHomeLength;
+	const laptopHome = length === undefined ? laptopBase : join(laptopBase, "x".repeat(length - laptopBase.length - 1));
+	mkdirSync(laptopHome, { recursive: true });
 	laptop.env.WARDEN_HOME = laptopHome;
 	// no user: ssh logs in as this process's own user, the one sshd lets in (USER may be unset, e.g. under turbo)
 	const target = `127.0.0.1:${sshd.port}`;
@@ -82,6 +91,7 @@ export async function startHostLoop(): Promise<HostLoop> {
 				Bun.spawnSync(["ssh", "-o", `ControlPath=${join(cm, sock)}`, "-O", "exit", "loop"], { stderr: "ignore" });
 			}
 			rmSync(laptopHome, { recursive: true, force: true });
+			if (laptopHome !== laptopBase) rmdirSync(laptopBase);
 			laptop.cleanup();
 			await sshd.stop();
 			rmSync(root, { recursive: true, force: true });

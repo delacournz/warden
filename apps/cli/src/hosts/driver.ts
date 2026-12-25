@@ -1,4 +1,3 @@
-import { mkdirSync } from "node:fs";
 import { wardenHome } from "@delacour/warden-core/store";
 import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import { ok, type Result } from "@delacour/warden-types/result";
@@ -6,7 +5,7 @@ import { type UiError, uiError } from "../agent-ui/output";
 import type { CommandContext } from "../context";
 import type { HostLease } from "./claim";
 import { lookupHost, wardenArgv } from "./remote";
-import { hostControlDir, sshArgv } from "./ssh";
+import { sshArgv } from "./ssh";
 
 /**
  * `warden ui` verbs that go through the device's driver only, so they work on a host's device: the driver runs on
@@ -60,7 +59,6 @@ export async function connectHostDriver(
 ): Promise<Result<Driver, UiError>> {
 	const argv = hostDriverArgv(ctx, lease);
 	if (!argv.success) return { success: false, error: uiError("engine_unavailable", argv.error) };
-	mkdirSync(hostControlDir(wardenHome(ctx.env)), { recursive: true, mode: 0o700 });
 	const [{ connectRemoteDriver }, { stdioTransport }] = await Promise.all([
 		import("@delacour/warden-e2e/driver/remote/remote-client"),
 		import("@delacour/warden-e2e/driver/ios/simd-transport"),

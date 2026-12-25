@@ -65,6 +65,19 @@ describe.skipIf(sshdSkipReason(process.env) !== undefined)("warden host over a l
 		expect(shell.success && shell.data.exitCode).toBe(2);
 	}, 60_000);
 
+	// 40 is the CI failure (the socket under it was 1 to 17 bytes too long); 90 needs the fallback directory
+	test.each([40, 90])(
+		"add → setup with a WARDEN_HOME of %i characters",
+		async (laptopHomeLength) => {
+			const loop = await startHostLoop({ laptopHomeLength });
+			loops.push(loop);
+			expect((await host(loop, loop.addArgv)).code).toBe(0);
+			const setup = await host(loop, loop.setupArgv);
+			if (setup.code !== 0) throw new Error(loop.laptop.stderr.join("\n"));
+		},
+		60_000
+	);
+
 	test("a build is sent once through __host-recv, by content hash", async () => {
 		const loop = await startHostLoop();
 		loops.push(loop);

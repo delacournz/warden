@@ -1,4 +1,3 @@
-import { mkdirSync } from "node:fs";
 import { CLAIM_ERRORS, claimError } from "@delacour/warden-core/claim-errors";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { getHost, type HostRecord, listHosts, putHost } from "@delacour/warden-core/hosts/registry";
@@ -12,7 +11,7 @@ import type { RelayHost } from "../remote/api.types";
 import { currentBuild } from "../update/build-info";
 import { AUTO_HOST, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
 import { dialUrl, parseRelayFailureLine, RELAY_FAILED, type RelayFailureKind, relayKindOfCopy } from "./relay-dial";
-import { classifySshFailure, hostControlDir, sshArgv } from "./ssh";
+import { classifySshFailure, sshArgv } from "./ssh";
 
 /**
  * Running warden on a host over ssh. Failures are coded claim-error strings (`HOST_UNREACHABLE: …`), so
@@ -138,7 +137,6 @@ export async function runOnHost(
 	opts: RunOnHostOptions = {}
 ): Promise<Result<ExecResult>> {
 	const home = wardenHome(ctx.env);
-	mkdirSync(hostControlDir(home), { recursive: true, mode: 0o700 });
 	const argv = sshArgv(host, cmd, { home, ...(opts.trustNew ? { trustNew: true } : {}) });
 	const result = await ctx.exec(argv, {
 		timeoutMs: opts.timeoutMs ?? 60_000,
