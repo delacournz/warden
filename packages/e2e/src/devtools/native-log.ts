@@ -233,12 +233,15 @@ async function androidNativeLog(
 	const pidArg = target.pkg === undefined ? [] : await androidPidArg(target.serial, target.pkg, deps, timeoutMs);
 	const since = ((win.sinceMs - SLACK_S * 1000) / 1000).toFixed(3);
 	const severity = win.level === "error" ? ["*:E"] : [];
-	const main = await adb("logcat", "-d", "-v", "epoch", ...pidArg, "-T", since, ...severity);
+	// the crash buffer first: it is small, and a slow main log must not leave it without time
 	const crash = await adb("logcat", "-d", "-b", "crash", "-v", "epoch");
+	const main = await adb("logcat", "-d", "-v", "epoch", ...pidArg, "-T", since, ...severity);
 	if (main.exitCode !== 0 && crash.exitCode !== 0) {
 		capture.problems.push(`native log: ${failed("logcat", main)}`);
 		return capture;
 	}
+	// the crash buffer alone is not the log: say why the rest is missing
+	if (main.exitCode !== 0) capture.problems.push(`native log: ${failed("logcat", main)}`);
 	const sections = [
 		main.exitCode === 0 ? main.stdout : "",
 		crash.exitCode === 0 ? `--- crash buffer ---\n${crash.stdout}` : "",

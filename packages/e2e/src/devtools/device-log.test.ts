@@ -86,6 +86,43 @@ describe("device log window service", () => {
 		expect(answered.success && bytes(answered.data.log ?? "") <= DEVICE_LOG_MAX_BYTES).toBe(true);
 	});
 
+	test("a log show that outlasts the caller's wait still answers in time, with the crash reports and why", async () => {
+		const fake = iosDeps({ reports: { "Example-1.ips": { mtimeMs: NOW, text: MINE } } });
+		const run = fake.deps.exec;
+		// like `bunExec`: a command is killed at its limit
+		fake.deps.exec = async (cmd, opts) => {
+			if (!cmd.includes("show")) return run(cmd, opts);
+			await Bun.sleep(opts?.timeoutMs ?? 60_000);
+			return { exitCode: 143, stdout: "", stderr: "" };
+		};
+		const wait = 400;
+		const started = performance.now();
+		const answered = await service(fake).window({ ...request, timeoutMs: wait });
+		expect(performance.now() - started).toBeLessThan(wait);
+		if (!answered.success) throw new Error(answered.error.message);
+		expect(answered.data.reports.map((r) => r.name)).toEqual(["Example-1.ips"]);
+		expect(answered.data.log).toBeUndefined();
+		expect(answered.data.problems.join("\n")).toMatch(/log show: .*timed out after/);
+	});
+
+	test("a logcat that outlasts the caller's wait still answers the crash buffer, with why", async () => {
+		const fake = iosDeps();
+		fake.deps.exec = async (cmd, opts) => {
+			if (cmd.includes("crash")) return ok("FATAL EXCEPTION\n");
+			await Bun.sleep(opts?.timeoutMs ?? 60_000);
+			return { exitCode: 143, stdout: "", stderr: "" };
+		};
+		const android = createDeviceLogService({
+			deps: fake.deps,
+			device: { platform: "android", id: "U-1" },
+			held: () => true,
+		});
+		const answered = await android.window({ device: "U-1", lastMs: 1_000, timeoutMs: 400 });
+		if (!answered.success) throw new Error(answered.error.message);
+		expect(answered.data.log).toContain("FATAL EXCEPTION");
+		expect(answered.data.problems.join("\n")).toMatch(/logcat: .*timed out after/);
+	});
+
 	test("level error narrows the predicate", async () => {
 		const fake = iosDeps();
 		await service(fake).window({ ...request, level: "error" });

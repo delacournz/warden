@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import type { Exec } from "@delacour/warden-core/exec";
 import { z } from "zod";
 import type { Driver, DriverResult, Platform } from "../driver/driver.types";
 import { driverError } from "../driver/errors";
@@ -20,6 +21,8 @@ export const DEVICE_LOG_MAX_BYTES = 4_000_000;
 const MAX_REPORTS = 10;
 const MAX_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_TIMEOUT_MS = 60_000;
+/** most of the caller's wait kept back for the reply to reach it */
+const MAX_REPLY_MARGIN_MS = 3_000;
 
 const requestSchema = z.object({
 	/** the device's id: must be the one this channel serves */
@@ -32,7 +35,7 @@ const requestSchema = z.object({
 	lastMs: z.number().int().min(0).max(MAX_WINDOW_MS),
 	/** `error` keeps errors and faults only; default everything */
 	level: z.enum(["all", "error"]).optional(),
-	/** limit of each command on the serving machine */
+	/** how long the caller waits for the reply; the serving machine's commands finish (or are killed) before it */
 	timeoutMs: z.number().int().positive().optional(),
 });
 
@@ -100,6 +103,24 @@ function fitReports(reports: DeviceLogReply["reports"], room: number): DeviceLog
 	});
 }
 
+/**
+ * `exec` whose commands share one deadline, short enough of the caller's `waitMs` for the reply to still reach it: a
+ * slow `log show` is killed, and what was read besides it (crash reports, the reason) is answered.
+ */
+function withinWait(exec: Exec, waitMs: number): Exec {
+	const margin = Math.min(Math.ceil(waitMs / 4), MAX_REPLY_MARGIN_MS);
+	const deadline = performance.now() + waitMs - margin;
+	return async (cmd, opts) => {
+		const left = Math.floor(deadline - performance.now());
+		const limit = Math.max(Math.min(opts?.timeoutMs ?? left, left), 0);
+		const started = performance.now();
+		// a limit of 0 would mean none to the process runner: what there is no time for does not start
+		const res = limit > 0 ? await exec(cmd, { ...opts, timeoutMs: limit }) : undefined;
+		if (res !== undefined && (res.exitCode === 0 || performance.now() - started < limit)) return res;
+		return { exitCode: res?.exitCode ?? 124, stdout: "", stderr: `timed out after ${limit}ms` };
+	};
+}
+
 /** `captureNativeLog` into memory, then cut to {@link DEVICE_LOG_MAX_BYTES}. */
 async function collect(options: DeviceLogServiceOptions, request: DeviceLogRequest): Promise<DeviceLogReply> {
 	const read = options.readFile ?? ((path: string) => readFileSync(path, "utf8"));
@@ -107,10 +128,12 @@ async function collect(options: DeviceLogServiceOptions, request: DeviceLogReque
 	let log: string | undefined;
 	const reports: DeviceLogReply["reports"] = [];
 	let others = 0;
+	const waitMs = request.timeoutMs === undefined ? undefined : Math.min(request.timeoutMs, MAX_TIMEOUT_MS);
 	const capture = await captureNativeLog(
 		target(options.device, request.app),
 		{
 			...options.deps,
+			...(waitMs === undefined ? {} : { exec: withinWait(options.deps.exec, waitMs) }),
 			fs: {
 				listReports: (dir) => options.deps.fs.listReports(dir),
 				write: (_path, text) => {
@@ -128,7 +151,7 @@ async function collect(options: DeviceLogServiceOptions, request: DeviceLogReque
 			sinceMs: nowMs - request.lastMs,
 			nowMs,
 			...(request.level !== undefined ? { level: request.level } : {}),
-			...(request.timeoutMs !== undefined ? { timeoutMs: Math.min(request.timeoutMs, MAX_TIMEOUT_MS) } : {}),
+			...(waitMs === undefined ? {} : { timeoutMs: waitMs }),
 		}
 	);
 	const kept = log === undefined ? undefined : keepTail(log, DEVICE_LOG_MAX_BYTES);
