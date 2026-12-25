@@ -83,7 +83,7 @@ export default {
 			bundleId: { android: "com.example.myapp" },
 			fingerprint: {
 				command:
-					"git ls-files -z -co --exclude-standard -- app/src '*.gradle' '*.gradle.kts' gradle.properties gradle | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1",
+					"git ls-files -z -co --exclude-standard -- app '*.gradle' '*.gradle.kts' gradle.properties gradle | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1",
 			},
 			build: {
 				android:
