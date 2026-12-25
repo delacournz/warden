@@ -98,7 +98,7 @@ After `claim --host`, `warden ui` picks the host lease like any other (the only 
 
 | Works on a host device | Not yet (exit 1 `usage`: `warden ui <verb> does not drive a host's device`) |
 |---|---|
-| `status`, `open <bundleId\|url>`, `snapshot`, `find`, `get`, `is`, `wait`, `press`, `tap`, `fill`, `type`, `key`, `scroll`, `gesture …`, `home`, `screen screenshot`, `logs` (the device's log, below), `close [--release]` | `screen rotate` / `appearance` / `video`, `back`, `alert`, conditions (`net`, `location`, `clock`, …), devtools (`eval`, `tree`, …; `eval` needs the Metro tunnel of a `dev --host` session, which `warden ui` does not use yet), `record …`, `bench` |
+| `status`, `open <bundleId\|url>`, `snapshot`, `find`, `get`, `is`, `wait`, `press`, `tap`, `fill`, `type`, `key`, `scroll`, `gesture …`, `home`, `screen screenshot`, `logs` (the device's log, below; never from before your lease, so the default 5 min on a fresh claim is everything since the claim, and a longer `--since` reaches no further), `close [--release]` | `screen rotate` / `appearance` / `video`, `back`, `alert`, conditions (`net`, `location`, `clock`, …), devtools (`eval`, `tree`, …; `eval` needs the Metro tunnel of a `dev --host` session, which `warden ui` does not use yet), `record …`, `bench` |
 
 - `screen screenshot [path]`: the PNG crosses the driver channel and is written on this machine, at the same default path as for a local device. Over 32 MB it fails (`E_IO`, nothing written).
 - `home`: pressed through the host's driver.
