@@ -69,9 +69,13 @@ export type DevSessionError = { code: DevSessionErrorCode; message: string; hint
 export type DevSessionDeps = { isAlive: (pid: number) => boolean };
 
 export type DevSessionQuery = {
+	/** a session's device id, or its lease id (the only thing that tells two hosts' `emulator-5554` apart) */
 	udid?: string;
 	projectRoot?: string;
-	/** for what only works on this Mac (controls, the broker): with no `udid`, a `--host` session gives way to a local one */
+	/**
+	 * for what only works on this Mac (controls, the broker): a `--host` session gives way to a local one. A named
+	 * `udid` always prefers this Mac's: a host's emulator has the same serial as one here
+	 */
 	preferLocal?: true;
 };
 
@@ -161,8 +165,10 @@ export function updateDevSession(
 }
 
 function describeSession(session: DevSessionRecord): string {
-	const where = session.host === undefined ? "" : ` on ${session.host}`;
-	return `${session.deviceId}${where} (${session.platform}, :${session.port}, ${session.projectRoot})`;
+	const facts = `${session.platform}, :${session.port}, ${session.projectRoot}`;
+	return session.host === undefined
+		? `${session.deviceId} (${facts})`
+		: `${session.deviceId} on ${session.host} (${facts}, lease ${session.leaseId})`;
 }
 
 /**
@@ -179,9 +185,11 @@ export function findDevSession(
 	const root = query.projectRoot === undefined ? undefined : resolve(query.projectRoot);
 	const matching = listed.data.filter(
 		(s) =>
-			(query.udid === undefined || s.deviceId === query.udid) && (root === undefined || resolve(s.projectRoot) === root)
+			(query.udid === undefined || s.deviceId === query.udid || s.leaseId === query.udid) &&
+			(root === undefined || resolve(s.projectRoot) === root)
 	);
-	const local = query.preferLocal && query.udid === undefined ? matching.filter((s) => s.host === undefined) : [];
+	const byName = query.preferLocal || query.udid !== undefined;
+	const local = byName ? matching.filter((s) => s.host === undefined) : [];
 	const matches = local.length > 0 ? local : matching;
 	const [first, ...rest] = matches;
 	if (first === undefined) {
@@ -196,7 +204,9 @@ export function findDevSession(
 			error: sessionError(
 				"ambiguous_dev_session",
 				`${matches.length} running dev sessions: ${matches.map(describeSession).join("; ")}`,
-				"pass --udid <id>"
+				matches.some((s) => s.host !== undefined)
+					? "pass --udid <device id>, or a `dev --host` session's lease id"
+					: "pass --udid <id>"
 			),
 		};
 	}

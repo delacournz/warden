@@ -215,6 +215,46 @@ describe("warden dev --host: the session", () => {
 		});
 	});
 
+	test("a serial both Macs use: --udid is this Mac's session, the lease id names the host's", async () => {
+		const ctx = hostContext();
+		writeDevSession(ctx.env, {
+			version: 1,
+			leaseId: "L-local",
+			pid: process.pid,
+			platform: "ios",
+			// the host's device id, as two `emulator-5554`s are
+			deviceId: "HOST-UDID",
+			port: 8101,
+			metroUrl: "http://127.0.0.1:8101",
+			logDir: "/nowhere",
+			projectRoot: ctx.cwd,
+			startedAt: "2026-01-01T00:00:00.000Z",
+			controlSocket: "/nowhere/control.sock",
+			brokerSocket: "/nowhere/broker.sock",
+		});
+		await session(ctx, fakeMetro(BUNDLE_SYNTAX_ERROR, []), async () => {
+			const listed = listDevSessions(ctx.env);
+			const hostLease = (listed.success ? listed.data : []).find((s) => s.host === "mac")?.leaseId ?? "";
+			const reader = hostContext();
+			reader.env = ctx.env;
+			await devControl(reader, "status", [], { udid: "HOST-UDID" }, { isAlive: () => true });
+			expect(reader.stderr.join("\n")).toContain("/nowhere/control.sock");
+			expect(brokerSocketFor(ctx.env, { udid: "HOST-UDID" })).toEqual({ success: true, data: "/nowhere/broker.sock" });
+
+			reader.stderr.length = 0;
+			expect(await devLogs(reader, {}, logDeps)).toBe(1);
+			expect(reader.stderr.join("\n")).toContain(`lease ${hostLease}`);
+			expect(reader.stderr.join("\n")).toContain("lease id");
+
+			// this Mac's session (its log is nowhere), then the host's
+			reader.stderr.length = 0;
+			expect(await devLogs(reader, { udid: "HOST-UDID" }, logDeps)).toBe(1);
+			expect(reader.stderr.join("\n")).toContain("no Metro log at /nowhere");
+			expect(await devLogs(reader, { udid: hostLease }, logDeps)).toBe(0);
+			expect(reader.stdout.join("\n")).toContain("Unexpected token");
+		});
+	});
+
 	test("dev enable says a host session has no controls", async () => {
 		const ctx = hostContext();
 		await session(ctx, fakeMetro(BUNDLE_OK, []), async () => {

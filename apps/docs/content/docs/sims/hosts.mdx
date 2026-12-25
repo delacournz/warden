@@ -253,7 +253,7 @@ warden dev ios --host mac
 
 Metro and the project stay on your laptop. `warden dev --host` claims a device on the host, starts Metro here, sends and installs the dev build there, and opens one `ssh -R` so Metro answers on the host's loopback. The dev client is pointed at it, and fast refresh and devtools ride the same port. The host leases its end of the forward and frees it as soon as the ssh closes.
 
-`warden dev logs` and the MCP `dev_sessions` / `metro_logs` tools find the session, under the host device's udid. Metro's output is recorded when you pass `--json` or run without a terminal; at a terminal Metro keeps it, so Expo's key commands work and `dev logs` answers `metro_log_unavailable`. `warden dev status`, `enable`, `disable` and `restart-metro` work on sessions on this Mac only.
+`warden dev logs` and the MCP `dev_sessions` / `metro_logs` tools find the session, under the host device's udid. If the same id is also in use on your Mac (two `emulator-5554`), `--udid` picks the session on your Mac; pass the host session's lease id to read the host's. Metro's output is recorded when you pass `--json` or run without a terminal; at a terminal Metro keeps it, so Expo's key commands work and `dev logs` answers `metro_log_unavailable`. `warden dev status`, `enable`, `disable` and `restart-metro` work on sessions on this Mac only.
 
 Output is plain (no dashboard). Ctrl-C stops Metro, closes the tunnel and releases the device here and on the host, also while the session is still coming up. `--udid`, `--lease`, `--install-mode`, `--hud` and `--devtools` don't apply to a host run yet, and only Expo dev clients are supported.
 
