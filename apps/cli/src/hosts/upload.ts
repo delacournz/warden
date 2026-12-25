@@ -1,6 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, statSync, utimesSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readlinkSync,
+	rmdirSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	utimesSync,
+} from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
@@ -19,6 +31,28 @@ const NAME = /^[A-Za-z0-9_][A-Za-z0-9._ +-]*$/;
 
 export const isUploadHash = (s: string): boolean => HASH.test(s);
 export const isUploadName = (s: string): boolean => NAME.test(s) && s !== "." && s !== "..";
+
+/** a file name's limit; a folded name can be longer than its original (one ligature becomes several letters) */
+const NAME_MAX = 255;
+
+/**
+ * The name a build goes to a host under: its own when the host takes it, else accents folded to ASCII and every other
+ * character `_`, extension kept (the installer goes by it). Hosts keep their rule, so older ones take it too; the
+ * upload's directory is its content hash, so two names that fold together never overwrite each other.
+ */
+export function safeUploadName(name: string): string {
+	if (isUploadName(name) && name.length <= NAME_MAX) return name;
+	const fold = (s: string): string =>
+		s
+			.normalize("NFKD")
+			.replace(/\p{M}/gu, "")
+			.replace(/[^A-Za-z0-9._ +-]/gu, "_");
+	const dot = name.lastIndexOf(".");
+	const ext = dot < 0 ? "" : fold(name.slice(dot)).slice(0, 16);
+	const folded = fold(dot < 0 ? name : name.slice(0, dot));
+	const stem = /[A-Za-z0-9]/.test(folded) ? folded : "app";
+	return `${/^[A-Za-z0-9_]/.test(stem) ? "" : "_"}${stem}`.slice(0, NAME_MAX - ext.length) + ext;
+}
 
 /**
  * Caps on one received build. 4 GiB is several times the largest debug simulator build or APK we have seen
@@ -73,10 +107,30 @@ function firstUnsendable(path: string, rel = basename(path)): string | undefined
 	return st.nlink > 1 ? `${rel}: a file with a hard link` : undefined;
 }
 
-/** `tar` of `path` (its own name at the top) into `dir`; returns the archive path. */
-export async function packTree(path: string, dir: string): Promise<string> {
+/**
+ * `tar` of `path` into `dir` with `name` (default: its own) at the top; returns the archive path. A different name is a
+ * link to `path` that tar follows (`-h`, in bsdtar and GNU tar alike; a build holds no links of its own).
+ */
+export async function packTree(path: string, dir: string, name = basename(path)): Promise<string> {
 	const out = join(dir, `${randomUUID()}.tar`);
-	const proc = Bun.spawn(["tar", "-c", "-f", out, "-C", dirname(path), basename(path)], {
+	if (name === basename(path)) {
+		await tar(["-c", "-f", out, "-C", dirname(path), name], path);
+		return out;
+	}
+	const staging = mkdtempSync(join(dir, ".name-"));
+	const link = join(staging, name);
+	try {
+		symlinkSync(resolve(path), link);
+		await tar(["-c", "-h", "-f", out, "-C", staging, name], path);
+		return out;
+	} finally {
+		rmSync(link, { force: true });
+		rmdirSync(staging);
+	}
+}
+
+async function tar(args: string[], path: string): Promise<void> {
+	const proc = Bun.spawn(["tar", ...args], {
 		stdout: "ignore",
 		stderr: "pipe",
 		// macOS tar would add `._<name>` entries for extended attributes; a build needs none
@@ -84,7 +138,6 @@ export async function packTree(path: string, dir: string): Promise<string> {
 	});
 	const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 	if (code !== 0) throw new Error(`tar ${path}: ${stderr.trim()}`);
-	return out;
 }
 
 const uploadPath = (home: string, hash: string, name: string) => join(home, "uploads", hash, name);
@@ -179,13 +232,13 @@ export async function uploadToHost(
 	const host = lookupHost(ctx, hostName);
 	if (!host.success) return host;
 	const name = basename(path);
-	if (!isUploadName(name)) return err(`${name}: not a name a host takes (letters, digits, . _ + - and spaces)`);
 	const unsendable = firstUnsendable(path);
 	if (unsendable !== undefined) {
 		return err(`${unsendable}; a host takes plain files and directories only`);
 	}
 	const hash = await treeHash(path);
-	const args = ["__host-recv", "--hash", hash, "--name", name, "--json"];
+	const sendAs = safeUploadName(name);
+	const args = ["__host-recv", "--hash", hash, "--name", sendAs, "--json"];
 	const checked = await wardenJson(ctx, host.data, [...args.slice(0, -1), "--check", "--json"]);
 	if (!checked.success) return checked;
 	const present: unknown =
@@ -196,16 +249,16 @@ export async function uploadToHost(
 	if (present === true && there !== undefined) return ok(there);
 	const scratch = join(wardenHome(ctx.env), "uploads-out");
 	mkdirSync(scratch, { recursive: true });
-	const tar = await packTree(path, scratch);
+	const archive = await packTree(path, scratch, sendAs);
 	try {
 		const argv = sshArgv(host.data, wardenArgv(host.data, args), { home: wardenHome(ctx.env) });
-		const sent = await (deps.upload ?? spawnUpload)(argv, tar);
+		const sent = await (deps.upload ?? spawnUpload)(argv, archive);
 		const json = parseJsonOutput(sent.stdout);
 		const at = stringField(json, "path");
 		if (sent.exitCode === 0 && at !== undefined) return ok(at);
 		const why = remoteFailure(json)?.message ?? (sent.stderr.trim() || `exited ${sent.exitCode}`);
 		return err(`${hostName}: upload of ${name} failed: ${why}`);
 	} finally {
-		rmSync(tar, { force: true });
+		rmSync(archive, { force: true });
 	}
 }
