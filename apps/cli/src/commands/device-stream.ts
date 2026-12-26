@@ -21,7 +21,7 @@ import {
 import type { PublisherProcess } from "../stream/relay";
 import { currentBuild } from "../update/build-info";
 import { importDirFor } from "./doctor-helper";
-import { leasedDevice, viewPicked } from "./driver-serve";
+import { LEASE_CHECK_MS, type LeaseWatch, leasedDevice, leaseWatch, viewPicked } from "./driver-serve";
 
 /** The device's `stream.*` and whatever must be closed after it (the iOS helper client). */
 export type OpenedStream = { service: StreamService; close(): Promise<void> };
@@ -42,6 +42,8 @@ export type DeviceStreamDeps = {
 	conditions?: ConditionsDeps;
 	/** `stream.ice` of the nearest `warden.config.ts` */
 	config?: (ctx: CommandContext) => Promise<IceMode | undefined>;
+	/** how often the lease is checked again while the stream runs (default {@link LEASE_CHECK_MS}) */
+	leaseCheckMs?: number;
 };
 
 type Opts = {
@@ -268,6 +270,8 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 	if (!driver.success) return fail("SOURCE", `cannot open ${device.data.udid}: ${driver.error}`, EXIT_ENGINE);
 	try {
 		return await withStream(ctx, deps, {
+			// the lease `warden view` picked on this machine is another owner's by design: the view's to end
+			...(viewPicked(ctx, lease) ? {} : { lease: leaseWatch(ctx, lease) }),
 			device: device.data,
 			driver: driver.data,
 			publisher: publisher.data.path,
@@ -334,6 +338,20 @@ async function viewerConditions(
 	});
 }
 
+/**
+ * Calls `stop` once `lease` is no longer held. Video leaves through the publisher, not through this process, so the
+ * lease is asked every `everyMs` as well as before each input frame (`stillHeld`). No lease = never stops.
+ */
+function leaseGuard(lease: LeaseWatch | undefined, stop: () => void, everyMs: number) {
+	const stillHeld = (): boolean => {
+		if (lease === undefined || lease.held()) return true;
+		stop();
+		return false;
+	};
+	const timer = lease === undefined ? undefined : setInterval(stillHeld, everyMs);
+	return { stillHeld, dispose: () => clearInterval(timer) };
+}
+
 async function relay(
 	ctx: CommandContext,
 	deps: DeviceStreamDeps,
@@ -349,6 +367,8 @@ async function relay(
 		fail: (code: ErrorCode, message: string, exit: number) => number;
 		input: ReadableStream<Uint8Array>;
 		watch: boolean;
+		/** the caller's lease, checked again as the stream runs; absent = not checked */
+		lease?: LeaseWatch;
 	}
 ): Promise<number> {
 	const line = (message: object) => run.write(new TextEncoder().encode(`${JSON.stringify(message)}\n`));
@@ -403,18 +423,24 @@ async function relay(
 	const abort = new AbortController();
 	const stop = () => abort.abort();
 	for (const signal of STOP_SIGNALS) process.once(signal, stop);
+	const guard = leaseGuard(run.lease, stop, deps.leaseCheckMs ?? LEASE_CHECK_MS);
 	try {
-		return await relayStream({
+		const code = await relayStream({
 			input: run.input,
 			write: run.write,
 			publisher,
 			stream: stream.data,
-			onInput: (data) => input.apply(data),
+			onInput: async (data) => {
+				if (guard.stillHeld()) await input.apply(data);
+			},
 			onEnd: () => input.end(),
 			log,
 			signal: abort.signal,
 		});
+		const lost = run.lease?.lost();
+		return lost === undefined ? code : run.fail("LEASE", `${lost}: the stream is closed`, EXIT_REFUSED);
 	} finally {
+		guard.dispose();
 		for (const signal of STOP_SIGNALS) process.off(signal, stop);
 	}
 }
@@ -429,7 +455,9 @@ async function relay(
  * `keyframe-request` (also sent to the encoder). It adds one `{"t":"screen","platform","width","height"}` line (device
  * points) once the device answers. `--ice-servers-stdin`: the first stdin line is `{"t":"config","iceServers":[…]}`,
  * so BYO TURN credentials never reach argv. Run by `warden view` (`viewer/view-live.ts`): here for a local lease, on
- * the host over `ssh` for a host lease. A refusal is one `{"t":"error","code"}` line.
+ * the host over `ssh` for a host lease. A refusal is one `{"t":"error","code"}` line. The caller's own lease is checked
+ * again every second and before each input frame: once it is released, expired or another owner's the stream stops
+ * with a `LEASE` error line, exit 2 (the lease `warden view` picked on this machine is not re-checked).
  * `--check` prints `{"t":"check","publisher","source"}` (what `warden host doctor` asks). Exit 0 ended · 1 the stream
  * or the publisher failed · 2 usage (`--ice turn` needs warden cloud), unsupported, or the lease · 3 no driver.
  */

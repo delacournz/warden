@@ -72,6 +72,46 @@ export function leasedDevice(
 	return ok({ udid, platform, name, lease, action: "own", source: "lease" });
 }
 
+/** how long one answer of {@link leaseWatch} is reused, so a served op costs at most one store read a second */
+export const LEASE_CHECK_MS = 1000;
+
+export type LeaseWatch = {
+	/** whether the caller still holds the lease; read from the store at most once per {@link LEASE_CHECK_MS} */
+	held(): boolean;
+	/** why it is not held, once `held()` has said no */
+	lost(): string | undefined;
+};
+
+/**
+ * Whether device lease `id` is still the caller's and alive ({@link leasedDevice}), for a channel that stays open:
+ * asked before each thing it does for the caller. Once the lease is gone it stays gone.
+ */
+export function leaseWatch(ctx: CommandContext, id: string, opts: { anyOwner?: boolean } = {}): LeaseWatch {
+	let readAt: number | undefined;
+	let lost: string | undefined;
+	return {
+		held() {
+			if (lost !== undefined) return false;
+			const now = ctx.now();
+			// a clock set back must not make one answer last longer
+			if (readAt !== undefined && now >= readAt && now - readAt < LEASE_CHECK_MS) return true;
+			const device = leasedDevice(ctx, id, opts);
+			readAt = now;
+			if (!device.success) lost = device.error;
+			return device.success;
+		},
+		lost: () => lost,
+	};
+}
+
+/**
+ * The {@link leaseWatch} of a long-running command served to a host caller (`WARDEN_HOST_OWNER`) on `--lease id`.
+ * Undefined for a run on this machine, where observing a device needs no lease.
+ */
+export function servedLeaseWatch(ctx: CommandContext, id: string | undefined): LeaseWatch | undefined {
+	return id !== undefined && ctx.env[HOST_OWNER_ENV] ? leaseWatch(ctx, id) : undefined;
+}
+
 /**
  * `driver` whose `app.install` also forgets this machine's record of what `app ensure` last installed for that app: a
  * laptop's build replaced it, so the next ensure here must not call the recorded build installed.
@@ -100,7 +140,8 @@ async function deviceLogService(
 	ctx: CommandContext,
 	lease: string,
 	driver: Driver,
-	deps: NativeLogDeps | undefined
+	deps: NativeLogDeps | undefined,
+	watch: LeaseWatch
 ): Promise<DeviceLogService> {
 	const [{ createDeviceLogService }, { realNativeLogDeps }, { androidTools }] = await Promise.all([
 		import("@delacour/warden-e2e/devtools/device-log"),
@@ -110,7 +151,7 @@ async function deviceLogService(
 	return createDeviceLogService({
 		deps: deps ?? realNativeLogDeps(ctx.exec, androidTools(ctx.env).adb),
 		device: { platform: driver.platform, id: driver.id },
-		held: () => leasedDevice(ctx, lease).success,
+		held: () => watch.held(),
 		leasedAt: () => ctx.store().getLease(lease)?.acquiredAt,
 	});
 }
@@ -131,9 +172,11 @@ async function serve(ctx: CommandContext, deps: DriverServeDeps, opts: { lease?:
 		return EXIT_ENGINE;
 	}
 	const { defaultPathRoots, serveDriverStdio } = await import("@delacour/warden-e2e/driver/remote/remote-server");
+	const watch = leaseWatch(ctx, opts.lease);
 	const server = serveDriverStdio({
 		driver: forgettingInstalls(ctx, device.data, opened.data),
-		deviceLog: await deviceLogService(ctx, opts.lease, opened.data, deps.nativeLog),
+		deviceLog: await deviceLogService(ctx, opts.lease, opened.data, deps.nativeLog, watch),
+		held: () => watch.held(),
 		pathRoots: defaultPathRoots(opened.data.id, ctx.env),
 		input: deps.input?.() ?? Bun.stdin.stream(),
 		write: deps.write ?? stdoutWrite(),
@@ -147,14 +190,20 @@ async function serve(ctx: CommandContext, deps: DriverServeDeps, opts: { lease?:
 	process.off("SIGTERM", stop);
 	process.off("SIGHUP", stop);
 	await server.stop();
-	return 0;
+	const lost = watch.lost();
+	if (lost === undefined) return 0;
+	reportError(ctx, SCOPE, `${lost}: the channel is closed`);
+	return EXIT_LEASE;
 }
 
 /**
  * `warden __driver-serve --lease <id>`: serve the caller's leased device's driver on stdin / stdout (the
  * `@delacour/warden-e2e/driver/remote` protocol) until stdin ends. Run on a host over `ssh` by a laptop's
- * `warden ui` / `warden e2e`; stdout carries only the protocol, logs go to stderr. Exit 0 ended · 1 bad arguments ·
- * 2 the lease is unknown, expired, not a device or not the caller's · 3 the driver could not be opened.
+ * `warden ui` / `warden e2e`; stdout carries only the protocol, logs go to stderr. The lease is checked again before
+ * every op ({@link leaseWatch}): once it is released, expired or another owner's, that op is answered
+ * `E_BAD_REQUEST` (`detail.reason` `lease_lost`) and the channel ends. Exit 0 ended · 1 bad arguments ·
+ * 2 the lease is unknown, expired, not a device or not the caller's (at the start or later) · 3 the driver could not
+ * be opened.
  */
 export function createDriverServeCommand(deps: DriverServeDeps = {}) {
 	return defineCommand({

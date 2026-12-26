@@ -11,7 +11,7 @@ import { SCREENSHOT_MAX_BYTES } from "@delacour/warden-e2e/driver/remote/remote-
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { UiDevice } from "../agent-ui/device";
 import { fakeExec, type TestContext, testContext } from "../testing";
-import { createDriverServeCommand, type DriverServeDeps } from "./driver-serve";
+import { createDriverServeCommand, type DriverServeDeps, LEASE_CHECK_MS } from "./driver-serve";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -314,8 +314,81 @@ describe("warden __driver-serve", () => {
 		test("refuses once the lease is gone", async () => {
 			const { ctx, lease, client, end } = await serving();
 			ctx.db.deleteLeases([lease.id]);
-			expect(await client.driver().deviceLog({ app: "com.demo", lastMs: 1000 })).toMatchObject(refused);
+			expect(await client.driver().deviceLog({ app: "com.demo", lastMs: 1000 })).toMatchObject({
+				success: false,
+				error: { code: "E_BAD_REQUEST", detail: { reason: "lease_lost" } },
+			});
 			await end();
 		});
+	});
+});
+
+describe("a served channel and its lease", () => {
+	const HOST_A = { kind: "host", machineId: "aaaa", user: "alice", org: "org1" } as const;
+	const HOST_B = { kind: "host", machineId: "bbbb", user: "bob", org: "org1" } as const;
+	const resource = { kind: "device", platform: "ios", id: "U1", name: "iphone" } as const;
+	const secret = snapshotOf([el("textfield", { id: "password", label: "Password", value: "bob's secret" })], {
+		platform: "ios",
+	});
+
+	async function served(ttlMs = 60_000) {
+		const ctx = testContext([]);
+		ctxs.push(ctx);
+		let now = 1_000_000;
+		ctx.now = () => now;
+		ctx.env.WARDEN_HOST_OWNER = JSON.stringify({ machineId: "aaaa", user: "alice", org: "org1" });
+		const mine = ctx.db.insertLease({ resource, owner: HOST_A, ttlMs }, ctx.now());
+		ctx.argv = ["--lease", mine.id];
+		const driver = fakeDriver({ screens: [secret] });
+		const { deps, transport } = wire(driver);
+		const exit = createDriverServeCommand(deps).run(ctx);
+		const client = await connectRemoteDriver({ transport, label: "pipe", readyTimeoutMs: 5000 });
+		if (!client.success) throw new Error(client.error.message);
+		const advance = (ms: number) => {
+			now += ms;
+		};
+		return { ctx, mine, driver, exit, remote: client.data.driver(), advance };
+	}
+
+	test("an op after the lease is released is refused and the channel ends, whoever holds the device next", async () => {
+		const s = await served();
+		expect((await s.remote.snapshot()).success).toBe(true);
+		s.ctx.db.deleteLeases([s.mine.id]);
+		s.ctx.db.insertLease({ resource, owner: HOST_B, ttlMs: 60_000 }, s.ctx.now());
+		s.advance(LEASE_CHECK_MS);
+		const calls = s.driver.calls.length;
+		const snap = await s.remote.snapshot();
+		expect(snap.success).toBe(false);
+		if (!snap.success) expect(snap.error.detail).toMatchObject({ reason: "lease_lost" });
+		expect(s.driver.calls.length).toBe(calls);
+		expect(await s.exit).toBe(2);
+		expect(s.ctx.stderr.join("\n")).toContain(`no lease ${s.mine.id}`);
+	});
+
+	test("an op after the lease expired is refused", async () => {
+		const s = await served(5_000);
+		expect((await s.remote.snapshot()).success).toBe(true);
+		s.advance(6_000);
+		expect((await s.remote.snapshot()).success).toBe(false);
+		expect(await s.exit).toBe(2);
+		expect(s.ctx.stderr.join("\n")).toContain("has expired");
+	});
+
+	test("the lease is read from the store at most once a second", async () => {
+		const s = await served();
+		const store = s.ctx.store();
+		let reads = 0;
+		const getLease = store.getLease.bind(store);
+		store.getLease = (id) => {
+			reads += 1;
+			return getLease(id);
+		};
+		for (let i = 0; i < 5; i++) expect((await s.remote.snapshot()).success).toBe(true);
+		expect(reads).toBe(1);
+		s.advance(LEASE_CHECK_MS);
+		expect((await s.remote.snapshot()).success).toBe(true);
+		expect(reads).toBe(2);
+		await s.remote.close();
+		expect(await s.exit).toBe(0);
 	});
 });

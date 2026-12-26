@@ -309,6 +309,41 @@ describe("warden __device-stream: the relay", () => {
 		expect([...w.stdout, ...ctx.stderr, ...(spawned?.argv ?? [])].join("\n")).not.toContain("hunter2");
 	});
 
+	test("once the lease is released the stream ends with a LEASE error line, exit 2, and takes no more input", async () => {
+		const ctx = context();
+		ctx.now = () => Date.now();
+		const lease = leaseFor(ctx);
+		ctx.argv = ["--lease", lease.id];
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const run = createDeviceStreamCommand({ ...w.deps, leaseCheckMs: 10 }).run(ctx);
+		await Bun.sleep(40);
+		expect(w.ops).not.toContain("stop");
+		ctx.db.deleteLeases([lease.id]);
+		leaseFor(ctx, { owner: OTHER });
+		const code = await Promise.race([run, Bun.sleep(1000).then(() => "still streaming")]);
+		expect(code).toBe(2);
+		expect(lines(w.stdout).at(-1)).toMatchObject({ t: "error", code: "LEASE" });
+		expect(String(lines(w.stdout).at(-1)?.message)).toContain(`no lease ${lease.id}`);
+		expect(w.ops).toContain("stop");
+		expect(w.ops.at(-1)).toBe("close-client");
+		w.stdin.end();
+	});
+
+	test("the lease warden view picked is streamed until the view ends, whatever becomes of the lease", async () => {
+		const ctx = context();
+		ctx.now = () => Date.now();
+		const lease = leaseFor(ctx, { owner: OTHER });
+		ctx.env.WARDEN_VIEW_LEASE = lease.id;
+		ctx.argv = ["--lease", lease.id];
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const run = createDeviceStreamCommand({ ...w.deps, leaseCheckMs: 10 }).run(ctx);
+		await Bun.sleep(40);
+		ctx.db.deleteLeases([lease.id]);
+		expect(await Promise.race([run, Bun.sleep(100).then(() => "still streaming")])).toBe("still streaming");
+		w.stdin.end();
+		expect(await run).toBe(0);
+	});
+
 	test("Ctrl-C (SIGINT, sent to warden view's whole group) stops the device stream before exiting", async () => {
 		const ctx = context();
 		ctx.argv = ["--lease", leaseFor(ctx).id];

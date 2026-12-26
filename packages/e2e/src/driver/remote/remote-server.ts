@@ -52,6 +52,12 @@ type ServiceOptions = {
 	 * from. Absent = unchecked (the local socket server; the stdio server always checks, see `serveDriverStdio`).
 	 */
 	pathRoots?: PathRoots;
+	/**
+	 * Whether the caller still holds the device (its lease), asked before every op but `shutdown`, when the op is
+	 * about to run. Once it says no, the op is answered {@link leaseLost} and that client's channel ends: a channel
+	 * never outlives the lease it was opened for. Absent = never asked (the local socket server).
+	 */
+	held?: () => boolean;
 	/** driver ops queued or running past which a request is refused at once (default {@link MAX_QUEUED_OPS}) */
 	maxQueued?: number;
 	/** longest request line; past it the client is dropped (default {@link MAX_LINE_BYTES}, 8 MiB) */
@@ -493,6 +499,14 @@ async function runDriverOp(
 	}
 }
 
+/** What an op is answered once `held` says no: `E_BAD_REQUEST`, not retryable, `detail.reason` `lease_lost`. */
+export function leaseLost(): DriverError {
+	return driverError("E_BAD_REQUEST", "the lease this device was served under has ended: the channel is closed", {
+		retryable: false,
+		detail: { reason: "lease_lost" },
+	});
+}
+
 type DriverService = {
 	open(conn: Conn): void;
 	data(conn: Conn, chunk: Uint8Array): void;
@@ -565,6 +579,19 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 		return checked;
 	};
 
+	/** Answer request `id` {@link leaseLost} and end its client's channel. */
+	const endLost = (conn: Conn, id: number) => {
+		log?.("remote: the lease has ended; closing the channel");
+		send(conn, { id, result: { success: false, error: leaseLost() } } satisfies RemoteResponse);
+		conns.delete(conn);
+		try {
+			conn.end();
+		} catch {
+			// already gone
+		}
+	};
+	const held = (op: string): boolean => op === "shutdown" || options.held === undefined || options.held();
+
 	const run = async (op: string, args: readonly unknown[]): DriverResult<unknown> => {
 		if (op === "ping") return { success: true, data: { pid: process.pid } };
 		if (op === "shutdown") {
@@ -602,6 +629,12 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 		}
 		inFlight += 1;
 		onActivity();
+		if ((isStreamOp(op) || op === DEVICE_LOG_OP) && !held(op)) {
+			inFlight -= 1;
+			endLost(conn, id);
+			onActivity();
+			return;
+		}
 		if (isStreamOp(op) || op === DEVICE_LOG_OP) {
 			// beside the driver chain: a keyframe request must not wait for a tap, nor a failure's log for a wedged op
 			void runBeside(op, args)
@@ -624,6 +657,11 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 		}
 		queued += 1;
 		const next = chain.then(async () => {
+			// asked when the op is about to run, not when it arrived: the lease may end while it waits its turn
+			if (!held(op)) {
+				endLost(conn, id);
+				return;
+			}
 			const result = await run(op, args);
 			send(conn, { id, result, capabilities: driver.capabilities } satisfies RemoteResponse);
 		});

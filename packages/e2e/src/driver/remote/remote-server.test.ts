@@ -35,10 +35,11 @@ type Rig = {
 	/** bytes straight onto the wire */
 	raw(text: string): void;
 	streamStarts: Record<string, unknown>[];
+	finished: Promise<void>;
 };
 
 /** A served fake driver on in-memory pipes, its roots in a fresh tmp dir, raw requests straight onto the wire. */
-function rig(o: { maxQueued?: number; maxLineBytes?: number; hang?: Promise<never> } = {}): Rig {
+function rig(o: { maxQueued?: number; maxLineBytes?: number; hang?: Promise<never>; held?: () => boolean } = {}): Rig {
 	const base = realpathSync(mkdtempSync(join(tmpdir(), "remote-policy-")));
 	dirs.push(base);
 	const roots: PathRoots = { uploads: join(base, "home", "uploads"), staging: join(base, "home", "camera", "SIM-1") };
@@ -75,6 +76,7 @@ function rig(o: { maxQueued?: number; maxLineBytes?: number; hang?: Promise<neve
 		pathRoots: roots,
 		...(o.maxQueued !== undefined ? { maxQueued: o.maxQueued } : {}),
 		...(o.maxLineBytes !== undefined ? { maxLineBytes: o.maxLineBytes } : {}),
+		...(o.held !== undefined ? { held: o.held } : {}),
 		// a hung op never settles: stop() must not wait out its 5 s default, which is also bun's hook timeout
 		...(o.hang !== undefined ? { stopWaitMs: 50 } : {}),
 		input: toServer.readable,
@@ -107,6 +109,7 @@ function rig(o: { maxQueued?: number; maxLineBytes?: number; hang?: Promise<neve
 		roots,
 		outside,
 		streamStarts,
+		finished: server.finished,
 		raw(text) {
 			void writer.write(encoder.encode(text));
 		},
@@ -381,5 +384,58 @@ describe("served driver limits", () => {
 		r.raw(`${"x".repeat(MAX_LINE_BYTES + 1)}\n`);
 		const after = await Promise.race([r.request("snapshot", []), Bun.sleep(500).then(() => "dropped" as const)]);
 		expect(after).toBe("dropped");
+	});
+});
+
+describe("a served driver whose lease can end", () => {
+	const settled = (p: Promise<void>) =>
+		Promise.race([p.then(() => "ended" as const), Bun.sleep(200).then(() => "open")]);
+
+	test("every op asks whether the lease is held; once it is not, the op is refused and the channel ends", async () => {
+		let held = true;
+		let asked = 0;
+		const r = rig({
+			held: () => {
+				asked += 1;
+				return held;
+			},
+		});
+		expect((await r.request("snapshot", [])).result.success).toBe(true);
+		expect((await r.request("ping", [])).result.success).toBe(true);
+		expect(asked).toBe(2);
+		held = false;
+		const calls = r.driver.calls.length;
+		const typed = await r.request("typeText", ["from the last holder"]);
+		expect(typed.result.success).toBe(false);
+		expect(typed.result.error?.code).toBe("E_BAD_REQUEST");
+		expect(typed.result.error).toMatchObject({ retryable: false, detail: { reason: "lease_lost" } });
+		expect(r.driver.calls.length).toBe(calls);
+		expect(await settled(r.finished)).toBe("ended");
+	});
+
+	test("an op that arrived while the lease was held does not run once it is gone", async () => {
+		let held = true;
+		const r = rig({ held: () => held });
+		const first = r.request("snapshot", []);
+		void r.request("typeText", ["queued"]);
+		held = false;
+		expect((await first).result.error).toMatchObject({ detail: { reason: "lease_lost" } });
+		expect(await settled(r.finished)).toBe("ended");
+		expect(r.driver.calls.some((c) => c.method === "snapshot" || c.method === "typeText")).toBe(false);
+	});
+
+	test("stream and log ops are refused the same way", async () => {
+		for (const op of ["stream.start", "stream.keyframe", "nativeLog.window"]) {
+			const r = rig({ held: () => false });
+			const reply = await r.request(op, [{}]);
+			expect(reply.result.error).toMatchObject({ detail: { reason: "lease_lost" } });
+			expect(r.streamStarts).toEqual([]);
+			expect(await settled(r.finished)).toBe("ended");
+		}
+	});
+
+	test("shutdown is still answered, so a client can always close", async () => {
+		const r = rig({ held: () => false });
+		expect((await r.request("shutdown", [])).result.success).toBe(true);
 	});
 });
