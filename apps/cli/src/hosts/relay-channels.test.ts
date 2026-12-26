@@ -148,12 +148,14 @@ async function until(what: string, done: () => boolean, ms = 5_000): Promise<voi
 /** `__driver-serve` for `lease` over the relay, and how its dialer exits. */
 async function connectDriver(r: Rig, lease: string) {
 	let exited: Promise<number> | undefined;
+	let kill = () => {};
 	const connected = await connectRemoteDriver({
 		transport: stdioTransport({
 			cmd: dialArgv(r, ["__driver-serve", "--lease", lease]),
 			spawn: (cmd) => {
 				const proc = spawnDialer(r, cmd);
 				exited = proc.exited;
+				kill = () => proc.kill("SIGKILL");
 				return {
 					write: (data) => {
 						proc.stdin.write(data);
@@ -171,8 +173,17 @@ async function connectDriver(r: Rig, lease: string) {
 		readyTimeoutMs: 10_000,
 	});
 	if (!connected.success) throw new Error(connected.error.message);
-	return { client: connected.data, exited };
+	return { client: connected.data, exited, kill };
 }
+
+/** The pid of the process the runner served `command` with. */
+const hostPid = (r: Rig, command: string) =>
+	Number(
+		r
+			.events()
+			.find((e) => e.startsWith(`pid ${command} `))
+			?.split(" ")[2]
+	);
 
 const exitFrames = (relay: FakeRelay) => relay.hostFrames.filter((f) => f.t === "exit");
 
@@ -248,6 +259,18 @@ describe("relayed host channels (fake relay, real uplink)", () => {
 		expect(r.relay.dials).toHaveLength(1);
 	}, 20_000);
 
+	test("a laptop that is killed while driving still ends the host process, its driver closed", async () => {
+		const r = await rig();
+		const { client, exited, kill } = await connectDriver(r, hostLease(r));
+		expect(await client.driver().clipboard("hi")).toMatchObject({ success: true });
+		const pid = hostPid(r, "__driver-serve");
+		expect(alive(pid)).toBe(true);
+		kill();
+		await exited;
+		await until("the host process to exit", () => !alive(pid));
+		expect(r.events()).toContain("driver closed");
+	}, 20_000);
+
 	test("a log window at its cap crosses whole, no frame over the relay's limit", async () => {
 		const r = await rig();
 		const connected = await connectDriver(r, hostLease(r));
@@ -288,12 +311,7 @@ describe("relayed host channels (fake relay, real uplink)", () => {
 		await proc.stdin.flush();
 		await until("the echo", () => lines.some((l) => l.t === "echo"));
 		expect(lines.find((l) => l.t === "echo")?.line).toBe('{"t":"answer","sdp":"x"}');
-		const pid = Number(
-			r
-				.events()
-				.find((e) => e.startsWith("pid __device-stream "))
-				?.split(" ")[2]
-		);
+		const pid = hostPid(r, "__device-stream");
 		expect(alive(pid)).toBe(true);
 		return { proc, read, pid };
 	}
@@ -315,6 +333,6 @@ describe("relayed host channels (fake relay, real uplink)", () => {
 		s.proc.kill("SIGKILL");
 		await s.proc.exited;
 		await until("the host process to exit", () => !alive(s.pid));
-		await until("the stream to stop", () => r.events().includes("stream stopped"));
+		expect(r.events()).toContain("stream stopped");
 	}, 20_000);
 });

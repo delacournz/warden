@@ -141,12 +141,17 @@ async function serve(ctx: CommandContext, deps: DriverServeDeps, opts: { lease?:
 		log: (line) => ctx.err(line),
 	});
 	const stop = () => void server.stop();
-	process.once("SIGTERM", stop);
-	process.once("SIGHUP", stop);
-	await server.finished;
-	process.off("SIGTERM", stop);
-	process.off("SIGHUP", stop);
-	await server.stop();
+	// `on`, not `once`, and until it stopped: a second signal (the uplink sends two when a laptop drops) must not kill this
+	// before the driver closed
+	process.on("SIGTERM", stop);
+	process.on("SIGHUP", stop);
+	try {
+		await server.finished;
+		await server.stop();
+	} finally {
+		process.off("SIGTERM", stop);
+		process.off("SIGHUP", stop);
+	}
 	return 0;
 }
 

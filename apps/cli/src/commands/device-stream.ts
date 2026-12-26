@@ -402,7 +402,8 @@ async function relay(
 	}
 	const abort = new AbortController();
 	const stop = () => abort.abort();
-	for (const signal of STOP_SIGNALS) process.once(signal, stop);
+	// `on`, not `once`: a second signal (the uplink sends two when a laptop drops) must not kill this before the stream stops
+	for (const signal of STOP_SIGNALS) process.on(signal, stop);
 	try {
 		return await relayStream({
 			input: run.input,
