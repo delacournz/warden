@@ -2,7 +2,7 @@ import { hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
 import { hostOwnerFromRelay, sameRelayOwner } from "@delacour/warden-core/types";
 import { relayChannelEnv } from "../commands/host-serve";
 import { selfCommand } from "../self-command";
-import { clearToSend, isBlocked, type SendState, type Sleep } from "./relay-flow";
+import { clearToSend, isBlocked, pacer, type SendState, type Sleep } from "./relay-flow";
 import {
 	dataFrames,
 	decodeControl,
@@ -275,6 +275,8 @@ function oldRelayProto(text: string): number | undefined {
 /** One uplink connection: hello, stats, policy and channels until it closes. */
 export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 	const channels = new Map<number, Channel>();
+	/** one for the socket, which every channel shares */
+	const pace = pacer();
 	const self = o.self ?? selfCommand();
 	const schedule = o.schedule ?? realSchedule;
 	const random = o.random ?? Math.random;
@@ -336,6 +338,7 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		const grace = drainGrace(exited, o.drainGraceMs ?? DRAIN_GRACE_MS, () => isBlocked(sending), sleep);
 		const forward = (stream: Stream) => async (chunk: Uint8Array) => {
 			for (const frame of dataFrames(stream, ch, chunk)) {
+				await pace(frame.byteLength);
 				if (!(await clearToSend(sending, sleep))) return false;
 				send(frame);
 			}

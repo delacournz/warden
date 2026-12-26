@@ -106,8 +106,7 @@ function fakeClock() {
 
 async function flush(): Promise<void> {
 	for (let i = 0; i < 10; i++) await Promise.resolve();
-	// long enough for a few frames: each is sent one timer turn after the last
-	await Bun.sleep(5);
+	await Bun.sleep(0);
 }
 
 type StubProc = ChannelProc & {
@@ -380,8 +379,8 @@ describe("open", () => {
 		const text = Array.from({ length: 300_000 }, (_, i) => `${i}\n`).join("") + "x".repeat(RELAY_LIMITS.maxFrameBytes);
 		h.stub.procs[0]?.stdoutWrite(text);
 		h.stub.procs[0]?.exit(0);
-		// each frame takes a turn of the event loop
-		for (let i = 0; i < 50 && !h.controls().some((c) => c?.t === "exit"); i++) await flush();
+		// each MiB after the first takes a timer turn
+		for (let i = 0; i < 50 && !h.controls().some((c) => c?.t === "exit"); i++) await Bun.sleep(2);
 		const frames = h.sent.filter((f): f is Uint8Array => typeof f !== "string");
 		expect(frames.length).toBeGreaterThan(1);
 		expect(Math.max(...frames.map((f) => f.byteLength))).toBeLessThanOrEqual(RELAY_LIMITS.maxFrameBytes);

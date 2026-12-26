@@ -1,6 +1,6 @@
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { validateRelayUrl } from "./enroll-store";
-import { clearToSend, type Sleep } from "./relay-flow";
+import { clearToSend, pacer, type Sleep } from "./relay-flow";
 import { dataFrames, decodeControl, decodeData, type RelayControl, STREAM } from "./relay-protocol";
 
 /**
@@ -198,7 +198,7 @@ class StdinFeed {
 	}
 
 	/** `clear` waits for leave to send one frame. A chunk stays pending until its first frame goes, so a retry has it. */
-	async pump(ws: WebSocket, clear: () => Promise<boolean>): Promise<void> {
+	async pump(ws: WebSocket, clear: (bytes: number) => Promise<boolean>): Promise<void> {
 		while (!this.ended && this.reader !== undefined) {
 			this.pending ??= this.reader.read();
 			const r = await this.pending;
@@ -210,9 +210,9 @@ class StdinFeed {
 		if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "eof" }));
 	}
 
-	private async send(ws: WebSocket, chunk: Uint8Array, clear: () => Promise<boolean>): Promise<boolean> {
+	private async send(ws: WebSocket, chunk: Uint8Array, clear: (bytes: number) => Promise<boolean>): Promise<boolean> {
 		for (const frame of dataFrames(STREAM.stdin, 0, chunk)) {
-			if (!(await clear())) return false;
+			if (!(await clear(frame.byteLength))) return false;
 			ws.send(frame);
 			this.sent = true;
 		}
@@ -295,7 +295,11 @@ function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinF
 		ws.onopen = () => {
 			opened = true;
 			ws.send(JSON.stringify({ t: "open", cmd: o.cmd }));
-			void stdin.pump(ws, () => clearToSend(sending, o.sleep ?? Bun.sleep));
+			const pace = pacer();
+			void stdin.pump(ws, async (bytes) => {
+				await pace(bytes);
+				return clearToSend(sending, o.sleep ?? Bun.sleep);
+			});
 		};
 		ws.onmessage = (event: MessageEvent) => {
 			if (typeof event.data !== "string") return onData(out, event.data);

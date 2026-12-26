@@ -355,16 +355,15 @@ function polls() {
 		count: () => count,
 		tick: async () => {
 			for (const wake of waiting.splice(0)) wake();
-			// a data frame goes one timer turn after the last
-			await Bun.sleep(20);
+			await Bun.sleep(2);
 		},
 	};
 }
 
-const threeChunks = () =>
+const threeChunks = (bytes = 10) =>
 	new ReadableStream<Uint8Array>({
 		start: (c) => {
-			for (let i = 0; i < 3; i++) c.enqueue(new Uint8Array(10));
+			for (let i = 0; i < 3; i++) c.enqueue(new Uint8Array(bytes));
 			c.close();
 		},
 	});
@@ -380,7 +379,7 @@ async function heldUpload(sockets: FakeSocket | FakeSocket[] = new FakeSocket())
 	const dial = dialWith(sockets, undefined, threeChunks(), clock.sleep);
 	socket.open();
 	socket.onmessage?.(flow(false));
-	await Bun.sleep(20);
+	await Bun.sleep(5);
 	return { socket, clock, dial };
 }
 
@@ -404,7 +403,7 @@ describe("an upload and the relay's flow control", () => {
 		const clock = polls();
 		const dial = dialWith(socket, undefined, threeChunks(), clock.sleep);
 		socket.open();
-		await Bun.sleep(20);
+		await Bun.sleep(5);
 		expect(socket.binarySent).toBe(0);
 		socket.bufferedAmount = MIB;
 		await clock.tick();
@@ -422,13 +421,13 @@ describe("an upload and the relay's flow control", () => {
 			send(data);
 			if (typeof data !== "string" && socket.binarySent === 1) setImmediate(() => socket.onmessage?.(flow(false)));
 		};
-		const dial = dialWith(socket, undefined, threeChunks(), clock.sleep);
+		const dial = dialWith(socket, undefined, threeChunks(600 * 1024), clock.sleep);
 		socket.open();
-		await Bun.sleep(20);
+		await Bun.sleep(5);
 		expect(socket.binarySent).toBe(1);
 		socket.onmessage?.(flow(true));
 		await clock.tick();
-		await Bun.sleep(20);
+		await Bun.sleep(5);
 		expect(socket.binarySent).toBe(3);
 		socket.onmessage?.(exit);
 		expect(await dial.done).toBe(0);
@@ -455,7 +454,7 @@ describe("an upload and the relay's flow control", () => {
 		for (let i = 0; i < 50 && second.onopen === null; i++) await Bun.sleep(2);
 		second.open();
 		await clock.tick();
-		await Bun.sleep(20);
+		await Bun.sleep(5);
 		expect(second.binarySizes).toEqual([15, 15, 15]);
 		expect(socket.binarySent).toBe(0);
 		second.onmessage?.(exit);

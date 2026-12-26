@@ -25,19 +25,36 @@ export function isBlocked(state: SendState): boolean {
 	return state.alive() && (state.held() || state.backlog() > SEND_BACKLOG_MAX_BYTES);
 }
 
+/** a sender whose source never waits takes a turn after this much: one full frame */
+const TURN_EVERY_BYTES = 1024 * 1024;
+
 /**
  * One timer turn of the event loop, in which what the socket has received is dispatched. A timer, not `setImmediate`:
- * on a busy machine that left several times more in flight after a `send: false`. It caps a sender at one frame per
- * timer tick, far above what a network carries.
+ * on a busy machine that left several times more in flight after a `send: false`.
  */
 const takeTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** To be awaited before each data frame, with its size. */
+export type Pace = (bytes: number) => Promise<void>;
+
 /**
- * Wait until a data frame may be sent; false = never (the socket or channel ended). Takes a turn first: a source that
- * is already in memory resolves in microtasks, and a `flow send: false` would wait behind megabytes of them.
+ * One per socket. A source that is already in memory resolves in microtasks, and a `flow send: false` would wait
+ * behind megabytes of them: this takes a turn before the frame that would pass `TURN_EVERY_BYTES` since the last one.
+ * By bytes and not by frame: a source handing over 16 KiB at a time would else spend most of its time waiting.
  */
+export function pacer(turn: () => Promise<void> = takeTurn): Pace {
+	let since = 0;
+	return async (bytes) => {
+		if (since + bytes > TURN_EVERY_BYTES) {
+			since = 0;
+			await turn();
+		}
+		since += bytes;
+	};
+}
+
+/** Wait until a data frame may be sent; false = never (the socket or channel ended). */
 export async function clearToSend(state: SendState, sleep: Sleep): Promise<boolean> {
-	await takeTurn();
 	while (isBlocked(state)) await sleep(POLL_MS);
 	return state.alive();
 }
