@@ -314,7 +314,7 @@ describe("warden __device-stream: the relay", () => {
 		ctx.argv = ["--lease", leaseFor(ctx).id];
 		const w = wire(['{"t":"offer","sdp":"v=0"}']);
 		const run = createDeviceStreamCommand(w.deps).run(ctx);
-		for (let i = 0; i < 200 && process.listenerCount("SIGINT") === 0; i++) await Bun.sleep(5);
+		for (let i = 0; i < 200 && w.spawned.length === 0; i++) await Bun.sleep(5);
 		process.emit("SIGINT");
 		const code = await Promise.race([run, Bun.sleep(1000).then(() => "hung")]);
 		expect(code).not.toBe("hung");
@@ -322,6 +322,38 @@ describe("warden __device-stream: the relay", () => {
 		expect(w.ops.at(-1)).toBe("close-client");
 		expect(process.listenerCount("SIGINT")).toBe(0);
 		w.stdin.end();
+	});
+
+	test("a signal while the stream is being set up stops it again and starts no publisher", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire();
+		const health = w.driver.health.bind(w.driver);
+		w.driver.health = () => {
+			process.emit("SIGTERM");
+			return health();
+		};
+		const code = await Promise.race([createDeviceStreamCommand(w.deps).run(ctx), Bun.sleep(1000).then(() => "hung")]);
+		w.stdin.end();
+		expect(code).toBe(0);
+		expect(w.spawned).toEqual([]);
+		expect(w.ops.slice(1)).toEqual(["stop", "close-client"]);
+	});
+
+	test("the signals stay handled until the driver has closed", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire();
+		const handled: number[] = [];
+		const close = w.driver.close.bind(w.driver);
+		w.driver.close = async () => {
+			handled.push(...(["SIGTERM", "SIGHUP", "SIGINT"] as const).map((s) => process.listenerCount(s)));
+			await close();
+		};
+		w.stdin.end();
+		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(0);
+		expect(handled).toEqual([1, 1, 1]);
+		expect(process.listenerCount("SIGTERM")).toBe(0);
 	});
 
 	test("--ice lan reaches the publisher; WARDEN_STREAM_ICE and the config are read in order", async () => {

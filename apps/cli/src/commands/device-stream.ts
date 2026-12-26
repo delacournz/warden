@@ -231,6 +231,22 @@ async function readSignalling(
 	return servers.success ? ok({ input: split.rest, stdinServers: servers.data }) : servers;
 }
 
+/**
+ * Run `use` with a signal that aborts on any of {@link STOP_SIGNALS}, then close the driver. `on`, not `once`, and until
+ * the driver closed: a second signal (the uplink sends two when a laptop drops) must not kill this mid-cleanup.
+ */
+async function withStopSignals(driver: Driver, use: (signal: AbortSignal) => Promise<number>): Promise<number> {
+	const abort = new AbortController();
+	const stop = () => abort.abort();
+	for (const signal of STOP_SIGNALS) process.on(signal, stop);
+	try {
+		return await use(abort.signal);
+	} finally {
+		await driver.close().catch(() => undefined);
+		for (const signal of STOP_SIGNALS) process.off(signal, stop);
+	}
+}
+
 async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: Opts): Promise<number> {
 	const write = deps.write ?? stdoutWrite();
 	const fail = (code: ErrorCode, message: string, exit: number): number => {
@@ -266,8 +282,8 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 
 	const driver = await (deps.openDriver ?? defaultOpenDriver)(ctx, device.data);
 	if (!driver.success) return fail("SOURCE", `cannot open ${device.data.udid}: ${driver.error}`, EXIT_ENGINE);
-	try {
-		return await withStream(ctx, deps, {
+	return withStopSignals(driver.data, (signal) =>
+		withStream(ctx, deps, {
 			device: device.data,
 			driver: driver.data,
 			publisher: publisher.data.path,
@@ -278,10 +294,9 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 			fail,
 			input,
 			watch: opts.watch === true,
-		});
-	} finally {
-		await driver.data.close().catch(() => undefined);
-	}
+			signal,
+		})
+	);
 }
 
 /** The device's screenshot at native resolution as PNG bytes: the driver's own bytes, or the file it wrote. */
@@ -349,6 +364,8 @@ async function relay(
 		fail: (code: ErrorCode, message: string, exit: number) => number;
 		input: ReadableStream<Uint8Array>;
 		watch: boolean;
+		/** aborted by a {@link STOP_SIGNALS} signal */
+		signal: AbortSignal;
 	}
 ): Promise<number> {
 	const line = (message: object) => run.write(new TextEncoder().encode(`${JSON.stringify(message)}\n`));
@@ -387,6 +404,11 @@ async function relay(
 		reply: line,
 		watch: run.watch,
 	});
+	// stopped while the stream was being set up: nobody is left to watch it
+	if (run.signal.aborted) {
+		await stream.data.stop();
+		return 0;
+	}
 	const spawn = deps.spawnPublisher ?? defaultSpawnPublisher;
 	const argv = publisherArgv(run.publisher, stream.data.auSocket, run.mode);
 	let publisher: PublisherProcess;
@@ -400,23 +422,16 @@ async function relay(
 			EXIT_FAILED
 		);
 	}
-	const abort = new AbortController();
-	const stop = () => abort.abort();
-	for (const signal of STOP_SIGNALS) process.once(signal, stop);
-	try {
-		return await relayStream({
-			input: run.input,
-			write: run.write,
-			publisher,
-			stream: stream.data,
-			onInput: (data) => input.apply(data),
-			onEnd: () => input.end(),
-			log,
-			signal: abort.signal,
-		});
-	} finally {
-		for (const signal of STOP_SIGNALS) process.off(signal, stop);
-	}
+	return await relayStream({
+		input: run.input,
+		write: run.write,
+		publisher,
+		stream: stream.data,
+		onInput: (data) => input.apply(data),
+		onEnd: () => input.end(),
+		log,
+		signal: run.signal,
+	});
 }
 
 /**
