@@ -4964,7 +4964,8 @@ Usage: warden ui passkey remove [options] <credentialId>
 remove one credential
 
 Arguments:
-  credentialId           credential id (base64url)
+  credentialId           credential id (base64url); put a short one that starts
+                         with - after --
 
 Options:
   --udid <udid>          device udid (iOS) / serial (Android)
