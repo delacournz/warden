@@ -18,6 +18,7 @@
 		"physical-devices",
 		"remote",
 		"hosts",
+		"runners",
 		"perf",
 		"---Parallel & capacity---",
 		"scripts",
