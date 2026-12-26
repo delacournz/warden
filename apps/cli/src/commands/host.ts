@@ -5,6 +5,7 @@ import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
+import { sanitizeLine } from "../dev-tui/ansi";
 import type { AttachFlags } from "../hosts/attach-run";
 import { AUTO_HOST, type RelayPin } from "../hosts/cloud";
 import type { EnrollDeps, EnrollFlags, ServiceAction } from "../hosts/enroll";
@@ -29,6 +30,7 @@ import { formatSshTarget, hostKnownHosts, parseSshTarget } from "../hosts/ssh";
 import { emit, note, reportError, success, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import type { AuthPin } from "../remote/context";
+import { SSHD_STREAM_FORWARD } from "./doctor-sshd";
 
 /** What `warden host` reaches the outside world through beyond the context; tests inject the upload. */
 export type HostDeps = {
@@ -380,6 +382,27 @@ function toolChecks(ran: Awaited<ReturnType<typeof wardenJson>>): Check[] {
 }
 
 /**
+ * The host's own `sshd-stream-forward` row (`doctor-sshd.ts`), from the same `doctor --json`: whether its sshd lets a
+ * granted key open remote Unix-socket forwards. A warning at most; a host with no such row (an older warden, a
+ * relayed runner, no grant in its `authorized_keys`) has no check.
+ */
+function sshForwardingCheck(ran: Awaited<ReturnType<typeof wardenJson>>): Check[] {
+	const rows: unknown =
+		ran.success && typeof ran.data.json === "object" && ran.data.json !== null
+			? Reflect.get(ran.data.json, "checks")
+			: undefined;
+	const row: unknown = Array.isArray(rows)
+		? rows.find((r: unknown) => typeof r === "object" && r !== null && Reflect.get(r, "name") === SSHD_STREAM_FORWARD)
+		: undefined;
+	if (typeof row !== "object" || row === null) return [];
+	const said: unknown = Reflect.get(row, "detail");
+	const detail = sanitizeLine(typeof said === "string" ? said : "");
+	return Reflect.get(row, "status") === "ok"
+		? [{ name: "ssh-forwarding", ok: true, detail }]
+		: [{ name: "ssh-forwarding", ok: true, warning: true, detail }];
+}
+
+/**
  * Live view on the host (`__device-stream --check`): the `warden-stream` it would run. Never fails the doctor (a
  * host without it still drives devices); a warning names the fix.
  */
@@ -403,8 +426,9 @@ async function streamCheck(ctx: CommandContext, host: HostRecord): Promise<Check
 
 /**
  * Reach, auth and version (`version --json`), then the host's own lease drift report (`doctor --leases --json`), its
- * iOS and Android tools (`doctor --json`) and its live-view publisher (`__device-stream --check`).
- * Exit 1 only for the link; drift, missing tools and no publisher are `warn` lines.
+ * iOS and Android tools and its sshd's remote Unix-socket forwards (`doctor --json`) and its live-view publisher
+ * (`__device-stream --check`). Exit 1 only for the link; drift, missing tools, an sshd that allows those forwards and
+ * no publisher are `warn` lines.
  */
 async function doctor(ctx: CommandContext, name: string, opts: { json?: true }): Promise<number> {
 	const host = await resolveHostRecord(ctx, name);
@@ -418,7 +442,8 @@ async function doctor(ctx: CommandContext, name: string, opts: { json?: true }):
 		const ran = await wardenJson(ctx, host.data, ["doctor", "--leases", "--json"]);
 		leases = ran.success ? ran.data.json : undefined;
 		checks.push(leasesCheck(ran));
-		checks.push(...toolChecks(await wardenJson(ctx, host.data, ["doctor", "--json"])));
+		const hostDoctor = await wardenJson(ctx, host.data, ["doctor", "--json"]);
+		checks.push(...toolChecks(hostDoctor), ...sshForwardingCheck(hostDoctor));
 		checks.push(await streamCheck(ctx, host.data));
 	}
 	const okAll = checks.every((c) => c.ok);

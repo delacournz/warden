@@ -307,7 +307,7 @@ Manage grants on the host itself: `warden host grants`, `warden host revoke --ke
 
 - Key auth only, `BatchMode=yes`, never agent or X11 forwarding.
 - A granted key can't open any `ssh -L` (its one allowed target, `192.0.2.1:9`, is a reserved documentation address), so it can't reach the host's adb server, other leases' Metro or the host's network. Its `ssh -R` listens only on the host's loopback, and only on ports 8091-8122, the ones a host leases for `warden dev --host`. A bare React Native app on an Android emulator dials port 8081 only: on the host, `warden host grant --key <key> --bare-android` adds that port to the key's line, and later grants of the same key keep it. A grant written by an older warden lets the key listen on any loopback port until `warden host setup` (or `warden host grant`) runs again.
-- `authorized_keys` can't limit a remote Unix-socket forward. Add `AllowStreamLocalForwarding no` to the host's `/etc/ssh/sshd_config`. The sshd `warden host attach` runs already sets it.
+- `authorized_keys` can't limit a remote Unix-socket forward. Add `AllowStreamLocalForwarding no` to the host's `/etc/ssh/sshd_config`. The sshd `warden host attach` runs already sets it. `warden host doctor <name>` reads the host's sshd configuration and warns (`ssh-forwarding`) while the setting is anything but `no` or `local`.
 - The host key is pinned per host (`~/.warden/hosts/<name>.known_hosts`); a changed key fails with `HOST_AUTH` instead of being accepted.
 - No warden-api or cloud token ever goes to the host.
 - `warden host setup` never uses sudo.

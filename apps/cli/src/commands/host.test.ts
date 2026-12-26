@@ -250,6 +250,32 @@ describe("warden host doctor", () => {
 		return { ctx, code: await run(ctx) };
 	}
 
+	test("the host's sshd row becomes an ssh-forwarding check: a warning never fails the doctor, an older host has none", async () => {
+		const withRow = (status: ToolStatus, detail: string) => {
+			const report = JSON.parse(toolReport("ok", "ok", "ok").stdout);
+			report.checks.push({ name: "sshd-stream-forward", level: "optional", status, detail });
+			return { exitCode: 0, stdout: JSON.stringify(report) };
+		};
+		const open = await toolDoctor(
+			withRow("warn", "sshd's AllowStreamLocalForwarding is yes\u001b]0;t\u0007: set it to no")
+		);
+		expect(open.code).toBe(0);
+		expect(checkNamed(open.ctx, "ssh-forwarding")).toMatchObject({
+			ok: true,
+			warning: true,
+			detail: "sshd's AllowStreamLocalForwarding is yes: set it to no",
+		});
+		const closed = await toolDoctor(withRow("ok", "AllowStreamLocalForwarding no"));
+		expect(checkNamed(closed.ctx, "ssh-forwarding")).toMatchObject({
+			ok: true,
+			detail: "AllowStreamLocalForwarding no",
+		});
+		expect(checkNamed(closed.ctx, "ssh-forwarding")?.warning).toBeUndefined();
+		expect(checkNamed((await toolDoctor(toolReport("ok", "ok", "ok"))).ctx, "ssh-forwarding")).toBeUndefined();
+		const text = await toolDoctor(withRow("warn", "sshd's AllowStreamLocalForwarding is yes"), ["doctor", "mac"]);
+		expect(text.ctx.stdout.join("\n")).toContain("warn ssh-forwarding: sshd's AllowStreamLocalForwarding is yes");
+	});
+
 	test("a host with every tool has ok ios and android rows after leases", async () => {
 		const { ctx, code } = await toolDoctor(toolReport("ok", "ok", "ok"));
 		expect(code).toBe(0);
