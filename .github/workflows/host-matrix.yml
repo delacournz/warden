@@ -169,10 +169,11 @@ jobs:
           path: ~/.warden/builds/*/ios/*/dev
           key: ${{ steps.dev-cache.outputs.cache-primary-key }}
 
-      # Short on purpose: ssh keeps its control socket under the laptop side's WARDEN_HOME, and a Unix socket path is
-      # capped at 104 bytes. Under $RUNNER_TEMP `warden host add` fails with "too long for Unix domain socket".
-      - name: Pick a short work directory
-        run: echo "HM_WORK=$(mktemp -d /tmp/hm.XXXXXX)" >> "$GITHUB_ENV"
+      # Under $RUNNER_TEMP on purpose: a WARDEN_HOME this deep is what a real machine can have, and a Unix socket path is
+      # capped at 104 bytes. ssh's control socket (`warden host add` once failed here with "too long for Unix domain
+      # socket") and the helper sockets must fit anyway.
+      - name: Pick the work directory
+        run: echo "HM_WORK=$(mktemp -d "$RUNNER_TEMP/hm.XXXXXX")" >> "$GITHUB_ENV"
 
       - name: Run the host matrix
         timeout-minutes: 45
@@ -221,11 +222,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # The work directory holds both sides' private ssh keys and is outside $RUNNER_TEMP, so nothing else removes it.
+      # The work directory holds both sides' private ssh keys: removed here, not left for the runner's own cleanup.
       - name: Remove the work directory
         if: always()
         run: |
-          case "${HM_WORK:-}" in /tmp/hm.*) rm -rf "$HM_WORK" ;; esac
+          case "${HM_WORK:-}" in "$RUNNER_TEMP"/hm.*) rm -rf "$HM_WORK" ;; esac
 
   android:
     if: >-
@@ -285,8 +286,8 @@ jobs:
           case "$(uname -m)" in arm64) abi=arm64-v8a ;; *) abi=x86_64 ;; esac
           WARDEN_ANDROID_ABI="$abi" warden app ensure android --kind release --no-install --no-eas
 
-      - name: Pick a short work directory
-        run: echo "HM_WORK=$(mktemp -d /tmp/hm.XXXXXX)" >> "$GITHUB_ENV"
+      - name: Pick the work directory
+        run: echo "HM_WORK=$(mktemp -d "$RUNNER_TEMP/hm.XXXXXX")" >> "$GITHUB_ENV"
 
       - name: Run the host matrix
         timeout-minutes: 30
@@ -330,7 +331,7 @@ jobs:
       - name: Remove the work directory
         if: always()
         run: |
-          case "${HM_WORK:-}" in /tmp/hm.*) rm -rf "$HM_WORK" ;; esac
+          case "${HM_WORK:-}" in "$RUNNER_TEMP"/hm.*) rm -rf "$HM_WORK" ;; esac
 
   tailnet-gate:
     # not on pull requests: two Macs for as long as the slower one takes
@@ -558,7 +559,7 @@ jobs:
       - name: Make the laptop's key
         run: |
           set -euo pipefail
-          HM_WORK="$(mktemp -d /tmp/hm.XXXXXX)"
+          HM_WORK="$(mktemp -d "$RUNNER_TEMP/hm.XXXXXX")"
           echo "HM_WORK=$HM_WORK" >> "$GITHUB_ENV"
           mkdir -p "$HM_WORK/laptop"
           WARDEN_HOME="$HM_WORK/laptop" warden host key --json | jq -er .publicKey > "$RUNNER_TEMP/laptop-key.pub"
@@ -623,7 +624,7 @@ jobs:
       - name: Remove the work directory
         if: always()
         run: |
-          case "${HM_WORK:-}" in /tmp/hm.*) rm -rf "$HM_WORK" ;; esac
+          case "${HM_WORK:-}" in "$RUNNER_TEMP"/hm.*) rm -rf "$HM_WORK" ;; esac
 
   summary:
     needs: [loopback, android, tailnet-laptop]
