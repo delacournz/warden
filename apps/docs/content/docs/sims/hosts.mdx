@@ -239,7 +239,7 @@ warden e2e mobile --host mac --count 2
 warden e2e mobile --host auto
 ```
 
-`warden e2e` claims the devices with the host's warden, builds the app on your machine, sends and installs it on each device, runs the specs on your machine against the host's drivers, and releases the devices on both sides, also after a failure or Ctrl-C. The report and evidence are written on your machine; native logs and crash reports are not collected from the host.
+`warden e2e` claims the devices with the host's warden, builds the app on your machine, sends and installs it on each device, runs the specs on your machine against the host's drivers, and releases the devices on both sides, also after a failure or Ctrl-C. The report and evidence are written on your machine, including `native.log` and iOS crash reports, which the host reads from its device and sends back (4 MB of text per failure at most, and nothing from before your lease on that device began). A host with an older warden leaves a one-line `native.log` saying so. `%{private}` values in a host's log read `<private>`.
 
 It runs simulator and release builds, not the dev client, and takes at most 6 devices on a runner reached through the relay. It needs an app to install (the suite's `app`, or `--app`), and refuses before claiming anything what would run on your machine or be silently dropped: Metro, `--perf`, `--record`, ports, `serve`, a suite `setup`, physical devices, biometrics, camera, conditions, accessibility injection, the Keychain ACL shim, install modes and `devices` legs.
 

@@ -1,4 +1,5 @@
 import type { Result } from "@delacour/warden-types/result";
+import { DEVICE_LOG_OP, type ReadsDeviceLog } from "../../devtools/device-log";
 import type { ReadsA11yEvents } from "../a11y-events";
 import type { ReadsA11y } from "../a11y-read";
 import type { AlertBackend, ProbesFrontmost, ReadsAlertOn } from "../alerts";
@@ -46,6 +47,7 @@ const LIVE_TOUCH_OPS = ["touchDown", "touchMove", "touchUp", "touchCancel"] as c
 
 /** A remote driver plus whichever optional capabilities the served one offers. */
 export type RemoteDriver = Driver &
+	ReadsDeviceLog &
 	Partial<
 		RepeatingKeys &
 			SelectsAll &
@@ -330,8 +332,12 @@ export async function connectRemoteDriver(options: ConnectRemoteOptions): Promis
 			close,
 		};
 		const offered = new Set(hello.optional);
+		// not in `ready`: an older host answers it `unknown op`, which the caller reads
+		const deviceLog: ReadsDeviceLog["deviceLog"] = (query, opts) =>
+			send(DEVICE_LOG_OP, [{ ...query, device: hello.id }], opts);
 		return Object.assign(
 			base,
+			{ deviceLog },
 			offered.has("pressKeyRepeat")
 				? { pressKeyRepeat: (key: KeyName, times: number) => call<void>("pressKeyRepeat", key, times) }
 				: {},

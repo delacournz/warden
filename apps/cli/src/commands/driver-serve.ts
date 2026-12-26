@@ -3,6 +3,8 @@ import { forgetInstall } from "@delacour/warden-core/builds/cache";
 import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
 import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
 import { sameOwner } from "@delacour/warden-core/types";
+import type { DeviceLogService } from "@delacour/warden-e2e/devtools/device-log";
+import type { NativeLogDeps } from "@delacour/warden-e2e/devtools/native-log";
 import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { UiDevice } from "../agent-ui/device";
@@ -19,6 +21,8 @@ export type DriverServeDeps = {
 	input?: () => ReadableStream<Uint8Array>;
 	/** where replies go (default: this process's stdout, flushed per write) */
 	write?: (bytes: Uint8Array) => void;
+	/** how this machine reads a device's log for `nativeLog.window` (default: `simctl` / `adb` here) */
+	nativeLog?: NativeLogDeps;
 };
 
 const SCOPE = "__driver-serve";
@@ -91,6 +95,26 @@ function forgettingInstalls(ctx: CommandContext, device: UiDevice, driver: Drive
 	};
 }
 
+/** Reads the served device's log for the caller, while it still holds `lease`. */
+async function deviceLogService(
+	ctx: CommandContext,
+	lease: string,
+	driver: Driver,
+	deps: NativeLogDeps | undefined
+): Promise<DeviceLogService> {
+	const [{ createDeviceLogService }, { realNativeLogDeps }, { androidTools }] = await Promise.all([
+		import("@delacour/warden-e2e/devtools/device-log"),
+		import("@delacour/warden-e2e/devtools/native-log"),
+		import("@delacour/warden-core/providers/android"),
+	]);
+	return createDeviceLogService({
+		deps: deps ?? realNativeLogDeps(ctx.exec, androidTools(ctx.env).adb),
+		device: { platform: driver.platform, id: driver.id },
+		held: () => leasedDevice(ctx, lease).success,
+		leasedAt: () => ctx.store().getLease(lease)?.acquiredAt,
+	});
+}
+
 async function serve(ctx: CommandContext, deps: DriverServeDeps, opts: { lease?: string }): Promise<number> {
 	if (opts.lease === undefined) {
 		reportError(ctx, SCOPE, "--lease is required");
@@ -109,6 +133,7 @@ async function serve(ctx: CommandContext, deps: DriverServeDeps, opts: { lease?:
 	const { defaultPathRoots, serveDriverStdio } = await import("@delacour/warden-e2e/driver/remote/remote-server");
 	const server = serveDriverStdio({
 		driver: forgettingInstalls(ctx, device.data, opened.data),
+		deviceLog: await deviceLogService(ctx, opts.lease, opened.data, deps.nativeLog),
 		pathRoots: defaultPathRoots(opened.data.id, ctx.env),
 		input: deps.input?.() ?? Bun.stdin.stream(),
 		write: deps.write ?? stdoutWrite(),

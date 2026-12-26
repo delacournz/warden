@@ -47,7 +47,7 @@ Suite settings are defaults. A flag passed on the command line wins.
 
 ### On a host (`--host <name|auto>`)
 
-`warden e2e <suite> --host mini [--count N]` claims the devices with the host's warden (an iOS device is waited for until it answers, up to 4 min: hosts.md "Claim on a host"), builds the app here, sends and installs it on each, runs the specs here against each device's driver on the host, and releases there and here. The batch dir, `results.jsonl` and `e2e-report.json` are written here as for a local run (`failure.png` and `screen-at-failure.txt` come from the host's device; no `native.log` or crash reports).
+`warden e2e <suite> --host mini [--count N]` claims the devices with the host's warden (an iOS device is waited for until it answers, up to 4 min: hosts.md "Claim on a host"), builds the app here, sends and installs it on each, runs the specs here against each device's driver on the host, and releases there and here. The batch dir, `results.jsonl` and `e2e-report.json` are written here as for a local run (`failure.png`, `screen-at-failure.txt`, `native.log` and iOS `.ips` crash reports come from the host's device, which reads the log itself; a host with an older warden leaves a one-line `native.log` saying so).
 
 | | |
 |---|---|
