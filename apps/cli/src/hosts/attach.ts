@@ -8,6 +8,7 @@ import { selfCommand } from "../self-command";
 import { toolEnv } from "../viewer/desktop-record";
 import { SERVE_LOG_ENV } from "./attach-log";
 import { type GrantOutcome, grantKey } from "./grant";
+import { remoteListen } from "./keys";
 import { shellQuote } from "./ssh";
 
 /**
@@ -67,7 +68,8 @@ export function sshdConfig(p: { listen: string; port: number; dir: string }): st
 		"PermitUserEnvironment no",
 		"AllowAgentForwarding no",
 		"AllowTcpForwarding remote",
-		"PermitListen 127.0.0.1:*",
+		// the most any grant's own `permitlisten` list holds (`keys.ts`); the granted key's line narrows it
+		`PermitListen ${remoteListen({ bareAndroid: true }).join(" ")}`,
 		"PermitOpen none",
 		"AllowStreamLocalForwarding no",
 		"X11Forwarding no",

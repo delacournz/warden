@@ -2429,6 +2429,8 @@ Options:
                             one)
   --replace                 revoke another key already granted to this machine
                             id
+  --bare-android            also let the key forward port 8081 (dev --host, bare
+                            Android)
   --json                    machine-readable output
   -h, --help                display help for command
 

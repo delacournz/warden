@@ -31,7 +31,7 @@ describe("sshdConfig", () => {
 			"PermitRootLogin no",
 			"AllowAgentForwarding no",
 			"AllowTcpForwarding remote",
-			"PermitListen 127.0.0.1:*",
+			`PermitListen 127.0.0.1:8081 ${Array.from({ length: 32 }, (_, i) => `127.0.0.1:${8091 + i}`).join(" ")}`,
 			"PermitOpen none",
 			"AllowStreamLocalForwarding no",
 			"X11Forwarding no",

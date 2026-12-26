@@ -120,14 +120,17 @@ async function firstAnswer(proc: TunnelProc): Promise<{ ready: true } | { ready:
 	return { ready: false };
 }
 
+/** what to do when the host's sshd would not open the forward: the port is taken there, or the grant does not list it */
+const FORWARD_REFUSED_HINT = (name: string): string =>
+	`the port is in use there, or this laptop's grant does not allow it: run warden host setup ${name} again; port 8081 (a bare React Native Android app) also needs warden host grant --key <this laptop's key> --bare-android on the host`;
+
 async function sshFailure(host: HostRecord, proc: TunnelProc): Promise<string> {
 	const code = await proc.exited;
 	const stderr = (await proc.stderr).trim();
 	const kind = classifySshFailure(code, stderr);
 	const why = stderr.split("\n").at(-1) || `ssh exited ${code}`;
-	return kind !== undefined && !/forwarding failed/i.test(stderr)
-		? claimError({ code: kind }, `${host.name}: ${why}`)
-		: `${host.name}: ${why}`;
+	if (/forwarding failed/i.test(stderr)) return `${host.name}: ${why} (${FORWARD_REFUSED_HINT(host.name)})`;
+	return kind !== undefined ? claimError({ code: kind }, `${host.name}: ${why}`) : `${host.name}: ${why}`;
 }
 
 export type OpenTunnelDeps = {

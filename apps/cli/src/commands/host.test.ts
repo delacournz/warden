@@ -382,6 +382,41 @@ describe("warden host grant / revoke (on the host)", () => {
 		expect(text).toContain(second.fingerprint);
 	});
 
+	test("--bare-android lets the key listen on 8081 too, and a later grant of the same key keeps that", async () => {
+		const ctx = context([]);
+		const keys = join(ctx.cwd, "authorized_keys");
+		const grant = ["grant", "--key", PUB, "--authorized-keys", keys];
+		ctx.argv = grant;
+		expect(await run(ctx)).toBe(0);
+		expect(readFileSync(keys, "utf8")).not.toContain(":8081");
+		expect(readFileSync(keys, "utf8")).not.toContain("127.0.0.1:*");
+		ctx.argv = [...grant, "--bare-android", "--json"];
+		ctx.stdout.length = 0;
+		expect(await run(ctx)).toBe(0);
+		expect(JSON.parse(ctx.stdout.join(""))).toMatchObject({ bareAndroid: true });
+		expect(readFileSync(keys, "utf8")).toContain('permitlisten="127.0.0.1:8081"');
+		ctx.argv = [...grant, "--replace"];
+		expect(await run(ctx)).toBe(0);
+		expect(readFileSync(keys, "utf8")).toContain('permitlisten="127.0.0.1:8081"');
+		expect(readFileSync(keys, "utf8").trim().split("\n")).toHaveLength(1);
+	});
+
+	test("a grant written before the ports were listed is re-written without its any-port rule", async () => {
+		const ctx = context([]);
+		const keys = join(ctx.cwd, "authorized_keys");
+		const [type, blob, comment] = PUB.split(" ");
+		writeFileSync(
+			keys,
+			`command="/w __host-serve --key SHA256:old",restrict,port-forwarding,permitopen="192.0.2.1:9",permitlisten="127.0.0.1:*" ${type} ${blob} ${comment}\n`
+		);
+		ctx.argv = ["grant", "--key", PUB, "--authorized-keys", keys];
+		expect(await run(ctx)).toBe(0);
+		const text = readFileSync(keys, "utf8");
+		expect(text).not.toContain("127.0.0.1:*");
+		expect(text).not.toContain(":8081");
+		expect(text).toContain('permitlisten="127.0.0.1:8091"');
+	});
+
 	test("re-granting the same key needs no --replace", async () => {
 		const ctx = context([]);
 		const keys = join(ctx.cwd, "authorized_keys");

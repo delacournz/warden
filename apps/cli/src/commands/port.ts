@@ -25,6 +25,7 @@ import type { Result } from "@delacour/warden-types/result";
 import { err, ok } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
+import { isTunnelPort } from "../hosts/keys";
 import { emit, plural, reportError, table, warn } from "../output";
 
 const DEFAULT_FROM = 8091;
@@ -88,7 +89,12 @@ async function claim(ctx: CommandContext, opts: PortClaimOpts): Promise<number> 
 			...(flags.data.label !== undefined ? { label: flags.data.label } : {}),
 			...(owner.kind === "user" ? { pid: owner.pid } : {}),
 		},
-		{ now: ctx.now, pidAlive: processAlive, isPortFree: (port) => isPortFree(port) }
+		// a served caller's port is the far end of a `-R`: only a port its grant may listen on is ever free for it
+		{
+			now: ctx.now,
+			pidAlive: processAlive,
+			isPortFree: async (port) => (owner.kind !== "host" || isTunnelPort(port)) && (await isPortFree(port)),
+		}
 	);
 	if (!res.success) return fail(ctx, "claim", res.error);
 	emit(ctx, opts.json === true, res.data, res.data.map((l) => String(portOf(l))).join("\n"));

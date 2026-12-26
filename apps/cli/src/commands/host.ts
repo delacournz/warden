@@ -476,6 +476,7 @@ type GrantOpts = {
 	authorizedKeys?: string;
 	warden?: string;
 	replace?: true;
+	bareAndroid?: true;
 	json?: true;
 };
 
@@ -493,6 +494,7 @@ function grant(ctx: CommandContext, opts: GrantOpts): number {
 			...(opts.authorizedKeys !== undefined ? { authorizedKeys: opts.authorizedKeys } : {}),
 			...(opts.warden !== undefined ? { warden: opts.warden } : {}),
 			...(opts.replace === true ? { replace: true } : {}),
+			...(opts.bareAndroid === true ? { bareAndroid: true } : {}),
 		},
 		ctx.now()
 	);
@@ -507,7 +509,7 @@ function grant(ctx: CommandContext, opts: GrantOpts): number {
 		ctx,
 		opts.json === true,
 		granted.data,
-		`granted ${granted.data.user}@${granted.data.machineId} (${granted.data.fingerprint}) in ${granted.data.authorizedKeys}`
+		`granted ${granted.data.user}@${granted.data.machineId} (${granted.data.fingerprint}) in ${granted.data.authorizedKeys}${granted.data.bareAndroid ? "; it may forward port 8081" : ""}`
 	);
 	return 0;
 }
@@ -780,6 +782,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.option("--authorized-keys <file>", "default ~/.ssh/authorized_keys")
 				.option("--warden <path>", "the warden the forced command runs (default: this one)")
 				.option("--replace", "revoke another key already granted to this machine id")
+				.option("--bare-android", "also let the key forward port 8081 (dev --host, bare Android)")
 				.option("--json", "machine-readable output")
 				.action((opts) => done(grant(ctx, opts)));
 			cmd
