@@ -67,6 +67,14 @@ warden host ls                        # your hosts, then your organization's run
 
 `--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, or whose last report says the platform cannot take another device. Of the rest it prefers runners below their device cap, with the most free device slots first, then the lowest measured RAM use, then by name. A runner whose booted devices already reach its cap is not skipped, because the cap counts only members' devices and the report counts every booted one: it comes after every runner below its cap (ranked by its free CPU budget, then RAM, then name), and the runner itself decides, holding the claim at its cap as [below](#limits-the-owner-sets). A runner that has not reported yet is usable but tried last. With none usable it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
 
+On Linux and in WSL2, `warden claim ios` does this without `--host`, because iOS simulators only run on a Mac. If you are not signed in, a terminal offers to sign you in and then finishes the claim. If your organization has no runner yet, it offers these ways on:
+
+- **Use a Mac you added over ssh**, one entry for each.
+- **Set up a Mac as a runner.** warden opens the page that makes the enrollment code, prints the steps for the Mac and waits up to 20 minutes for the runner to come online, then claims on it. Only an owner or admin can make the code.
+- **Rent a hosted simulator now**, when your organization can start one. The price is shown first, and nothing is rented unless you pick it.
+
+With `--json` or without a terminal it never asks: it exits 15 (not signed in) or 7 (no runner), and the hint says what to do. `run`, `batch`, `e2e` and `dev` still need `--host`.
+
 `--view` claims one device and opens it straight away, the same as [`warden view`](#drive-and-view-the-device). Closing the window or Ctrl-C releases the lease, here and on the runner. It takes one device only and no `--json`; for an agent, claim with `--json` and run `warden view <leaseId>` when a person wants to watch.
 
 `warden host ls` lists your local hosts, then a second table of your organization's runners with the columns `RUNNER`, `VIA` (always `relayed`), `STATUS`, `WARDEN` (its version) and `HERE AS`. A status is `pending` (enrolled, never connected), `online`, `offline` or `paused`. `HERE AS` is the local name this laptop recorded it under. `--json` gives `{ hosts, runners: [{ id, name, status, relayed, version, local? }] }`, never a relay address or a token. Logged out or with the API down, it lists local hosts only and still exits 0.

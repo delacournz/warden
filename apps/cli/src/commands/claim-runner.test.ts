@@ -290,13 +290,14 @@ describe("claim --host … --view", () => {
 		expect(ctx.stderr.join("\n")).not.toContain("still held");
 	});
 
-	test("--view alone still asks for --remote or --host; --json and --count are refused with --host", async () => {
+	test("on a Mac --view alone still asks for --remote or --host; --json and --count are refused with --host", async () => {
 		for (const [argv, text] of [
 			[["ios", "--view"], "--view needs --remote or --host"],
 			[["ios", "--host", "mini", "--view", "--json"], "drop --json"],
 			[["ios", "--host", "mini", "--view", "--count", "2"], "drop --count"],
 		] as const) {
 			const { ctx } = setup([...argv], [runner("mini")]);
+			ctx.os = "darwin";
 			expect(await claimCommand.run(ctx)).toBe(1);
 			expect(ctx.stderr.join("\n")).toContain(text);
 		}
