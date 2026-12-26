@@ -13,6 +13,7 @@ import {
 	sameOwner,
 } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
+import { updateState } from "../agent-ui/state";
 import type { CommandContext } from "../context";
 import { INTERRUPTED } from "../lease-session";
 import { note } from "../output";
@@ -347,9 +348,23 @@ function recordClaimed(
 		return { lease: { ...lease, resource }, action: r.action };
 	};
 	try {
-		return ok(store.transaction(() => remote.map(recordOne)));
+		const claimed = store.transaction(() => remote.map(recordOne));
+		forgetOpenedApps(ctx, claimed);
+		return ok(claimed);
 	} catch (error) {
 		return err(error instanceof Error ? error.message : String(error));
+	}
+}
+
+/** The app `ui open` recorded for a newly claimed device id is the previous holder's: drop it, keep the rest. */
+function forgetOpenedApps(ctx: CommandContext, claimed: readonly HostClaimed[]): void {
+	for (const { lease, existing } of claimed) {
+		if (existing) continue;
+		updateState(ctx, lease.resource.id, (state) => {
+			if (state.app === undefined) return state;
+			const { app: _app, ...rest } = state;
+			return rest;
+		});
 	}
 }
 

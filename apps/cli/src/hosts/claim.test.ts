@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import type { Owner } from "@delacour/warden-core/types";
+import { readState, updateState } from "../agent-ui/state";
 import { INTERRUPTED } from "../lease-session";
 import { type TestContext, testContext } from "../testing";
 import { claimOnHost, heartbeatHostLeases, hostClaimArgs, hostLeases, releaseHostLeases, remoteTtl } from "./claim";
@@ -149,6 +150,18 @@ describe("claimOnHost", () => {
 		if (!first.success || !again.success) throw new Error("claim failed");
 		expect(again.data.claimed.map((c) => c.lease.id)).toEqual(first.data.claimed.map((c) => c.lease.id));
 		expect(hostLeases(ctx.db.listLeases())).toHaveLength(1);
+	});
+
+	test("a new claim forgets the app `ui open` left on that device id, not the rest; a repeat claim keeps it", async () => {
+		const ctx = context(() => ({ stdout: claimed() }));
+		const video = { pid: 1, path: "/v.mp4", startedAt: 1 };
+		updateState(ctx, "UDID-1", (state) => ({ ...state, app: "com.earlier", video }));
+		await claimOnHost(ctx, { ...input, idempotencyKey: "same", remoteArgs: [] });
+		expect(readState(ctx, "UDID-1").app).toBeUndefined();
+		expect(readState(ctx, "UDID-1").video).toEqual(video);
+		updateState(ctx, "UDID-1", (state) => ({ ...state, app: "com.mine" }));
+		await claimOnHost(ctx, { ...input, idempotencyKey: "same", remoteArgs: [] });
+		expect(readState(ctx, "UDID-1").app).toBe("com.mine");
 	});
 
 	test("a repeat claim marks the lease as one the caller already held; a first claim does not", async () => {

@@ -196,6 +196,40 @@ describe("warden ui logs on a host's device", () => {
 		expect(out(ctx).result).toMatchObject({ total: 1, lines: ["10:00:02.000 error boom"] });
 	});
 
+	/** A host where reading `com.gone`'s log fails; `installed` answers `app.isInstalled` for it. */
+	const withoutApp = (installed: boolean, sent: Sent[]) =>
+		served((op) => {
+			if (op === "app.isInstalled") return { success: true, data: installed };
+			const asked = sent.at(-1)?.args[0] as Record<string, unknown>;
+			const data =
+				asked.app === undefined
+					? { ...reply, problems: [] }
+					: { reports: [], tail: [], problems: ["native log: app container of com.gone: exit 2"] };
+			return { success: true, data };
+		}, sent);
+
+	test("a recorded app that is no longer installed: the whole device's log, saying which app is missing", async () => {
+		const { ctx } = hostContext();
+		updateState(ctx, "U1", (state) => ({ ...state, app: "com.gone" }));
+		const sent: Sent[] = [];
+		expect(await uiLogs(ctx, depsWith(await withoutApp(false, sent)), [], { json: true, record: false })).toBe(0);
+		expect(sent.map((s) => s.op)).toEqual(["nativeLog.window", "app.isInstalled", "nativeLog.window"]);
+		expect(sent[2]?.args[0]).not.toHaveProperty("app");
+		const { result, warnings } = out(ctx);
+		expect(result.total).toBe(2);
+		expect(result.app).toBeUndefined();
+		expect(warnings).toEqual(["com.gone is not installed on this device: showing the whole device's log"]);
+	});
+
+	test("an installed app whose log cannot be read is still the failure", async () => {
+		const { ctx } = hostContext();
+		updateState(ctx, "U1", (state) => ({ ...state, app: "com.gone" }));
+		const sent: Sent[] = [];
+		expect(await uiLogs(ctx, depsWith(await withoutApp(true, sent)), [], { json: true, record: false })).toBe(1);
+		expect(sent.map((s) => s.op)).toEqual(["nativeLog.window", "app.isInstalled"]);
+		expect(out(ctx).error.message).toContain("app container of com.gone");
+	});
+
 	test("a window the host cut says so, so an empty match is not read as no such line", async () => {
 		const { ctx } = hostContext();
 		const cut = "--- truncated: 9 bytes cut from the start, cap 2000000 bytes ---\n";
