@@ -62,7 +62,7 @@ jobs:
         route: [ssh, relay]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ inputs.runner || vars.WARDEN_E2E_RUNNER || 'xcode-27' }}
-    # A cold native build (~70 min, warden stops it at 90) + a cold dev client (40) + the matrix's 45 min.
+    # A cold native build (~70 min, warden stops it at 90) + a cold dev client (45) + the matrix's 45 min.
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -145,11 +145,16 @@ jobs:
           path: ~/.warden/builds/*/ios/*/dev
           key: host-matrix-dev-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ steps.dev-client.outputs.fingerprint }}
 
+      # A cold build is prebuild and pods (3 min on xcode-27) then one xcodebuild (13 min there for the Release one,
+      # ccache cold): about 20 min. The deadline kills the build's whole process group; `timeout-minutes` stops only
+      # the step's shell, and the xcodebuild left behind starved the runner for the rest of the job.
       - name: Build the dev client
         if: steps.dev-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 40
+        timeout-minutes: 45
         working-directory: apps/example
-        run: warden app ensure ios --kind dev --no-install --no-eas
+        run: |
+          exec bun "$GITHUB_WORKSPACE/scripts/host-matrix/deadline.ts" 40 \
+            warden app ensure ios --kind dev --no-install --no-eas
 
       - name: Save the dev client
         if: steps.dev-cache.outputs.cache-hit != 'true'
