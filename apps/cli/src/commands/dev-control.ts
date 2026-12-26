@@ -66,13 +66,17 @@ function controlTarget(
 	opts: DevControlOpts,
 	deps: DevSessionDeps
 ): { udid: string; socket: string } | undefined {
-	const session = findDevSession(ctx.env, opts.udid === undefined ? {} : { udid: opts.udid }, deps);
+	const session = findDevSession(ctx.env, opts.udid === undefined ? { preferLocal: true } : { udid: opts.udid }, deps);
 	if (!session.success) {
 		const { message, hint } = session.error;
 		reportError(ctx, scope, hint === undefined ? message : `${message} (${hint})`);
 		return undefined;
 	}
-	const socket = session.data.controlSocket;
+	const { host, controlSocket: socket } = session.data;
+	if (host !== undefined) {
+		reportError(ctx, scope, `\`${scope}\` works on a session on this Mac, not on a \`dev --host\` session (${host})`);
+		return undefined;
+	}
 	if (socket === undefined) {
 		reportError(ctx, scope, `no control socket for the session on ${session.data.deviceId} (restart \`warden dev\`)`);
 		return undefined;
