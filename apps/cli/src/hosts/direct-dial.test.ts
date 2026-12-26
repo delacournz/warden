@@ -3,7 +3,7 @@ import type { DirectTicket } from "../remote/api.types";
 import { type DirectDialOptions, dialDirect, dialRunner, directTarget } from "./direct-dial";
 import { cleanups, dec, enc, IP, owner, runner, TICKET, until } from "./direct-runner.testing";
 import type { Minted } from "./direct-tickets";
-import { type DialEnd, RELAY_FAILED, StdinFeed } from "./relay-dial";
+import { type DialEnd, RELAY_FAILED, type RelayFailure, StdinFeed } from "./relay-dial";
 import { decodeControl, decodeData, encodeControl, encodeData, type RelayControl, STREAM } from "./relay-protocol";
 import type { TailnetLookup } from "./tailscale";
 
@@ -43,6 +43,7 @@ function harness(o: {
 	mints?: Minted[];
 	lookup?: TailnetLookup;
 	stdin?: string;
+	pingMs?: number;
 }) {
 	const scripts = [...(o.scripts ?? [])];
 	const mints = [...(o.mints ?? [])];
@@ -50,7 +51,7 @@ function harness(o: {
 	const got: { stdin: string[]; eof: number }[] = [];
 	const out: string[] = [];
 	const settles: number[] = [];
-	const count = { drops: 0, mints: 0, lookups: 0 };
+	const count = { drops: 0, mints: 0, lookups: 0, pings: 0 };
 	const connect = (url: string, headers: Record<string, string>): WebSocket => {
 		connects.push({ url, headers });
 		const script = scripts.shift() ?? "silent";
@@ -67,6 +68,11 @@ function harness(o: {
 			close: () => {
 				ws.readyState = 3;
 			},
+			// a runner that is gone: nothing ever comes back
+			ping: () => {
+				count.pings += 1;
+			},
+			addEventListener: () => {},
 			send: (data: string | Uint8Array) => {
 				if (typeof data !== "string") {
 					seen.stdin.push(dec.decode(decodeData(data)?.payload));
@@ -101,6 +107,7 @@ function harness(o: {
 		err: (c) => out.push(dec.decode(c)),
 		connect,
 		openTimeoutMs: 20,
+		...(o.pingMs !== undefined ? { pingMs: o.pingMs } : {}),
 		sleep: () => Bun.sleep(1),
 		settle: async (ms) => settles.push(ms),
 		lookup: async () => {
@@ -281,6 +288,42 @@ describe("dialDirect", () => {
 	});
 });
 
+describe("a runner that vanishes without closing", () => {
+	const vanished: RelayFailure = {
+		kind: "runner",
+		message: "it stopped answering before the command ended: try again",
+	};
+
+	test("mid-command: the dial ends, and is not made again", async () => {
+		const starts: Play = (s) => s.say({ t: "flow", send: true });
+		const h = harness({ scripts: [starts], mints: [minted()], pingMs: 2 });
+		expect(await h.run()).toEqual({ kind: "ended", code: RELAY_FAILED, failure: vanished, untouched: false });
+		expect(h.connects).toHaveLength(1);
+		const { pings } = h.count;
+		await Bun.sleep(20);
+		expect(h.count.pings).toBe(pings);
+	});
+
+	test("before its go-ahead: the command may have started all the same", async () => {
+		const h = harness({ scripts: [() => {}], mints: [minted()], pingMs: 2 });
+		expect(await h.run()).toMatchObject({ failure: vanished, untouched: false });
+		expect(h.connects).toHaveLength(1);
+	});
+
+	test("output counts as an answer", async () => {
+		const prints: Play = (s) => {
+			s.say({ t: "flow", send: true });
+			const timer = setInterval(() => s.print("."), 5);
+			setTimeout(() => {
+				clearInterval(timer);
+				s.say({ t: "exit", code: 0 });
+			}, 400);
+		};
+		const h = harness({ scripts: [prints], mints: [minted()], pingMs: 20 });
+		expect(await h.run()).toMatchObject({ code: 0 });
+	});
+});
+
 describe("dialRunner", () => {
 	const ran: DialEnd = { code: 0, untouched: false };
 	const turned = (untouched: boolean): DialEnd => ({ code: RELAY_FAILED, failure: { kind: "direct-only" }, untouched });
@@ -334,7 +377,7 @@ describe("dialRunner", () => {
 });
 
 describe("a laptop and a runner, over a real socket", () => {
-	async function pair(stdin?: string) {
+	async function pair(stdin?: string, pingMs?: number) {
 		const h = runner({ network: "tailnet" });
 		await until("the door opens", () => h.doors() === 1);
 		const out: string[] = [];
@@ -345,6 +388,7 @@ describe("a laptop and a runner, over a real socket", () => {
 				err: (c) => out.push(dec.decode(c)),
 				lookup: async () => ({ kind: "up", ip: "100.64.0.2" }),
 				settle: async () => {},
+				...(pingMs !== undefined ? { pingMs } : {}),
 				tickets: { cached: () => ticket(), mint: async () => ({ kind: "not-direct" }), drop: () => {} },
 				// only the address is swapped: this machine does not hold the runner's
 				connect: (url, headers) => new WebSocket(url.replace(`ws://${IP}:47600`, h.loopback()), { headers }),
@@ -368,6 +412,15 @@ describe("a laptop and a runner, over a real socket", () => {
 		proc.exit(3);
 		expect(await end).toMatchObject({ kind: "ended", code: 3 });
 		expect(h.logs.join("\n")).not.toContain("wdt_");
+	});
+
+	test("a command that prints nothing for long is kept while the runner answers pings", async () => {
+		const { h, end, check } = await pair(undefined, 20);
+		h.relay({ t: "direct-grant", id: check.id, owner });
+		const proc = await until("the command starts", () => h.procs[0]);
+		await Bun.sleep(400);
+		proc.exit(0);
+		expect(await end).toMatchObject({ kind: "ended", code: 0 });
 	});
 
 	test("a pause while it runs ends the command there and says why here", async () => {

@@ -75,6 +75,7 @@ Then `claim --host`, `ui`, `app ensure`, `host run`, `host fetch` and `host doct
 | Tailscale only: nothing answers there (10 s) | `cannot reach the runner over Tailscale: check it is on your tailnet and its access rules allow port <port>` | 12 | once if refused, not on a timeout |
 | Tailscale only: the runner turned the dial away | `the runner: <its message>` | 12 | once, only if the command had not started |
 | Tailscale only: the connection dropped | `the runner: the connection ended before the command did (<code>): try again` | 12 | no: the command may have run |
+| Tailscale only: the runner vanished (asleep, off the network) and answered nothing for about 2 min | `the runner: it stopped answering before the command ended: try again` | 12 | no: the command may have run |
 | Tailscale only: no ticket from warden's API | `warden's API gave no ticket for the runner (<why>): try again (retryable)` | 12 | 3 tries |
 | Tailscale only: an address that is not a tailnet one | `the runner's Tailscale address is not usable; nothing was dialled` | 12 | no |
 | Tailscale only turned on while the command ran | `the runner now only accepts connections over Tailscale: run the command again` | 12 | no |

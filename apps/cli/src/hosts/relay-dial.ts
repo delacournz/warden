@@ -289,8 +289,9 @@ export type SocketDial = Pick<DialOptions, "url" | "cmd" | "out" | "err" | "conn
 	/**
 	 * The other end is the runner itself: stdin waits for its first `flow send: true`, which it sends once the relay
 	 * allowed the dial, and a socket that does not open in time is given up (a blocked port drops packets silently).
+	 * It is pinged every `pingMs`: a Mac that sleeps or drops off the tailnet sends no close.
 	 */
-	direct?: { openTimeoutMs: number };
+	direct?: { openTimeoutMs: number; pingMs: number };
 };
 
 export type Attempt =
@@ -298,6 +299,28 @@ export type Attempt =
 	| { kind: "done"; code: number; failure?: RelayFailure; error?: RelayErrorCode; untouched: boolean }
 	| { kind: "restart" }
 	| { kind: "unopened"; timedOut: boolean };
+
+/**
+ * With `PING_MS`, two minutes: as long as the runner gives a laptop (`direct-server.ts`). A pong waits behind the
+ * upload the kernel already took, which on a slow path can be most of that.
+ */
+const PINGS_UNANSWERED_MAX = 8;
+
+/** Counts pings, not time, so a laptop that slept does not take its own absence for the runner's. */
+function watchPeer(ws: WebSocket, everyMs: number, gone: () => void): { heard: () => void; stop: () => void } {
+	let unanswered = 0;
+	const heard = () => {
+		unanswered = 0;
+	};
+	ws.addEventListener("ping", heard);
+	ws.addEventListener("pong", heard);
+	const timer = setInterval(() => {
+		if (unanswered >= PINGS_UNANSWERED_MAX) return gone();
+		unanswered += 1;
+		ws.ping();
+	}, everyMs);
+	return { heard, stop: () => clearInterval(timer) };
+}
 
 /**
  * One dial. A 1012 close before any output reached the caller and before any stdin chunk was sent is `restart`: the relay
@@ -313,11 +336,13 @@ export function dialOnce(o: SocketDial, stdin: StdinFeed): Promise<Attempt> {
 		/** a direct dial: the command may have run */
 		let started = false;
 		let held: { failure: RelayFailure; timer: ReturnType<typeof setTimeout> } | undefined;
+		let watch: ReturnType<typeof watchPeer> | undefined;
 		const finish = (a: Attempt) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(held?.timer);
 			clearTimeout(openTimer);
+			watch?.stop();
 			resolve(a);
 			try {
 				ws.close();
@@ -342,6 +367,11 @@ export function dialOnce(o: SocketDial, stdin: StdinFeed): Promise<Attempt> {
 				return failed({ kind: "closed", code });
 			}
 			return failed(held?.failure ?? { kind: "closed", code });
+		};
+		const vanished = () => {
+			// its go-ahead may be what got lost: the command may have run
+			started = true;
+			failed({ kind: "runner", message: "it stopped answering before the command ended: try again" });
 		};
 		const refused = (failure: RelayFailure, error: RelayErrorCode | undefined) => {
 			if (failure.kind !== "relay") return failed(failure, error);
@@ -373,11 +403,15 @@ export function dialOnce(o: SocketDial, stdin: StdinFeed): Promise<Attempt> {
 		ws.onopen = () => {
 			opened = true;
 			clearTimeout(openTimer);
+			if (o.direct) watch = watchPeer(ws, o.direct.pingMs, vanished);
 			ws.send(JSON.stringify({ t: "open", cmd: o.cmd }));
 			const pace = pacer();
 			void stdin.pump(ws, async (bytes) => {
 				await pace(bytes);
-				return clearToSend(sending, o.sleep ?? Bun.sleep);
+				const clear = await clearToSend(sending, o.sleep ?? Bun.sleep);
+				// the socket drains, so someone is taking the upload
+				if (clear) watch?.heard();
+				return clear;
 			});
 		};
 		const onControl = (text: string) => {
@@ -391,7 +425,11 @@ export function dialOnce(o: SocketDial, stdin: StdinFeed): Promise<Attempt> {
 			const failure = relayFailureOfFrame(text);
 			if (failure !== undefined) refused(failure, control?.t === "error" ? control.code : undefined);
 		};
-		ws.onmessage = ({ data }: MessageEvent) => (typeof data === "string" ? onControl(data) : onData(out, data));
+		ws.onmessage = ({ data }: MessageEvent) => {
+			watch?.heard();
+			if (typeof data === "string") onControl(data);
+			else onData(out, data);
+		};
 		ws.onerror = () => lost(1006);
 		ws.onclose = (event: CloseEvent) => lost(event.code);
 	});

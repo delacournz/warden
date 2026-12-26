@@ -8,3 +8,4 @@
 - `warden host ls` shows `tailscale` for such a runner (`relayed: false` with `--json`), and `warden host doctor <name>` says whether the path is direct or through a Tailscale DERP relay.
 - `warden host doctor` on a runner shows whether Tailscale is up. On a Tailscale only runner it fails when laptops cannot reach it, and says why.
 - The hosts guide explains how to set up a Tailscale only runner, with a sample access rule: TCP 47600 for commands, UDP 49152-65535 for live video.
+- A command on a Tailscale only runner ends with an error when the runner stops answering for about two minutes, for example because the Mac went to sleep.

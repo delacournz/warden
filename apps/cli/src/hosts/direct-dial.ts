@@ -22,6 +22,8 @@ const DIRECT_PATH = "/v1/direct";
 const SCHEME = "ws://";
 /** an access rule that blocks the port drops the packets, so nothing ever answers */
 const OPEN_TIMEOUT_MS = 10_000;
+/** as often as the ssh route asks */
+const PING_MS = 15_000;
 /** longer than a runner's first redial of its relay, during which its door is shut */
 const SETTLE_MS = 3_000;
 
@@ -30,6 +32,8 @@ export type DirectDialOptions = Pick<SocketDial, "cmd" | "out" | "err" | "connec
 	/** this computer's own tailnet address */
 	lookup: () => Promise<TailnetLookup>;
 	openTimeoutMs?: number;
+	/** test seam: the time between pings */
+	pingMs?: number;
 	/** test seam: the wait before the one more try */
 	settle?: (ms: number) => Promise<unknown>;
 };
@@ -114,7 +118,7 @@ class DirectDialer {
 				err: o.err,
 				...(o.connect ? { connect: o.connect } : {}),
 				...(o.sleep ? { sleep: o.sleep } : {}),
-				direct: { openTimeoutMs: o.openTimeoutMs ?? OPEN_TIMEOUT_MS },
+				direct: { openTimeoutMs: o.openTimeoutMs ?? OPEN_TIMEOUT_MS, pingMs: o.pingMs ?? PING_MS },
 			},
 			this.stdin
 		);
