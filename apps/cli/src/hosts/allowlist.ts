@@ -33,7 +33,11 @@ export type ValueRule =
 
 export type FlagRule =
 	| { kind: "switch" }
-	| { kind: "value"; value: ValueRule }
+	/**
+	 * `variadic`: the command declares the flag `<value...>` and would take every word up to the next flag. Served,
+	 * it takes one value, passed on joined (`--flag=value`), so the words after it stay arguments, as checked here.
+	 */
+	| { kind: "value"; value: ValueRule; variadic?: true }
 	/** `--flag` alone or `--flag <value>` (commander's `[value]`) */
 	| { kind: "optional"; value: ValueRule };
 
@@ -178,7 +182,7 @@ export const SERVED_FLAGS = {
 	},
 	"port release": {
 		json: "required",
-		flags: { "--json": SWITCH, "--lease": ID },
+		flags: { "--json": SWITCH, "--lease": { kind: "value", value: { kind: "id" }, variadic: true } },
 		refused: ["--mine", "--force"],
 		positionals: { min: 0, max: 16, value: { kind: "port" } },
 	},
@@ -539,7 +543,8 @@ function takeValue(
 	}
 	const value = checkValue(flag.value, raw, opts);
 	if (value === undefined) return err(`refused: the \`${what}\` value is not allowed over warden host`);
-	return ok({ name, words: [name, value], used: takesNext ? 2 : 1, value });
+	const words = flag.kind === "value" && flag.variadic === true ? [`${name}=${value}`] : [name, value];
+	return ok({ name, words, used: takesNext ? 2 : 1, value });
 }
 
 /** Why `positionals` do not fit `rule`, if they don't. */

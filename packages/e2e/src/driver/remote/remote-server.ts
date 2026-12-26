@@ -1,11 +1,12 @@
 import { realpathSync, statSync, unlinkSync } from "node:fs";
 import { join, sep } from "node:path";
+import { checkAppId } from "@delacour/warden-core/builds/app-id";
 import { cameraFeedDir } from "@delacour/warden-core/conditions/camera-media";
 import { ensureSocketDir, listenOwnerOnly, restrictSocket, type SocketScope } from "@delacour/warden-core/private-fs";
 import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { DEVICE_LOG_OP, type DeviceLogService } from "../../devtools/device-log";
-import type { Driver, DriverError, DriverResult, Logger } from "../driver.types";
+import type { Driver, DriverError, DriverResult, Logger, Platform } from "../driver.types";
 import { driverError } from "../errors";
 import { createLineSplitter, MAX_LINE_BYTES } from "../ios/simd-protocol";
 import {
@@ -278,13 +279,40 @@ function valueAt(value: unknown, keys: readonly string[]): unknown {
 	return at;
 }
 
+/** the `app.*` ops whose first argument is an app id (`app.install` takes a path, `app.openUrl` a URL) */
+const APP_ID_OPS: ReadonlySet<string> = new Set([
+	"app.launch",
+	"app.terminate",
+	"app.uninstall",
+	"app.isInstalled",
+	"app.isRunning",
+	"app.clearData",
+] satisfies `app.${AppOp}`[]);
+
+/** Why `op`'s app id is refused, if it takes one: it reaches `simctl` / `adb` here, so it has the platform's shape. */
+function appIdRefusal(op: string, args: readonly unknown[], platform: Platform): string | undefined {
+	if (!APP_ID_OPS.has(op)) return undefined;
+	const [id] = args;
+	if (typeof id !== "string") return `\`${op}\` needs an app id`;
+	const checked = checkAppId(id, platform, op);
+	return checked.success ? undefined : checked.error;
+}
+
 /**
  * The arguments `op` may run with under `roots`: paths resolved to where they really are, or why the request is
- * refused. A caller never chooses where the host writes, and reads only from what it uploaded or staged.
+ * refused. A caller never chooses where the host writes, and reads only from what it uploaded or staged; an app id
+ * has the shape of `platform`'s (`checkAppId`), as one given on this machine's command line must.
  */
-export function checkArgs(op: string, args: readonly unknown[], roots: PathRoots): Result<unknown[], string> {
+export function checkArgs(
+	op: string,
+	args: readonly unknown[],
+	roots: PathRoots,
+	platform: Platform
+): Result<unknown[], string> {
 	const policy = policyOf(op);
 	if (policy === undefined) return err(`\`${op}\` has no argument policy`);
+	const appId = appIdRefusal(op, args, platform);
+	if (appId !== undefined) return err(appId);
 	const applied = applyPolicy(op, policy, [...args], roots);
 	if (!applied.success) return applied;
 	const { out, allowed, opaque } = applied.data;
@@ -574,7 +602,7 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 
 	const checkedArgs = (op: string, args: readonly unknown[]): Result<unknown[], string> => {
 		if (options.pathRoots === undefined) return ok([...args]);
-		const checked = checkArgs(op, args, options.pathRoots);
+		const checked = checkArgs(op, args, options.pathRoots, driver.platform);
 		if (!checked.success) log?.(`remote: refused ${op}: ${checked.error}`);
 		return checked;
 	};

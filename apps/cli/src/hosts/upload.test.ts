@@ -205,7 +205,7 @@ describe("an upload installs through the served driver's policy", () => {
 			const name = kind === "app" ? "Example.app" : "app-release.apk";
 			const got = await receiveUpload(home, { hash, name }, Bun.file(tar).stream());
 			if (!got.success) throw new Error(got.error);
-			const checked = checkArgs("app.install", [got.data], defaultPathRoots("SIM-1", { WARDEN_HOME: home }));
+			const checked = checkArgs("app.install", [got.data], defaultPathRoots("SIM-1", { WARDEN_HOME: home }), "ios");
 			expect(checked.success).toBe(true);
 		});
 	}
@@ -388,7 +388,12 @@ describe("uploadToHost with a name a host does not take", () => {
 						data: {
 							app: {
 								install: async (path: string) => {
-									const checked = checkArgs("app.install", [path], defaultPathRoots("SIM-1", { WARDEN_HOME: home }));
+									const checked = checkArgs(
+										"app.install",
+										[path],
+										defaultPathRoots("SIM-1", { WARDEN_HOME: home }),
+										"ios"
+									);
 									if (checked.success) installed.push(path);
 									return { success: true, data: undefined };
 								},

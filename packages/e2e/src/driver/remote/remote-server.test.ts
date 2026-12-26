@@ -7,6 +7,7 @@ import { MAX_LINE_BYTES } from "../ios/simd-protocol";
 import { APP_OPS, DRIVER_OPS, LOG_OPS, OPTIONAL_OPS, STREAM_OPS } from "./remote-protocol";
 import {
 	ARG_POLICY,
+	checkArgs,
 	type PathRoots,
 	type StdioDriverServer,
 	type StreamService,
@@ -437,5 +438,43 @@ describe("a served driver whose lease can end", () => {
 	test("shutdown is still answered, so a client can always close", async () => {
 		const r = rig({ held: () => false });
 		expect((await r.request("shutdown", [])).result.success).toBe(true);
+	});
+});
+
+describe("app ids of served app ops", () => {
+	const TAKES_ID = [
+		"app.launch",
+		"app.terminate",
+		"app.uninstall",
+		"app.isInstalled",
+		"app.isRunning",
+		"app.clearData",
+	];
+
+	test("an app id that does not have the platform's shape is refused before the driver sees it", async () => {
+		const r = rig();
+		for (const op of TAKES_ID) {
+			for (const bad of ["com.example.app; rm -rf ~", "--user 0 com.example.app", "../../etc", "a b", "", 7, null]) {
+				const calls = r.driver.calls.length;
+				const reply = await r.request(op, [bad]);
+				expectRefused(reply);
+				expect(reply.result.error?.message).toContain("app id");
+				expect(r.driver.calls.length).toBe(calls);
+			}
+		}
+	});
+
+	test("a well-formed id passes, and app.openUrl's URL is not read as one", async () => {
+		const r = rig();
+		for (const op of TAKES_ID) expect((await r.request(op, ["com.example.my-app"])).result.success).toBe(true);
+		expect((await r.request("app.openUrl", ["example://path?x=1 2"])).result.success).toBe(true);
+	});
+
+	test("the shape is the served device's platform's", () => {
+		const roots = { uploads: "/nowhere/uploads", staging: "/nowhere/staging" };
+		expect(checkArgs("app.launch", ["com.example.my-app"], roots, "ios").success).toBe(true);
+		expect(checkArgs("app.launch", ["com.example.my-app"], roots, "android").success).toBe(false);
+		expect(checkArgs("app.launch", ["com.example.my_app"], roots, "android").success).toBe(true);
+		expect(checkArgs("app.launch", ["single"], roots, "android").success).toBe(false);
 	});
 });

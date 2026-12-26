@@ -1,11 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import type { CommandUnknownOpts } from "@commander-js/extra-typings";
+import { Command, type CommandUnknownOpts } from "@commander-js/extra-typings";
 import { buildProgram } from "../command";
 import { COMMANDS } from "../commands/registry";
 import { testContext } from "../testing";
 import {
+	type CommandRule,
 	checkHostCommand,
 	DEFAULT_REMOTE_TTL_MAX_MS,
+	type FlagRule,
 	HOST_COMMANDS,
 	REDACTED,
 	REMOTE_TTL_MIN_MS,
@@ -367,6 +369,59 @@ describe("the table keeps up with the commands' real flags", () => {
 			return [...missing, ...stale];
 		});
 		expect(drift).toEqual([]);
+	});
+
+	/** how commander reads a flag: alone, with one value, with an optional value, or with every word up to the next flag */
+	const realArity = (cmd: CommandUnknownOpts, flag: string): string => {
+		const option = cmd.options.find((o) => o.long === flag);
+		if (option === undefined) return "missing";
+		if (option.variadic) return "variadic";
+		return option.required ? "value" : option.optional ? "optional" : "switch";
+	};
+	const tableArity = (rule: FlagRule): string => (rule.kind === "value" && rule.variadic === true ? "variadic" : rule.kind);
+
+	test("every allowed flag takes a value the way its command reads one", () => {
+		const drift = Object.entries(SERVED_FLAGS).flatMap(([path, rule]: [string, CommandRule]) => {
+			const cmd = node(path);
+			if (cmd === undefined) return [];
+			return Object.entries(rule.flags)
+				.map(([flag, flagRule]) => ({ flag, table: tableArity(flagRule), real: realArity(cmd, flag) }))
+				.filter((f) => f.real !== "missing" && f.table !== f.real)
+				.map((f) => `${path} ${f.flag}: the table says ${f.table}, the command reads ${f.real}`);
+		});
+		expect(drift).toEqual([]);
+	});
+
+	test("the table allows no more arguments than its command takes, and no fewer than it needs", () => {
+		const drift = Object.entries(SERVED_FLAGS).flatMap(([path, rule]: [string, CommandRule]) => {
+			const cmd = node(path);
+			if (cmd === undefined) return [];
+			const args = cmd.registeredArguments;
+			const most = args.some((a) => a.variadic) ? Number.POSITIVE_INFINITY : args.length;
+			const least = args.filter((a) => a.required).length;
+			const { min, max } = rule.positionals;
+			return [
+				...(max > most ? [`${path}: the table allows ${max} arguments, the command takes ${most}`] : []),
+				...(min < least ? [`${path}: the table allows ${min} arguments, the command needs ${least}`] : []),
+			];
+		});
+		expect(drift).toEqual([]);
+	});
+
+	test("a variadic flag is passed on joined to its one value, so the command cannot take the words after it", () => {
+		const got = checkHostCommand("port release --json --lease l_abc 5000 6000");
+		expect(got.success && got.data.argv).toEqual(["port", "release", "--json", "--lease=l_abc", "5000", "6000"]);
+		expect(got.success && got.data.positionals).toEqual(["5000", "6000"]);
+		expect(got.success && got.data.values["--lease"]).toBe("l_abc");
+		// commander, given the same words: the lease flag holds one id and the ports stay arguments
+		const release = new Command()
+			.option("--json")
+			.option("--lease <id...>")
+			.argument("[ports...]")
+			.action(() => undefined);
+		release.parse(got.success ? got.data.argv.slice(2) : [], { from: "user" });
+		expect(release.opts().lease).toEqual(["l_abc"]);
+		expect(release.args).toEqual(["5000", "6000"]);
 	});
 
 	test("every subcommand of a served command is in the table or deliberately not served", () => {
