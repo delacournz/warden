@@ -136,7 +136,7 @@ async function attach(e: Env) {
  * The collector's log is a file in the session's directory, which is sent to whoever holds the device later: it names
  * no owner, wherever the session was started.
  */
-const LOG_VIEW: OwnerView = { kind: "remote" };
+const logView = (e: Env): OwnerView => ({ kind: "remote", salts: e.ctx.store() });
 
 type Cdp = Parameters<typeof startReactCapture>[0];
 
@@ -148,7 +148,7 @@ async function startReact(
 ): Promise<number | undefined> {
 	const started = await startReactCapture(cdp, { owner });
 	if (!started.success) {
-		e.deps.log(`react: ${viewReactError(started.error, LOG_VIEW).message}`);
+		e.deps.log(`react: ${viewReactError(started.error, logView(e)).message}`);
 		e.set("react", { state: "failed" });
 		return undefined;
 	}
@@ -189,7 +189,7 @@ async function stopReact(
 		owner,
 		hostWallMs,
 	});
-	if (!stopped.success) e.deps.log(`react: ${viewReactError(stopped.error, LOG_VIEW).message}`);
+	if (!stopped.success) e.deps.log(`react: ${viewReactError(stopped.error, logView(e)).message}`);
 	e.set("react", { state: stopped.success ? "stopped" : "failed" });
 }
 

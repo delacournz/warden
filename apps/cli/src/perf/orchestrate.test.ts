@@ -216,20 +216,21 @@ describe("startPerf", () => {
 			const again = await start();
 			if (again.success) throw new Error("the second start was not refused");
 			expect(again.error).toMatchObject({ code: "session_active", details: { sessionId: first.data.session.id } });
-			return { owner: again.error.details?.owner, text: JSON.stringify(again.error) };
+			const tag = ownerTag(bob, c.db.ownerTagSalt());
+			return { owner: again.error.details?.owner, text: JSON.stringify(again.error), tag };
 		}
 
 		test("another owner through a host reads bob only as a hash", async () => {
-			const { owner, text } = await refusedAs(hostOwnerEnv(alice));
+			const { owner, text, tag } = await refusedAs(hostOwnerEnv(alice));
 			expect(text).not.toContain("user-bob");
 			expect(text).not.toContain("mach-bob");
-			expect(owner).toBe(`other ${ownerTag(bob)}`);
+			expect(owner).toBe(`other ${tag}`);
 		});
 
 		test("a caller that cannot be read sees the hash too (fail closed)", async () => {
-			const { owner, text } = await refusedAs("not json");
+			const { owner, text, tag } = await refusedAs("not json");
 			expect(text).not.toContain("user-bob");
-			expect(owner).toBe(`other ${ownerTag(bob)}`);
+			expect(owner).toBe(`other ${tag}`);
 		});
 
 		test("bob, and the host's own user, see bob in full", async () => {
@@ -264,7 +265,7 @@ describe("startPerf", () => {
 			const { c, id } = await handedToAlice();
 			expect(perfSendRefusal(c, id)).toBeUndefined();
 			const bytes = await new Response(packPerfSession(c, id)).text();
-			expect(bytes).toContain(ownerTag(bob));
+			expect(bytes).toContain(ownerTag(bob, c.db.ownerTagSalt()));
 			for (const raw of ["user-bob", "mach-bob", "org-bob"]) expect(bytes).not.toContain(raw);
 		});
 

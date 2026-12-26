@@ -313,7 +313,9 @@ describe("runSessionCollector", () => {
 			h.deps.js.open = async () => ok({ ...runtime, close: () => undefined });
 			await runSessionCollector(h.c, h.perfDeps, h.deps, h.id, new AbortController().signal);
 			expect(states(h)).toMatchObject({ react: "failed" });
-			expect(h.log).toContain(`react: React profiling is already held by other ${ownerTag(bob)}`);
+			expect(h.log).toContain(
+				`react: React profiling is already held by other ${ownerTag(bob, h.c.db.ownerTagSalt())}`
+			);
 			expect(h.log.join("\n")).not.toContain("user-bob");
 		});
 

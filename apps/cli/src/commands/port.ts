@@ -128,13 +128,13 @@ async function release(ctx: CommandContext, ports: string[], opts: PortReleaseOp
 	if (!selector.success) return fail(ctx, "release", selector.error);
 	const res = releasePorts(ctx.store(), selector.data, opts.force ? {} : { onlyOwner: me() });
 	const lines = res.released.map((l) => color.green(`released ${portOf(l)} (${l.id})`));
-	const view = ownerViewOf(ctx.env);
+	const view = ownerViewOf(ctx.env, ctx.store());
 	const shown = { ...res, denied: res.denied.map((l) => viewLease(l, view)) };
 	emit(ctx, opts.json === true, shown, lines.length > 0 ? lines.join("\n") : color.dim("nothing released"));
 	for (const l of res.denied) {
 		warn(
 			ctx,
-			`port ${portOf(l)} is leased by ${describeOwnerFor(l.owner, ownerViewOf(ctx.env))} — use --force to release it`
+			`port ${portOf(l)} is leased by ${describeOwnerFor(l.owner, ownerViewOf(ctx.env, ctx.store()))} — use --force to release it`
 		);
 	}
 	for (const m of res.missing) reportError(ctx, "port release", `no port lease for ${m}`);
@@ -158,7 +158,7 @@ function lsRow(ctx: CommandContext, lease: Lease, shown: ViewedLease, now: numbe
 
 function ls(ctx: CommandContext, json: boolean): number {
 	const { color } = ctx.ui;
-	const view = ownerViewOf(ctx.env);
+	const view = ownerViewOf(ctx.env, ctx.store());
 	const stored = listPortLeases(ctx.store());
 	const leases = stored.map((l) => viewLease(l, view));
 	const now = ctx.now();

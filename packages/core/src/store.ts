@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { createHash, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { wardenHome } from "./home";
@@ -282,17 +282,20 @@ function hostOwnerKey(owner: HostOwner): string {
 }
 
 /**
- * A short, stable stand-in for an owner (12 hex chars of the owner key's sha256): what `ls --json` over
- * `__host-serve` shows in place of another owner's ids.
+ * A short stand-in for an owner (12 hex chars of an HMAC of the owner key): what `ls --json` over `__host-serve`
+ * shows in place of another owner's ids. `salt` is this store's own secret (`Store.ownerTagSalt`), so a tag is stable
+ * on one machine, differs on every other, and cannot be matched against a guessed pid, run id or machine id.
  */
-export function ownerTag(owner: Owner): string {
-	return ownerKeyTag(ownerKey(owner));
+export function ownerTag(owner: Owner, salt: string): string {
+	return ownerKeyTag(ownerKey(owner), salt);
 }
 
 /** `ownerTag` from an owner key already in hand (a `claim_keys` or `lease_events` row). */
-export function ownerKeyTag(key: string): string {
-	return createHash("sha256").update(`warden-owner:${key}`).digest("hex").slice(0, 12);
+export function ownerKeyTag(key: string, salt: string): string {
+	return createHmac("sha256", salt).update(`warden-owner:${key}`).digest("hex").slice(0, 12);
 }
+
+const OWNER_TAG_SALT_META = "owner_tag_salt";
 
 /** Why leases are being deleted when it is history worth logging (see `Store.deleteLeases`). */
 export type LeaseEnd = { type: "released" | "expired"; now: number };
@@ -509,6 +512,17 @@ export class Store {
 	/** Record the process a lease now lives with (an emulator launched after its port was leased). */
 	setLeasePid(id: string, pid: number): void {
 		this.db.query("UPDATE leases SET pid = ? WHERE id = ?").run(pid, id);
+	}
+
+	/** The secret `ownerTag` is keyed with: 32 random bytes, made the first time a tag is needed and never shown. */
+	ownerTagSalt(): string {
+		const known = this.getMeta(OWNER_TAG_SALT_META);
+		if (known !== undefined) return known;
+		// two processes may get here together: the first row wins and both read it back
+		this.db
+			.query("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)")
+			.run(OWNER_TAG_SALT_META, randomBytes(32).toString("hex"));
+		return this.getMeta(OWNER_TAG_SALT_META) ?? "";
 	}
 
 	getMeta(key: string): string | undefined {
