@@ -88,6 +88,8 @@ export type CheckedExtractOptions = SealOptions & {
 	asset: string;
 	/** a path inside the archive that must be there */
 	required: string;
+	/** what to do instead, appended to the error when `required` is not there */
+	missingHint?: string;
 };
 
 /**
@@ -97,7 +99,7 @@ export type CheckedExtractOptions = SealOptions & {
  * (`sealTree`) before it is moved into place.
  */
 export function checkedTarExtract(options: CheckedExtractOptions): ExtractAsset {
-	const { exec, asset, required, label } = options;
+	const { exec, asset, required, label, missingHint } = options;
 	return async (tgz, destDir): Promise<Result<void>> => {
 		const plain = checkPlainTarball(tgz);
 		if (!plain.success) return err(`${asset}: ${plain.error}`);
@@ -111,7 +113,9 @@ export function checkedTarExtract(options: CheckedExtractOptions): ExtractAsset 
 			const cmd = ["tar", "-xzf", archive, "-C", files];
 			const result = await exec(cmd);
 			if (result.exitCode !== 0) return err(execError(cmd, result));
-			if (!existsSync(join(files, required))) return err(`${asset} has no ${required}`);
+			if (!existsSync(join(files, required))) {
+				return err(`${asset} has no ${required}${missingHint === undefined ? "" : `; ${missingHint}`}`);
+			}
 			const sealed = sealTree(files, options);
 			if (!sealed.success) return err(`${asset}: ${sealed.error}`);
 			chmodSync(files, 0o755);

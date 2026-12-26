@@ -70,6 +70,18 @@ function countInput(ctx: CommandContext, udid: string): void {
 	}
 }
 
+/** For a host's device: why `command` cannot run on it, and how its failures read. */
+async function hostRefusals(
+	device: UiDevice,
+	command: string
+): Promise<{ refused?: UiError; explain: (error: UiError) => UiError }> {
+	const resource = device.lease.resource;
+	if (resource.kind !== "host-device") return { explain: (error) => error };
+	const { hostTooOld, hostVerbError } = await import("../hosts/driver");
+	const refused = hostVerbError(command);
+	return { ...(refused ? { refused } : {}), explain: (error) => hostTooOld(resource.host, command, error) };
+}
+
 /**
  * The shared frame of a `warden ui` subcommand: validate globals, resolve + lease-check the device, run
  * `work`, print the result as text or the `--json` envelope, return the exit code. Any throw becomes a
@@ -94,10 +106,8 @@ export async function runUi<C extends string>(
 			...(deps.pidAlive ? { pidAlive: deps.pidAlive } : {}),
 		});
 		if (!device.success) return reportError(ctx, report, device.error);
-		if (device.data.lease.resource.kind === "host-device") {
-			const refused = (await import("../hosts/driver")).hostVerbError(command);
-			if (refused) return reportError(ctx, report, refused);
-		}
+		const onHost = await hostRefusals(device.data, command);
+		if (onHost.refused) return reportError(ctx, report, onHost.refused);
 		const info = { udid: device.data.udid, platform: device.data.platform, name: device.data.name };
 		// a subcommand's `--app <id>` names an app on this device: checked once here, for every subcommand
 		const app = typeof opts.app === "string" ? checkAppId(opts.app, device.data.platform, "--app") : undefined;
@@ -114,7 +124,7 @@ export async function runUi<C extends string>(
 		};
 		try {
 			const done = await work(device.data, { timeoutMs: timeout.data, record: opts.record, deps, driver });
-			if (!done.success) return reportError(ctx, report, done.error, info);
+			if (!done.success) return reportError(ctx, report, onHost.explain(done.error), info);
 			const attachedTo = beside(device.data) ? device.data.lease.id : undefined;
 			return reportOk(ctx, report, attachedTo === undefined ? done.data : { ...done.data, attachedTo });
 		} finally {

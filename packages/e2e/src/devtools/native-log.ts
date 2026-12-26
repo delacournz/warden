@@ -7,10 +7,13 @@ import { androidTail, iosTail, unresolvedShare } from "./native-log-tail";
 
 export const NATIVE_LOG = "native.log";
 
-/** The app a failing attempt ran: `native.log` and crash reports are read for it only. */
+/**
+ * The app a failing attempt ran: `native.log` and crash reports are read for it only. Without one, the whole device's
+ * log and every crash report in the window.
+ */
 export type NativeTarget =
-	| { platform: "ios"; udid: string; bundleId: string }
-	| { platform: "android"; serial: string; pkg: string };
+	| { platform: "ios"; udid: string; bundleId?: string }
+	| { platform: "android"; serial: string; pkg?: string };
 
 export type CrashReport = { name: string; mtimeMs: number };
 
@@ -36,7 +39,11 @@ export type NativeLogWindow = {
 	/** when the attempt started (ms since epoch) */
 	sinceMs: number;
 	nowMs: number;
+	/** nothing logged or crashed before this is read, slack included (the caller's lease began then) */
+	floorMs?: number;
 	timeoutMs?: number;
+	/** `error` keeps errors and faults only (crash reports and the crash buffer are kept whole); default everything */
+	level?: "all" | "error";
 };
 
 export type NativeCapture = {
@@ -76,6 +83,8 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const SLACK_S = 5;
 /** keep the tail of a runaway log */
 const MAX_BYTES = 2_000_000;
+/** room the truncation marker takes out of a cap */
+const MARKER_BYTES = 120;
 
 export function realNativeFs(): NativeFs {
 	return {
@@ -102,8 +111,30 @@ export function realNativeLogDeps(exec: Exec, adb: string): NativeLogDeps {
 	return { exec, adb, fs: realNativeFs(), reportsDir: join(homedir(), "Library", "Logs", "DiagnosticReports") };
 }
 
-function tail(text: string): string {
-	return text.length > MAX_BYTES ? text.slice(text.length - MAX_BYTES) : text;
+const marker = (cut: number, where: "start" | "end", cap: number): string =>
+	`--- truncated: ${cut} bytes cut from the ${where}, cap ${cap} bytes ---`;
+
+/** A byte that continues a UTF-8 sequence: never cut in front of one. */
+const continues = (byte: number | undefined): boolean => ((byte ?? 0) & 0xc0) === 0x80;
+
+/** The end of `text` within `cap` UTF-8 bytes, starting on a whole line where it can, marked when cut. */
+export function keepTail(text: string, cap: number): string {
+	const bytes = Buffer.from(text, "utf8");
+	if (bytes.length <= cap) return text;
+	const from = bytes.length - Math.max(cap - MARKER_BYTES, 0);
+	const newline = bytes.indexOf(10, from);
+	let start = newline >= 0 && newline + 1 < bytes.length ? newline + 1 : from;
+	while (start < bytes.length && continues(bytes[start])) start += 1;
+	return `${marker(start, "start", cap)}\n${bytes.subarray(start).toString("utf8")}`;
+}
+
+/** The start of `text` within `cap` UTF-8 bytes, marked when cut. */
+export function keepHead(text: string, cap: number): string {
+	const bytes = Buffer.from(text, "utf8");
+	if (bytes.length <= cap) return text;
+	let end = Math.max(cap - MARKER_BYTES, 0);
+	while (end > 0 && continues(bytes[end])) end -= 1;
+	return `${bytes.subarray(0, end).toString("utf8")}\n${marker(bytes.length - end, "end", cap)}\n`;
 }
 
 function failed(what: string, res: ExecResult): string {
@@ -111,17 +142,21 @@ function failed(what: string, res: ExecResult): string {
 }
 
 /** `Example.app/Info.plist` → `CFBundleExecutable`, the process name `log show` filters on. */
-async function iosProcessName(target: Extract<NativeTarget, { platform: "ios" }>, exec: Exec, timeoutMs: number) {
-	const container = await exec(["xcrun", "simctl", "get_app_container", target.udid, target.bundleId, "app"], {
-		timeoutMs,
-	});
+async function iosProcessName(udid: string, bundleId: string, exec: Exec, timeoutMs: number) {
+	const container = await exec(["xcrun", "simctl", "get_app_container", udid, bundleId, "app"], { timeoutMs });
 	const app = container.stdout.trim();
-	if (container.exitCode !== 0 || !app) return { error: failed(`app container of ${target.bundleId}`, container) };
+	if (container.exitCode !== 0 || !app) return { error: failed(`app container of ${bundleId}`, container) };
 	const name = await exec(["plutil", "-extract", "CFBundleExecutable", "raw", "-o", "-", join(app, "Info.plist")], {
 		timeoutMs,
 	});
 	const exe = name.stdout.trim();
 	return name.exitCode === 0 && exe ? { exe } : { error: failed("CFBundleExecutable", name) };
+}
+
+function iosPredicate(exe: string | undefined, level: NativeLogWindow["level"]): string | undefined {
+	const severe = "messageType == error OR messageType == fault";
+	if (exe === undefined) return level === "error" ? severe : undefined;
+	return level === "error" ? `process == "${exe}" AND (${severe})` : `process == "${exe}"`;
 }
 
 async function iosNativeLog(
@@ -131,12 +166,18 @@ async function iosNativeLog(
 	timeoutMs: number
 ): Promise<NativeCapture> {
 	const capture: NativeCapture = { files: [], problems: [], tail: [] };
-	const proc = await iosProcessName(target, deps.exec, timeoutMs);
-	if (proc.error !== undefined || proc.exe === undefined) {
-		capture.problems.push(`native log: ${proc.error ?? "unknown process"}`);
+	const proc =
+		target.bundleId === undefined
+			? { exe: undefined, error: undefined }
+			: await iosProcessName(target.udid, target.bundleId, deps.exec, timeoutMs);
+	if (proc.error !== undefined) {
+		capture.problems.push(`native log: ${proc.error}`);
 		return capture;
 	}
-	const seconds = Math.ceil((win.nowMs - win.sinceMs) / 1000) + SLACK_S;
+	const asked = Math.ceil((win.nowMs - win.sinceMs) / 1000) + SLACK_S;
+	const seconds =
+		win.floorMs === undefined ? asked : Math.max(Math.min(asked, Math.floor((win.nowMs - win.floorMs) / 1000)), 1);
+	const predicate = iosPredicate(proc.exe, win.level);
 	const show = await deps.exec(
 		[
 			"xcrun",
@@ -148,16 +189,16 @@ async function iosNativeLog(
 			"--style",
 			"ndjson",
 			"--info",
-			"--debug",
+			// every process at debug level is far more than the cap keeps
+			...(proc.exe === undefined ? [] : ["--debug"]),
 			"--last",
 			`${seconds}s`,
-			"--predicate",
-			`process == "${proc.exe}"`,
+			...(predicate === undefined ? [] : ["--predicate", predicate]),
 		],
 		{ timeoutMs }
 	);
 	if (show.exitCode === 0) {
-		deps.fs.write(join(win.dir, NATIVE_LOG), tail(show.stdout));
+		deps.fs.write(join(win.dir, NATIVE_LOG), keepTail(show.stdout, MAX_BYTES));
 		capture.files.push(NATIVE_LOG);
 		capture.tail = iosTail(show.stdout);
 		const { unresolved, total } = unresolvedShare(show.stdout);
@@ -169,12 +210,21 @@ async function iosNativeLog(
 	} else {
 		capture.problems.push(`native log: ${failed("log show", show)}`);
 	}
-	for (const report of deps.fs.listReports(deps.reportsDir)) {
-		if (!report.name.startsWith(proc.exe) || !report.name.endsWith(".ips") || report.mtimeMs < win.sinceMs) continue;
+	// oldest first: `readdir` order is not age order
+	for (const report of [...deps.fs.listReports(deps.reportsDir)].sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+		if (!report.name.startsWith(proc.exe ?? "") || !report.name.endsWith(".ips") || report.mtimeMs < win.sinceMs)
+			continue;
 		deps.fs.copy(join(deps.reportsDir, report.name), join(win.dir, report.name));
 		capture.files.push(report.name);
 	}
 	return capture;
+}
+
+/** `--pid` of the running app; none when it is gone (the whole log then holds its last lines). */
+async function androidPidArg(serial: string, pkg: string, deps: NativeLogDeps, timeoutMs: number): Promise<string[]> {
+	const pid = await deps.exec(adbShellArgv([deps.adb, "-s", serial], ["pidof", pkg]), { timeoutMs });
+	const first = pid.stdout.trim().split(/\s+/)[0] ?? "";
+	return pid.exitCode === 0 && /^\d+/.test(first) ? [`--pid=${first}`] : [];
 }
 
 async function androidNativeLog(
@@ -185,21 +235,25 @@ async function androidNativeLog(
 ): Promise<NativeCapture> {
 	const capture: NativeCapture = { files: [], problems: [], tail: [] };
 	const adb = (...args: string[]) => deps.exec([deps.adb, "-s", target.serial, ...args], { timeoutMs });
-	const pid = await deps.exec(adbShellArgv([deps.adb, "-s", target.serial], ["pidof", target.pkg]), { timeoutMs });
-	const pidArg =
-		pid.exitCode === 0 && /^\d+/.test(pid.stdout.trim()) ? [`--pid=${pid.stdout.trim().split(/\s+/)[0]}`] : [];
-	const since = ((win.sinceMs - SLACK_S * 1000) / 1000).toFixed(3);
-	const main = await adb("logcat", "-d", "-v", "epoch", ...pidArg, "-T", since);
-	const crash = await adb("logcat", "-d", "-b", "crash", "-v", "epoch");
+	const pidArg = target.pkg === undefined ? [] : await androidPidArg(target.serial, target.pkg, deps, timeoutMs);
+	const epoch = (ms: number) => (ms / 1000).toFixed(3);
+	const since = epoch(Math.max(win.sinceMs - SLACK_S * 1000, win.floorMs ?? 0));
+	const severity = win.level === "error" ? ["*:E"] : [];
+	// the crash buffer first: it is small, and a slow main log must not leave it without time
+	const floor = win.floorMs === undefined ? [] : ["-T", epoch(win.floorMs)];
+	const crash = await adb("logcat", "-d", "-b", "crash", "-v", "epoch", ...floor);
+	const main = await adb("logcat", "-d", "-v", "epoch", ...pidArg, "-T", since, ...severity);
 	if (main.exitCode !== 0 && crash.exitCode !== 0) {
 		capture.problems.push(`native log: ${failed("logcat", main)}`);
 		return capture;
 	}
+	// the crash buffer alone is not the log: say why the rest is missing
+	if (main.exitCode !== 0) capture.problems.push(`native log: ${failed("logcat", main)}`);
 	const sections = [
 		main.exitCode === 0 ? main.stdout : "",
 		crash.exitCode === 0 ? `--- crash buffer ---\n${crash.stdout}` : "",
 	];
-	deps.fs.write(join(win.dir, NATIVE_LOG), tail(sections.filter(Boolean).join("\n")));
+	deps.fs.write(join(win.dir, NATIVE_LOG), keepTail(sections.filter(Boolean).join("\n"), MAX_BYTES));
 	capture.files.push(NATIVE_LOG);
 	capture.tail = androidTail(sections.filter(Boolean).join("\n"));
 	return capture;

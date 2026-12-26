@@ -504,7 +504,8 @@ describe("warden claim --remote", () => {
 			expect(viewer.spawns[0]?.cmd).toEqual(["/dev/warden-viewer"]);
 			expect(viewer.stdin[0]).toMatchObject({ deviceId: "rd1", scope: "drive", title: "iphone-17 · warden" });
 			expect(server.viewerTokens[0]?.ttlS).toBeUndefined();
-			expect(() => JSON.parse(c.stdout.join("\n"))).not.toThrow();
+			// the command holds the viewer open, so the whole document is the first line
+			expect(JSON.parse(c.stdout.join("\n").split("\n")[0] ?? "")).toMatchObject({ remoteIds: ["rd1"] });
 		} finally {
 			c.cleanup();
 		}

@@ -361,6 +361,21 @@ describe("open", () => {
 		expect(h.closedBy()).toBeUndefined();
 	});
 
+	test("output larger than a relay frame is split, every byte in order", async () => {
+		const h = harness();
+		h.open();
+		open(h, 1);
+		await flush();
+		const text = Array.from({ length: 300_000 }, (_, i) => `${i}\n`).join("") + "x".repeat(RELAY_LIMITS.maxFrameBytes);
+		h.stub.procs[0]?.stdoutWrite(text);
+		h.stub.procs[0]?.exit(0);
+		await flush();
+		const frames = h.sent.filter((f): f is Uint8Array => typeof f !== "string");
+		expect(frames.length).toBeGreaterThan(1);
+		expect(Math.max(...frames.map((f) => f.byteLength))).toBeLessThanOrEqual(RELAY_LIMITS.maxFrameBytes);
+		expect(Buffer.concat(frames.map((f) => decodeData(f)?.payload ?? new Uint8Array())).toString()).toBe(text);
+	});
+
 	test("an open on a live channel id is dropped; the running process is untouched", async () => {
 		const h = harness();
 		h.open();

@@ -15,6 +15,7 @@ import a11yMd from "../../../skills/warden/references/a11y.md" with { type: "tex
 import authoringMd from "../../../skills/warden/references/authoring.md" with { type: "text" };
 import cloudMd from "../../../skills/warden/references/cloud.md" with { type: "text" };
 import hostsMd from "../../../skills/warden/references/hosts.md" with { type: "text" };
+import nativeMd from "../../../skills/warden/references/native.md" with { type: "text" };
 import perfMd from "../../../skills/warden/references/perf.md" with { type: "text" };
 import physicalMd from "../../../skills/warden/references/physical.md" with { type: "text" };
 import specsMd from "../../../skills/warden/references/specs.md" with { type: "text" };
@@ -41,6 +42,7 @@ export const SKILL_PATHS = [
 	"references/suites.md",
 	"references/cloud.md",
 	"references/hosts.md",
+	"references/native.md",
 	"references/troubleshooting.md",
 ] as const;
 export type SkillPath = (typeof SKILL_PATHS)[number];
@@ -56,6 +58,7 @@ export const SKILL_FILES: Readonly<Record<SkillPath, string>> = {
 	"references/suites.md": suitesMd,
 	"references/cloud.md": cloudMd,
 	"references/hosts.md": hostsMd,
+	"references/native.md": nativeMd,
 	"references/troubleshooting.md": troubleshootingMd,
 };
 

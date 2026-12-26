@@ -4,7 +4,9 @@
  * faked. `__host-serve` re-runs this file for the served command. `WARDEN_TEST_EVENTS` names a file each fake appends
  * what happened to, one line each.
  */
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { type NativeLogDeps, realNativeFs } from "@delacour/warden-e2e/devtools/native-log";
 import { el, fakeDriver, snapshotOf } from "@delacour/warden-e2e/driver/driver.testing";
 import { ok } from "@delacour/warden-types/result";
 import { main } from "../cli";
@@ -27,6 +29,31 @@ const driver = () =>
 		platform: "ios",
 		id: "SIM-1",
 	});
+
+/** Bytes the fake device's log and its one crash report hold: each over the cap, so the reply is as large as it gets. */
+export const HOST_LOG_BYTES = 3_000_000;
+
+/** A device log and a crash report of SIM-1, as `simctl` and the reports directory would give them. */
+function fakeNativeLog(): NativeLogDeps {
+	const reportsDir = join(process.env.WARDEN_HOME ?? "", "reports");
+	mkdirSync(reportsDir, { recursive: true });
+	const line = `${"x".repeat(99)}\n`;
+	writeFileSync(
+		join(reportsDir, "Demo-1.ips"),
+		`{"coalitionName":"com.apple.CoreSimulator.SimDevice.SIM-1"}\n${line.repeat(HOST_LOG_BYTES / 100)}`
+	);
+	return {
+		exec: async (cmd) => {
+			const joined = cmd.join(" ");
+			if (joined.includes("get_app_container")) return { exitCode: 0, stdout: "/data/Demo.app\n", stderr: "" };
+			if (cmd[0] === "plutil") return { exitCode: 0, stdout: "Demo\n", stderr: "" };
+			return { exitCode: 0, stdout: line.repeat(HOST_LOG_BYTES / 100), stderr: "" };
+		},
+		adb: "adb",
+		fs: realNativeFs(),
+		reportsDir,
+	};
+}
 
 /** Prints {@link TICKS} numbered lines, echoes each stdin line back inside one, and runs until its stdin ends. */
 function fakePublisher(): PublisherProcess {
@@ -72,7 +99,7 @@ function fakePublisher(): PublisherProcess {
 const fakes: Record<string, () => Promise<(typeof COMMANDS)[number]["load"]>> = {
 	"__driver-serve": async () => {
 		const { createDriverServeCommand } = await import("../commands/driver-serve");
-		return async () => createDriverServeCommand({ openDriver: async () => ok(driver()) });
+		return async () => createDriverServeCommand({ openDriver: async () => ok(driver()), nativeLog: fakeNativeLog() });
 	},
 	"__device-stream": async () => {
 		const { createDeviceStreamCommand } = await import("../commands/device-stream");

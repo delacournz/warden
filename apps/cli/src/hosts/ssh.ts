@@ -1,32 +1,83 @@
 import { createHash } from "node:crypto";
+import { accessSync, constants, lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ClaimErrorCode } from "@delacour/warden-core/claim-errors";
 import type { HostRecord, SshTarget } from "@delacour/warden-core/hosts/registry";
+import { ensurePrivateDir, nodePrivateFs, privateTmpDir } from "@delacour/warden-core/private-fs";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { selfCommand } from "../self-command";
 
-/** Where a host's pinned `known_hosts` and the shared control sockets live under `$WARDEN_HOME`. */
+/** Where a host's pinned `known_hosts` lives under `$WARDEN_HOME`. */
 export function hostKnownHosts(home: string, name: string): string {
 	return join(home, "hosts", `${name}.known_hosts`);
 }
 
-export function hostControlDir(home: string): string {
-	return join(home, "hosts", "cm");
-}
-
-/** macOS caps a unix socket path at 104 bytes; the name is `<8 hex>-%C`, and `%C` expands to 40 hex characters. */
+/**
+ * macOS caps a unix socket path at 104 bytes (Linux 108), and ssh appends `.<16 chars>` while it creates the control
+ * socket.
+ */
 const SOCKET_PATH_MAX = 104;
-const CONTROL_NAME_LEN = 50;
+const SSH_SUFFIX_LEN = 17;
+const CONTROL_NAME_LEN = 16;
 
 /**
- * The control socket's name. `%C` hashes host, port and user but not the key, so it carries the identity too: the
- * setup shell key's master must never carry a granted key's calls (those must go through the forced command).
+ * The control socket's name: one per home and host identity. The key is part of it, so the setup shell key's master
+ * never carries a granted key's calls (those must go through the forced command), and so are the home and the host
+ * name, because a long home shares the fallback directory and each host pins its own `known_hosts`.
  */
-function controlName(identity: string | undefined): string {
-	return `${createHash("sha256")
-		.update(identity ?? "")
-		.digest("hex")
-		.slice(0, 8)}-%C`;
+function controlName(host: HostRecord, home: string): string {
+	const { user, hostname, port } = host.ssh;
+	const identity = [home, host.name, host.identity, user, hostname, port, host.jump, host.proxyCommand];
+	return createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, CONTROL_NAME_LEN);
+}
+
+function fitsSocket(dir: string): boolean {
+	return Buffer.byteLength(dir) + 1 + CONTROL_NAME_LEN + SSH_SUFFIX_LEN < SOCKET_PATH_MAX;
+}
+
+/**
+ * The per-user socket directory, private to `uid`. One others could write to is refused rather than tightened: a
+ * socket may already have been planted in it.
+ */
+function usableSharedDir(dir: string, uid: number): boolean {
+	try {
+		if ((lstatSync(dir).mode & 0o022) !== 0) return false;
+	} catch {
+		// not there yet: `ensurePrivateDir` makes it
+	}
+	return ensurePrivateDir(dir, { noFollow: true }, { ...nodePrivateFs, uid: () => uid }).success;
+}
+
+/**
+ * `$WARDEN_HOME/hosts/cm`, made if need be. ssh exits 255 when it cannot bind its control socket, so a directory that
+ * cannot be made or written means no shared connection.
+ */
+function usableOwnDir(dir: string): boolean {
+	try {
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		accessSync(dir, constants.W_OK | constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Where this host's shared connection keeps its socket, with the directory made: `$WARDEN_HOME/hosts/cm`, or the
+ * per-user socket directory (`privateTmpDir`) when the home is too long for a socket path. Undefined = no safe place,
+ * so no shared connection.
+ */
+function controlSocketPath(host: HostRecord, opts: SshArgvOptions): string | undefined {
+	const name = controlName(host, opts.home);
+	const own = join(opts.home, "hosts", "cm");
+	if (fitsSocket(own)) {
+		return usableOwnDir(own) ? join(own, name) : undefined;
+	}
+	const uid = opts.uid ?? process.getuid?.();
+	if (uid === undefined) return undefined;
+	const root = opts.socketRoot;
+	const shared = root === undefined ? privateTmpDir() : join(root, `warden-${uid}`);
+	return fitsSocket(shared) && usableSharedDir(shared, uid) ? join(shared, name) : undefined;
 }
 
 const HOSTNAME = /^[A-Za-z0-9._:%[\]-]+$/;
@@ -137,6 +188,9 @@ export type SshArgvOptions = {
 	control?: boolean;
 	/** `-R` / `-L` / `-N` arguments (warden dev --host) */
 	forwards?: readonly string[];
+	/** where a long home puts its control socket (default `/tmp`) and who must own it (default: this user) */
+	socketRoot?: string;
+	uid?: number;
 };
 
 /**
@@ -171,16 +225,9 @@ export function sshArgv(host: HostRecord, cmd: readonly string[], opts: SshArgvO
 		"LogLevel=ERROR",
 	];
 	if (host.identity !== undefined) argv.push("-i", host.identity, "-o", "IdentitiesOnly=yes");
-	const controlDir = hostControlDir(opts.home);
-	if (opts.control !== false && controlDir.length + 1 + CONTROL_NAME_LEN < SOCKET_PATH_MAX) {
-		argv.push(
-			"-o",
-			"ControlMaster=auto",
-			"-o",
-			`ControlPath=${join(controlDir, controlName(host.identity))}`,
-			"-o",
-			"ControlPersist=60s"
-		);
+	const controlPath = opts.control === false ? undefined : controlSocketPath(host, opts);
+	if (controlPath !== undefined) {
+		argv.push("-o", "ControlMaster=auto", "-o", `ControlPath=${controlPath}`, "-o", "ControlPersist=60s");
 	}
 	if (host.proxyCommand !== undefined) argv.push("-o", `ProxyCommand=${host.proxyCommand}`);
 	if (host.jump !== undefined) argv.push("-J", host.jump);

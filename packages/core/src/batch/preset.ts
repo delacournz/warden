@@ -2,6 +2,7 @@ import { isAbsolute, resolve } from "node:path";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { appSwitches, type InstallMode } from "../builds/app-option.schema";
 import { findWardenConfig } from "../builds/config";
+import type { BuildKind } from "../builds/kinds";
 import type { Platform } from "../types";
 import type { BatchPresetConfig } from "./preset.schema";
 
@@ -36,6 +37,8 @@ export type BatchPreset = {
 	resetKeychain?: true;
 	/** `app: { variant }`: install that project variant's build */
 	variant?: string;
+	/** `app: { kind }`: read by `batch --host`, which must know a dev build is asked for */
+	kind?: BuildKind;
 	retry?: number;
 	passes?: number;
 	env?: Record<string, string>;
@@ -96,7 +99,7 @@ function resolvePreset(
 		label,
 		...rest
 	} = preset;
-	const { app, installMode, resetKeychain, variant } = appSwitches(appOption);
+	const { app, installMode, resetKeychain, variant, kind } = appSwitches(appOption);
 	const jobs = jobsSource(preset, cwd);
 	return {
 		...rest,
@@ -107,6 +110,7 @@ function resolvePreset(
 		...(installMode !== undefined ? { installMode } : {}),
 		...(resetKeychain ? { resetKeychain } : {}),
 		...(variant !== undefined ? { variant } : {}),
+		...(kind !== undefined ? { kind } : {}),
 		...(projectRoot !== undefined ? { projectRoot } : {}),
 		...pathFields({ serveReady, record, logs }, cwd),
 		...(jobs ? { jobs } : {}),

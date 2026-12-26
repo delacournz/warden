@@ -141,6 +141,30 @@ describe("failures", () => {
 	});
 });
 
+describe("failures on a host's device", () => {
+	const host = { WARDEN_HOST: "studio", WARDEN_HOST_DRIVER: '["ssh","studio"]' };
+	const outcomes = (run: Run) => run.results.map((r) => [r.title.at(-1), r.status, r.error?.message]);
+
+	test("native.log from the host sits beside screen-at-failure.txt, its tail printed", async () => {
+		const run = await runSpec("throws", { ...host, FIXTURE_DEVICE_LOG: "ok" });
+		const { artifacts } = byTitle(run, "throws an E2eError");
+		expect(artifacts?.files).toEqual(["failure.png", "native.log", "screen-at-failure.txt", "trace.jsonl"].sort());
+		expect(readFileSync(join(artifacts?.dir ?? "", "native.log"), "utf8")).toBe("host log\n");
+		expect(run.stdout).toContain("error from the host");
+	});
+
+	test("a host too old to send it changes no result and leaves a note", async () => {
+		const [now, old] = await Promise.all([
+			runSpec("throws", { ...host, FIXTURE_DEVICE_LOG: "ok" }),
+			runSpec("throws", { ...host, FIXTURE_DEVICE_LOG: "old" }),
+		]);
+		expect(old.exitCode).toBe(now.exitCode);
+		expect(outcomes(old)).toEqual(outcomes(now));
+		const dir = byTitle(old, "throws an E2eError").artifacts?.dir ?? "";
+		expect(readFileSync(join(dir, "native.log"), "utf8")).toContain("too old");
+	});
+});
+
 describe("deadline", () => {
 	test("a never-answering step and a never-settling body time out; the next test starts clean", async () => {
 		const run = await runSpec("timeout");

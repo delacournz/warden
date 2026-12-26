@@ -555,7 +555,7 @@ describe("a device on a host (WARDEN_HOST_DRIVER)", () => {
 		return calls;
 	}
 
-	test("makes no local device call, wires neither native log nor HID recovery, and says so once", async () => {
+	test("makes no local device call and wires neither the local native log nor HID recovery", async () => {
 		const calls = recordingDefaults();
 		const lines: string[] = [];
 		const session = createSession({
@@ -572,9 +572,7 @@ describe("a device on a host (WARDEN_HOST_DRIVER)", () => {
 		expect(calls).toEqual([]);
 		expect(session.nativeLog).toBeUndefined();
 		expect(session.recoverHid).toBeUndefined();
-		expect(lines).toEqual([
-			"native log: not collected for a device on a host (studio): a failure has no native.log or crash reports",
-		]);
+		expect(lines).toEqual([]);
 		await session.close();
 	});
 
