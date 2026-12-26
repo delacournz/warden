@@ -15,6 +15,9 @@ import {
  * `policy` (when given) as the host connects, keeps every control frame the host sent in `hostFrames` and the size of
  * every data frame in `dataFrames`, and tells the host to end (`exit`) a channel whose dial went away mid-command.
  *
+ * Flow control: once the socket a data frame went to is more than a quarter of `bufferMaxBytes` behind, that
+ * channel's sender is told `flow send: false`, and `send: true` once it is back under.
+ *
  * It never loses a frame silently: a channel whose peer is more than `bufferMaxBytes` behind, or whose frame `send`
  * reports dropped, fails with a `RELAY` error. (Past its `backpressureLimit` Bun drops the message and only says so
  * in the return value: an upload arrived with a hole in it.)
@@ -23,8 +26,14 @@ import {
 type DialRole = { role: "dial"; machine: string; ch?: number };
 type Role = { role: "host" } | DialRole | { role: "refused"; error: string };
 
-/** how far a peer may fall behind before the channel writing to it is failed (an app upload is a few hundred MiB) */
-const DEFAULT_BUFFER_MAX_BYTES = 1024 ** 3;
+/** how far a peer may fall behind before the channel writing to it is failed */
+const DEFAULT_BUFFER_MAX_BYTES = 16 * 1024 * 1024;
+
+/** how often a held sender is looked at again, besides on `drain` */
+const RELEASE_POLL_MS = 20;
+
+/** which way data goes: a `runner`-bound channel's sender is its dial, a `caller`-bound one's is the uplink */
+type Toward = "runner" | "caller";
 
 export type FakeRelay = {
 	/** the http base (`GET /v1/hosts`, laptop dials) */
@@ -58,7 +67,7 @@ export function startFakeRelay(o: {
 	 * a string is sent as is (a frame from a newer relay, say)
 	 */
 	refuseDials?: Extract<RelayControl, { t: "error" }> | string;
-	/** default 1 GiB */
+	/** default 16 MiB */
 	bufferMaxBytes?: number;
 	/** end this many dials the way a restarting relay does, right after their `open`: one `error` frame, then a 1012 close */
 	restartDials?: number;
@@ -74,22 +83,50 @@ export function startFakeRelay(o: {
 	const dataFrames: FakeRelay["dataFrames"] = [];
 	const org = o.org === undefined ? "org-1" : o.org;
 	const bufferMaxBytes = o.bufferMaxBytes ?? DEFAULT_BUFFER_MAX_BYTES;
+	const lowMarkBytes = bufferMaxBytes / 4;
+	/** channels whose sender was told to stop, by the direction of their data */
+	const held: Record<Toward, Set<number>> = { runner: new Set(), caller: new Set() };
 	let nextCh = 1;
+	const targetOf = (ch: number, to: Toward) => (to === "runner" ? host : dialsByCh.get(ch));
+	const tell = (ch: number, to: Toward, send: boolean) => {
+		if (to === "runner") dialsByCh.get(ch)?.send(encodeControl({ t: "flow", send }));
+		else host?.send(encodeControl({ t: "flow", ch, send }));
+	};
+	const forget = (ch: number) => {
+		held.runner.delete(ch);
+		held.caller.delete(ch);
+	};
+	const release = () => {
+		for (const to of ["runner", "caller"] as const) {
+			for (const ch of held[to]) {
+				const target = targetOf(ch, to);
+				if (target !== undefined && target.getBufferedAmount() > lowMarkBytes) continue;
+				held[to].delete(ch);
+				if (target !== undefined) tell(ch, to, true);
+			}
+		}
+	};
+	const releasing = setInterval(release, RELEASE_POLL_MS);
+	releasing.unref();
 	/** end channel `ch` both ways, saying which side lost a frame: the dial gets the reason, the host an `exit` */
-	const fail = (ch: number, to: "runner" | "caller") => {
+	const fail = (ch: number, to: Toward) => {
 		const dial = dialsByCh.get(ch);
 		if (dial === undefined) return;
 		dialsByCh.delete(ch);
+		forget(ch);
 		const message = `the fake relay's buffer is full: a frame to the ${to} would have been dropped`;
 		dial.send(encodeControl({ t: "error", code: "RELAY", message }));
 		dial.close(1011, message.slice(0, 120));
 		if (host?.send(encodeControl({ t: "exit", ch, code: 255 })) === 0) host.close(1011, message.slice(0, 120));
 	};
-	const forward = (ch: number, to: "runner" | "caller", frame: string | Uint8Array) => {
-		const target = to === "runner" ? host : dialsByCh.get(ch);
+	const forward = (ch: number, to: Toward, frame: string | Uint8Array) => {
+		const target = targetOf(ch, to);
 		if (target === undefined) return;
 		// judged before the send, so the `error` / `exit` behind a lagging peer still fits under Bun's own limit
-		if (target.getBufferedAmount() > bufferMaxBytes || target.send(frame) === 0) fail(ch, to);
+		if (target.getBufferedAmount() > bufferMaxBytes || target.send(frame) === 0) return fail(ch, to);
+		if (typeof frame === "string" || held[to].has(ch) || target.getBufferedAmount() <= lowMarkBytes) return;
+		held[to].add(ch);
+		tell(ch, to, false);
 	};
 	const onHost = (message: string | Buffer) => {
 		if (typeof message !== "string") {
@@ -103,6 +140,7 @@ export function startFakeRelay(o: {
 		if (c?.t === "exit" && c.ch !== undefined) {
 			forward(c.ch, "caller", JSON.stringify({ t: "exit", code: c.code }));
 			dialsByCh.delete(c.ch);
+			forget(c.ch);
 		}
 	};
 	let restarts = o.restartDials ?? 0;
@@ -205,10 +243,12 @@ export function startFakeRelay(o: {
 				if (ws.data.role === "host") onHost(message);
 				else if (ws.data.role === "dial") onDial(ws, ws.data, message);
 			},
+			drain: release,
 			close(ws) {
 				if (ws.data.role === "host") host = undefined;
 				// the caller left while its command still ran: the relay ends that channel on the host
 				if (ws.data.role === "dial" && ws.data.ch !== undefined && dialsByCh.delete(ws.data.ch)) {
+					forget(ws.data.ch);
 					host?.send(encodeControl({ t: "exit", ch: ws.data.ch, code: 255 }));
 				}
 			},
@@ -221,7 +261,10 @@ export function startFakeRelay(o: {
 		dials,
 		hostFrames,
 		dataFrames,
-		stop: () => server.stop(true),
+		stop: () => {
+			clearInterval(releasing);
+			server.stop(true);
+		},
 	};
 }
 
