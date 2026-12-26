@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { canReadDeviceLog, deviceLogReplySchema, writeDeviceLog } from "@delacour/warden-e2e/devtools/device-log";
 import { NATIVE_LOG } from "@delacour/warden-e2e/devtools/native-log";
-import { logLines } from "@delacour/warden-e2e/devtools/native-log-tail";
+import { logLines, shortenLine } from "@delacour/warden-e2e/devtools/native-log-tail";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { parseSince } from "./broker-client";
@@ -128,7 +128,10 @@ export async function hostLogs(
 			total: matched.length,
 			lines,
 		},
-		text: lines.length > 0 ? lines.join("\n") : `no matching lines (full log: ${file})`,
+		text:
+			lines.length > 0
+				? lines.map((line) => shortenLine(line, grep)).join("\n")
+				: `no matching lines (full log: ${file})`,
 		warnings: log.startsWith("--- truncated:")
 			? [
 					...written.problems,

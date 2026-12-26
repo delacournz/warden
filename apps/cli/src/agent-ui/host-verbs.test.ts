@@ -206,6 +206,28 @@ describe("warden ui logs on a host's device", () => {
 		expect(out(ctx).warnings).toEqual([expect.stringContaining("older lines were cut")]);
 	});
 
+	const far = `${"x".repeat(600)} NEEDLE ${"y".repeat(600)}`;
+	test.each([
+		["ios", JSON.stringify({ eventType: "logEvent", timestamp: "2026-12-25 10:00:01.000", eventMessage: far })],
+		["android", `1000.000  100  100 I Demo: ${far}`],
+	] as const)(
+		"--grep finds text far into a %s line; --json has it whole, the print shows around it",
+		async (platform, line) => {
+			const { ctx } = hostContext(platform);
+			// each verb closes its driver
+			const driver = () => served(() => ({ success: true, data: { ...reply, log: `${line}\n`, problems: [] } }));
+			await uiLogs(ctx, depsWith(await driver()), [], { json: true, record: false, grep: "needle" });
+			const { total, lines } = out(ctx).result;
+			expect(total).toBe(1);
+			expect(lines[0]).toContain(far);
+			ctx.stdout.length = 0;
+			await uiLogs(ctx, depsWith(await driver()), [], { record: false, grep: "needle" });
+			const printed = ctx.stdout.join("\n");
+			expect(printed).toContain("NEEDLE");
+			expect(printed.length).toBeLessThan(600);
+		}
+	);
+
 	test.each([
 		["start", ["start"], {}],
 		["clear", ["clear"], {}],
