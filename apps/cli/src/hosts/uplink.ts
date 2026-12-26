@@ -3,6 +3,7 @@ import { hostOwnerFromRelay, sameRelayOwner } from "@delacour/warden-core/types"
 import { relayChannelEnv } from "../commands/host-serve";
 import { selfCommand } from "../self-command";
 import {
+	dataFrames,
 	decodeControl,
 	decodeData,
 	encodeControl,
@@ -297,8 +298,20 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 			return code;
 		});
 		const grace = exited.then(() => new Promise<void>((r) => setTimeout(r, o.drainGraceMs ?? DRAIN_GRACE_MS)));
-		const out = pump(proc.stdout, (c) => send(encodeData(STREAM.stdout, ch, c)), grace);
-		const err = pump(proc.stderr, (c) => send(encodeData(STREAM.stderr, ch, c)), grace);
+		const out = pump(
+			proc.stdout,
+			(c) => {
+				for (const frame of dataFrames(STREAM.stdout, ch, c)) send(frame);
+			},
+			grace
+		);
+		const err = pump(
+			proc.stderr,
+			(c) => {
+				for (const frame of dataFrames(STREAM.stderr, ch, c)) send(frame);
+			},
+			grace
+		);
 		void Promise.all([exited, out, err]).then(([code]) => {
 			if (channels.get(ch) === channel) channels.delete(ch);
 			control({ t: "exit", ch, code });

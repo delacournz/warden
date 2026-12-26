@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEVICE_LOG_OP } from "../../devtools/device-log";
 import type { DriverCapabilities, DriverError, Element, Snapshot } from "../driver.types";
 
 /**
@@ -105,7 +106,14 @@ export function isStreamOp(op: string): op is StreamOp {
 	return (STREAM_OPS as readonly string[]).includes(op);
 }
 
-export type RemoteOp = DriverOp | OptionalOp | `app.${AppOp}` | ControlOp | StreamOp;
+/**
+ * The app's device log over a window (`devtools/device-log.ts`), a host's `__driver-serve` only. Not one of
+ * {@link OPTIONAL_OPS}: an older client rejects a `ready` event naming an optional op it does not know.
+ */
+export const LOG_OPS = [DEVICE_LOG_OP] as const;
+export type LogOp = (typeof LOG_OPS)[number];
+
+export type RemoteOp = DriverOp | OptionalOp | `app.${AppOp}` | ControlOp | StreamOp | LogOp;
 
 const REMOTE_OPS: ReadonlySet<string> = new Set<string>([
 	...DRIVER_OPS,
@@ -113,6 +121,7 @@ const REMOTE_OPS: ReadonlySet<string> = new Set<string>([
 	...APP_OPS.map((op) => `app.${op}`),
 	...CONTROL_OPS,
 	...STREAM_OPS,
+	...LOG_OPS,
 ]);
 
 export function isRemoteOp(op: string): op is RemoteOp {
@@ -202,6 +211,16 @@ function preorder(elements: readonly Element[]): Element[] {
 /** The snapshot back with `flat` holding the very nodes of `elements`, in preorder, as every driver builds it. */
 export function snapshotFromWire(wire: WireSnapshot): Snapshot {
 	return { ...wire, flat: preorder(wire.elements) };
+}
+
+/** Most PNG bytes one screenshot may carry over the driver channel: no device's screen comes near it. */
+export const SCREENSHOT_MAX_BYTES = 32_000_000;
+
+/** The refusal for a screenshot of `bytes` over {@link SCREENSHOT_MAX_BYTES}, else undefined. */
+export function oversizeScreenshot(bytes: number): DriverError | undefined {
+	if (bytes <= SCREENSHOT_MAX_BYTES) return undefined;
+	const message = `the screenshot is ${bytes} bytes, over the ${SCREENSHOT_MAX_BYTES} byte limit`;
+	return { code: "E_IO", message, retryable: false, detail: { reason: "oversize", bytes } };
 }
 
 /** A screenshot's bytes cross as base64. */

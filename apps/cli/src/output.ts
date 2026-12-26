@@ -11,6 +11,11 @@ export function emit(ctx: CommandContext, json: boolean, data: unknown, text: st
 	ctx.out(json ? JSON.stringify(data, null, 2) : text);
 }
 
+/** `emit` for a command that keeps running (`warden view`): its `--json` document is one line, the first on stdout. */
+export function emitLine(ctx: CommandContext, json: boolean, data: unknown, text: string): void {
+	ctx.out(json ? JSON.stringify(data) : text);
+}
+
 /** `1 lease` / `3 leases`. */
 export function plural(n: number, one: string, many = `${one}s`): string {
 	return `${n} ${n === 1 ? one : many}`;

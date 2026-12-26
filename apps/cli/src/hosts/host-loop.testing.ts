@@ -1,17 +1,10 @@
-import {
-	chmodSync,
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	realpathSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bunExec } from "@delacour/warden-core/exec";
+import { listHosts } from "@delacour/warden-core/hosts/registry";
 import { type TestContext, testContext } from "../testing";
+import { sshArgv } from "./ssh";
 import { type LoopbackSshd, type SshClientKey, startLoopbackSshd } from "./sshd.testing";
 
 const CLI = join(import.meta.dir, "..", "cli.ts");
@@ -36,7 +29,12 @@ export type HostLoop = {
 	stop(): Promise<void>;
 };
 
-export async function startHostLoop(): Promise<HostLoop> {
+export type HostLoopOptions = {
+	/** pad the laptop's WARDEN_HOME to this many characters (default: short, like ~/.warden) */
+	laptopHomeLength?: number;
+};
+
+export async function startHostLoop(options: HostLoopOptions = {}): Promise<HostLoop> {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "whl-")));
 	const hostHome = join(root, "host-home");
 	const installDir = join(root, "bin");
@@ -52,7 +50,10 @@ export async function startHostLoop(): Promise<HostLoop> {
 	const laptop = testContext([], { exec: bunExec });
 	laptop.env.USER = "tester";
 	// a short laptop home, like ~/.warden: its control sockets fit macOS's 104 bytes, so the masters are exercised
-	const laptopHome = mkdtempSync("/tmp/whl-");
+	const laptopBase = mkdtempSync("/tmp/whl-");
+	const length = options.laptopHomeLength;
+	const laptopHome = length === undefined ? laptopBase : join(laptopBase, "x".repeat(length - laptopBase.length - 1));
+	mkdirSync(laptopHome, { recursive: true });
 	laptop.env.WARDEN_HOME = laptopHome;
 	// no user: ssh logs in as this process's own user, the one sshd lets in (USER may be unset, e.g. under turbo)
 	const target = `127.0.0.1:${sshd.port}`;
@@ -77,11 +78,16 @@ export async function startHostLoop(): Promise<HostLoop> {
 			"--json",
 		],
 		async stop() {
-			const cm = join(laptopHome, "hosts", "cm");
-			for (const sock of existsSync(cm) ? readdirSync(cm) : []) {
-				Bun.spawnSync(["ssh", "-o", `ControlPath=${join(cm, sock)}`, "-O", "exit", "loop"], { stderr: "ignore" });
+			// only this loop's own masters: a long home shares /tmp/warden-<uid> with the developer's real ones
+			for (const record of listHosts(laptop.db)) {
+				for (const identity of [record.identity, setupKey.path]) {
+					const argv = sshArgv({ ...record, identity }, [], { home: laptopHome });
+					const path = argv.find((arg) => arg.startsWith("ControlPath="));
+					if (path !== undefined) Bun.spawnSync(["ssh", "-o", path, "-O", "exit", "loop"], { stderr: "ignore" });
+				}
 			}
 			rmSync(laptopHome, { recursive: true, force: true });
+			if (laptopHome !== laptopBase) rmdirSync(laptopBase);
 			laptop.cleanup();
 			await sshd.stop();
 			rmSync(root, { recursive: true, force: true });

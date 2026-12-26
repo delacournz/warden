@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { conditionsOf } from "../conditions/device-conditions";
+import { canReadDeviceLog } from "../devtools/device-log";
 import { formatNativeTail } from "../devtools/native-log-tail";
 import { isRecoverableLoss } from "../driver/ios/hid-recovery";
 import { E2eError } from "../errors";
@@ -12,7 +13,9 @@ import {
 	CAPTURE_TIMEOUT_MS,
 	captureDevtoolsArtifacts,
 	captureFailure,
+	captureHostNativeArtifacts,
 	captureNativeArtifacts,
+	type FailureCapture,
 	nativeTarget,
 } from "./failure";
 import type { AttemptContext, BaseFixtures } from "./fixtures.types";
@@ -444,6 +447,24 @@ async function setUpAndRun<F extends object>(
 	await spec.body(built as unknown as F);
 }
 
+/** `native.log` and crash reports: read on this machine, or by the host that has the device. */
+async function captureNativeEvidence(
+	session: Session,
+	dir: string,
+	budget: () => number,
+	startedAt: number
+): Promise<FailureCapture[]> {
+	const { captureTimeoutMs } = runnerTiming();
+	const win = { dir, sinceMs: startedAt };
+	if (session.nativeLog !== undefined) {
+		const target = nativeTarget(session.env);
+		return [await captureNativeArtifacts(target, session.nativeLog, win, captureTimeoutMs, budget)];
+	}
+	const driver = session.peekDriver();
+	if (session.env.hostDriver === undefined || driver === undefined || !canReadDeviceLog(driver)) return [];
+	return [await captureHostNativeArtifacts(driver, session.env, win, captureTimeoutMs, budget)];
+}
+
 /**
  * `failure.png` + `screen-at-failure.txt` from the already-open driver and `console.jsonl` + `network.jsonl` from the
  * already-attached devtools (never opens either), plus `native.log` and iOS crash reports of the app; problems go
@@ -461,17 +482,7 @@ async function captureFailureArtifacts(
 	const captures = [
 		...(driver === undefined ? [] : [await captureFailure(driver, ctx.dir, captureTimeoutMs, budget)]),
 		...(facet === undefined ? [] : [await captureDevtoolsArtifacts(facet, ctx.dir, captureTimeoutMs, budget)]),
-		...(session.nativeLog === undefined
-			? []
-			: [
-					await captureNativeArtifacts(
-						nativeTarget(session.env),
-						session.nativeLog,
-						{ dir: ctx.dir, sinceMs: startedAt },
-						captureTimeoutMs,
-						budget
-					),
-				]),
+		...(await captureNativeEvidence(session, ctx.dir, budget, startedAt)),
 	];
 	for (const capture of captures) {
 		for (const line of formatNativeTail(capture.tail ?? [])) session.log(line);

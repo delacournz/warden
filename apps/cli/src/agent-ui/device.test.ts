@@ -4,7 +4,7 @@ import { recordCondition } from "@delacour/warden-core/conditions/conditions";
 import type { Exec } from "@delacour/warden-core/exec";
 import { PHONE_PROBE_SCRIPT } from "@delacour/warden-core/providers/android";
 import { ADB_DEVICES_STATES, EMULATOR_PROPS, PHONE_PROPS } from "@delacour/warden-core/providers/android.fixtures";
-import type { Owner } from "@delacour/warden-core/types";
+import type { HostDeviceResource, Owner, RemoteDeviceResource } from "@delacour/warden-core/types";
 import { OWNER_ENV } from "../simctl.testing";
 import { fakeExec, type TestContext, testContext } from "../testing";
 import { claimError, resolveUiDevice } from "./device";
@@ -184,5 +184,64 @@ describe("claimError", () => {
 
 	test("an uncoded failure is failed", () => {
 		expect(claimError("simctl exploded").code).toBe("failed");
+	});
+});
+
+/** A hosted or host device's id is a UUID like a simulator udid, but no simulator on this Mac has it. */
+describe("resolveUiDevice --claim on a device that is on another machine", () => {
+	const ELSEWHERE = "7B1E6C2A-9D4F-4E0B-8A55-3C2F1D0E9B77";
+	const SIMCTL = JSON.stringify({ devices: {} });
+	const mine: Owner = { kind: "agent", sessionId: OWNER_ENV.WARDEN_SESSION_ID ?? "", cwd: "/" };
+	const theirs: Owner = { kind: "agent", sessionId: "other", cwd: "/" };
+
+	function elsewhere(resource: HostDeviceResource | RemoteDeviceResource, owner: Owner) {
+		ctx = testContext([], { exec: fakeExec([["xcrun simctl list -j devices", { stdout: SIMCTL }]]) });
+		ctx.env = { ...ctx.env, ...OWNER_ENV };
+		const lease = ctx.db.insertLease({ resource, owner, ttlMs: 60_000 }, ctx.now());
+		return { c: ctx, lease };
+	}
+
+	const hosted: RemoteDeviceResource = { kind: "remote-device", platform: "ios", id: ELSEWHERE, name: "iPhone 17" };
+	const onHost: HostDeviceResource = {
+		kind: "host-device",
+		host: "mac",
+		remoteLeaseId: "R1",
+		platform: "ios",
+		id: ELSEWHERE,
+		name: "iPhone 17",
+	};
+
+	test("the caller's hosted lease: refused naming it, no lease made here", async () => {
+		const { c, lease } = elsewhere(hosted, mine);
+		for (const flags of [{ udid: ELSEWHERE }, { serial: ELSEWHERE }]) {
+			const r = await resolveUiDevice(c, { ...flags, claim: true });
+			expect(r.success).toBe(false);
+			if (r.success) return;
+			expect(r.error.message).toContain("is not a device on this Mac");
+			expect(r.error.message).toContain(lease.id);
+		}
+		expect(c.db.listLeases().map((l) => l.resource.kind)).toEqual(["remote-device"]);
+	});
+
+	test("another owner's hosted lease is device_foreign: no lease made here", async () => {
+		const { c } = elsewhere(hosted, theirs);
+		const r = await resolveUiDevice(c, { udid: ELSEWHERE, claim: true });
+		expect(!r.success && r.error.code).toBe("device_foreign");
+		expect(!r.success && r.error.message).toContain("is not a device on this Mac");
+		expect(c.db.listLeases().map((l) => l.resource.kind)).toEqual(["remote-device"]);
+	});
+
+	test("the caller's host lease is the device: no local lease beside it", async () => {
+		const { c, lease } = elsewhere(onHost, mine);
+		const r = await resolveUiDevice(c, { udid: ELSEWHERE, claim: true });
+		expect(r.success && r.data.lease.id).toBe(lease.id);
+		expect(c.db.listLeases().map((l) => l.resource.kind)).toEqual(["host-device"]);
+	});
+
+	test("another owner's host lease is device_foreign: no local lease", async () => {
+		const { c } = elsewhere(onHost, theirs);
+		const r = await resolveUiDevice(c, { udid: ELSEWHERE, claim: true });
+		expect(!r.success && r.error.code).toBe("device_foreign");
+		expect(c.db.listLeases().map((l) => l.resource.kind)).toEqual(["host-device"]);
 	});
 });

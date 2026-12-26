@@ -70,6 +70,7 @@ export type ObservationCacheOptions = {
 
 /** Calls that only look: they leave what is kept alone. Everything else, a capability nobody has heard of included, is input. */
 const READS: ReadonlySet<string> = new Set([
+	"deviceLog",
 	"health",
 	"snapshot",
 	"elementAtPoint",

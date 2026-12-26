@@ -116,7 +116,7 @@ jobs:
           artifact-name: host-matrix-build-${{ matrix.route }}
 
       # The `app-dev` cell pushes the example app's Debug dev client and never builds it: built here into a cache only
-      # this workflow writes (the simulator builds above are e2e.yml's), keyed on the native fingerprint.
+      # this workflow writes (the simulator builds above are e2e.yml's), keyed on the native fingerprint and the build script.
       - name: Fingerprint the dev client
         id: dev-client
         working-directory: apps/example
@@ -130,18 +130,20 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.warden/builds/*/ios/*/dev
-          key: host-matrix-dev-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ steps.dev-client.outputs.fingerprint }}
+          key: host-matrix-dev-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('scripts/host-matrix/dev-client.ts') }}-${{ steps.dev-client.outputs.fingerprint }}
 
-      # A cold build is prebuild and pods (3 min on xcode-27) then one xcodebuild (13 min there for the Release one,
-      # ccache cold): about 20 min. The deadline kills the build's whole process group; `timeout-minutes` stops only
+      # `dev-client.ts` builds and imports it: not `app ensure --kind dev`, whose command boots a simulator. A cold
+      # build took 18 min on xcode-27 (prebuild, pods and the Debug build). The deadline kills the build's whole process group; `timeout-minutes` stops only
       # the step's shell, and the xcodebuild left behind starved the runner for the rest of the job.
       - name: Build the dev client
         if: steps.dev-cache.outputs.cache-hit != 'true'
         timeout-minutes: 45
         working-directory: apps/example
+        env:
+          FINGERPRINT: ${{ steps.dev-client.outputs.fingerprint }}
         run: |
           exec bun "$GITHUB_WORKSPACE/scripts/host-matrix/deadline.ts" 40 \
-            warden app ensure ios --kind dev --no-install --no-eas
+            bun "$GITHUB_WORKSPACE/scripts/host-matrix/dev-client.ts" "$FINGERPRINT"
 
       - name: Save the dev client
         if: steps.dev-cache.outputs.cache-hit != 'true'

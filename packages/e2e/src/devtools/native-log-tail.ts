@@ -41,8 +41,7 @@ function parseIos(text: string): IosEvent[] {
 	return events;
 }
 
-/** `ndjson` of `log show` → up to {@link TAIL_LINES} readable lines; unresolved messages are never shown. */
-export function iosTail(ndjson: string): string[] {
+function iosEntries(ndjson: string): Entry[] {
 	const entries: Entry[] = [];
 	for (const event of parseIos(ndjson)) {
 		const message = event.eventMessage;
@@ -57,7 +56,12 @@ export function iosTail(ndjson: string): string[] {
 			text: cut(`${time} ${level} ${where ? `${where} ` : ""}${message}`),
 		});
 	}
-	return pick(entries);
+	return entries;
+}
+
+/** `ndjson` of `log show` → up to {@link TAIL_LINES} readable lines; unresolved messages are never shown. */
+export function iosTail(ndjson: string): string[] {
+	return pick(iosEntries(ndjson));
 }
 
 /** How many of a `log show` ndjson's messages could not be composed (`<compose failure …>`). */
@@ -72,15 +76,25 @@ export function unresolvedShare(ndjson: string): { unresolved: number; total: nu
 	return { unresolved, total };
 }
 
-/** `logcat -v epoch` text → up to {@link TAIL_LINES} lines, E/F/W first. */
-export function androidTail(logcat: string): string[] {
+function androidEntries(logcat: string): Entry[] {
 	const entries: Entry[] = [];
 	for (const line of logcat.split("\n")) {
 		const m = /^(\d+\.\d+)\s+\d+\s+\d+\s+([VDIWEF])\s/.exec(line);
 		if (!m) continue;
 		entries.push({ sortKey: (m[1] ?? "").padStart(20, "0"), severe: "EFW".includes(m[2] ?? ""), text: cut(line) });
 	}
-	return pick(entries);
+	return entries;
+}
+
+/** `logcat -v epoch` text → up to {@link TAIL_LINES} lines, E/F/W first. */
+export function androidTail(logcat: string): string[] {
+	return pick(androidEntries(logcat));
+}
+
+/** Every readable line of a native log, oldest first. */
+export function logLines(platform: "ios" | "android", text: string): string[] {
+	const entries = platform === "ios" ? iosEntries(text) : androidEntries(text);
+	return entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey)).map((entry) => entry.text);
 }
 
 /** Console block for a failed attempt: a header, then each line indented. Empty for no lines. */

@@ -192,7 +192,10 @@ export function registerDevLogs(
 	cmd
 		.command("logs")
 		.description("Metro output of a running `warden dev` session, classified (bundle errors, HMR, warnings)")
-		.option("--udid <udid>", "the session on this device (default: the only running one)")
+		.option(
+			"--udid <udid>",
+			"the session on this device, or with this lease id (a `dev --host` one whose id is also used here)"
+		)
 		.option(
 			"--since <when>",
 			"30s | 5m | ISO time: entries seen since (metro.log has no per-line times, so this only skips a log not written since, and filters followed entries)"

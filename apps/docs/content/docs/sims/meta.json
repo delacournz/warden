@@ -25,6 +25,7 @@
 		"capacity",
 		"golden-images",
 		"app-builds",
+		"native-apps",
 		"headless"
 	]
 }

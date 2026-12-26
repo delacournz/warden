@@ -51,11 +51,19 @@
 		// `skill.ts` embeds skills/warden/**; skill.test + skill-coverage.test read it. Sibling
 		// workspaces (core, e2e, perf, types) are dependencies, so `transit` covers fixtures read there.
 		// contracts/json-schema.test compares the generated JSON Schemas in apps/docs/public/schemas.
+		// scripts/link/viewer.test checks `cli:link:viewer` against apps/desktop's manifests.
 		"@delacour/warden#test": {
 			"dependsOn": ["transit"],
 			"cache": true,
 			"outputs": [],
-			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/skills/**", "$TURBO_ROOT$/apps/docs/public/schemas/**"]
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/skills/**",
+				"$TURBO_ROOT$/apps/docs/public/schemas/**",
+				"$TURBO_ROOT$/apps/desktop/package.json",
+				"$TURBO_ROOT$/apps/desktop/src-tauri/tauri.conf.json",
+				"$TURBO_ROOT$/apps/desktop/src-tauri/Cargo.toml"
+			]
 		},
 
 		// ios-runner/stage.test packs the Swift sources `collectRunnerSources` walks (pack.ts) from
