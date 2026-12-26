@@ -1,5 +1,8 @@
 /** The matrix itself: which cells run, in what order, what a failure skips, and how the result is written out. */
 
+// type-only: the CI `summary` job runs `summary.ts` on a bare checkout, with nothing installed
+import type { Result } from "@delacour/warden-types/result";
+
 export type CellId =
 	| "host-key"
 	| "attach"
@@ -14,6 +17,7 @@ export type CellId =
 	| "spec"
 	| "view-frame"
 	| "app-dev"
+	| "dev-refused"
 	| "release"
 	| "device-isolation"
 	| "device-gone"
@@ -100,6 +104,52 @@ export function report<Id extends string>(cells: readonly CellResult<Id>[], abor
 		aborted,
 		cells: Object.fromEntries(cells.map(({ id, ...rest }) => [id, rest])),
 	};
+}
+
+/** A cell as read back; `malformed` when the file names it without a status and a duration. */
+type ReportedCell = { status: string; ms: number } | { status: "malformed"; ms?: never };
+
+/** One leg's `host-matrix.json`, or undefined when it wrote none. */
+export type LegReport = { leg: string; report: { cells: Record<string, ReportedCell> } | undefined };
+
+const isCell = (value: unknown): value is ReportedCell =>
+	typeof value === "object" &&
+	value !== null &&
+	typeof Reflect.get(value, "status") === "string" &&
+	typeof Reflect.get(value, "ms") === "number";
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A `host-matrix.json` document. */
+export function parseReport(text: string): Result<NonNullable<LegReport["report"]>> {
+	let document: unknown;
+	try {
+		document = JSON.parse(text);
+	} catch (error) {
+		return { success: false, error: `not JSON: ${error instanceof Error ? error.message : String(error)}` };
+	}
+	const cells = isRecord(document) ? document.cells : undefined;
+	if (!isRecord(cells)) return { success: false, error: "no cells object" };
+	const read = (value: unknown): ReportedCell => (isCell(value) ? value : { status: "malformed" });
+	const data = { cells: Object.fromEntries(Object.entries(cells).map(([id, c]) => [id, read(c)])) };
+	return { success: true, data };
+}
+
+export function sideBySideMarkdown(legs: readonly LegReport[]): string {
+	const ids = [...new Set(legs.flatMap((l) => Object.keys(l.report?.cells ?? {})))];
+	const shown = (leg: LegReport, id: string): string => {
+		if (leg.report === undefined) return "no report";
+		const cell = leg.report.cells[id];
+		if (cell === undefined) return "-";
+		return cell.ms === undefined ? cell.status : `${cell.status} ${cell.ms} ms`;
+	};
+	return [
+		`| cell | ${legs.map((l) => l.leg).join(" | ")} |`,
+		`|---|${legs.map(() => "---|").join("")}`,
+		...ids.map((id) => `| ${id} | ${legs.map((l) => shown(l, id)).join(" | ")} |`),
+		"",
+	].join("\n");
 }
 
 const oneLine = (text: string): string => text.replace(/\s*[\r\n]+\s*/g, " ");
