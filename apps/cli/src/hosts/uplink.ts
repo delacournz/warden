@@ -2,6 +2,7 @@ import { hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
 import { hostOwnerFromRelay, sameRelayOwner } from "@delacour/warden-core/types";
 import { relayChannelEnv } from "../commands/host-serve";
 import { selfCommand } from "../self-command";
+import { clearToSend, isBlocked, type SendState, type Sleep } from "./relay-flow";
 import {
 	dataFrames,
 	decodeControl,
@@ -18,6 +19,7 @@ import {
 	type RelayPolicy,
 	type RelayStat,
 	STREAM,
+	type Stream,
 } from "./relay-protocol";
 import { shellQuote } from "./ssh";
 import { nextStatDelayMs } from "./stat";
@@ -97,6 +99,8 @@ export const bunChannel: ChannelSpawn = (argv, env) => {
 /** The transport the uplink needs from a WebSocket: send (dropped once closed), close, and three events. */
 export type UplinkSocket = {
 	send: (frame: string | Uint8Array) => void;
+	/** bytes `send` has taken that are not on the wire yet */
+	bufferedAmount: () => number;
 	close: (code: number, reason: string) => void;
 	on: (handlers: {
 		open: () => void;
@@ -115,6 +119,7 @@ export const webSocketConnect: Connect = (url, headers) => {
 		send: (frame) => {
 			if (ws.readyState === WebSocket.OPEN) ws.send(frame);
 		},
+		bufferedAmount: () => ws.bufferedAmount,
 		close: (code, reason) => ws.close(code, reason),
 		on: (h) => {
 			ws.onopen = () => h.open();
@@ -159,6 +164,8 @@ export type UplinkOptions = {
 	log?: (line: string) => void;
 	/** after a channel's leader exits, how long its output may drain (default {@link DRAIN_GRACE_MS}) */
 	drainGraceMs?: number;
+	/** the poll while a channel's output waits for leave to be sent (default `Bun.sleep`) */
+	poll?: Sleep;
 	/** aborting closes the uplink (1000) and ends its channels */
 	signal?: AbortSignal;
 };
@@ -203,10 +210,26 @@ export function openProblem(
 /** after a channel's leader exits, how long its output may still drain before the readers are cut */
 export const DRAIN_GRACE_MS = 2_000;
 
-/** Forward a stream until it ends or `stop` settles (then the reader is cancelled, whatever still holds the pipe). */
+/** how much of the drain grace passes between looks at whether the channel is waiting to send */
+const GRACE_STEP_MS = 50;
+
+/** Resolves once `ms` of drain grace passed after `exited`; time the output could not be sent does not count. */
+async function drainGrace(exited: Promise<unknown>, ms: number, blocked: () => boolean): Promise<void> {
+	await exited;
+	for (let left = ms; left > 0; ) {
+		const step = Math.min(left, GRACE_STEP_MS);
+		await Bun.sleep(step);
+		if (!blocked()) left -= step;
+	}
+}
+
+/**
+ * Forward a stream until it ends, `send` says the channel is gone, or `stop` settles (then the reader is cancelled,
+ * whatever still holds the pipe). A `send` that waits stops the reading, so the command blocks on its pipe.
+ */
 async function pump(
 	stream: ReadableStream<Uint8Array>,
-	send: (chunk: Uint8Array) => void,
+	send: (chunk: Uint8Array) => Promise<boolean>,
 	stop: Promise<void>
 ): Promise<void> {
 	const reader = stream.getReader();
@@ -214,8 +237,7 @@ async function pump(
 	try {
 		for (;;) {
 			const next = await Promise.race([reader.read(), stopped]);
-			if (next.done) break;
-			send(next.value);
+			if (next.done || !(await send(next.value))) break;
 		}
 	} catch {
 		// the stream broke with its process: nothing more to forward
@@ -227,7 +249,15 @@ async function pump(
 /** How one connection ended: the relay's close code, or a relay too old to talk to. */
 export type UplinkEnd = { kind: "closed"; code: number } | { kind: "old-relay"; proto: number };
 
-type Channel = { proc: ChannelProc; user: string; stdinOpen: boolean };
+type Channel = {
+	proc: ChannelProc;
+	user: string;
+	stdinOpen: boolean;
+	/** the relay said `flow send: false`: its output waits */
+	held: boolean;
+	/** the relay ended it: nothing more is sent */
+	ended: boolean;
+};
 
 /** a relay `hello` whose proto the codec refused because it is below ours */
 function oldRelayProto(text: string): number | undefined {
@@ -290,28 +320,28 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 			control({ t: "exit", ch, code: 255 });
 			return;
 		}
-		const channel: Channel = { proc, user: owner.user, stdinOpen: true };
+		const channel: Channel = { proc, user: owner.user, stdinOpen: true, held: false, ended: false };
 		channels.set(ch, channel);
 		const exited = proc.exited.then((code) => {
 			// a process the command left behind (a served driver) must not hold the channel open
 			proc.kill();
 			return code;
 		});
-		const grace = exited.then(() => new Promise<void>((r) => setTimeout(r, o.drainGraceMs ?? DRAIN_GRACE_MS)));
-		const out = pump(
-			proc.stdout,
-			(c) => {
-				for (const frame of dataFrames(STREAM.stdout, ch, c)) send(frame);
-			},
-			grace
-		);
-		const err = pump(
-			proc.stderr,
-			(c) => {
-				for (const frame of dataFrames(STREAM.stderr, ch, c)) send(frame);
-			},
-			grace
-		);
+		const sending: SendState = {
+			alive: () => open && !channel.ended,
+			held: () => channel.held,
+			backlog: () => socket.bufferedAmount(),
+		};
+		const grace = drainGrace(exited, o.drainGraceMs ?? DRAIN_GRACE_MS, () => isBlocked(sending));
+		const forward = (stream: Stream) => async (chunk: Uint8Array) => {
+			for (const frame of dataFrames(stream, ch, chunk)) {
+				if (!(await clearToSend(sending, o.poll ?? Bun.sleep))) return false;
+				send(frame);
+			}
+			return true;
+		};
+		const out = pump(proc.stdout, forward(STREAM.stdout), grace);
+		const err = pump(proc.stderr, forward(STREAM.stderr), grace);
 		void Promise.all([exited, out, err]).then(([code]) => {
 			if (channels.get(ch) === channel) channels.delete(ch);
 			control({ t: "exit", ch, code });
@@ -362,13 +392,21 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 	/** the relay ended this channel (caller gone, runner paused): its whole group goes */
 	const endChannel = (ch: number | undefined) => {
 		const channel = ch === undefined ? undefined : channels.get(ch);
-		if (channel !== undefined) kill(channel);
+		if (channel === undefined) return;
+		channel.ended = true;
+		kill(channel);
+	};
+
+	const flow = (ch: number | undefined, mayRun: boolean) => {
+		const channel = ch === undefined ? undefined : channels.get(ch);
+		if (channel !== undefined) channel.held = !mayRun;
 	};
 
 	const onControl = (frame: RelayControl) => {
 		if (frame.t === "open") onOpen(frame.ch, frame.owner, frame.cmd);
 		else if (frame.t === "eof") endStdin(frame.ch);
 		else if (frame.t === "exit") endChannel(frame.ch);
+		else if (frame.t === "flow") flow(frame.ch, frame.send);
 		else if (frame.t === "policy") o.onPolicy?.(frame);
 		else if (frame.t === "hello") o.log?.(`relay speaks protocol ${frame.proto}`);
 	};

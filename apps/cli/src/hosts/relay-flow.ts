@@ -20,8 +20,13 @@ export type SendState = {
 	backlog: () => number;
 };
 
+/** whether a data frame must wait now */
+export function isBlocked(state: SendState): boolean {
+	return state.alive() && (state.held() || state.backlog() > SEND_BACKLOG_MAX_BYTES);
+}
+
 /** Wait until a data frame may be sent; false = never (the socket or channel ended). */
 export async function clearToSend(state: SendState, sleep: Sleep): Promise<boolean> {
-	while (state.alive() && (state.held() || state.backlog() > SEND_BACKLOG_MAX_BYTES)) await sleep(POLL_MS);
+	while (isBlocked(state)) await sleep(POLL_MS);
 	return state.alive();
 }

@@ -3,6 +3,7 @@ import { connect } from "node:net";
 import { type FakeRelay, startFakeRelay } from "./relay.testing";
 import { dialRelay, dialUrl } from "./relay-dial";
 import { decodeControl, encodeData, STREAM } from "./relay-protocol";
+import { serveUplink } from "./uplink";
 
 const MIB = 1024 * 1024;
 const UPLINK = `${import.meta.dir}/uplink.ts`;
@@ -78,19 +79,19 @@ async function upload(relay: FakeRelay, chunks: number) {
 	return { code, err: err.join("") };
 }
 
-/** An uplink that upgrades and then never reads again: what a runner far behind looks like to the relay. */
-async function stalledHost(relay: FakeRelay): Promise<void> {
+/** A socket upgraded by hand at `path`, which then never reads again. */
+async function stalledSocket(relay: FakeRelay, path: string, token: string) {
 	const { port, hostname } = new URL(relay.url);
 	const socket = connect(Number(port), hostname);
 	cleanups.push(() => socket.destroy());
 	const head = [
-		"GET /v1/hosts/uplink HTTP/1.1",
+		`GET ${path} HTTP/1.1`,
 		`Host: ${hostname}:${port}`,
 		"Upgrade: websocket",
 		"Connection: Upgrade",
 		"Sec-WebSocket-Version: 13",
 		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
-		"Authorization: Bearer host-token",
+		`Authorization: Bearer ${token}`,
 		"",
 		"",
 	].join("\r\n");
@@ -101,6 +102,18 @@ async function stalledHost(relay: FakeRelay): Promise<void> {
 		});
 		socket.write(head);
 	});
+	return socket;
+}
+
+/** What a runner far behind looks like to the relay. */
+const stalledHost = (relay: FakeRelay) => stalledSocket(relay, "/v1/hosts/uplink", "host-token");
+
+/** A caller far behind: it asks for a command and reads none of the output. */
+async function stalledCaller(relay: FakeRelay): Promise<void> {
+	const socket = await stalledSocket(relay, `/v1/hosts/${relay.hostId}/dial`, "user-token");
+	const open = Buffer.from(JSON.stringify({ t: "open", cmd: ["warden", "ls"] }));
+	// one masked text frame; an all-zero mask leaves the payload as it is
+	socket.write(Buffer.concat([Buffer.from([0x81, 0x80 | open.length, 0, 0, 0, 0]), open]));
 }
 
 async function slowRunner(relay: FakeRelay): Promise<void> {
@@ -150,6 +163,47 @@ describe("fake relay uploads", () => {
 		await stalledHost(relay);
 		const dial = upload(relay, 64);
 		expect(await Promise.race([dial, Bun.sleep(1500).then(() => "waiting")])).toBe("waiting");
+	}, 30_000);
+
+	test("a runner's output waits for a stalled caller instead of being ended", async () => {
+		const relay = relayOf();
+		let produced = 0;
+		let killed = false;
+		const stdout = new ReadableStream<Uint8Array>({
+			pull: (c) => {
+				produced++;
+				c.enqueue(new Uint8Array(MIB - 5));
+			},
+		});
+		const stop = new AbortController();
+		cleanups.push(() => stop.abort());
+		void serveUplink({
+			relayUrl: relay.relayUrl,
+			hostToken: "host-token",
+			organizationId: "org-1",
+			hello: { version: "0.0.0-test", os: "darwin", arch: "arm64" },
+			env: {},
+			signal: stop.signal,
+			spawn: () => ({
+				write: () => {},
+				end: () => {},
+				kill: () => {
+					killed = true;
+				},
+				stdout,
+				stderr: new ReadableStream<Uint8Array>({ start: (c) => c.close() }),
+				exited: new Promise<number>(() => {}),
+			}),
+		});
+		await until(() => relay.hostFrames.some((f) => f.t === "hello"));
+		await stalledCaller(relay);
+		await until(() => produced > 0);
+		await Bun.sleep(500);
+		const held = produced;
+		await Bun.sleep(500);
+		expect(produced).toBe(held);
+		expect(held).toBeLessThan(32);
+		expect(killed).toBe(false);
 	}, 30_000);
 
 	test("a dialer that ignores flow is told once, then fails with the reason, never with a hole", async () => {
