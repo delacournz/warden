@@ -18,6 +18,18 @@ export type Capped = { fits: boolean; value: unknown; notes: string[] };
 /** The name a root-level list gets in a note. */
 const ROOT = "entries";
 
+/** The name a list under any other key gets in a note. */
+const UNNAMED = "a list";
+
+/** A key warden's own results use: a short identifier. */
+const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
+
+/**
+ * The name a list under `key` gets in a note. A note is read as warden's own words and a result can hold objects the
+ * app shaped (an evaluated value), so only a key that is a short identifier is repeated; any other reads `a list`.
+ */
+const listName = (key: string): string => (PLAIN_KEY.test(key) ? key : UNNAMED);
+
 type Cut = { strings: number };
 
 /** A copy of `value` with every string over `max` cut and marked. */
@@ -64,7 +76,7 @@ function collectLists(value: unknown, place: Place, into: ListRef[]): void {
 	if (value !== null && typeof value === "object") {
 		const record = value as Record<string, unknown>;
 		for (const [key, item] of Object.entries(record)) {
-			collectLists(item, { name: key, holder: record, key, within: place.within }, into);
+			collectLists(item, { name: listName(key), holder: record, key, within: place.within }, into);
 		}
 	}
 }
