@@ -813,7 +813,7 @@ On an enrolled runner Mac: keep the outbound connection to the relay that member
 
 ### `warden host ls`
 
-Local hosts, then, when signed in, your organization's runners (`RUNNER`, `VIA`, `STATUS` `pending|online|offline|paused`, `WARDEN`, `HERE AS`). `--json`: `{ hosts, runners, runnersUnavailable? }`. Logged out or the API down: local hosts only, exit 0.
+Local hosts, then, when signed in, your organization's runners (`RUNNER`, `VIA` `relayed|tailscale`, `STATUS` `pending|online|offline|paused`, `WARDEN`, `HERE AS`). `--json`: `{ hosts, runners, runnersUnavailable? }`. Logged out or the API down: local hosts only, exit 0.
 
 ### `warden host add <name> --cloud [--host-id <id>]`
 
@@ -821,7 +821,7 @@ On a laptop, signed in: record one of your organization's runners under a local 
 
 ### `warden host doctor [name]`
 
-With a name: check that host (reachable, key accepted, same warden version, lease drift there, its `ios` and `android` tools: a missing one warns, without failing); a runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns), Tailscale (fails only on a runner set to Tailscale only that laptops cannot reach) and, on macOS, the LaunchAgent running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for sleep, automatic login off and Remote Login on. `--json`.
+With a name: check that host (reachable, key accepted, same warden version, lease drift there, its `ios` and `android` tools: a missing one warns, without failing; for a runner set to Tailscale only, whether the path is direct or through a DERP relay); a runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns), Tailscale (fails only on a runner set to Tailscale only that laptops cannot reach) and, on macOS, the LaunchAgent running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for sleep, automatic login off and Remote Login on. `--json`.
 
 ## Setup
 

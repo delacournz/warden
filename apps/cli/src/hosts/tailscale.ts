@@ -9,6 +9,14 @@ export const TAILSCALE_BINARIES = [
 	"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
 ] as const;
 
+/** A laptop may be Windows, or WSL2, which reaches the tailnet through the Windows app. */
+export const LAPTOP_TAILSCALE_BINARIES = [
+	...TAILSCALE_BINARIES,
+	"tailscale.exe",
+	"C:\\Program Files\\Tailscale\\tailscale.exe",
+	"/mnt/c/Program Files/Tailscale/tailscale.exe",
+] as const;
+
 /** where a Tailscale-only runner takes laptops */
 export const DIRECT_PORT = 47_600;
 export const DIRECT_PORT_ENV = "WARDEN_DIRECT_PORT";
@@ -35,8 +43,8 @@ export function isTailnetIp(ip: string): boolean {
  * This machine's own tailnet IPv4, from `tailscale ip -4`. `TAILSCALE_BE_CLI`: the app's binary is the GUI too, and
  * started without a terminal it would open that instead of answering.
  */
-export async function tailnetIp(exec: Exec): Promise<TailnetLookup> {
-	for (const binary of TAILSCALE_BINARIES) {
+export async function tailnetIp(exec: Exec, binaries: readonly string[] = TAILSCALE_BINARIES): Promise<TailnetLookup> {
+	for (const binary of binaries) {
 		const r = await exec([binary, "ip", "-4"], { timeoutMs: LOOKUP_TIMEOUT_MS, env: { TAILSCALE_BE_CLI: "1" } });
 		if (r.exitCode === NOT_FOUND) continue;
 		if (TIMED_OUT.includes(r.exitCode)) return { kind: "unknown" };
@@ -44,6 +52,26 @@ export async function tailnetIp(exec: Exec): Promise<TailnetLookup> {
 		return r.exitCode === 0 && isTailnetIp(ip) ? { kind: "up", ip } : { kind: "down" };
 	}
 	return { kind: "not-installed" };
+}
+
+/** How this computer's packets reach a peer: straight, or through one of Tailscale's DERP relays (`region`). */
+export type TailnetPath = { kind: "direct" } | { kind: "derp"; region: string } | { kind: "unknown" };
+
+/** From `tailscale ping`. Its exit code is 1 for a peer it reached through DERP only, so the text decides. */
+export async function tailnetPath(exec: Exec, ip: string): Promise<TailnetPath> {
+	for (const binary of LAPTOP_TAILSCALE_BINARIES) {
+		const cmd = [binary, "ping", "--c", "3", "--timeout", "3s", ip];
+		const r = await exec(cmd, { timeoutMs: 15_000, env: { TAILSCALE_BE_CLI: "1" } });
+		if (r.exitCode === NOT_FOUND) continue;
+		const last = r.stdout
+			.split("\n")
+			.filter((line) => line.startsWith("pong from "))
+			.at(-1);
+		if (last === undefined) return { kind: "unknown" };
+		const region = / via DERP\(([^)]+)\)/.exec(last)?.[1];
+		return region === undefined ? { kind: "direct" } : { kind: "derp", region };
+	}
+	return { kind: "unknown" };
 }
 
 /** `WARDEN_DIRECT_PORT`, or undefined when it is set to something that is no port. */

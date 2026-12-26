@@ -7,7 +7,14 @@ import type { RelayFailure } from "../hosts/relay-dial";
 const SCOPE = "__relay-dial";
 const FAILED = 255;
 
-type DialFlags = { api?: string; hostId?: string; relayUrl?: string; account?: string; organization?: string };
+type DialFlags = {
+	api?: string;
+	hostId?: string;
+	relayUrl?: string;
+	network?: string;
+	account?: string;
+	organization?: string;
+};
 
 async function fail(failure: RelayFailure): Promise<number> {
 	const { relayFailureLine } = await import("../hosts/relay-dial");
@@ -48,19 +55,32 @@ async function relayUrlFor(
 }
 
 /**
- * `__relay-dial --api <url> --host-id <id> [--relay-url <relay>] [--account a] [--organization o] -- <cmd…>`: what
+ * `__relay-dial --api <url> --host-id <id> [--relay-url <relay>] [--network tailnet] [--account a] [--organization o] -- <cmd…>`: what
  * `sshArgv` runs for a relayed host, with ssh's stdio and exit codes. Takes the relay from argv (not the registry):
  * `host add --cloud` dials before it records the host. The dial goes to `--relay-url` (the runner's relay service),
- * never to `--api`, which is only asked for that address when the record predates it.
+ * never to `--api`, which is only asked for that address when the record predates it. A runner that takes laptops over
+ * Tailscale only (`--network`, or what a local record of it says by now) is dialled there (`hosts/direct-dial.ts`).
  */
 async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): Promise<number> {
 	if (flags.api === undefined || flags.hostId === undefined) {
 		return fail({ kind: "relay", message: "--api and --host-id are required" });
 	}
-	const [{ authContext, authedApi }, { dialRelay, dialUrl }, { laptopMachineId }] = await Promise.all([
+	const [
+		{ authContext, authedApi },
+		{ dialThroughRelay, dialUrl, relayFailureLine, StdinFeed, RELAY_FAILED },
+		{ laptopMachineId },
+		{ dialDirect, dialRunner },
+		{ ticketSource },
+		{ knownNetwork, learnNetwork },
+		{ LAPTOP_TAILSCALE_BINARIES, tailnetIp },
+	] = await Promise.all([
 		import("../remote/session"),
 		import("../hosts/relay-dial"),
 		import("../hosts/setup"),
+		import("../hosts/direct-dial"),
+		import("../hosts/direct-tickets"),
+		import("../hosts/runner-network"),
+		import("../hosts/tailscale"),
 	]);
 	const pin = {
 		...(flags.account !== undefined ? { account: flags.account } : {}),
@@ -72,20 +92,47 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 	const token = a.kind === "env" ? a.token : a.credentials.token;
 	const authed = authedApi(ctx, pin);
 	if (!authed.success) return fail({ kind: "session" });
-	const relayUrl = await relayUrlFor(ctx, { ...flags, hostId: flags.hostId }, authed.data.api);
-	if (!relayUrl.success) return fail(relayUrl.error);
-	const url = dialUrl(relayUrl.data, flags.hostId);
-	if (!url.success) return fail({ kind: "bad-relay-url", why: url.error });
-	return dialRelay({
-		url: url.data,
-		token,
-		...(a.organization !== undefined ? { organization: a.organization } : {}),
-		machine: laptopMachineId(ctx),
+	const { api } = authed.data;
+	const { hostId } = flags;
+	const runner = { apiUrl: flags.api, hostId };
+	const machine = laptopMachineId(ctx);
+	const organization = a.organization !== undefined ? { organization: a.organization } : {};
+	const stdin = new StdinFeed(Bun.stdin.stream());
+	const io = {
 		cmd,
-		stdin: Bun.stdin.stream(),
-		out: (chunk) => void process.stdout.write(chunk),
-		err: (chunk) => void process.stderr.write(chunk),
+		out: (chunk: Uint8Array) => void process.stdout.write(chunk),
+		err: (chunk: Uint8Array) => void process.stderr.write(chunk),
+	};
+	const end = await dialRunner({
+		// a parent that runs many commands may still hold the record as it was when it started
+		network: knownNetwork(ctx.store(), runner) ?? (flags.network === "tailnet" ? "tailnet" : "any"),
+		learned: (network) => learnNetwork(ctx.store(), runner, network),
+		relay: async () => {
+			const refused = (failure: RelayFailure) => ({ code: RELAY_FAILED, failure, untouched: true });
+			const relayUrl = await relayUrlFor(ctx, { ...flags, hostId }, api);
+			if (!relayUrl.success) return refused(relayUrl.error);
+			const url = dialUrl(relayUrl.data, hostId);
+			if (!url.success) return refused({ kind: "bad-relay-url", why: url.error });
+			return dialThroughRelay({ ...io, ...organization, url: url.data, token, machine }, stdin);
+		},
+		direct: () =>
+			dialDirect(
+				{
+					...io,
+					lookup: () => tailnetIp(ctx.exec, LAPTOP_TAILSCALE_BINARIES),
+					tickets: ticketSource({
+						env: ctx.env,
+						api,
+						hostId,
+						holder: { apiUrl: authed.data.apiUrl, token, ...organization, machine },
+						now: () => ctx.now(),
+					}),
+				},
+				stdin
+			),
 	});
+	if (end.failure !== undefined) process.stderr.write(relayFailureLine(end.failure));
+	return end.code;
 }
 
 export const relayDialCommand = defineCommand({
@@ -97,6 +144,7 @@ export const relayDialCommand = defineCommand({
 			.option("--api <url>")
 			.option("--host-id <id>")
 			.option("--relay-url <url>")
+			.option("--network <network>")
 			.option("--account <name>")
 			.option("--organization <id>")
 			.argument("[cmd...]")

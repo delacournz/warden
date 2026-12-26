@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Exec, ExecOptions } from "@delacour/warden-core/exec";
-import { directPort, TAILSCALE_BINARIES, tailnetIp } from "./tailscale";
+import { directPort, LAPTOP_TAILSCALE_BINARIES, TAILSCALE_BINARIES, tailnetIp, tailnetPath } from "./tailscale";
 
 function answering(by: Record<string, { exitCode: number; stdout?: string }>) {
 	const calls: { cmd: readonly string[]; opts: ExecOptions | undefined }[] = [];
@@ -50,4 +50,37 @@ test("WARDEN_DIRECT_PORT", () => {
 	for (const bad of ["0", "80", "65536", "4e4", "x", "-1"]) {
 		expect(directPort({ WARDEN_DIRECT_PORT: bad })).toBeUndefined();
 	}
+});
+
+describe("a laptop", () => {
+	test("under WSL the Windows app answers", async () => {
+		const h = answering({ "tailscale.exe": { exitCode: 0, stdout: "100.64.0.9\r\n" } });
+		expect(await tailnetIp(h.exec, LAPTOP_TAILSCALE_BINARIES)).toEqual({ kind: "up", ip: "100.64.0.9" });
+	});
+
+	test.each([
+		["pong from mac (100.64.0.1) via 192.168.1.4:41641 in 3ms\n", 0, { kind: "direct" }],
+		["pong from mac (100.64.0.1) via [2001:db8::1]:41641 in 3ms\n", 0, { kind: "direct" }],
+		// what the real CLI does when only DERP answered: prints the pongs, then exits 1
+		[
+			"pong from mac (100.64.0.1) via DERP(lhr) in 19ms\ndirect connection not established\n",
+			1,
+			{ kind: "derp", region: "lhr" },
+		],
+		[
+			"pong from mac (100.64.0.1) via DERP(syd) in 40ms\npong from mac (100.64.0.1) via 10.0.0.2:41641 in 2ms\n",
+			0,
+			{ kind: "direct" },
+		],
+		["no matching peer\n", 1, { kind: "unknown" }],
+		["", 143, { kind: "unknown" }],
+	] as const)("path from %j", async (stdout, exitCode, path) => {
+		const h = answering({ tailscale: { exitCode, stdout } });
+		expect(await tailnetPath(h.exec, "100.64.0.1")).toEqual(path);
+		expect(h.calls[0]?.cmd.at(-1)).toBe("100.64.0.1");
+	});
+
+	test("no Tailscale CLI: the path is unknown", async () => {
+		expect(await tailnetPath(answering({}).exec, "100.64.0.1")).toEqual({ kind: "unknown" });
+	});
 });

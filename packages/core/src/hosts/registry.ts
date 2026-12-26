@@ -13,9 +13,17 @@ export type SshTarget = { user?: string; hostname: string; port?: number };
  * A host reached through the relay instead of ssh (`warden host add --cloud`, or found in the organization's runners):
  * the API that lists it, the host's id there, the relay service that carries its dials (`relayUrl`, from the API's
  * listing; a record written before it existed has none and is looked up again), and the `warden login` account (and
- * org) whose session dials it.
+ * org) whose session dials it. `network: "tailnet"` = the runner takes laptops over Tailscale only, as last seen: a dial
+ * that finds it changed updates it.
  */
-export type HostRelay = { apiUrl: string; hostId: string; relayUrl?: string; account?: string; organization?: string };
+export type HostRelay = {
+	apiUrl: string;
+	hostId: string;
+	relayUrl?: string;
+	account?: string;
+	organization?: string;
+	network?: "tailnet";
+};
 
 /**
  * A Mac this laptop drives. `identity` is the key `ssh` uses; `hostKey` the pinned `known_hosts` key, once seen.

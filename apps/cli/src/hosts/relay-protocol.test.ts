@@ -208,12 +208,9 @@ describe("tailnet-only runners", () => {
 		}
 	});
 
-	test("a relayed dial to one fails with the relay's own message, which says what to do", () => {
+	test("a relayed dial to one is told apart, so it can be made over the tailnet instead", () => {
 		const refused = golden.control.find((c) => c.name === "error.direct-only");
-		expect(relayFailureOfFrame(JSON.stringify(refused?.json))).toEqual({
-			kind: "relay",
-			message: "this runner only accepts connections over Tailscale: update warden and join its tailnet",
-		});
+		expect(relayFailureOfFrame(JSON.stringify(refused?.json))).toEqual({ kind: "direct-only" });
 	});
 
 	test("extra keys on a direct frame never reach the wire", () => {

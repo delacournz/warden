@@ -485,6 +485,41 @@ describe("warden cloud runners (GET /v1/hosts)", () => {
 		expect(r.data[1]?.version).toBeUndefined();
 	});
 
+	test("a Tailscale-only runner is marked; any other network value is not", async () => {
+		const row = { status: "online", relayUrl: "wss://relay.test" };
+		const api = authed({
+			"GET /v1/hosts": () =>
+				Response.json([
+					{ ...row, id: "h1", name: "a", network: "tailnet" },
+					{ ...row, id: "h2", name: "b", network: "any" },
+					{ ...row, id: "h3", name: "c" },
+				]),
+		});
+		const r = await api.listHosts();
+		expect(r.success && r.data.map((h) => h.network)).toEqual(["tailnet", undefined, undefined]);
+	});
+
+	test("a direct ticket is asked for with this machine's id; an answer without one is an error", async () => {
+		const calls: Call[] = [];
+		const answers = [
+			{ ticket: "wdt_x", expiresAt: "2026-12-26T00:05:00.000Z", directUrl: "ws://100.64.0.1:47600" },
+			{ ticket: "wdt_x", expiresAt: "soon", directUrl: "ws://100.64.0.1:47600" },
+			{},
+		];
+		const api = createWardenApi({
+			baseUrl: "https://api.test",
+			token: "tok",
+			fetch: fakeFetch({ "POST /v1/hosts/h1/direct-tickets": () => json(answers.shift()) }, calls),
+		});
+		expect(await api.createDirectTicket("h1", "m-1")).toEqual({
+			success: true,
+			data: { ticket: "wdt_x", expiresAt: Date.UTC(2026, 11, 26, 0, 5), directUrl: "ws://100.64.0.1:47600" },
+		});
+		expect(calls[0]?.headers).toMatchObject({ "x-warden-machine": "m-1", authorization: "Bearer tok" });
+		expect(await api.createDirectTicket("h1", "m-1")).toMatchObject({ error: { kind: "invalid_response" } });
+		expect(await api.createDirectTicket("h1", "m-1")).toMatchObject({ error: { kind: "invalid_response" } });
+	});
+
 	test("a malformed stat is no stat, not a failed list; an unknown status drops only that runner", async () => {
 		const api = authed({
 			"GET /v1/hosts": () =>

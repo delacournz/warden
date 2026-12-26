@@ -1,7 +1,14 @@
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { validateRelayUrl } from "./enroll-store";
 import { clearToSend, pacer, type Sleep } from "./relay-flow";
-import { dataFrames, decodeControl, decodeData, type RelayControl, STREAM } from "./relay-protocol";
+import {
+	dataFrames,
+	decodeControl,
+	decodeData,
+	type RelayControl,
+	type RelayErrorCode,
+	STREAM,
+} from "./relay-protocol";
 
 /**
  * Laptop side of a relayed runner: one command over one WebSocket to the relay service (its own address, the
@@ -61,6 +68,18 @@ export type RelayFailure =
 	| { kind: "unreachable"; where: string }
 	| { kind: "closed"; code: number }
 	| { kind: "bad-relay-url"; why: string }
+	/** the runner was set to Tailscale only and this dial can no longer be moved there */
+	| { kind: "direct-only" }
+	/** this computer has no tailnet address */
+	| { kind: "tailnet-down" }
+	/** the runner has none */
+	| { kind: "tailnet-off" }
+	| { kind: "tailnet-unreachable"; port: number }
+	| { kind: "bad-direct-url" }
+	/** warden's API gave no ticket */
+	| { kind: "ticket"; why: string }
+	/** a Tailscale-only runner's own words */
+	| { kind: "runner"; message: string }
 	| { kind: "relay"; message: string };
 
 export type RelayFailureKind = RelayFailure["kind"];
@@ -74,6 +93,13 @@ const KINDS: readonly RelayFailureKind[] = [
 	"unreachable",
 	"closed",
 	"bad-relay-url",
+	"direct-only",
+	"tailnet-down",
+	"tailnet-off",
+	"tailnet-unreachable",
+	"bad-direct-url",
+	"ticket",
+	"runner",
 	"relay",
 ];
 
@@ -92,6 +118,7 @@ export function relayFailureFromError(control: Extract<RelayControl, { t: "error
 		case "HOST_PAUSED":
 			return { kind: "paused" };
 		case "HOST_DIRECT_ONLY":
+			return { kind: "direct-only" };
 		case "RELAY":
 			return { kind: "relay", message: control.message };
 	}
@@ -139,6 +166,20 @@ export function relayFailureCopy(f: RelayFailure): string {
 				: `the relay closed the connection before the command ended (${f.code}): try again`;
 		case "bad-relay-url":
 			return f.why;
+		case "direct-only":
+			return "the runner now only accepts connections over Tailscale: run the command again";
+		case "tailnet-down":
+			return "Tailscale is not connected on this computer, and the runner only accepts connections over it: open Tailscale (or run tailscale up), then try again";
+		case "tailnet-off":
+			return "the runner only accepts connections over Tailscale and is not connected to it: check Tailscale on that Mac (warden host doctor there)";
+		case "tailnet-unreachable":
+			return `cannot reach the runner over Tailscale: check it is on your tailnet and its access rules allow port ${f.port}`;
+		case "bad-direct-url":
+			return "the runner's Tailscale address is not usable; nothing was dialled";
+		case "ticket":
+			return `warden's API gave no ticket for the runner (${f.why}): try again (retryable)`;
+		case "runner":
+			return `the runner: ${f.message}`;
 		case "relay":
 			return `the relay: ${f.message}`;
 	}
@@ -155,6 +196,13 @@ const COPY_STARTS: ReadonlyArray<[RelayFailureKind, string]> = [
 	["closed", "the relay closed the connection before the command ended ("],
 	["closed", "the relay is restarting ("],
 	["bad-relay-url", "the runner's relay address is not usable ("],
+	["direct-only", relayFailureCopy({ kind: "direct-only" })],
+	["tailnet-down", relayFailureCopy({ kind: "tailnet-down" })],
+	["tailnet-off", relayFailureCopy({ kind: "tailnet-off" })],
+	["tailnet-unreachable", "cannot reach the runner over Tailscale: "],
+	["bad-direct-url", relayFailureCopy({ kind: "bad-direct-url" })],
+	["ticket", "warden's API gave no ticket for the runner ("],
+	["runner", "the runner: "],
 	["relay", "the relay: "],
 ];
 
@@ -187,7 +235,7 @@ const defaultConnect = (url: string, headers: Record<string, string>): WebSocket
  */
 type StdinRead = { done: true; value?: Uint8Array } | { done: false; value: Uint8Array };
 
-class StdinFeed {
+export class StdinFeed {
 	sent = false;
 	private ended = false;
 	private pending: Promise<StdinRead> | undefined;
@@ -221,7 +269,7 @@ class StdinFeed {
 	}
 }
 
-function onData(o: DialOptions, data: unknown): void {
+function onData(o: Pick<SocketDial, "out" | "err">, data: unknown): void {
 	const frame = data instanceof ArrayBuffer ? decodeData(new Uint8Array(data)) : undefined;
 	if (frame?.stream === STREAM.stdout) o.out(frame.payload);
 	else if (frame?.stream === STREAM.stderr) o.err(frame.payload);
@@ -235,7 +283,21 @@ function hostOf(url: string): string {
 	}
 }
 
-type Attempt = { kind: "done"; code: number; failure?: RelayFailure } | { kind: "restart" };
+/** One socket that speaks the dial protocol, whoever is at the other end. */
+export type SocketDial = Pick<DialOptions, "url" | "cmd" | "out" | "err" | "connect" | "sleep"> & {
+	headers: Record<string, string>;
+	/**
+	 * The other end is the runner itself: stdin waits for its first `flow send: true`, which it sends once the relay
+	 * allowed the dial, and a socket that does not open in time is given up (a blocked port drops packets silently).
+	 */
+	direct?: { openTimeoutMs: number };
+};
+
+export type Attempt =
+	/** `untouched`: nothing the caller or the command can see has happened, so the dial may be made again */
+	| { kind: "done"; code: number; failure?: RelayFailure; error?: RelayErrorCode; untouched: boolean }
+	| { kind: "restart" }
+	| { kind: "unopened"; timedOut: boolean };
 
 /**
  * One dial. A 1012 close before any output reached the caller and before any stdin chunk was sent is `restart`: the relay
@@ -243,16 +305,19 @@ type Attempt = { kind: "done"; code: number; failure?: RelayFailure } | { kind: 
  * restarting relay sends a `RELAY` error frame first, as it does for its limits, so that frame is held until the close
  * tells the two apart (or `ERROR_CLOSE_WAIT_MS` passes); every other error frame ends the dial at once.
  */
-function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinFeed): Promise<Attempt> {
+export function dialOnce(o: SocketDial, stdin: StdinFeed): Promise<Attempt> {
 	return new Promise((resolve) => {
 		let settled = false;
 		let opened = false;
 		let touched = false;
+		/** a direct dial: the command may have run */
+		let started = false;
 		let held: { failure: RelayFailure; timer: ReturnType<typeof setTimeout> } | undefined;
 		const finish = (a: Attempt) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(held?.timer);
+			clearTimeout(openTimer);
 			resolve(a);
 			try {
 				ws.close();
@@ -260,18 +325,27 @@ function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinF
 				// already closed
 			}
 		};
-		const failed = (failure: RelayFailure) => finish({ kind: "done", code: RELAY_FAILED, failure });
+		const failed = (failure: RelayFailure, error?: RelayErrorCode) => {
+			const untouched = !touched && !stdin.sent && !started;
+			finish({ kind: "done", code: RELAY_FAILED, failure, untouched, ...(error !== undefined ? { error } : {}) });
+		};
 		// before the socket opened the relay was never reached (retryable); after, it went away mid-command
 		const lost = (code: number) => {
-			if (!opened) return failed({ kind: "unreachable", where: hostOf(o.url) });
+			if (!opened) return finish({ kind: "unopened", timedOut: false });
+			if (o.direct) {
+				// a runner that turns a dial away says so first: a bare close may have cut off its go-ahead, and the command ran
+				started = true;
+				return failed({ kind: "runner", message: `the connection ended before the command did (${code}): try again` });
+			}
 			if (code === RELAY_RESTART) {
 				if (!touched && !stdin.sent) return finish({ kind: "restart" });
 				return failed({ kind: "closed", code });
 			}
 			return failed(held?.failure ?? { kind: "closed", code });
 		};
-		const refused = (failure: RelayFailure) => {
-			if (failure.kind !== "relay") return failed(failure);
+		const refused = (failure: RelayFailure, error: RelayErrorCode | undefined) => {
+			if (failure.kind !== "relay") return failed(failure, error);
+			if (o.direct) return failed({ kind: "runner", message: failure.message }, "RELAY");
 			held ??= { failure, timer: setTimeout(() => failed(failure), ERROR_CLOSE_WAIT_MS) };
 		};
 		const out = {
@@ -285,9 +359,12 @@ function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinF
 				o.err(c);
 			},
 		};
-		const ws = (o.connect ?? defaultConnect)(o.url, headers);
+		const ws = (o.connect ?? defaultConnect)(o.url, o.headers);
+		const openTimer = o.direct
+			? setTimeout(() => finish({ kind: "unopened", timedOut: true }), o.direct.openTimeoutMs)
+			: undefined;
 		ws.binaryType = "arraybuffer";
-		let onHold = false;
+		let onHold = o.direct !== undefined;
 		const sending = {
 			alive: () => !settled && ws.readyState === WebSocket.OPEN,
 			held: () => onHold,
@@ -295,6 +372,7 @@ function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinF
 		};
 		ws.onopen = () => {
 			opened = true;
+			clearTimeout(openTimer);
 			ws.send(JSON.stringify({ t: "open", cmd: o.cmd }));
 			const pace = pacer();
 			void stdin.pump(ws, async (bytes) => {
@@ -302,41 +380,52 @@ function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinF
 				return clearToSend(sending, o.sleep ?? Bun.sleep);
 			});
 		};
-		ws.onmessage = (event: MessageEvent) => {
-			if (typeof event.data !== "string") return onData(out, event.data);
-			const control = decodeControl(event.data);
-			if (control?.t === "exit") return finish({ kind: "done", code: control.code });
+		const onControl = (text: string) => {
+			const control = decodeControl(text);
+			if (control?.t === "exit") return finish({ kind: "done", code: control.code, untouched: false });
 			if (control?.t === "flow") {
 				onHold = !control.send;
+				started ||= control.send && o.direct !== undefined;
 				return;
 			}
-			const failure = relayFailureOfFrame(event.data);
-			if (failure !== undefined) refused(failure);
+			const failure = relayFailureOfFrame(text);
+			if (failure !== undefined) refused(failure, control?.t === "error" ? control.code : undefined);
 		};
+		ws.onmessage = ({ data }: MessageEvent) => (typeof data === "string" ? onControl(data) : onData(out, data));
 		ws.onerror = () => lost(1006);
 		ws.onclose = (event: CloseEvent) => lost(event.code);
 	});
 }
 
-/** Run `cmd` on the host through the relay; resolves its exit code (255 = the relay failed, with one failure line). */
-export async function dialRelay(o: DialOptions): Promise<number> {
-	const headers: Record<string, string> = {
-		Authorization: `Bearer ${o.token}`,
-		"X-Warden-Machine": o.machine,
-		...(o.organization !== undefined ? { "X-Warden-Organization": o.organization } : {}),
+/** How a dial ended for its caller. */
+export type DialEnd = { code: number; failure?: RelayFailure; untouched: boolean };
+
+/** Run `cmd` on the host through the relay, over stdin the caller may hand on to another dial if this one is untouched. */
+export async function dialThroughRelay(o: DialOptions, stdin: StdinFeed): Promise<DialEnd> {
+	const dial: SocketDial = {
+		...o,
+		headers: {
+			Authorization: `Bearer ${o.token}`,
+			"X-Warden-Machine": o.machine,
+			...(o.organization !== undefined ? { "X-Warden-Organization": o.organization } : {}),
+		},
 	};
-	const stdin = new StdinFeed(o.stdin);
-	let attempt = await dialOnce(o, headers, stdin);
+	let attempt = await dialOnce(dial, stdin);
 	if (attempt.kind === "restart") {
 		await Bun.sleep(o.restartRetryMs ?? RESTART_RETRY_MS);
-		attempt = await dialOnce(o, headers, stdin);
+		attempt = await dialOnce(dial, stdin);
 		// the restart dropped the runner too: offline now most likely means it has not redialled yet, not that it stopped
 		if (attempt.kind === "done" && attempt.failure?.kind === "offline") attempt = { kind: "restart" };
 	}
-	const done: Attempt & { kind: "done" } =
-		attempt.kind === "restart"
-			? { kind: "done", code: RELAY_FAILED, failure: { kind: "closed", code: RELAY_RESTART } }
-			: attempt;
-	if (done.failure !== undefined) o.err(new TextEncoder().encode(relayFailureLine(done.failure)));
-	return done.code;
+	const failed = (failure: RelayFailure): DialEnd => ({ code: RELAY_FAILED, failure, untouched: false });
+	if (attempt.kind === "restart") return failed({ kind: "closed", code: RELAY_RESTART });
+	if (attempt.kind === "unopened") return failed({ kind: "unreachable", where: hostOf(o.url) });
+	return attempt;
+}
+
+/** `dialThroughRelay`, its failure (exit 255) printed as one line. */
+export async function dialRelay(o: DialOptions): Promise<number> {
+	const end = await dialThroughRelay(o, new StdinFeed(o.stdin));
+	if (end.failure !== undefined) o.err(new TextEncoder().encode(relayFailureLine(end.failure)));
+	return end.code;
 }
