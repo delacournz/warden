@@ -4,6 +4,7 @@ import { cameraFeedDir } from "@delacour/warden-core/conditions/camera-media";
 import { ensureSocketDir, listenOwnerOnly, restrictSocket, type SocketScope } from "@delacour/warden-core/private-fs";
 import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
+import { DEVICE_LOG_OP, type DeviceLogService } from "../../devtools/device-log";
 import type { Driver, DriverError, DriverResult, Logger } from "../driver.types";
 import { driverError } from "../errors";
 import { createLineSplitter, MAX_LINE_BYTES } from "../ios/simd-protocol";
@@ -16,8 +17,10 @@ import {
 	isRemoteOp,
 	isStreamOp,
 	type LocalAlertIn,
+	type LogOp,
 	OPTIONAL_OPS,
 	type OptionalOp,
+	oversizeScreenshot,
 	REMOTE_PROTOCOL,
 	type ReadyEvent,
 	type RemoteResponse,
@@ -42,6 +45,8 @@ type ServiceOptions = {
 	alertIn?: LocalAlertIn;
 	/** answers `stream.*` (`remote-protocol.ts` `STREAM_OPS`); absent = they are `E_UNSUPPORTED` */
 	stream?: StreamService;
+	/** answers `nativeLog.window` (`devtools/device-log.ts`); absent = it is `E_UNSUPPORTED` */
+	deviceLog?: DeviceLogService;
 	/**
 	 * Check every request's arguments against {@link ARG_POLICY}, with these as the only places a file may come
 	 * from. Absent = unchecked (the local socket server; the stdio server always checks, see `serveDriverStdio`).
@@ -84,7 +89,7 @@ export function defaultPathRoots(id: string, env: Record<string, string | undefi
 }
 
 /** Every op a served driver answers besides the control ops. */
-export type ServedOp = DriverOp | OptionalOp | `app.${AppOp}` | StreamOp;
+export type ServedOp = DriverOp | OptionalOp | `app.${AppOp}` | StreamOp | LogOp;
 
 /**
  * How one op's arguments are checked before the driver sees them. Every kind also refuses a path-like key
@@ -182,6 +187,7 @@ export const ARG_POLICY = {
 	"stream.keyframe": PLAIN,
 	"stream.stats": PLAIN,
 	"stream.stop": PLAIN,
+	"nativeLog.window": PLAIN,
 } as const satisfies Record<ServedOp, ArgPolicy>;
 
 function policyOf(op: string): ArgPolicy | undefined {
@@ -357,6 +363,18 @@ async function runStreamOp(
 	}
 }
 
+async function runLogOp(service: DeviceLogService | undefined, args: readonly unknown[]): DriverResult<unknown> {
+	if (service === undefined) {
+		return { success: false, error: driverError("E_UNSUPPORTED", `this host reads no device log`) };
+	}
+	try {
+		return await service.window(args[0]);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		return { success: false, error: driverError("E_INTERNAL", `${DEVICE_LOG_OP} threw: ${message}`) };
+	}
+}
+
 export type ServeDriverOptions = ServiceOptions & {
 	socketPath: string;
 	/** where warden's own socket directories are (tests) */
@@ -437,7 +455,14 @@ async function invoke(method: Callable, op: string, args: readonly unknown[]): D
 	const result = await method(...wireArgs);
 	// auditNatively answers a plain NativeAuditResult (a missing engine is `skipped`, never an error)
 	if (op === "auditNatively") return { success: true, data: result };
-	return result.success ? { success: true, data: toWire(op, result.data) } : result;
+	if (!result.success) return result;
+	const oversize = op === "screenshot" ? oversizeOf(result.data) : undefined;
+	return oversize ? { success: false, error: oversize } : { success: true, data: toWire(op, result.data) };
+}
+
+function oversizeOf(shot: unknown): DriverError | undefined {
+	const png = isRecord(shot) ? shot.png : undefined;
+	return png instanceof Uint8Array ? oversizeScreenshot(png.length) : undefined;
 }
 
 /** What crosses the wire for `op`'s data: snapshots without `flat`, screenshots as base64. */
@@ -551,6 +576,12 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 		return runDriverOp(driver, op, checked.data, log);
 	};
 
+	const runBeside = async (op: string, args: readonly unknown[]): DriverResult<unknown> => {
+		const checked = checkedArgs(op, args);
+		if (!checked.success) return badRequest(checked.error);
+		return isStreamOp(op) ? runStreamOp(options.stream, op, checked.data) : runLogOp(options.deviceLog, checked.data);
+	};
+
 	const onLine = (conn: Conn, line: string) => {
 		let raw: unknown;
 		try {
@@ -571,12 +602,9 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 		}
 		inFlight += 1;
 		onActivity();
-		if (isStreamOp(op)) {
-			// beside the driver chain: a keyframe request must not wait for a tap
-			const checked = checkedArgs(op, args);
-			void (
-				checked.success ? runStreamOp(options.stream, op, checked.data) : Promise.resolve(badRequest(checked.error))
-			)
+		if (isStreamOp(op) || op === DEVICE_LOG_OP) {
+			// beside the driver chain: a keyframe request must not wait for a tap, nor a failure's log for a wedged op
+			void runBeside(op, args)
 				.then((result) => send(conn, { id, result, capabilities: driver.capabilities } satisfies RemoteResponse))
 				.finally(() => {
 					inFlight -= 1;

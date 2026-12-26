@@ -70,7 +70,8 @@ export type Session = {
 	/** builds `app`/`device`/`screen` for each attempt (T4/T6); settable so tests can fake it */
 	fixtures: FixtureFactory | undefined;
 	/**
-	 * how a failed attempt's `native.log` / crash reports are read; absent for a device on a host, and in unit tests
+	 * how a failed attempt's `native.log` / crash reports are read on this machine; absent for a device on a host
+	 * (the host's driver reads them, `devtools/device-log.ts`), and in unit tests
 	 * (nothing is spawned)
 	 */
 	nativeLog: NativeLogDeps | undefined;
@@ -235,9 +236,7 @@ export function createSession(opts: SessionOptions = {}): Session {
 	// A host's device (`WARDEN_HOST_DRIVER`) is not on this machine: the native-log reader and the sim reboot run
 	// `simctl` / `adb` here, which would miss it or hit a local device with the same id
 	const onHost = resolved.hostDriver !== undefined;
-	const nativeLogDeps = opts.nativeLog ?? defaultNativeLog;
-	const nativeLog = onHost ? undefined : nativeLogDeps;
-	let hostNoted = false;
+	const nativeLog = onHost ? undefined : (opts.nativeLog ?? defaultNativeLog);
 	const hid = onHost ? undefined : (opts.hidRecovery ?? defaultHidRecovery);
 	let hidRecovered = false;
 	const note = (line: string): void => (opts.log ?? writeLine)(line);
@@ -402,15 +401,6 @@ export function createSession(opts: SessionOptions = {}): Session {
 		if (problem !== undefined) note(problem);
 	}
 
-	/** Once per session, and only where a reader is wired: why a failure on a host has no native evidence. */
-	function noteNoNativeLog(): void {
-		if (!onHost || nativeLogDeps === undefined || hostNoted) return;
-		hostNoted = true;
-		note(
-			`native log: not collected for a device on a host (${resolved.host ?? "unnamed"}): a failure has no native.log or crash reports`
-		);
-	}
-
 	const session: Session = {
 		env: resolved,
 		out,
@@ -448,7 +438,6 @@ export function createSession(opts: SessionOptions = {}): Session {
 					return reenroll(current).then(async (driver) => {
 						await switchKeychainAcl(driver);
 						await nativePrivateData();
-						noteNoNativeLog();
 						return driver;
 					});
 				},

@@ -2,7 +2,7 @@ import { type DeviceResource, type Lease, sameOwner } from "@delacour/warden-cor
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
-import { emit, note, reportError } from "../output";
+import { emitLine, note, reportError } from "../output";
 import { openBrowser } from "../remote/browser";
 import { type HostLease, hostLeases } from "./claim";
 import { type HostView, serveHostView, type ViewDriver } from "./view";
@@ -206,7 +206,7 @@ export async function viewHost(
 			title: host ? `${name} · ${host} · warden` : `${name} · warden`,
 			watch: opts.watch,
 		});
-		emit(
+		emitLine(
 			ctx,
 			opts.json,
 			{

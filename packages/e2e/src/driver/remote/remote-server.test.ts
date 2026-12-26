@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { el, type FakeDriver, fakeDriver, snapshotOf } from "../driver.testing";
 import { MAX_LINE_BYTES } from "../ios/simd-protocol";
-import { APP_OPS, DRIVER_OPS, OPTIONAL_OPS, STREAM_OPS } from "./remote-protocol";
+import { APP_OPS, DRIVER_OPS, LOG_OPS, OPTIONAL_OPS, STREAM_OPS } from "./remote-protocol";
 import {
 	ARG_POLICY,
 	type PathRoots,
@@ -139,7 +139,7 @@ function expectRefused(reply: Reply): void {
 
 describe("served driver argument policy", () => {
 	test("every served op has a policy entry", () => {
-		const served = [...DRIVER_OPS, ...OPTIONAL_OPS, ...APP_OPS.map((op) => `app.${op}`), ...STREAM_OPS];
+		const served = [...DRIVER_OPS, ...OPTIONAL_OPS, ...APP_OPS.map((op) => `app.${op}`), ...STREAM_OPS, ...LOG_OPS];
 		expect(Object.keys(ARG_POLICY).sort()).toEqual([...served].sort());
 	});
 

@@ -48,10 +48,10 @@ describe("host verbs", () => {
 		for (const verb of ["snapshot", "press", "fill", "wait", "open", "close", "status"]) {
 			expect(HOST_UI_VERBS.has(verb)).toBe(true);
 		}
-		for (const verb of ["snapshot", "press", "gesture swipe", "gesture longpress"]) {
+		for (const verb of ["snapshot", "press", "home", "logs", "screen screenshot", "gesture swipe"]) {
 			expect(hostVerbError(verb)).toBeUndefined();
 		}
-		for (const verb of ["screen rotate", "net", "location set", "screen video", "eval", "screen screenshot"]) {
+		for (const verb of ["screen rotate", "net", "location set", "screen video", "eval", "back"]) {
 			expect(hostVerbError(verb)?.code).toBe("usage");
 		}
 	});

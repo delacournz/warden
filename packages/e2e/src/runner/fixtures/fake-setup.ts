@@ -3,6 +3,7 @@ import type { AxWedgeState } from "../../driver/ax-wedge";
 import { noteBridgeStall } from "../../driver/bridge-stall";
 import { el, type FakeDriver, fakeDriver, snapshotOf } from "../../driver/driver.testing";
 import type { DriverResult } from "../../driver/driver.types";
+import { driverError } from "../../driver/errors";
 import { noteSpanDetail } from "../../driver/span-detail";
 import { defaultFixtureFactory } from "../../fixtures";
 import {
@@ -56,6 +57,12 @@ setDefaultDriverFactory(async (env) => {
 		return { success: true, data: state };
 	};
 	if (process.env.FIXTURE_AX_WEDGE === "1") Object.assign(fake.driver, { axWedge });
+	// a host's driver reads the device log there: `FIXTURE_DEVICE_LOG` = `ok`, or `old` for a host without the request
+	const deviceLog = async () =>
+		process.env.FIXTURE_DEVICE_LOG === "old"
+			? { success: false, error: driverError("E_BAD_REQUEST", "unknown op `nativeLog.window`") }
+			: { success: true, data: { log: "host log\n", reports: [], tail: ["error from the host"], problems: [] } };
+	if (process.env.FIXTURE_DEVICE_LOG !== undefined) Object.assign(fake.driver, { deviceLog });
 	return { success: true, data: fake.driver };
 });
 

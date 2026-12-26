@@ -10,6 +10,7 @@ import {
 	relayFailureLine,
 	relayFailureOfFrame,
 } from "./relay-dial";
+import { RELAY_LIMITS } from "./relay-protocol";
 
 /** A WebSocket stand-in the test drives by hand: records what was sent, fires the handlers it is told to. */
 class FakeSocket {
@@ -18,13 +19,17 @@ class FakeSocket {
 	binaryType = "blob";
 	sent: string[] = [];
 	binarySent = 0;
+	binarySizes: number[] = [];
 	onopen: (() => void) | null = null;
 	onmessage: ((e: { data: unknown }) => void) | null = null;
 	onerror: (() => void) | null = null;
 	onclose: ((e: { code: number }) => void) | null = null;
 	send(data: string | Uint8Array) {
 		if (typeof data === "string") this.sent.push(data);
-		else this.binarySent++;
+		else {
+			this.binarySent++;
+			this.binarySizes.push(data.byteLength);
+		}
 	}
 	close() {
 		this.readyState = 3;
@@ -188,6 +193,25 @@ describe("dialRelay", () => {
 		b.onmessage?.({ data: JSON.stringify({ t: "exit", code: 2 }) });
 		expect(await second.done).toBe(2);
 		expect(second.err).toEqual([]);
+	});
+
+	test("a stdin chunk larger than a relay frame is split", async () => {
+		const socket = new FakeSocket();
+		const size = 2 * RELAY_LIMITS.maxFrameBytes + 10;
+		const stdin = new ReadableStream<Uint8Array>({
+			start: (c) => {
+				c.enqueue(new Uint8Array(size));
+				c.close();
+			},
+		});
+		const dial = dialWith(socket, undefined, stdin);
+		socket.open();
+		for (let i = 0; i < 50 && !socket.sent.some((f) => f.includes('"eof"')); i++) await Bun.sleep(2);
+		socket.onmessage?.({ data: JSON.stringify({ t: "exit", code: 0 }) });
+		expect(await dial.done).toBe(0);
+		expect(Math.max(...socket.binarySizes)).toBeLessThanOrEqual(RELAY_LIMITS.maxFrameBytes);
+		// each frame carries a 5-byte header
+		expect(socket.binarySizes.reduce((sum, bytes) => sum + bytes - 5, 0)).toBe(size);
 	});
 
 	test("a 1012 close (relay restarting) before any output is dialled once more; twice fails with its own line", async () => {

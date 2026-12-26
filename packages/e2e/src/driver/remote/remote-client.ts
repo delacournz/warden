@@ -1,4 +1,5 @@
 import type { Result } from "@delacour/warden-types/result";
+import { DEVICE_LOG_OP, type ReadsDeviceLog } from "../../devtools/device-log";
 import type { ReadsA11yEvents } from "../a11y-events";
 import type { ReadsA11y } from "../a11y-read";
 import type { AlertBackend, ProbesFrontmost, ReadsAlertOn } from "../alerts";
@@ -23,6 +24,7 @@ import type { DetectsAlerts } from "../observation-cache";
 import type { DrivesScreenReader } from "../screen-reader";
 import type { RepeatingKeys, SelectsAll, SetsText } from "../typing";
 import {
+	oversizeScreenshot,
 	REMOTE_PROTOCOL,
 	type ReadyEvent,
 	type RemoteOp,
@@ -46,6 +48,7 @@ const LIVE_TOUCH_OPS = ["touchDown", "touchMove", "touchUp", "touchCancel"] as c
 
 /** A remote driver plus whichever optional capabilities the served one offers. */
 export type RemoteDriver = Driver &
+	ReadsDeviceLog &
 	Partial<
 		RepeatingKeys &
 			SelectsAll &
@@ -86,6 +89,27 @@ export type ConnectRemoteOptions = RemoteTarget & {
 };
 
 type Pending = { resolve: (result: Result<unknown, DriverError>) => void; timer: ReturnType<typeof setTimeout> };
+
+/** The bytes a host answered a screenshot with, capped, and written to `path` on this machine when one is asked for. */
+async function keepScreenshot(
+	data: ReturnType<typeof screenshotFromWire>,
+	path: string | undefined
+): DriverResult<ReturnType<typeof screenshotFromWire>> {
+	// a host that does not cap it itself
+	const oversize = oversizeScreenshot(data.png?.length ?? 0);
+	if (oversize) return { success: false, error: oversize };
+	if (path === undefined) return { success: true, data };
+	if (data.png === undefined) {
+		return { success: false, error: driverError("E_INTERNAL", "the served driver answered no screenshot bytes") };
+	}
+	try {
+		await Bun.write(path, data.png);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		return { success: false, error: driverError("E_IO", `cannot write ${path}: ${message}`) };
+	}
+	return { success: true, data: { path } };
+}
 
 /**
  * Connect to a served driver (socket or transport) and wait for its `ready` event (protocol checked). Every request gets an id and a
@@ -225,18 +249,7 @@ export async function connectRemoteDriver(options: ConnectRemoteOptions): Promis
 		const { path, ...rest } = opts ?? {};
 		const shot = await call<WireScreenshot>("screenshot", Object.keys(rest).length > 0 ? rest : undefined);
 		if (!shot.success) return shot;
-		const data = screenshotFromWire(shot.data);
-		if (path === undefined) return { success: true, data };
-		if (data.png === undefined) {
-			return { success: false, error: driverError("E_INTERNAL", "the served driver answered no screenshot bytes") };
-		}
-		try {
-			await Bun.write(path, data.png);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			return { success: false, error: driverError("E_IO", `cannot write ${path}: ${message}`) };
-		}
-		return { success: true, data: { path } };
+		return keepScreenshot(screenshotFromWire(shot.data), path);
 	};
 
 	const liveTouchOf = (offered: ReadonlySet<string>): Partial<LiveTouch> =>
@@ -330,8 +343,12 @@ export async function connectRemoteDriver(options: ConnectRemoteOptions): Promis
 			close,
 		};
 		const offered = new Set(hello.optional);
+		// not in `ready`: an older host answers it `unknown op`, which the caller reads
+		const deviceLog: ReadsDeviceLog["deviceLog"] = (query, opts) =>
+			send(DEVICE_LOG_OP, [{ ...query, device: hello.id }], opts);
 		return Object.assign(
 			base,
+			{ deviceLog },
 			offered.has("pressKeyRepeat")
 				? { pressKeyRepeat: (key: KeyName, times: number) => call<void>("pressKeyRepeat", key, times) }
 				: {},

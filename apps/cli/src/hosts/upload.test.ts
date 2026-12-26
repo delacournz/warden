@@ -7,6 +7,7 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	symlinkSync,
 	utimesSync,
@@ -15,17 +16,20 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { putHost } from "@delacour/warden-core/hosts/registry";
+import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import { checkArgs, defaultPathRoots } from "@delacour/warden-e2e/driver/remote/remote-server";
 import { type TestContext, testContext } from "../testing";
 import { checkHostCommand } from "./allowlist";
+import { installOnHost } from "./install";
 import { streamOf, tarOf } from "./safe-unpack.testing";
-import { shellQuote } from "./ssh";
+import { shellQuote, shellSplit } from "./ssh";
 import {
 	checkUpload,
 	isUploadName,
 	packTree,
 	pruneUploads,
 	receiveUpload,
+	safeUploadName,
 	treeHash,
 	UPLOAD_MAX_BYTES,
 	UPLOAD_MAX_ENTRIES,
@@ -304,5 +308,146 @@ describe("uploadToHost", () => {
 				expect(checked.success ? "ok" : checked.error).toBe("ok");
 			}
 		}
+	});
+});
+
+describe("safeUploadName", () => {
+	test("a name a host already takes is unchanged", () => {
+		for (const name of ["Example.app", "app-release.apk", "My App+1.app", "a_b.2.app"]) {
+			expect(safeUploadName(name)).toBe(name);
+		}
+	});
+
+	test("accents fold to ASCII, anything else becomes _, the extension stays", () => {
+		expect(safeUploadName("Café.app")).toBe("Cafe.app");
+		expect(safeUploadName("Cafe\u0301.app")).toBe("Cafe.app");
+		expect(safeUploadName("Bob's App.app")).toBe("Bob_s App.app");
+		expect(safeUploadName("App (Dev).app")).toBe("App _Dev_.app");
+		expect(safeUploadName("-nightly.apk")).toBe("_-nightly.apk");
+		expect(safeUploadName("(Dev).app")).toBe("_Dev_.app");
+	});
+
+	test("a name with no letter or digit left is app.<ext>", () => {
+		expect(safeUploadName("日本語.app")).toBe("app.app");
+		expect(safeUploadName("📱.apk")).toBe("app.apk");
+		expect(safeUploadName(".app")).toBe("app.app");
+	});
+
+	test("whatever comes in, the host takes what goes out", () => {
+		for (const name of ["Café.app", " .app", "..", "a\nb.app", "$(x).apk", "é".repeat(300), `${"ﷺ".repeat(80)}a.app`]) {
+			const safe = safeUploadName(name);
+			expect(isUploadName(safe)).toBe(true);
+			expect(safe.length).toBeLessThanOrEqual(255);
+		}
+	});
+});
+
+describe("uploadToHost with a name a host does not take", () => {
+	/** A host in this process: `--check` and `__host-recv` answered by the real functions over `home`. */
+	function loopbackHost(): { ctx: TestContext; home: string; send: (build: string) => Promise<string> } {
+		const ctx = testContext([]);
+		ctxs.push(ctx);
+		putHost(ctx.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
+		const home = tmp();
+		const remoteArgs = (argv: readonly string[]): ((flag: string) => string) => {
+			const split = shellSplit(argv.slice(argv.indexOf("--") + 1).join(" "));
+			const words = split.success ? split.data : [];
+			return (flag) => words[words.indexOf(flag) + 1] ?? "";
+		};
+		ctx.exec = async (cmd) => {
+			const flag = remoteArgs(cmd);
+			const found = checkUpload(home, flag("--hash"), flag("--name"));
+			return { exitCode: 0, stdout: JSON.stringify(found), stderr: "" };
+		};
+		const send = async (build: string): Promise<string> => {
+			const installed: string[] = [];
+			const r = await installOnHost(
+				ctx,
+				{
+					id: "l1",
+					resource: { kind: "remote-device", host: "mac", remoteLeaseId: "r1", platform: "ios", deviceId: "SIM-1" },
+				} as unknown as Parameters<typeof installOnHost>[1],
+				build,
+				{
+					upload: (c, host, path) =>
+						uploadToHost(c, host, path, {
+							upload: async (argv, file) => {
+								const flag = remoteArgs(argv);
+								const got = await receiveUpload(
+									home,
+									{ hash: flag("--hash"), name: flag("--name") },
+									Bun.file(file).stream()
+								);
+								return got.success
+									? { exitCode: 0, stdout: JSON.stringify({ path: got.data }), stderr: "" }
+									: { exitCode: 1, stdout: "", stderr: got.error };
+							},
+						}),
+					connect: async () => ({
+						success: true,
+						data: {
+							app: {
+								install: async (path: string) => {
+									const checked = checkArgs("app.install", [path], defaultPathRoots("SIM-1", { WARDEN_HOME: home }));
+									if (checked.success) installed.push(path);
+									return { success: true, data: undefined };
+								},
+							},
+							close: async () => {},
+						} as unknown as Driver,
+					}),
+				}
+			);
+			if (!r.success) throw new Error(r.error);
+			expect(installed).toEqual([r.data]);
+			return r.data;
+		};
+		return { ctx, home, send };
+	}
+
+	function named(name: string, body = "binary"): string {
+		const root = tmp();
+		const app = join(root, name);
+		renameSync(appBundle(root, body), app);
+		return app;
+	}
+
+	test.each([
+		["Café.app", "Cafe.app"],
+		["Bob's App.app", "Bob_s App.app"],
+		["App (Dev).app", "App _Dev_.app"],
+	])("%s uploads and installs as %s", async (name, safe) => {
+		const { ctx, home, send } = loopbackHost();
+		const app = named(name);
+		const hash = await treeHash(app);
+		expect(await send(app)).toBe(join(home, "uploads", hash, safe));
+		expect(readFileSync(join(home, "uploads", hash, safe, "Example"), "utf8")).toBe("binary");
+		// the second send finds it, and nothing is left in the laptop's scratch dir
+		expect(await send(app)).toBe(join(home, "uploads", hash, safe));
+		expect(readdirSync(join(ctx.env.WARDEN_HOME ?? "", "uploads-out"))).toEqual([]);
+	});
+
+	test("an .apk with such a name is sent under a safe one too", async () => {
+		const { home, send } = loopbackHost();
+		const apk = join(tmp(), "Café (1).apk");
+		writeFileSync(apk, "apk");
+		expect(await send(apk)).toBe(join(home, "uploads", await treeHash(apk), "Cafe _1_.apk"));
+	});
+
+	test("two names that fold to the same safe name do not collide", async () => {
+		const { send } = loopbackHost();
+		const a = await send(named("Café.app", "one"));
+		const b = await send(named("Cafe\u0300.app", "two"));
+		expect(a).not.toBe(b);
+		expect(readFileSync(join(a, "Example"), "utf8")).toBe("one");
+		expect(readFileSync(join(b, "Example"), "utf8")).toBe("two");
+	});
+
+	test("a failed send names the build as the laptop knows it", async () => {
+		const { ctx } = loopbackHost();
+		const r = await uploadToHost(ctx, "mac", named("Café.app"), {
+			upload: async () => ({ exitCode: 1, stdout: "", stderr: "disk full" }),
+		});
+		expect(!r.success && r.error).toBe("mac: upload of Café.app failed: disk full");
 	});
 });

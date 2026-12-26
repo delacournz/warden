@@ -5,7 +5,7 @@ import type { HostLease } from "./claim";
 
 /**
  * How long a claim waits for a host's simulator to answer its first read. A simulator a hosted 3-vCPU runner has just
- * created answered after 60 to 140 s; one that is already up answers in a few.
+ * created answered after 43 to 156 s; one that is already up answers in a few.
  */
 export const HOST_READY_BUDGET_MS = 240_000;
 const FIRST_RETRY_WAIT_MS = 2_000;
@@ -178,8 +178,9 @@ type Wait = {
 };
 
 /**
- * End the wait: both leases are renewed (the host's only when its last renewal is not recent: the caller's keepalive
- * starts after this returns). `failed` is the last read when the device never answered.
+ * End the wait: both leases are renewed (the host's only when its last renewal is not recent: the detached keepalive
+ * the caller started before the wait renews it on its own schedule). `failed` is the last read when the device never
+ * answered.
  */
 async function finish(w: Wait, ms: number, tries: number, failed: Failed | undefined): Promise<HostReadiness> {
 	if (w.ctx.now() - w.lastBeat >= FINAL_BEAT_AFTER_MS) await w.beat(w.ctx, [w.lease]).catch(() => {});

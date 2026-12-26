@@ -237,6 +237,25 @@ function hostLeaseOn(ctx: CommandContext, id: string): Lease | undefined {
 		.find((l) => l.resource.kind === "host-device" && l.resource.id === id);
 }
 
+/**
+ * A hosted device's id looks like a simulator udid, but no device here has it: refused before a local lease could be
+ * made for it, `--claim` or not.
+ */
+function hostedRefusal(ctx: CommandContext, owner: Owner, id: string): UiError | undefined {
+	const lease = ctx
+		.store()
+		.listLeases()
+		.find((l) => l.resource.kind === "remote-device" && l.resource.id === id);
+	if (lease === undefined) return undefined;
+	const what = `${id} is not a device on this Mac`;
+	if (!sameOwner(lease.owner, owner)) {
+		return uiError("device_foreign", `${what}: a hosted device leased by ${describeOwner(lease.owner)}`);
+	}
+	return uiError("usage", `${what}: it is the hosted device of lease ${lease.id}, which warden ui can't drive yet`, {
+		hint: `warden view ${lease.id} shows it`,
+	});
+}
+
 /** A host's device: only its own lease's owner drives it (heartbeat here; the keepalive renews the host's). */
 function leaseHostDevice(
 	ctx: CommandContext,
@@ -387,5 +406,7 @@ export async function resolveUiDevice(
 	if (candidate === "claim") return claimFresh(ctx, owner, flags);
 	const onHost = hostLeaseOn(ctx, candidate.id);
 	if (onHost) return leaseHostDevice(ctx, owner, onHost, candidate.source);
+	const hosted = hostedRefusal(ctx, owner, candidate.id);
+	if (hosted) return fail(hosted);
 	return leaseCandidate(ctx, owner, candidate, flags.claim === true, check);
 }

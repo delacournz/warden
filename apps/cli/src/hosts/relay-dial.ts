@@ -1,6 +1,6 @@
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { validateRelayUrl } from "./enroll-store";
-import { decodeControl, decodeData, encodeData, type RelayControl, STREAM } from "./relay-protocol";
+import { dataFrames, decodeControl, decodeData, type RelayControl, STREAM } from "./relay-protocol";
 
 /**
  * Laptop side of a relayed runner: one command over one WebSocket to the relay service (its own address, the
@@ -202,7 +202,7 @@ class StdinFeed {
 			this.pending = undefined;
 			if (r.done) this.ended = true;
 			else {
-				ws.send(encodeData(STREAM.stdin, 0, r.value));
+				for (const frame of dataFrames(STREAM.stdin, 0, r.value)) ws.send(frame);
 				this.sent = true;
 			}
 		}
