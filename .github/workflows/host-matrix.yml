@@ -379,6 +379,39 @@ jobs:
           NPM_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
         run: bun install --frozen-lockfile
 
+      # warden-simd from this checkout, not the released version's: the same steps and cache key as the loopback legs.
+      - name: Pick the newest Xcode for the helper build
+        id: xcode
+        run: |
+          set -euo pipefail
+          xcode=$( (ls -d /Applications/Xcode_*.app /Applications/Xcode-*.app 2>/dev/null || true) | sort -V | tail -1)
+          if [ -n "$xcode" ]; then echo "developer-dir=$xcode/Contents/Developer" >> "$GITHUB_OUTPUT"; export DEVELOPER_DIR="$xcode/Contents/Developer"; fi
+          echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+          git ls-files -s packages/e2e/native/idb.lock.json packages/e2e/native/ios/Package.swift packages/e2e/native/ios/Sources \
+            packages/e2e/native/ios-inject packages/e2e/native/scripts/build.ts packages/e2e/native/scripts/deps.ts \
+            packages/e2e/native/scripts/inject.ts packages/e2e/package.json > "$RUNNER_TEMP/simd-inputs"
+          echo "sources=$(shasum -a 256 "$RUNNER_TEMP/simd-inputs" | cut -c1-40)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore warden-simd
+        id: simd-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/e2e/native/dist
+          key: warden-simd-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ steps.xcode.outputs.sources }}
+
+      - name: Build warden-simd from this checkout
+        if: steps.simd-cache.outputs.cache-hit != 'true'
+        env:
+          # Same rule as the job's `if`: a pull request from a fork never gets the token.
+          NPM_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
+          DEVELOPER_DIR: ${{ steps.xcode.outputs.developer-dir }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEVELOPER_DIR" ]; then unset DEVELOPER_DIR; fi
+          bun install --frozen-lockfile
+          bun run --cwd packages/e2e native:deps
+          bun run --cwd packages/e2e native:build
+
       - name: Join the tailnet (userspace)
         env:
           TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
@@ -396,7 +429,6 @@ jobs:
           # the hosted runner's 7 GB: warden's default headroom leaves no room for any simulator
           WARDEN_CAPACITY_HEADROOM_GB: "1"
         run: |
-          warden doctor --fetch-helper
           warden golden ensure
 
       - name: Wait for the laptop's key
@@ -539,7 +571,8 @@ jobs:
           retention-days: 1
 
       - name: Wait for the host
-        timeout-minutes: 45
+        # a cold helper build and golden simulator there, against a cached app build here
+        timeout-minutes: 60
         # both artifacts are named by run attempt: rerun all jobs, never only the failed ones, or no host answers
         run: |
           fetch() { gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "tailnet-$1-$GITHUB_RUN_ATTEMPT" -D "$RUNNER_TEMP/$1" >/dev/null 2>&1; }

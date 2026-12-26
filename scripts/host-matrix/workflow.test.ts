@@ -131,3 +131,18 @@ describe("the tailnet laptop's wait for its host", () => {
 		expect(marker?.if).toBe("failure() || cancelled()");
 	});
 });
+
+// `doctor --fetch-helper` downloads the released version's helper, which is not this checkout's
+test("the tailnet host serves the warden-simd of this checkout, built as for the loopback legs", () => {
+	const names = [
+		"Pick the newest Xcode for the helper build",
+		"Restore warden-simd",
+		"Build warden-simd from this checkout",
+	];
+	const helperSteps = (job: string) => stepsOf(job).filter((s) => names.includes(s.name ?? ""));
+
+	expect(helperSteps("tailnet-host")).toEqual(helperSteps("loopback"));
+	expect(helperSteps("tailnet-host").map((s) => s.name)).toEqual(names);
+	const commands = jobs.flatMap(([job]) => stepsOf(job).map((s) => s.run ?? ""));
+	expect(commands.filter((run) => run.includes("--fetch-helper"))).toEqual([]);
+});
