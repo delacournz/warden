@@ -106,7 +106,8 @@ function fakeClock() {
 
 async function flush(): Promise<void> {
 	for (let i = 0; i < 10; i++) await Promise.resolve();
-	await Bun.sleep(0);
+	// long enough for a few frames: each is sent one timer turn after the last
+	await Bun.sleep(5);
 }
 
 type StubProc = ChannelProc & {
