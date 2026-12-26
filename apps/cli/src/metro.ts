@@ -419,6 +419,11 @@ export function phoneLaunchArgv(udid: string, bundleId: string, args: readonly s
 }
 
 /** Android: make the host's Metro port reachable as 127.0.0.1 on the device. */
+/** Launch arguments that point a bare iOS app at the Metro on `location` (`host:port`). */
+export function bareIosLaunchArgs(location: string): string[] {
+	return ["-RCT_jsLocation", location];
+}
+
 /**
  * Point a bare React Native app (no dev client) at the Metro on `port`. iOS: relaunch it with
  * `-RCT_jsLocation host:port`, which `RCTBundleURLProvider` reads from the defaults argument domain.
@@ -435,8 +440,7 @@ export function bareAppLaunchArgvs(platform: Platform, deviceId: string, bundleI
 				"--terminate-running-process",
 				deviceId,
 				bundleId,
-				"-RCT_jsLocation",
-				`127.0.0.1:${port}`,
+				...bareIosLaunchArgs(`127.0.0.1:${port}`),
 			],
 		];
 	const adb = ["adb", "-s", deviceId];

@@ -37,6 +37,9 @@ describe("checkHostCommand", () => {
 			"warden port claim --from 8091 --ttl 90s --json",
 			"warden port release --lease P1 --json",
 			"warden __host-tunnel --port 8091 --lease P1 --json",
+			// a bare Android app's forward is pinned to 8081
+			"warden port claim --from 8081 --ttl 90s --json",
+			"warden __host-tunnel --port 8081 --lease P1 --json",
 		]) {
 			expect(ok(line).success).toBe(true);
 		}
