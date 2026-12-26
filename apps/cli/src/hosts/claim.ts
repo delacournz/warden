@@ -3,6 +3,7 @@ import { CLAIM_ERRORS, type ClaimErrorCode, claimError, parseClaimError } from "
 import { formatDuration } from "@delacour/warden-core/duration";
 import type { HostRecord } from "@delacour/warden-core/hosts/registry";
 import type { HostLostReason } from "@delacour/warden-core/lease-events";
+import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
 import { ownerKey } from "@delacour/warden-core/store";
 import {
 	type HostDeviceResource,
@@ -291,6 +292,38 @@ async function waitForClaimed(
 	);
 }
 
+/** Kept apart from the keys of claims on this machine, which would read the host's leases as their own. */
+const hostKey = (key: string): string => `host:${key}`;
+
+/** Point the caller's idempotency key at the leases just recorded, for `hostOfKey` (caller holds the transaction). */
+function rememberKey(
+	ctx: CommandContext,
+	input: HostClaimInput,
+	claimId: string,
+	claimed: readonly HostClaimed[]
+): void {
+	if (input.idempotencyKey === undefined || !claimed.some((c) => c.existing !== true)) return;
+	const { platform, owner } = input;
+	const profile = "host";
+	const key = hostKey(input.idempotencyKey);
+	const store = ctx.store();
+	store.setClaimKey({ ownerKey: ownerKey(owner), key, claimId, platform, profile, count: claimed.length }, ctx.now());
+	store.markClaimKeyReady(claimId);
+}
+
+/**
+ * The host that holds the live leases of this owner's claim under `key`. Only that host knows the key, so a repeat
+ * whose host is picked (`auto`) must go back there or it would lease a second device.
+ */
+export function hostOfKey(ctx: CommandContext, owner: Owner, key: string): string | undefined {
+	const store = ctx.store();
+	const claimId = store.getClaimKey(ownerKey(owner), hostKey(key))?.claimId;
+	if (claimId === undefined) return undefined;
+	const now = ctx.now();
+	return hostLeases(store.listLeases()).find((l) => l.claimId === claimId && isLeaseAlive(l, now, processAlive))
+		?.resource.host;
+}
+
 function hostResource(host: HostRecord, r: RemoteClaimed): HostDeviceResource {
 	return {
 		kind: "host-device",
@@ -317,6 +350,7 @@ function recordClaimed(
 	const store = ctx.store();
 	const now = ctx.now();
 	const ttlMs = localTtl(host, input.ttlMs, now);
+	const claimId = `h_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
 	const recordOne = (r: RemoteClaimed): HostClaimed => {
 		const resource = hostResource(host, r);
 		const existing = store.findLeaseByResource(resource);
@@ -331,6 +365,7 @@ function recordClaimed(
 				resource,
 				owner: input.owner,
 				ttlMs,
+				...(input.idempotencyKey !== undefined ? { claimId } : {}),
 				...(input.label !== undefined ? { label: input.label } : {}),
 				...(input.pid !== undefined ? { pid: input.pid } : {}),
 			},
@@ -349,7 +384,11 @@ function recordClaimed(
 	};
 	let claimed: HostClaimed[];
 	try {
-		claimed = store.transaction(() => remote.map(recordOne));
+		claimed = store.transaction(() => {
+			const all = remote.map(recordOne);
+			rememberKey(ctx, input, claimId, all);
+			return all;
+		});
 	} catch (error) {
 		return err(error instanceof Error ? error.message : String(error));
 	}

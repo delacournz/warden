@@ -236,9 +236,11 @@ async function signedIn(ctx: CommandContext): Promise<Result<Authed>> {
 	return authedApi(ctx);
 }
 
+const unlistedMessage = (why: string): string => `your organization's runners: ${why}`;
+
 async function listRunners(authed: Authed): Promise<Result<RelayHost[]>> {
 	const listed = await authed.api.listHosts();
-	return listed.success ? ok(listed.data) : err(`your organization's runners: ${listed.error.message}`);
+	return listed.success ? ok(listed.data) : err(unlistedMessage(listed.error.message));
 }
 
 /** Record `runner` as `name` (relay URL checked first: a bad one is refused, nothing written). */
@@ -291,10 +293,10 @@ export async function resolveHost(ctx: CommandContext, name: string): Promise<Re
 export type AutoHostError = { message: string; code?: "HOST_UNKNOWN" | "NO_CAPACITY"; why: AutoHostWhy };
 
 /**
- * `unlisted`: not signed in, or the runners could not be read. `no-runners`: the organization has none this member may
+ * `session`: the login has expired. `unlisted`: not signed in, or the runners could not be read. `no-runners`: the organization has none this member may
  * use. `none-free`: it has some, none can take the device now. `unusable`: the picked one cannot be recorded or dialled.
  */
-export type AutoHostWhy = "unlisted" | "no-runners" | "none-free" | "unusable";
+export type AutoHostWhy = "session" | "unlisted" | "no-runners" | "none-free" | "unusable";
 
 /** The runner-side hints (`NO_CAPACITY`'s and `HOST_UNKNOWN`'s own are about one host). */
 const AUTO_HINT: Record<NonNullable<AutoHostError["code"]>, string> = {
@@ -338,8 +340,11 @@ export async function resolveAutoHost(
 			`--host ${AUTO_HOST} picks one of your organization's runners: ${authed.error}`,
 			"HOST_UNKNOWN"
 		);
-	const runners = await listRunners(authed.data);
-	if (!runners.success) return fail("unlisted", runners.error, "HOST_UNKNOWN");
+	const runners = await authed.data.api.listHosts();
+	if (!runners.success) {
+		const why = runners.error.kind === "unauthorized" ? "session" : "unlisted";
+		return fail(why, unlistedMessage(runners.error.message), "HOST_UNKNOWN");
+	}
 	const picked = pickAutoRunner(runners.data, platform);
 	if (picked.kind === "none") {
 		if (picked.reasons.length === 0) return fail("no-runners", runnerList([]), "NO_CAPACITY");

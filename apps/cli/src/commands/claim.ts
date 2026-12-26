@@ -98,11 +98,22 @@ function viewConflict(opts: ClaimOpts, routed: boolean): string | undefined {
 }
 
 /** Where the claim runs: as the flags say, else a runner when this machine cannot run the device (`hosts/auto-route.ts`), else here. */
-async function placeOf(ctx: CommandContext, opts: ClaimOpts, routed: boolean): Promise<Route | { kind: "local" }> {
+async function placeOf(
+	ctx: CommandContext,
+	opts: ClaimOpts,
+	routed: boolean,
+	owner: Owner,
+	count: number
+): Promise<Route | { kind: "local" }> {
 	if (opts.remote) return { kind: "remote" };
+	const key = idempotencyKeyOf(ctx, opts);
+	if (key !== undefined && (routed || opts.host === AUTO_HOST)) {
+		const name = (await import("../hosts/claim")).hostOfKey(ctx, owner, key);
+		if (name !== undefined) return { kind: "host", name };
+	}
 	if (opts.host !== undefined) return { kind: "host", name: opts.host };
 	if (!routed) return { kind: "local" };
-	return (await import("../hosts/auto-route")).routeIosClaim(ctx, { json: opts.json });
+	return (await import("../hosts/auto-route")).routeIosClaim(ctx, { json: opts.json, count });
 }
 
 /**
@@ -161,7 +172,7 @@ async function claim(
 		reportError(ctx, "claim", flags.error);
 		return 1;
 	}
-	const place = await placeOf(ctx, opts, routed);
+	const place = await placeOf(ctx, opts, routed, owner, flags.data.request.count);
 	if (place.kind === "failed") return place.code;
 	if (place.kind === "remote") return claimRemoteCommand(ctx, platform.data, flags.data, owner, opts, shortLived);
 	if (place.kind === "host") return claimHostCommand(ctx, place.name, platform.data, flags.data, owner, opts, deps);

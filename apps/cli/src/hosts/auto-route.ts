@@ -4,6 +4,7 @@ import type { CommandContext } from "../context";
 import { note, reportError } from "../output";
 import { canPrompt } from "../physical-pick";
 import { openBrowser } from "../remote/browser";
+import { DEFAULT_API_URL } from "../remote/credentials";
 import { authContext, authedApi } from "../remote/session";
 import type { Choice } from "../ui";
 import { type AutoHostError, reportAutoHostFailure, resolveAutoHost } from "./remote";
@@ -17,19 +18,29 @@ import { type AutoHostError, reportAutoHostFailure, resolveAutoHost } from "./re
 
 export type Route = { kind: "host"; name: string } | { kind: "remote" } | { kind: "failed"; code: number };
 
+/** `count`: how many devices are asked for; a hosted one is rented one at a time */
+export type RouteOpts = { json?: boolean | undefined; count: number };
+
 const POLL_MS = 5000;
 /** an enrollment code lasts 15 min; the rest is for installing warden on the Mac */
 const SETUP_WAIT_MS = 20 * 60_000;
-const ENROLL_COMMAND = "npm i -g @delacour/warden && warden host enroll";
 const NEEDS_MAC = "iOS simulators need a Mac";
 
+/** What to run on the Mac. A code works only on the API that made it, and a fresh Mac has no login to take that from. */
+function enrollCommand(ctx: CommandContext): string {
+	const command = "npm i -g @delacour/warden && warden host enroll";
+	const auth = authContext(ctx);
+	const api = auth.success ? auth.data.apiUrl.replace(/\/+$/, "") : DEFAULT_API_URL;
+	return api === DEFAULT_API_URL ? command : `${command} --api ${api}`;
+}
+
 /** The runner this claim goes to, the hosted device a person chose instead, or the exit code of why there is neither. */
-export async function routeIosClaim(ctx: CommandContext, opts: { json?: boolean | undefined }): Promise<Route> {
+export async function routeIosClaim(ctx: CommandContext, opts: RouteOpts): Promise<Route> {
 	const ask = canPrompt(ctx, opts);
 	const auth = authContext(ctx);
 	// a login that cannot be read or used: signing in again may not fix it, so its own message is the answer
 	if (!auth.success) return unknownRunner(ctx, `${NEEDS_MAC}: ${auth.error}`, sshHostHint(ctx));
-	if (auth.data.kind !== "none") return routeSignedIn(ctx, ask);
+	if (auth.data.kind !== "none") return routeSignedIn(ctx, ask, opts.count);
 	const wanted =
 		ask && (await ctx.ui.confirm(`${NEEDS_MAC}. Sign in to use one of your organization's runners?`, true));
 	if (!wanted) {
@@ -38,7 +49,7 @@ export async function routeIosClaim(ctx: CommandContext, opts: { json?: boolean 
 	}
 	const { login } = await import("../commands/login");
 	const code = await login(ctx, {});
-	return code === 0 ? routeSignedIn(ctx, ask) : { kind: "failed", code };
+	return code === 0 ? routeSignedIn(ctx, ask, opts.count) : { kind: "failed", code };
 }
 
 /** Macs this machine reaches over ssh: they need no login and no runner. */
@@ -68,7 +79,7 @@ async function hasNoOrganization(ctx: CommandContext): Promise<boolean> {
 	return me?.success === true && me.data.organization === null;
 }
 
-async function routeSignedIn(ctx: CommandContext, ask: boolean): Promise<Route> {
+async function routeSignedIn(ctx: CommandContext, ask: boolean, count: number): Promise<Route> {
 	const found = await resolveAutoHost(ctx, "ios");
 	if (found.success) return usingRunner(ctx, found.data.host.name);
 	if (found.error.why === "unlisted" && (await hasNoOrganization(ctx))) {
@@ -76,7 +87,7 @@ async function routeSignedIn(ctx: CommandContext, ask: boolean): Promise<Route> 
 		return unknownRunner(ctx, `${NEEDS_MAC}, and you are in no organization yet`, [create, ...sshHostHint(ctx)]);
 	}
 	if (found.error.why !== "no-runners") return failedRoute(ctx, found.error);
-	const options = await setupOptions(ctx);
+	const options = await setupOptions(ctx, count);
 	if (!ask) return reportNoRunner(ctx, options);
 	const hosts = sshHosts(ctx).map((name) => ({ value: `host:${name}` as const, name }));
 	const choices: Choice<"setup" | "remote" | `host:${string}`>[] = [
@@ -112,12 +123,12 @@ function failedRoute(ctx: CommandContext, error: AutoHostError): Route {
 type SetupOptions = {
 	/** the web page that adds a runner */
 	page?: string;
-	/** what a hosted simulator costs; undefined = the organization cannot start one */
+	/** what a hosted simulator costs; undefined = this claim cannot be one */
 	rent?: string;
 };
 
 /** Best effort: a failed call only leaves out the link or the hosted offer. */
-async function setupOptions(ctx: CommandContext): Promise<SetupOptions> {
+async function setupOptions(ctx: CommandContext, count: number): Promise<SetupOptions> {
 	const authed = authedApi(ctx);
 	if (!authed.success) return {};
 	const [me, billing] = await Promise.all([authed.data.api.me(), authed.data.api.getBilling()]);
@@ -127,7 +138,7 @@ async function setupOptions(ctx: CommandContext): Promise<SetupOptions> {
 	const { ratePerMinuteUsd, balanceUsd } = billing.data;
 	return {
 		...(page !== undefined ? { page } : {}),
-		...(remote?.state === "connected"
+		...(remote?.state === "connected" && count === 1
 			? { rent: `$${ratePerMinuteUsd.toFixed(2)}/min from ${organization.name}'s $${balanceUsd.toFixed(2)} credit` }
 			: {}),
 	};
@@ -160,9 +171,11 @@ async function setUpRunner(ctx: CommandContext, options: SetupOptions): Promise<
 	const where = options.page ?? "the web app (Runners → Add runner)";
 	ctx.err(`1. ${opened ? "Opened" : "Open"} ${where} and name the runner. This makes a one-time code.`);
 	ctx.err("   Only an organization owner or admin can: if that is not you, send them the link.");
-	ctx.err(`2. On the Mac (with Xcode), run: ${ctx.ui.color.bold(ENROLL_COMMAND)}`);
+	ctx.err(`2. On the Mac (with Xcode), run: ${ctx.ui.color.bold(enrollCommand(ctx))}`);
 	ctx.err("3. Paste the code there when it asks.");
-	const spinner = ctx.ui.spinner("waiting for the runner to come online (Ctrl-C to stop)…");
+	const waiting = "waiting for the runner to come online (Ctrl-C to stop)…";
+	const spinner = ctx.ui.spinner(waiting);
+	let why = "";
 	const sleep = ctx.sleep ?? ((ms: number) => Bun.sleep(ms));
 	const deadline = ctx.now() + SETUP_WAIT_MS;
 	while (ctx.now() < deadline) {
@@ -172,15 +185,20 @@ async function setUpRunner(ctx: CommandContext, options: SetupOptions): Promise<
 			spinner.succeed(`runner ${found.data.host.name} is online`);
 			return usingRunner(ctx, found.data.host.name);
 		}
-		// not enrolled yet, enrolled but not connected, or a dropped poll: keep waiting
-		if (found.error.why === "unusable") {
-			spinner.fail("the runner cannot be used");
+		// waiting longer fixes neither
+		if (found.error.why === "unusable" || found.error.why === "session") {
+			spinner.fail("stopped waiting");
 			return failedRoute(ctx, found.error);
+		}
+		// not enrolled yet, enrolled but not connected, paused, full, or a dropped poll: keep waiting, saying which
+		if (found.error.message !== why) {
+			why = found.error.message;
+			spinner.update(found.error.why === "no-runners" ? waiting : `${waiting} ${why}`);
 		}
 	}
 	spinner.fail("no runner came online");
 	const hint = "once the runner is online, run warden claim ios again: it is used on its own";
-	reportError(ctx, "claim", "gave up waiting for a runner", {
+	reportError(ctx, "claim", `gave up waiting for a runner: ${why}`, {
 		code: "NO_CAPACITY",
 		capacityReason: "no-runner",
 		hint,
