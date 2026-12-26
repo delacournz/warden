@@ -20,7 +20,7 @@ import { quarantineLeases } from "../quarantine";
 import { withSpinner } from "../spinner-context";
 import { describeResource } from "./ls";
 
-type ReleaseOpts = SelectOptionValues & { shutdown?: true; bad?: true | string; json?: true };
+type ReleaseOpts = SelectOptionValues & { shutdown?: boolean; bad?: true | string; json?: true };
 
 /** `--bad`: quarantine the released warden devices; a foreign one is only released (a note says so). */
 function quarantineBad(ctx: CommandContext, leases: Lease[], bad: ReleaseOpts["bad"]) {
@@ -79,6 +79,8 @@ async function releaseElsewhere(ctx: CommandContext, leases: readonly Lease[], s
 /**
  * Release the selected leases; with `--shutdown`, first shut down the devices warden may shut down and stop every
  * released device's `warden-simd`. Without it the helper stays resident for the next run (idle timeout reaps it).
+ * A host's device is shut down there unless `--no-shutdown`, as closing its `warden view` does: nobody at this machine
+ * sees it left running. The host decides which it may shut down.
  */
 async function release(ctx: CommandContext, ids: string[], opts: ReleaseOpts): Promise<number> {
 	const { color } = ctx.ui;
@@ -99,7 +101,7 @@ async function release(ctx: CommandContext, ids: string[], opts: ReleaseOpts): P
 					return outcome;
 				})
 			: { shutdown: [], notes: [], kept: [], deleted: [] };
-	const { remote, host } = await releaseElsewhere(ctx, leases, opts.shutdown === true);
+	const { remote, host } = await releaseElsewhere(ctx, leases, opts.shutdown !== false);
 	notes.push(...remote.notes, ...host.notes, ...host.hostNotes.map((n) => `on the host: ${n}`));
 	await releaseDevices(
 		ctx,
@@ -147,7 +149,11 @@ export const releaseCommand = defineCommand({
 	summary: "release leases (optionally shut down devices warden created)",
 	register: (cmd, ctx, done) => {
 		withSelectOptions(cmd.argument("[leaseIds...]", "lease ids to release"))
-			.option("--shutdown", "also shut down devices warden created (or the lease owner booted)")
+			.option(
+				"--shutdown",
+				"also shut down devices warden created (or the lease owner booted); the default for a host's device"
+			)
+			.option("--no-shutdown", "leave a host's device running for a quick re-claim")
 			.option("--bad [reason]", "also quarantine the released devices (warden devices only) so claims skip them")
 			.option("--json", "machine-readable output")
 			.action(async (ids, opts) => done(await release(ctx, ids, opts)));

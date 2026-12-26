@@ -81,7 +81,7 @@ Lease iOS sims / Android emulators — reuse, boot or create — booted and read
 
 ### `warden release [leaseIds...]`
 
-Release leases, selected by id, `--udid <udid...>`, `--mine` or `--session <id>`. `--label <label>` narrows `--mine` to leases with that label (what subagents should use). `--shutdown` also shuts down devices warden created (or the lease owner booted).
+Release leases, selected by id, `--udid <udid...>`, `--mine` or `--session <id>`. `--label <label>` narrows `--mine` to leases with that label (what subagents should use). `--shutdown` also shuts down devices warden created (or the lease owner booted). A device on a host is shut down by default; `--no-shutdown` leaves it running.
 
 ### `warden run [platform] -- <cmd...>`
 

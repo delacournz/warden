@@ -210,7 +210,8 @@ Options:
   --label <label>   with --mine: only leases whose label equals this
   --session <id>    select every lease held by this agent session
   --shutdown        also shut down devices warden created (or the lease owner
-                    booted)
+                    booted); the default for a host's device
+  --no-shutdown     leave a host's device running for a quick re-claim
   --bad [reason]    also quarantine the released devices (warden devices only)
                     so claims skip them
   --json            machine-readable output
@@ -2635,7 +2636,10 @@ frees the lease
 Options:
   --app [bundleId]       terminate the app first (default: the one \`open\`
                          launched)
-  --release              release the lease too (stops the helper)
+  --release              release the lease too (stops the helper; shuts a host's
+                         device down there)
+  --no-shutdown          with --release: leave a host's device running for a
+                         quick re-claim
   --udid <udid>          device udid (iOS) / serial (Android)
   --serial <serial>      Android serial
   --lease <id>           use the device behind this lease id

@@ -190,7 +190,7 @@ warden host attach --grant "ssh-ed25519 AAAA… warden:…" --advertise 100.64.0
 warden claim ios --host mac --json
 ```
 
-The host's warden does the claim: its own boot queue, capacity and golden images. The laptop records one lease per device it got, and `warden ls` shows them with a `HOST` column (`warden ls --hosts` for just those). `warden heartbeat` and `warden release` (with `--shutdown`) are passed on to the host.
+The host's warden does the claim: its own boot queue, capacity and golden images. The laptop records one lease per device it got, and `warden ls` shows them with a `HOST` column (`warden ls --hosts` for just those). `warden heartbeat` and `warden release` are passed on to the host. Releasing also shuts the device down there if warden created it or your claim booted it; `--no-shutdown` leaves it running for a quick re-claim. `warden ui close --release` does the same and takes the same flag.
 
 The host's lease is short (90 s by default; set `WARDEN_REMOTE_TTL` on the laptop to change it, and the host keeps it between 60 s and its own `WARDEN_REMOTE_TTL_MAX`, 10 minutes by default) and a background keepalive renews it every 30 s while your local lease lives. If the laptop sleeps, crashes or loses the network, the host frees the device within that TTL.
 

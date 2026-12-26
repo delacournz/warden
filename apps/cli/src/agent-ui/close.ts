@@ -14,6 +14,8 @@ export type CloseOptionValues = UiOptionValues & {
 	/** `--app` alone = true (the app `open` launched), `--app com.x.y` = that bundle id */
 	app?: true | string;
 	release?: true;
+	/** `--no-shutdown` = false: `--release` leaves a host's device running */
+	shutdown?: boolean;
 };
 
 /** Why `close --release` left an attached `warden dev` lease alone. */
@@ -34,26 +36,29 @@ export function stopperFor(
 	return isPhysicalIosId(device.udid) ? stopIosRunner : stopHelper;
 }
 
-/** A host's device: its helper is the host's (idle timeout there); `--release` releases the lease on the host too. */
+/** A host's device: its helper is the host's (idle timeout there); `--release` releases the lease on the host too, and shuts the device down there unless `--no-shutdown`. */
 async function endOnHost(
 	ctx: CommandContext,
 	lease: UiDevice["lease"],
-	release: boolean
+	release: boolean,
+	shutdown: boolean
 ): Promise<{ stopped: boolean; how: string; warning?: string }> {
 	if (!release) return { stopped: false, how: "host" };
 	const { releaseHostLeases } = await import("../hosts/claim");
-	const { notes } = await releaseHostLeases(ctx, [lease], { shutdown: false });
+	const done = await releaseHostLeases(ctx, [lease], { shutdown });
+	const notes = [...done.notes, ...done.hostNotes.map((n) => `on the host: ${n}`)];
 	await releaseDevices(ctx, [lease.id]);
-	return { stopped: true, how: "release", ...(notes[0] !== undefined ? { warning: notes[0] } : {}) };
+	return { stopped: true, how: "release", ...(notes.length > 0 ? { warning: notes.join("; ") } : {}) };
 }
 
 /** Release the lease (its `after` stops the helper) or just stop the helper. */
 async function endHelper(
 	ctx: CommandContext,
 	device: UiDevice,
-	release: boolean
+	release: boolean,
+	shutdown: boolean
 ): Promise<{ stopped: boolean; how: string; warning?: string }> {
-	if (device.lease.resource.kind === "host-device") return endOnHost(ctx, device.lease, release);
+	if (device.lease.resource.kind === "host-device") return endOnHost(ctx, device.lease, release, shutdown);
 	if (!release) return stopperFor(device)(ctx, device.udid);
 	await releaseDevices(ctx, [device.lease.id], { after: releaseAfter(ctx, { helper: true }) });
 	return { stopped: true, how: "release" };
@@ -92,6 +97,7 @@ function helperLine(helper: { stopped: boolean; how: string; warning?: string })
  * (≤ ~2.3 s even if it ignores `shutdown`) — closing is the explicit way to end a resident helper, which a plain
  * release leaves to its idle timeout; `--app` terminates the app first; `--release` also releases the lease, unless
  * the call attached to the session's live `warden dev` lease: that one is `warden dev`'s to release (Ctrl-C it).
+ * A host's device is also shut down there on `--release`, as `warden release` does; `--no-shutdown` leaves it running.
  */
 export function uiClose(ctx: CommandContext, deps: UiDeps, opts: CloseOptionValues): Promise<number> {
 	return runUi(ctx, deps, "close", opts, async (device, env) => {
@@ -101,7 +107,7 @@ export function uiClose(ctx: CommandContext, deps: UiDeps, opts: CloseOptionValu
 
 		const keep = opts.release === true && beside(device);
 		const released = opts.release === true && !keep;
-		const helper = await endHelper(ctx, device, released);
+		const helper = await endHelper(ctx, device, released, opts.shutdown !== false);
 		const text = [
 			terminated === null ? undefined : `terminated ${terminated}`,
 			helperLine(helper),
