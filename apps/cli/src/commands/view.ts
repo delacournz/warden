@@ -4,7 +4,7 @@ import { resolveOwner } from "../claim-flags";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import type { ViewLease } from "../hosts/view-run";
-import { emit, note, reportError, warn } from "../output";
+import { emitLine, note, reportError, warn } from "../output";
 import type { ViewerScope } from "../remote/api.types";
 import type { IceError, IceMode, ResolvedIce } from "../stream/ice";
 import type { ViewLiveDeps } from "../viewer/view-live";
@@ -60,7 +60,7 @@ function reportViewer(
 	const text = r.detached
 		? `viewer opened on ${remoteId} (pid ${r.pid}); it closes with its token, ~30 min, and the lease TTL applies`
 		: closed;
-	emit(
+	emitLine(
 		ctx,
 		opts.json,
 		{
