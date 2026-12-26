@@ -35,6 +35,11 @@ const requestSchema = z.object({
 	lastMs: z.number().int().min(0).max(MAX_WINDOW_MS),
 	/** `error` keeps errors and faults only; default everything */
 	level: z.enum(["all", "error"]).optional(),
+	/**
+	 * Android: the crash buffer from the window's start, not the lease's. Off for a failing spec's evidence, where a
+	 * crash before the attempt may be why it failed. A host that does not know the field reads from the lease.
+	 */
+	crashWindow: z.boolean().optional(),
 	/** how long the caller waits for the reply; the serving machine's commands finish (or are killed) before it */
 	timeoutMs: z.number().int().positive().optional(),
 });
@@ -163,6 +168,7 @@ async function collect(options: DeviceLogServiceOptions, request: DeviceLogReque
 			nowMs,
 			...(floorMs === undefined ? {} : { floorMs }),
 			...(request.level !== undefined ? { level: request.level } : {}),
+			...(request.crashWindow ? { crashWindow: true as const } : {}),
 			...(waitMs === undefined ? {} : { timeoutMs: waitMs }),
 		}
 	);

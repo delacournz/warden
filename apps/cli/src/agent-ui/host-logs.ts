@@ -104,6 +104,8 @@ export async function hostLogs(
 		await driver.data.deviceLog({
 			lastMs,
 			timeoutMs: HOST_TIMEOUT_MS,
+			// `--since` after a fix must not show the crash from before it
+			crashWindow: true,
 			...(app === undefined ? {} : { app }),
 			...(level === undefined ? {} : { level }),
 		})
