@@ -460,13 +460,32 @@ pub async fn fetch_ice_servers(registry: &Registry, label: &str) -> Vec<IceServe
     }
 }
 
-/// The ICE servers for the webview's own RTCPeerConnection.
+/// Whether this build's webview is the WebRTC peer of the hosted stream. Only Chromium (WebView2,
+/// Windows) is: on WebKit (macOS, Linux) Rust is the peer (`native_stream.rs`) and the page plays a
+/// loopback stream that needs no ICE server (`stream-engine.ts`).
+const WEBVIEW_IS_PEER: bool = cfg!(target_os = "windows");
+
+/// The ICE servers the page may have: all of them when the webview is the peer, none otherwise, so
+/// TURN credentials stay in Rust wherever Rust holds the connection.
+pub fn ice_servers_for_webview(servers: Vec<IceServer>, webview_is_peer: bool) -> Vec<IceServer> {
+    if webview_is_peer {
+        servers
+    } else {
+        Vec::new()
+    }
+}
+
+/// The ICE servers for the webview's own RTCPeerConnection: empty where Rust is the peer.
 #[tauri::command]
 pub async fn stream_ice_servers(
     window: tauri::WebviewWindow,
     registry: State<'_, Arc<Registry>>,
 ) -> CmdResult<Vec<IceServer>> {
-    Ok(fetch_ice_servers(&registry, window.label()).await)
+    if !WEBVIEW_IS_PEER {
+        return Ok(Vec::new());
+    }
+    let servers = fetch_ice_servers(&registry, window.label()).await;
+    Ok(ice_servers_for_webview(servers, WEBVIEW_IS_PEER))
 }
 
 /// DELETE a WHEP resource. Best effort: the server expires it on its own, so a failure is logged.
@@ -715,6 +734,17 @@ pub async fn screenshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_webview_gets_ice_servers_only_when_it_is_the_peer() {
+        let servers = vec![IceServer {
+            urls: vec!["turn:t:3478".into()],
+            username: Some("u".into()),
+            credential: Some("c".into()),
+        }];
+        assert!(ice_servers_for_webview(servers.clone(), false).is_empty());
+        assert_eq!(ice_servers_for_webview(servers.clone(), true), servers);
+    }
 
     #[test]
     fn parses_ice_servers_from_the_stream_info() {

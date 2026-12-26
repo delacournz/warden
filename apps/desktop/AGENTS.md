@@ -6,7 +6,7 @@ Tauri v2 desktop app **Warden** (`Warden.app`): one window per device (`warden v
 - The CLI implements the other side of the relay stdin/stdout contract (`session.rs`, `ipc.rs`): change both together.
 - `--host` is internal to the relay: never document it for users or call it from the CLI. `launch.rs` picks host / relay / dashboard (`--dashboard`, or no args on a non-piped stdin: Finder, Dock).
 - Dashboard (window `dashboard`, macOS only): drives the `warden` CLI (`dashboard/cli.rs`, found via `~/.warden/desktop.json`), never the lease store, so CLI and dashboard stay in sync. Spawns scrub owner env; background polls set `WARDEN_TELEMETRY_DISABLED=1`.
-- Session secrets (the `warden` kind's `iceServers` excepted) never cross `invoke` toward JS and never go to argv, env, logs or the DOM.
+- Session secrets (the `warden` kind's `iceServers` excepted, and the `provider` kind's only where the webview itself is the WebRTC peer: WebView2 on Windows) never cross `invoke` toward JS and never go to argv, env, logs or the DOM.
 - No entitlements file and no App Sandbox, on purpose: the viewer only receives WebRTC video (the `provider` kind's native path receives UDP in Rust on macOS), needs no camera or microphone. `macOSPrivateApi` (transparency) rules out the Mac App Store.
 - A viewer secret or capability change needs a reason; add a window capability only with the control that needs it.
 - Kept from the `viewer` days (renaming breaks installs): binary `warden-viewer`, asset `warden-viewer-<target>.tgz`, `WARDEN_VIEWER_*`, `$WARDEN_HOME/viewer`, bundle id `nz.co.delacour.warden.viewer`.
