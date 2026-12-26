@@ -1,0 +1,64 @@
+import { describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/** `.github/workflows/host-matrix.yml`: its jobs can run on a Mac of our own, which outlives them. */
+type Step = { name?: string; uses?: string; run?: string; with?: Record<string, unknown> };
+type Job = { steps?: Step[] };
+
+const ROOT = join(import.meta.dir, "..", "..");
+const workflow = Bun.YAML.parse(readFileSync(join(ROOT, ".github", "workflows", "host-matrix.yml"), "utf8")) as {
+	jobs: Record<string, Job>;
+};
+const jobs = Object.entries(workflow.jobs);
+const stepsOf = (job: string): Step[] => workflow.jobs[job]?.steps ?? [];
+
+const SHIM = "Run warden from this checkout";
+const shimSteps = jobs.flatMap(([job]) => stepsOf(job).flatMap((s) => (s.name === SHIM ? [{ job, step: s }] : [])));
+
+describe("warden from this checkout", () => {
+	test("every job that runs on a Mac has the step", () => {
+		expect(shimSteps.map((s) => s.job).sort()).toEqual(["android", "loopback", "tailnet-host", "tailnet-laptop"]);
+	});
+
+	test.each(shimSteps)("$job leaves the machine's own warden alone", async ({ job, step }) => {
+		// left in the OS temp dir: a few bytes
+		const dir = mkdtempSync(join(tmpdir(), `hm-workflow-${job}-`));
+		const [home, runnerTemp] = [join(dir, "home"), join(dir, "runner-temp")];
+		for (const path of [join(home, ".local", "bin"), runnerTemp]) mkdirSync(path, { recursive: true });
+		// as `warden install` may leave it: a link, whose target a redirect would overwrite
+		const installed = join(dir, "installed-warden");
+		writeFileSync(installed, "the machine's warden");
+		chmodSync(installed, 0o755);
+		symlinkSync(installed, join(home, ".local", "bin", "warden"));
+		const githubPath = join(dir, "github-path");
+		writeFileSync(githubPath, "");
+
+		const child = Bun.spawn(["bash", "-eo", "pipefail", "-c", step.run ?? "false"], {
+			env: {
+				PATH: process.env.PATH ?? "",
+				HOME: home,
+				RUNNER_TEMP: runnerTemp,
+				GITHUB_PATH: githubPath,
+				GITHUB_WORKSPACE: "/checkout",
+			},
+		});
+
+		expect(await child.exited).toBe(0);
+		expect(readFileSync(installed, "utf8")).toBe("the machine's warden");
+		expect(readFileSync(githubPath, "utf8")).toBe(`${join(runnerTemp, "bin")}\n`);
+		expect(readFileSync(join(runnerTemp, "bin", "warden"), "utf8")).toContain(
+			'exec bun "/checkout/apps/cli/src/cli.ts"'
+		);
+	});
+
+	// the e2e action's ccache install puts ~/.local/bin ahead on PATH, and with it an installed warden
+	test("the e2e action installs no ccache on a Mac of our own", () => {
+		const builds = jobs.flatMap(([job]) => stepsOf(job).filter((s) => s.uses === "./.github/actions/e2e"));
+		expect(builds.length).toBe(2);
+		for (const build of builds) {
+			expect(build.with?.["compiler-cache"]).toBe("${{ runner.environment == 'github-hosted' }}");
+		}
+	});
+});

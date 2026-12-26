@@ -15,6 +15,8 @@
 #
 # The app comes from the e2e action with `build-only`, so e2e.yml's build caches are restored (never saved here).
 # Runner and fork rule as in e2e.yml.
+# Any Mac job here may run on a Mac of our own, which outlives it: warden from this checkout goes under $RUNNER_TEMP,
+# not ~/.local/bin as in e2e.yml, where `warden install` puts the CLI the agent hooks call.
 name: host-matrix
 
 on:
@@ -71,10 +73,10 @@ jobs:
 
       - name: Run warden from this checkout
         run: |
-          mkdir -p "$HOME/.local/bin"
-          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$HOME/.local/bin/warden"
-          chmod +x "$HOME/.local/bin/warden"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/bin/warden"
+          chmod +x "$RUNNER_TEMP/bin/warden"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -124,6 +126,8 @@ jobs:
           # without it `warden e2e` builds for the specs the diff needs, which on a nightly run is none
           args: --all
           save-cache: "false"
+          # on a Mac of our own its ccache install would put ~/.local/bin, and an installed warden, ahead on PATH
+          compiler-cache: ${{ runner.environment == 'github-hosted' }}
           artifacts: none
           warden-version: none
           artifact-name: host-matrix-build-${{ matrix.route }}
@@ -238,10 +242,10 @@ jobs:
 
       - name: Run warden from this checkout
         run: |
-          mkdir -p "$HOME/.local/bin"
-          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$HOME/.local/bin/warden"
-          chmod +x "$HOME/.local/bin/warden"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/bin/warden"
+          chmod +x "$RUNNER_TEMP/bin/warden"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -358,10 +362,10 @@ jobs:
 
       - name: Run warden from this checkout
         run: |
-          mkdir -p "$HOME/.local/bin"
-          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$HOME/.local/bin/warden"
-          chmod +x "$HOME/.local/bin/warden"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/bin/warden"
+          chmod +x "$RUNNER_TEMP/bin/warden"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -469,10 +473,10 @@ jobs:
 
       - name: Run warden from this checkout
         run: |
-          mkdir -p "$HOME/.local/bin"
-          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$HOME/.local/bin/warden"
-          chmod +x "$HOME/.local/bin/warden"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec bun "%s/apps/cli/src/cli.ts" "$@"\n' "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/bin/warden"
+          chmod +x "$RUNNER_TEMP/bin/warden"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -486,6 +490,8 @@ jobs:
           build-only: "true"
           args: --all
           save-cache: "false"
+          # on a Mac of our own its ccache install would put ~/.local/bin, and an installed warden, ahead on PATH
+          compiler-cache: ${{ runner.environment == 'github-hosted' }}
           artifacts: none
           warden-version: none
           artifact-name: host-matrix-build-tailnet
