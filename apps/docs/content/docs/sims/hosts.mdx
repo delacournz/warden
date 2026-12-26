@@ -16,14 +16,16 @@ Once a device is claimed, both work the same way: [claim](#claim-a-device-on-a-h
 
 An organization owner or admin does this once per Mac.
 
-1. In the web app, open **Runners → Add runner** (or the **Your own Mac** card under Integrations in settings), and give the runner a name. The web app shows the install line and, separately, a one-time code that starts with `wre_`. The code works once and expires 15 minutes after it is made.
-2. On the Mac, logged in as the macOS user the runner will run as, install warden and enroll:
+1. In the web app, open **Runners → Add runner** (or the **Your own Mac** card under Integrations in settings), and give the runner a name. The web app shows one command that installs warden and enrolls the Mac, with a one-time code that starts with `wre_` already in it. The code works once and expires 15 minutes after it is made. Until the Mac enrolls, you can cancel the code or replace it with a new one there.
+2. On the Mac, logged in as the macOS user the runner will run as, paste the command and run it. It looks like this:
 
 ```bash
-npm i -g @delacour/warden && warden host enroll
+npm i -g @delacour/warden && echo wre_… | warden host enroll
 ```
 
-`warden host enroll` asks for the code at a hidden prompt. It also reads it from a file (`--token-file <file>`) or from stdin, but never as an argument: an argument shows in `ps` and your shell history, so warden refuses it. It sends the code, the warden version, the operating system, the processor type and the Mac's memory and core counts. It sends no name: the runner is named in the web app, and renamed there.
+The command, code included, stays in your shell history, where the code is worthless once it is used, cancelled or expired. To keep it out of there, run `warden host enroll` on its own and paste the code at its hidden prompt, or pass a file with `--token-file <file>`. warden refuses the code as an argument, because an argument also shows in `ps`.
+
+`warden host enroll` sends the code, the warden version, the operating system, the processor type and the Mac's memory and core counts. It sends no name: the runner is named in the web app, and renamed there.
 
 A code works only on the warden that made it. `warden host enroll` prints the API it will ask before it reads the code: `--api <url>`, else `$WARDEN_API_URL`, else the one your `warden login` account uses, else `https://api.warden.co.nz`. Copy the install line from the web app as it is: outside production it carries the right `--api`.
 
