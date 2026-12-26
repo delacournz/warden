@@ -105,6 +105,17 @@ function nameRefusal(name: string, expectName: string): string | undefined {
 	return undefined;
 }
 
+/**
+ * Whether the header's prefix field is part of its name: yes for `ustar\0`, no for GNU tar's `ustar  \0`. Any other
+ * magic is refused, since bsdtar reads the prefix of every `ustar…` that is not GNU's and GNU tar of `ustar\0` only.
+ */
+function usesPrefix(block: Uint8Array): boolean | undefined {
+	const magic = String.fromCharCode(...block.subarray(257, 265));
+	if (magic.startsWith("ustar\0")) return true;
+	if (magic === "ustar  \0") return false;
+	return undefined;
+}
+
 type Phase =
 	| { kind: "header" }
 	| { kind: "data"; left: number }
@@ -224,7 +235,7 @@ export class TarInspector {
 			this.phase = { kind: "end" };
 			return;
 		}
-		if (cString(block.subarray(257, 263)).slice(0, 5) !== "ustar" || !checksumOk(block)) {
+		if (usesPrefix(block) === undefined || !checksumOk(block)) {
 			throw new Refused("not a tar archive (only an uncompressed tar is taken)");
 		}
 		this.sawHeader = true;
@@ -241,10 +252,14 @@ export class TarInspector {
 	/** A file or directory header: its name checked and counted, its data skipped. */
 	private entry(block: Uint8Array, type: string, size: number): void {
 		const ustarName = cString(block.subarray(0, 100));
-		const prefix = cString(block.subarray(257, 263)) === "ustar" ? cString(block.subarray(345, 500)) : "";
+		const prefix = usesPrefix(block) ? cString(block.subarray(345, 500)) : "";
 		// a long name or pax path that replaces the header's own was checked when it was read
 		if (this.nextName === undefined) this.checkedName(prefix !== "" ? `${prefix}/${ustarName}` : ustarName);
 		const dataSize = this.nextSize ?? size;
+		// bsdtar takes such a file for a directory and reads its data as the next headers, which were never checked here
+		if (type !== "5" && (ustarName.endsWith("/") || this.nextName?.endsWith("/"))) {
+			throw new Refused("a file in the archive whose name ends in a slash");
+		}
 		this.nextName = undefined;
 		this.nextSize = undefined;
 		if (type === "5" && dataSize !== 0) throw new Refused("a directory entry that carries data");
