@@ -15,6 +15,11 @@ import type { WaitReason } from "@delacour/warden-core/queue";
  * `STAT_INTERVAL_MS` ± `STAT_JITTER`) and `policy` (relay → host, on connect and on change), and `org` on
  * `open.owner`. A host that never sends `hello` is proto 1. `relay-frames.golden.json` holds one example of every
  * frame, plus frames that must be refused; warden-api copies it verbatim.
+ *
+ * A tailnet-only runner (cap `direct`) is dialled over Tailscale, not through the relay. Its uplink then carries only
+ * the say-so: the host reports its address (`direct-ready`), asks about each dial's ticket (`direct-check`) and gets
+ * `direct-grant` or `direct-deny`; the relay may end a granted dial (`direct-end`), and the host reports how each one
+ * went (`direct-closed`). `id` is the host's own number for a dial, never reused on one uplink.
  */
 
 /** the protocol version a `hello` announces */
@@ -23,6 +28,12 @@ export const RELAY_PROTO = 2;
 /** what a proto 2 host can do; a `hello` may list caps this build does not know, and they are kept */
 export const HOST_CAPS = ["stat", "policy"] as const;
 export type HostCap = (typeof HOST_CAPS)[number];
+
+/**
+ * A host that can serve laptops straight over its tailnet lists this in `hello.caps`. The relay sends `direct-*`
+ * frames and `policy.network` only to such a host. Not in {@link HOST_CAPS}: only an uplink that can listen lists it.
+ */
+export const DIRECT_CAP = "direct";
 
 /** Limits both ends hold to. Exported only: later phases enforce them. */
 export const RELAY_LIMITS = {
@@ -107,7 +118,30 @@ export type RelayPolicy = {
 	maxCpuPct: number | null;
 	/** a claim is refused while another owner holds a lease on this host */
 	exclusive: boolean;
+	/** `tailnet` = laptops connect over Tailscale only; left out = through the relay */
+	network?: "tailnet";
 };
+
+/** host → relay: where laptops reach this host on its tailnet; null = Tailscale is down */
+export type DirectReady = { t: "direct-ready"; addr: string | null };
+/** host → relay: may the laptop holding `ticket` run `word` (the command's first word)? `ticket` is a secret */
+export type DirectCheck = { t: "direct-check"; id: number; ticket: string; word: string };
+/** relay → host: yes, as this owner (`org` always set) */
+export type DirectGrant = { t: "direct-grant"; id: number; owner: Required<RelayOwner> };
+/** relay → host: no */
+export type DirectDeny = { t: "direct-deny"; id: number; code: RelayErrorCode };
+/** relay → host: end a granted dial (access removed, paused, signed out) */
+export type DirectEnd = { t: "direct-end"; id: number; code: RelayErrorCode };
+/** host → relay: a granted dial is over; `exitCode` null = it was ended before the command finished */
+export type DirectClosed = {
+	t: "direct-closed";
+	id: number;
+	durationMs: number;
+	bytesToHost: number;
+	bytesToLaptop: number;
+	exitCode: number | null;
+};
+export type RelayDirect = DirectReady | DirectCheck | DirectGrant | DirectDeny | DirectEnd | DirectClosed;
 
 /** A host's first frame on a proto 2 uplink. */
 export type RelayHello = {
@@ -125,7 +159,8 @@ export type RelayHello = {
 /**
  * Relay failures a dial can get instead of an exit code. `HOST_PAUSED` (an organization admin paused the runner) and
  * `HOST_ACCESS_REMOVED` (the member's access to the runner was removed while connected) were added within proto 2
- * before its first release. A client meeting a code it does not know treats the frame as a generic relay failure
+ * before its first release; `HOST_DIRECT_ONLY` (the runner takes connections over its tailnet only, so the relay
+ * refuses to carry the dial) with the `direct` cap. A client meeting a code it does not know treats the frame as a generic relay failure
  * with the relay's message.
  */
 export const RELAY_ERROR_CODES = [
@@ -135,6 +170,7 @@ export const RELAY_ERROR_CODES = [
 	"HOST_UNKNOWN",
 	"HOST_AUTH",
 	"HOST_ACCESS_REMOVED",
+	"HOST_DIRECT_ONLY",
 	"RELAY",
 ] as const;
 export type RelayErrorCode = (typeof RELAY_ERROR_CODES)[number];
@@ -159,7 +195,23 @@ export type RelayControl =
 	/** host → relay, every `STAT_INTERVAL_MS` (proto 2) */
 	| RelayStat
 	/** relay → host, on connect and on change (proto 2) */
-	| RelayPolicy;
+	| RelayPolicy
+	/** both ways on the uplink of a host with the `direct` cap */
+	| RelayDirect;
+
+const TAILNET_ADDR = /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):([1-9]\d{0,4})$/;
+const DIRECT_TICKET = /^wdt_[A-Za-z0-9_-]{43}$/;
+const DIRECT_WORD = /^\S{1,64}$/;
+
+/** `<ip>:<port>` with an IPv4 address in Tailscale's range (`100.64.0.0/10`), written plainly: no name, URL or zero padding. */
+export function isTailnetAddr(value: string): boolean {
+	const m = TAILNET_ADDR.exec(value);
+	if (m === null) return false;
+	const octets = m.slice(1, 4);
+	if (octets.some((o) => String(Number(o)) !== o || Number(o) > 255)) return false;
+	const second = Number(m[1]);
+	return second >= 64 && second <= 127 && Number(m[4]) <= 65_535;
+}
 
 const HEADER = 5;
 
@@ -424,7 +476,67 @@ function decodePolicy(o: object): RelayPolicy | undefined {
 	if (maxDevices === undefined || maxMemPct === undefined || maxCpuPct === undefined || exclusive === undefined) {
 		return undefined;
 	}
-	return { t: "policy", maxDevices, maxMemPct, maxCpuPct, exclusive };
+	const network = field(o, "network");
+	if (network !== undefined && network !== "tailnet") return undefined;
+	return { t: "policy", maxDevices, maxMemPct, maxCpuPct, exclusive, ...(network === undefined ? {} : { network }) };
+}
+
+function decodeDirectReady(o: object): DirectReady | undefined {
+	const addr = field(o, "addr");
+	if (addr === null) return { t: "direct-ready", addr };
+	return typeof addr === "string" && isTailnetAddr(addr) ? { t: "direct-ready", addr } : undefined;
+}
+
+function decodeDirectCheck(o: object): DirectCheck | undefined {
+	const id = count(o, "id");
+	const ticket = str(o, "ticket");
+	const word = str(o, "word");
+	if (id === undefined || ticket === undefined || word === undefined) return undefined;
+	return DIRECT_TICKET.test(ticket) && DIRECT_WORD.test(word) ? { t: "direct-check", id, ticket, word } : undefined;
+}
+
+function decodeDirectGrant(o: object): DirectGrant | undefined {
+	const id = count(o, "id");
+	const who = owner(o)?.owner;
+	if (id === undefined || who?.org === undefined) return undefined;
+	return { t: "direct-grant", id, owner: { machineId: who.machineId, user: who.user, org: who.org } };
+}
+
+function decodeDirectRefusal(o: object, t: "direct-deny" | "direct-end"): DirectDeny | DirectEnd | undefined {
+	const id = count(o, "id");
+	const code = field(o, "code");
+	return id !== undefined && isErrorCode(code) ? { t, id, code } : undefined;
+}
+
+function decodeDirectClosed(o: object): DirectClosed | undefined {
+	const id = count(o, "id");
+	const durationMs = count(o, "durationMs");
+	const bytesToHost = count(o, "bytesToHost");
+	const bytesToLaptop = count(o, "bytesToLaptop");
+	const exitCode = field(o, "exitCode");
+	if (id === undefined || durationMs === undefined || bytesToHost === undefined || bytesToLaptop === undefined) {
+		return undefined;
+	}
+	if (exitCode !== null && !(typeof exitCode === "number" && Number.isInteger(exitCode))) return undefined;
+	return { t: "direct-closed", id, durationMs, bytesToHost, bytesToLaptop, exitCode };
+}
+
+function decodeDirect(t: unknown, o: object): RelayDirect | undefined {
+	switch (t) {
+		case "direct-ready":
+			return decodeDirectReady(o);
+		case "direct-check":
+			return decodeDirectCheck(o);
+		case "direct-grant":
+			return decodeDirectGrant(o);
+		case "direct-deny":
+		case "direct-end":
+			return decodeDirectRefusal(o, t);
+		case "direct-closed":
+			return decodeDirectClosed(o);
+		default:
+			return undefined;
+	}
 }
 
 /** A control frame, or undefined for anything malformed or unknown. */
@@ -442,6 +554,7 @@ export function decodeControl(text: string): RelayControl | undefined {
 	if (t === "stat") return decodeStat(o);
 	if (t === "policy") return decodePolicy(o);
 	if (t === "error") return decodeError(o);
+	if (typeof t === "string" && t.startsWith("direct-")) return decodeDirect(t, o);
 	const ch = channel(o);
 	if (ch === undefined) return undefined;
 	if (t === "eof") return { t, ...ch };
@@ -513,6 +626,28 @@ function wireShape(frame: RelayControl): RelayControl {
 				maxMemPct: frame.maxMemPct,
 				maxCpuPct: frame.maxCpuPct,
 				exclusive: frame.exclusive,
+				...(frame.network === undefined ? {} : { network: frame.network }),
+			};
+		case "direct-ready":
+			return { t: "direct-ready", addr: frame.addr };
+		case "direct-check":
+			return { t: "direct-check", id: frame.id, ticket: frame.ticket, word: frame.word };
+		case "direct-grant": {
+			const { machineId, user, org } = frame.owner;
+			return { t: "direct-grant", id: frame.id, owner: { machineId, user, org } };
+		}
+		case "direct-deny":
+			return { t: "direct-deny", id: frame.id, code: frame.code };
+		case "direct-end":
+			return { t: "direct-end", id: frame.id, code: frame.code };
+		case "direct-closed":
+			return {
+				t: "direct-closed",
+				id: frame.id,
+				durationMs: frame.durationMs,
+				bytesToHost: frame.bytesToHost,
+				bytesToLaptop: frame.bytesToLaptop,
+				exitCode: frame.exitCode,
 			};
 	}
 }

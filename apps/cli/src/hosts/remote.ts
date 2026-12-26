@@ -11,6 +11,7 @@ import type { RelayHost } from "../remote/api.types";
 import { currentBuild } from "../update/build-info";
 import { AUTO_HOST, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
 import { dialUrl, parseRelayFailureLine, RELAY_FAILED, type RelayFailureKind, relayKindOfCopy } from "./relay-dial";
+import { learnNetwork } from "./runner-network";
 import { classifySshFailure, sshArgv } from "./ssh";
 
 /**
@@ -28,7 +29,7 @@ export type RunOnHostOptions = {
 	signal?: AbortSignal;
 };
 
-/** The claim code (so the exit code) each relay failure carries. Only `unreachable` is retried. */
+/** The claim code (so the exit code) each relay failure carries. Only `unreachable` and `ticket` are retried. */
 type RelayClaimCode = "HOST_AUTH" | "HOST_UNKNOWN" | "HOST_UNREACHABLE";
 const RELAY_CLAIM_CODES: readonly RelayClaimCode[] = ["HOST_AUTH", "HOST_UNKNOWN", "HOST_UNREACHABLE"];
 const RELAY_FAILURE_CODE: Record<RelayFailureKind, RelayClaimCode> = {
@@ -40,6 +41,13 @@ const RELAY_FAILURE_CODE: Record<RelayFailureKind, RelayClaimCode> = {
 	unreachable: "HOST_UNREACHABLE",
 	closed: "HOST_UNREACHABLE",
 	"bad-relay-url": "HOST_UNREACHABLE",
+	"direct-only": "HOST_UNREACHABLE",
+	"tailnet-down": "HOST_UNREACHABLE",
+	"tailnet-off": "HOST_UNREACHABLE",
+	"tailnet-unreachable": "HOST_UNREACHABLE",
+	"bad-direct-url": "HOST_UNREACHABLE",
+	ticket: "HOST_UNREACHABLE",
+	runner: "HOST_UNREACHABLE",
 	relay: "HOST_UNREACHABLE",
 };
 
@@ -71,7 +79,7 @@ export function hostRefused(text: string): string {
 export function isRetryableHostFailure(error: string): boolean {
 	if (!error.startsWith("HOST_UNREACHABLE:")) return false;
 	const relayed = relayFailureOf(error);
-	return relayed === undefined || relayed.kind === "unreachable";
+	return relayed === undefined || relayed.kind === "unreachable" || relayed.kind === "ticket";
 }
 
 /**
@@ -359,6 +367,7 @@ export async function resolveAutoHost(
 		if (pinned.relay.relayUrl === undefined && runner.relayUrl !== undefined) {
 			putHost(store, { ...pinned, relay: { ...pinned.relay, relayUrl: runner.relayUrl } });
 		}
+		learnNetwork(store, { apiUrl: authed.data.apiUrl, hostId: runner.id }, runner.network);
 		const host = getHost(store, pinned.name) ?? pinned;
 		return ok({ host, note: `--host ${AUTO_HOST}: using runner ${runner.name} (here ${host.name})` });
 	}

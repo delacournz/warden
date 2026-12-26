@@ -278,6 +278,48 @@ describe("warden __device-stream --check", () => {
 	});
 });
 
+describe("warden __device-stream on a direct channel (WARDEN_STREAM_TAILNET)", () => {
+	const direct = (ip: string, ...argv: string[]) => {
+		const ctx = context();
+		ctx.env.WARDEN_STREAM_TAILNET = ip;
+		ctx.env.WARDEN_STREAM_ICE_SERVERS = SECRET;
+		ctx.argv = ["--lease", leaseFor(ctx).id, ...argv];
+		return ctx;
+	};
+
+	test.each([
+		[["--ice", "turn", "--ice-servers", SECRET], ""],
+		[["--ice", "auto", "--ice-servers-stdin"], `{"t":"config","iceServers":${SECRET}}\n`],
+		[[], ""],
+	])("whatever ICE %j asks for: no servers, the tailnet address only", async (argv, first) => {
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const deps = { ...w.deps, config: async () => "auto" as const };
+		const run = createDeviceStreamCommand(deps).run(direct("100.101.102.103", ...argv));
+		const candidate = (ip: string) => `{"t":"candidate","candidate":"candidate:1 1 udp 1 ${ip} 5000 typ host"}\n`;
+		w.stdin.push(first + candidate("203.0.113.9") + candidate("100.70.0.1"));
+		await Bun.sleep(20);
+		w.stdin.end();
+		expect(await run).toBe(0);
+		expect(w.spawned[0]?.argv).toEqual([
+			"/bin/warden-stream",
+			"--au-socket",
+			"/tmp/au.sock",
+			"--ice",
+			"lan",
+			"--udp-addr",
+			"100.101.102.103:0",
+		]);
+		expect(w.spawned[0]?.env.WARDEN_STREAM_ICE_SERVERS).toBeUndefined();
+		expect(w.spawned[0]?.stdin).toEqual([candidate("100.70.0.1")]);
+	});
+
+	test.each(["", "192.168.1.4", "0.0.0.0"])("an address off the tailnet (%j) is refused", async (ip) => {
+		const w = wire();
+		expect(await createDeviceStreamCommand(w.deps).run(direct(ip))).toBe(2);
+		expect(w.spawned).toEqual([]);
+	});
+});
+
 describe("warden __device-stream: the relay", () => {
 	test("starts the stream, relays the publisher, takes input and keyframes, stops on stdin EOF", async () => {
 		const ctx = context();

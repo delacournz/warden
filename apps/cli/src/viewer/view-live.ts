@@ -43,6 +43,7 @@ export type LiveOutcome = { kind: "done"; code: number; kept?: true } | { kind: 
 
 /** What the ICE policy tried, for the fallback message. */
 export function triedPaths(ice: ResolvedIce): string {
+	if (ice.tailnetOnly) return "your tailnet only";
 	if (ice.mode === "lan") return "LAN and tailnet only, --ice lan";
 	return ice.servers.length > 0 ? "LAN, tailnet, STUN and your TURN servers" : "LAN, tailnet and Cloudflare STUN";
 }

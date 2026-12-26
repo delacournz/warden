@@ -5171,6 +5171,7 @@ Options:
   --api <url>
   --host-id <id>
   --relay-url <url>
+  --network <network>
   --account <name>
   --organization <id>
   -h, --help           display help for command"

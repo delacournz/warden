@@ -1,5 +1,6 @@
+import { getHost } from "@delacour/warden-core/hosts/registry";
 import type { Lease } from "@delacour/warden-core/types";
-import type { Result } from "@delacour/warden-types/result";
+import { ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
@@ -177,9 +178,20 @@ async function viewRemote(ctx: CommandContext, arg: string | undefined, opts: Vi
 
 /**
  * The live stream's ICE policy: flags, env and config (`stream/ice.ts`), then warden cloud's TURN servers for `turn`
- * or a logged-in `auto` (`remote/ice.ts`). `--browser` never streams, so it never asks warden cloud.
+ * or a logged-in `auto` (`remote/ice.ts`). `--browser` never streams, so it never asks warden cloud. A device on a
+ * Tailscale-only runner (`tailnetOnly`) streams over the tailnet whatever is asked: no STUN, no TURN, no cloud call.
  */
-async function streamIce(ctx: CommandContext, deps: ViewDeps, opts: ViewOpts): Promise<Result<ResolvedIce, IceError>> {
+async function streamIce(
+	ctx: CommandContext,
+	deps: ViewDeps,
+	opts: ViewOpts,
+	tailnetOnly: boolean
+): Promise<Result<ResolvedIce, IceError>> {
+	if (tailnetOnly) {
+		if (opts.ice !== "turn") return ok({ mode: "lan", servers: [], tailnetOnly: true });
+		const message = "--ice turn: this runner only streams over your tailnet, never through a TURN relay: drop --ice";
+		return { success: false, error: { code: "USAGE", message } };
+	}
 	const { resolveIce } = await import("../stream/ice");
 	const config = await (deps.config ?? defaultConfig)(ctx).catch(() => undefined);
 	const resolved = resolveIce({
@@ -243,7 +255,8 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 		reportError(ctx, "view", "--detach is for hosted devices; a local or host device is viewed while warden view runs");
 		return 1;
 	}
-	const ice = await streamIce(ctx, deps, opts);
+	const tailnetOnly = isHostLease(lease) && getHost(ctx.store(), lease.resource.host)?.relay?.network === "tailnet";
+	const ice = await streamIce(ctx, deps, opts, tailnetOnly);
 	if (!ice.success) {
 		reportError(ctx, "view", ice.error.message);
 		return 1;

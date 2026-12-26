@@ -7,13 +7,17 @@
  *
  * `--route relay` reaches the host through the relay instead of ssh: the fake relay of the CLI's tests in this process,
  * a real `warden host uplink` on the host side and `host add --cloud` on the laptop. Same cells, plus `dev --host`,
- * which is refused on a relayed host.
+ * which is refused on a relayed host. `relay-bytes` checks that the relay carried the run.
+ *
+ * `--route direct` is the same with a runner set to Tailscale only, dialled on this machine's own tailnet address:
+ * `relay-bytes` then checks that not one byte of the run went through the relay. It needs a Tailscale with a network
+ * interface (a userspace tailscaled gives a program no address to listen on), so off a tailnet every cell is skipped.
  *
  * `--platform android` claims an emulator, pushes the cached release APK and snapshots it (no `ssh` cell changes);
  * with no SDK or no AVD here every cell is skipped. `--host-add "<line>"` runs against a host on another machine, as
  * printed by `host attach` there, reached through `--proxy-command`: no sshd is started and nothing local is checked.
  *
- * `bun scripts/host-matrix/run.ts --work <dir> [--platform ios|android] [--route ssh|relay]
+ * `bun scripts/host-matrix/run.ts --work <dir> [--platform ios|android] [--route ssh|relay|direct]
  *   [--host-add <line> [--proxy-command <cmd>]] [--seed-builds <dir>] [--deadline-min <n>]`
  */
 import { randomBytes } from "node:crypto";
@@ -27,6 +31,7 @@ import { saveEnrollment, uplinkTokenPath, writeCredential } from "../../apps/cli
 import { startFakeRelay } from "../../apps/cli/src/hosts/relay.testing";
 import { wardenArgv } from "../../apps/cli/src/hosts/remote";
 import { sshArgv } from "../../apps/cli/src/hosts/ssh";
+import { DIRECT_PORT_ENV, tailnetIp } from "../../apps/cli/src/hosts/tailscale";
 import { RELAY_NO_TUNNEL } from "../../apps/cli/src/hosts/tunnel";
 import { pngSize } from "../../apps/cli/src/hosts/view-page";
 import { androidSdk, avdNames, SDK_VARIABLES } from "./android";
@@ -73,10 +78,12 @@ export type Relay = {
 	hostId: string;
 	/** the host's uplink has said hello */
 	connected(): boolean;
+	/** command bytes it carried, both ways */
+	carriedBytes(): number;
 	stop(): void;
 };
 
-export type RelayIdentity = { name: string; hostToken: string; userToken: string };
+export type RelayIdentity = { name: string; hostToken: string; userToken: string; network?: "tailnet" };
 
 export type Enrollment = { hostId: string; organizationId: string; apiUrl: string; relayUrl: string };
 
@@ -100,6 +107,8 @@ export type Platform = "ios" | "android";
 export type Reach =
 	| { route: "ssh" }
 	| { route: "relay" }
+	/** a runner that is Tailscale only: the relay knows it, and carries nothing */
+	| { route: "direct" }
 	/** another machine, already attached: what it printed, and how this one gets to it */
 	| { route: "host-add"; hostAdd: HostAdd; proxyCommand?: string };
 
@@ -119,6 +128,8 @@ const HOST = "loop";
 const BUNDLE_ID = "nz.co.delacour.warden.example";
 const SPEC = "./e2e/app/onboarding.e2e.ts";
 const MINUTE = 60_000;
+/** not the default: a real Tailscale-only runner on this machine holds that one */
+const DIRECT_PORT = "47610";
 /** the fake relay stamps every dial with it, and the uplink refuses any other */
 const ORGANIZATION = "org-1";
 
@@ -170,9 +181,16 @@ export function cellsFor(route: Reach["route"], platform: Platform): readonly Ce
 			c.id === "host-add" ? { ...c, needs: ["host-key"] } : c
 		);
 	}
-	// over the relay also `dev --host`, before the cleanup cells
+	// with a relay also `dev --host`, before the cleanup cells, and what the relay carried once all of them have run
 	const at = CELLS.findIndex((c) => c.cleanup);
-	return [...CELLS.slice(0, at), { id: "dev-refused", needs: ["claim"] }, ...CELLS.slice(at)];
+	const stop = CELLS.findIndex((c) => c.id === "attach-stop");
+	return [
+		...CELLS.slice(0, at),
+		{ id: "dev-refused", needs: ["claim"] },
+		...CELLS.slice(at, stop),
+		{ id: "relay-bytes", needs: [], cleanup: true },
+		...CELLS.slice(stop),
+	];
 }
 
 /** The `android` row of `host doctor`, when the host says it lacks a tool. */
@@ -249,12 +267,19 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 		DO_NOT_TRACK: "1",
 	};
 	const realPath = config.env.PATH ?? "/usr/bin:/bin";
-	const relayed = config.route === "relay";
+	const direct = config.route === "direct";
+	const relayed = config.route === "relay" || direct;
 	const android = config.platform === "android";
 	const hostName = config.route === "host-add" ? config.hostAdd.name : HOST;
 	const adb = androidSdk(config.env)?.adb;
 	const laptopEnv: Record<string, string> = { ...common, WARDEN_HOME: paths.laptop, PATH: `${paths.shim}:${realPath}` };
-	const hostEnv = { ...common, WARDEN_HOME: paths.host, PATH: realPath, [HOST_ENV_MARKER]: "1" };
+	const hostEnv = {
+		...common,
+		WARDEN_HOME: paths.host,
+		PATH: realPath,
+		[HOST_ENV_MARKER]: "1",
+		...(direct ? { [DIRECT_PORT_ENV]: DIRECT_PORT } : {}),
+	};
 	// with no SDK variable `adb` comes from PATH: the shim, which logs what the laptop does to a device
 	if (android) for (const key of SDK_VARIABLES) delete laptopEnv[key];
 	const state: State = { claimTried: false };
@@ -317,7 +342,12 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 	/** The relay's stand-in for a laptop key and grant: a session for the laptop, a credential for the host. */
 	function enrollOnRelay(): Outcome {
 		const [hostToken, userToken] = [randomBytes(16).toString("hex"), randomBytes(16).toString("hex")];
-		const relay = deps.relay.start({ name: HOST, hostToken, userToken });
+		const relay = deps.relay.start({
+			name: HOST,
+			hostToken,
+			userToken,
+			...(direct ? { network: "tailnet" as const } : {}),
+		});
 		state.relay = relay;
 		const { hostId, url: apiUrl, relayUrl } = relay;
 		deps.enroll(paths.host, { hostId, organizationId: ORGANIZATION, apiUrl, relayUrl }, hostToken);
@@ -354,7 +384,7 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 	}
 
 	function addByRoute(): Promise<Outcome> {
-		if (config.route === "relay") return addHost(["--cloud", "--host-id", state.relay?.hostId ?? ""]);
+		if (relayed) return addHost(["--cloud", "--host-id", state.relay?.hostId ?? ""]);
 		if (config.route === "ssh") return addLoopback();
 		const proxy = config.proxyCommand;
 		return addHost([...config.hostAdd.args, ...(proxy ? ["--proxy-command", proxy] : [])]);
@@ -573,6 +603,14 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			deps.fs.write(paths.udid, "");
 			return pass();
 		},
+		"relay-bytes": async () => {
+			if (!state.lease || !state.relay) return skip("nothing was claimed");
+			const bytes = state.relay.carriedBytes();
+			if (direct === (bytes === 0)) return pass(`${bytes} bytes through the relay`);
+			return fail(
+				direct ? `${bytes} bytes went through the relay` : "the relay carried nothing: what ran the commands?"
+			);
+		},
 		"attach-stop": async () => {
 			const outcome = await stopHost();
 			state.relay?.stop();
@@ -622,6 +660,21 @@ async function androidMissing(deps: Deps, config: MatrixConfig): Promise<string 
 	return listed.code === 0 && avdNames(listed.stdout).length > 0 ? undefined : "no AVD on this runner";
 }
 
+/** Why the direct route cannot run on this machine, or undefined. */
+async function tailnetMissing(deps: Deps, config: MatrixConfig): Promise<string | undefined> {
+	const found = await tailnetIp(async (argv, opts) => {
+		const env = cleanEnv({ ...config.env, ...opts?.env });
+		const { code, ...output } = await deps.run(argv, { env, cwd: config.root, timeoutMs: MINUTE });
+		return { ...output, exitCode: code };
+	});
+	return found.kind === "up" ? undefined : `this machine is not on a tailnet (${found.kind})`;
+}
+
+function missingHere(deps: Deps, config: MatrixConfig): Promise<string | undefined> {
+	if (config.platform === "android") return androidMissing(deps, config);
+	return config.route === "direct" ? tailnetMissing(deps, config) : Promise.resolve(undefined);
+}
+
 export async function runMatrix(deps: Deps, config: MatrixConfig): Promise<{ cells: CellResult[]; exitCode: 0 | 1 }> {
 	const aborted = (): boolean => config.signal?.aborted === true;
 	const done: CellResult[] = [];
@@ -636,7 +689,7 @@ export async function runMatrix(deps: Deps, config: MatrixConfig): Promise<{ cel
 	};
 	const defs = cellsFor(config.route, config.platform);
 	deps.fs.mkdir(config.workDir);
-	const missing = config.platform === "android" ? await androidMissing(deps, config) : undefined;
+	const missing = await missingHere(deps, config);
 	if (missing !== undefined) {
 		for (const { id } of defs) onResult({ id, status: "skipped", ms: 0, detail: missing });
 		return { cells: done, exitCode: 0 };
@@ -684,7 +737,7 @@ function parseReach(values: Partial<Record<Flag, string>>): Result<Reach> {
 	}
 	if (proxyCommand !== undefined) return err("--proxy-command goes with --host-add");
 	if (route === undefined || route === "ssh") return ok({ route: "ssh" });
-	return route === "relay" ? ok({ route }) : err("--route: ssh or relay");
+	return route === "relay" || route === "direct" ? ok({ route }) : err("--route: ssh, relay or direct");
 }
 
 export function parseArgs(argv: readonly string[]): Result<Args> {
@@ -717,13 +770,14 @@ function collect(stream: ReadableStream<Uint8Array>): { text: () => string; done
 }
 
 /** The relay of the CLI's own tests, as this process's server. */
-function startRelay({ name, hostToken, userToken }: RelayIdentity): Relay {
-	const relay = startFakeRelay({ name, hostToken, userToken, org: ORGANIZATION });
+function startRelay(identity: RelayIdentity): Relay {
+	const relay = startFakeRelay({ ...identity, org: ORGANIZATION });
 	return {
 		url: relay.url,
 		relayUrl: relay.relayUrl,
 		hostId: relay.hostId,
 		connected: () => relay.hostFrames.some((f) => f.t === "hello"),
+		carriedBytes: () => relay.dataFrames.reduce((sum, frame) => sum + frame.bytes, 0),
 		stop: relay.stop,
 	};
 }

@@ -16,6 +16,7 @@ import {
 	validateRelayUrl,
 	writeCredential,
 } from "./enroll-store";
+import { type CredentialVerdict, verifyCredential } from "./enroll-verify";
 import {
 	describeService,
 	installService,
@@ -27,16 +28,18 @@ import {
 	stopService,
 	uninstallService,
 } from "./service";
+import type { Connect } from "./uplink";
 
 /**
  * `warden host enroll`: trade a one-time enrollment code (`wre_…`, made in the web app) for a host credential
- * (`whc_…`), keep it in a 0600 file, pin the enrollment and start the uplink LaunchAgent. The code is read from a
+ * (`whc_…`), keep it in a 0600 file, pin the enrollment, check that the relay accepts the credential
+ * (`enroll-verify.ts`) and start the uplink LaunchAgent. The code is read from a
  * hidden prompt, `--token-file` or piped stdin, never argv (argv shows in `ps` and shell history). Neither the code
  * nor the credential is ever printed, logged or put in `--json`; every message that carries text from elsewhere
  * goes through `redact` first.
  */
 
-/** What enroll / service reach beyond the context; tests inject all four. */
+/** What enroll / service reach beyond the context; tests inject all five. */
 export type EnrollDeps = {
 	/** a person types on stdin (default `process.stdin.isTTY`); `ctx.ui.interactive` also needs stderr to be a TTY */
 	stdinTty?: boolean;
@@ -46,6 +49,8 @@ export type EnrollDeps = {
 	uid?: number;
 	/** the warden argv the LaunchAgent runs (default: this one) */
 	self?: readonly string[];
+	/** the credential check's socket to the relay */
+	connect?: Connect;
 };
 
 export type EnrollFlags = {
@@ -59,9 +64,14 @@ export type EnrollFlags = {
 const SCOPE = "host enroll";
 const CODE = /^wre_[A-Za-z0-9_-]{8,256}$/;
 const CREDENTIAL = /^whc_[A-Za-z0-9_-]{8,512}$/;
-const SECRET = /\bw(?:re|hc)_[A-Za-z0-9_-]+/g;
+const SECRET = /\bw(?:re|hc|dt)_[A-Za-z0-9_-]+/g;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const REQUEST_TIMEOUT_MS = 30_000;
+/** fetch failures where the request never left, so the code is certainly unspent */
+const NEVER_SENT = new Set(["ConnectionRefused", "FailedToOpenSocket", "ECONNREFUSED", "ENOTFOUND"]);
+/** a runner made from a spent code keeps its name in the org until it is removed there */
+const START_OVER =
+	"remove this runner in the web app if it is listed there, then run warden host enroll again with a new code";
 
 /** Strip anything shaped like an enrollment code or host credential (and the given secrets) from a message. */
 export function redact(text: string, secrets: readonly string[] = []): string {
@@ -227,19 +237,24 @@ async function requestEnroll(ctx: CommandContext, api: string, code: string): Pr
 			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 		});
 	} catch (e) {
-		return err(`cannot reach warden-api at ${api}: ${redact(e instanceof Error ? e.message : String(e), [code])}`);
+		const why = redact(e instanceof Error ? e.message : String(e), [code]);
+		const unsent = e instanceof Error && "code" in e && NEVER_SENT.has(String(e.code));
+		const spent = unsent ? "" : `. The code may be spent: if it is refused next time, ${START_OVER}`;
+		return err(`cannot reach warden-api at ${api}: ${why}${spent}`);
 	}
 	if (!res.ok) return err(httpError(res.status, api, await serverMessage(res, [code])));
 	let json: unknown;
 	try {
 		json = await res.json();
 	} catch {
-		return err("warden-api sent an unexpected reply to the enrollment (not JSON)");
+		return err(`warden-api sent an unexpected reply to the enrollment (not JSON). The code is spent: ${START_OVER}`);
 	}
-	return parseReply(json);
+	const reply = parseReply(json);
+	return reply.success ? reply : err(`${reply.error}. The code is spent: ${START_OVER}`);
 }
 
-export type EnrollDoc = Enrollment & { service: ServiceState | null };
+/** `verified`: the relay accepted the new credential during enrollment; false = it could not be asked. */
+export type EnrollDoc = Enrollment & { verified: boolean; service: ServiceState | null };
 
 /** Why enrollment cannot start here, before any code is read. */
 function enrollBlocker(ctx: CommandContext, flags: EnrollFlags): string | undefined {
@@ -258,6 +273,17 @@ async function installAndStart(ctx: CommandContext, deps: EnrollDeps): Promise<R
 	const s = serviceEnv(ctx, deps);
 	installService(s, deps.self ?? selfCommand());
 	return startService(s);
+}
+
+/** Ask the relay about the new credential, before the service opens its own uplink with it. */
+function checkCredential(ctx: CommandContext, reply: EnrollReply, deps: EnrollDeps): Promise<CredentialVerdict> {
+	note(ctx, "checking the new credential with the relay");
+	return verifyCredential({
+		relayUrl: reply.relayUrl,
+		credential: reply.credential,
+		hello: { version: currentBuild().version, os: ctx.os ?? process.platform, arch: process.arch },
+		...(deps.connect !== undefined ? { connect: deps.connect } : {}),
+	});
 }
 
 function enrolledNotes(ctx: CommandContext, service: ServiceState | null, tokenFile: string): void {
@@ -284,6 +310,23 @@ export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: 
 	const tokenFile = writeCredential(ctx.env, credential);
 	saveEnrollment(ctx, { ...ids, apiUrl: api.data, enrolledAt: ctx.now() });
 
+	const verdict = await checkCredential(ctx, reply.data, deps);
+	if (verdict.kind === "refused") {
+		forgetEnrollment(ctx);
+		return fail(
+			ctx,
+			SCOPE,
+			`the relay refused the new credential (${verdict.code}), so this Mac is not enrolled: ${START_OVER}`
+		);
+	}
+	if (verdict.kind === "unconfirmed") {
+		// kept: the code is spent, and the credential may well be good
+		warn(
+			ctx,
+			`could not confirm that the relay accepts this runner's credential (${verdict.why}): the uplink keeps trying; check it with warden host doctor`
+		);
+	}
+
 	let service: ServiceState | null = null;
 	if (flags.service !== false) {
 		const started = await installAndStart(ctx, deps);
@@ -296,9 +339,10 @@ export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: 
 		}
 		service = started.data;
 	}
-	const doc: EnrollDoc = { ...ids, apiUrl: api.data, tokenFile, service };
+	const doc: EnrollDoc = { ...ids, apiUrl: api.data, tokenFile, verified: verdict.kind === "accepted", service };
 	const text = `enrolled as host ${ids.hostId} in org ${ids.organizationId} (relay ${ids.relayUrl})`;
 	emit(ctx, flags.json === true, doc, text, { scope: SCOPE, detail: ids.hostId });
+	if (flags.json !== true && verdict.kind === "accepted") success(ctx, "the relay accepted this runner's credential");
 	if (flags.json !== true) enrolledNotes(ctx, service, tokenFile);
 	return 0;
 }

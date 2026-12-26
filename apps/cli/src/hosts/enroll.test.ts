@@ -9,6 +9,7 @@ import { currentBuild } from "../update/build-info";
 import { checkHostCommand } from "./allowlist";
 import { ENROLLMENT_META, readEnrollment, uplinkTokenPath } from "./enroll-store";
 import { servicePaths } from "./service";
+import type { Connect, UplinkSocket } from "./uplink";
 
 const CODE = "wre_Q2xhdWRlRW5yb2xtZW50Q29kZQ";
 const CREDENTIAL = "whc_c2VjcmV0SG9zdENyZWRlbnRpYWw";
@@ -53,9 +54,40 @@ function context(
 	return ctx;
 }
 
-function deps(secret?: string, prompts: string[] = [], stdinTty = false): HostDeps {
+const POLICY = JSON.stringify({ t: "policy", maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false });
+
+/** A relay that answers the credential check's `hello` with `policy` (accepts it), or closes with `code`. */
+function relayAnswering(answer: "policy" | number, log: string[] = []): Connect {
+	return (url, headers) => {
+		log.push(`dial ${url} ${headers.Authorization}`);
+		let handlers: Parameters<UplinkSocket["on"]>[0] | undefined;
+		return {
+			bufferedAmount: () => 0,
+			send: () => {
+				if (answer === "policy") handlers?.message(POLICY);
+				else handlers?.close(answer);
+			},
+			close: (code) => {
+				log.push(`close ${code}`);
+				handlers?.close(code);
+			},
+			on: (h) => {
+				handlers = h;
+				queueMicrotask(() => h.open());
+			},
+		};
+	};
+}
+
+function deps(
+	secret?: string,
+	prompts: string[] = [],
+	stdinTty = false,
+	connect: Connect = relayAnswering("policy")
+): HostDeps {
 	return {
 		enroll: {
+			connect,
 			stdinTty,
 			uid: 501,
 			self: ["/usr/local/bin/warden"],
@@ -121,6 +153,7 @@ describe("warden host enroll", () => {
 			apiUrl: API,
 			relayUrl: "wss://relay.example.test",
 			tokenFile,
+			verified: true,
 			service: { kind: "running", pid: 77 },
 		});
 		expect(printed(ctx)).not.toContain(CODE);
@@ -317,6 +350,91 @@ describe("warden host enroll", () => {
 		expect(await run(ctx)).toBe(1);
 		expect(calls).toHaveLength(0);
 		expect(printed(ctx)).toContain("--no-service");
+	});
+});
+
+describe("the swapped credential is checked with the relay before enrollment succeeds", () => {
+	test("accepted: dialled with the new credential, never the code, and closed before the service starts", async () => {
+		const log: string[] = [];
+		const exec = fakeExec([
+			["launchctl print", { stdout: "\tstate = running\n\tpid = 77\n" }],
+			["launchctl", {}],
+		]);
+		const ctx = context(["enroll", "--api", API], {
+			stdin: CODE,
+			exec: (argv, opts) => {
+				if (argv[1] === "bootstrap") log.push("bootstrap");
+				return exec(argv, opts);
+			},
+		});
+		expect(await run(ctx, deps(undefined, [], false, relayAnswering("policy", log)))).toBe(0);
+		expect(log).toEqual([
+			`dial wss://relay.example.test/v1/hosts/uplink Bearer ${CREDENTIAL}`,
+			"close 1000",
+			"bootstrap",
+		]);
+		expect(printed(ctx)).toContain("the relay accepted this runner's credential");
+		expect(printed(ctx)).not.toContain(CREDENTIAL);
+	});
+
+	test.each([4401, 4403])(
+		"refused (%d): fails, keeps nothing, starts no service, says how to recover",
+		async (code) => {
+			const launchctl: string[][] = [];
+			const ctx = context(["enroll", "--api", API, "--json"], {
+				stdin: CODE,
+				exec: fakeExec([["launchctl", {}]], launchctl),
+			});
+			expect(await run(ctx, deps(undefined, [], false, relayAnswering(code)))).toBe(1);
+			expect(existsSync(uplinkTokenPath(ctx.env))).toBe(false);
+			expect(readEnrollment(ctx)).toBeUndefined();
+			expect(existsSync(servicePaths(ctx.env).plist)).toBe(false);
+			expect(launchctl.filter((c) => c[0] === "launchctl")).toEqual([]);
+			const all = printed(ctx);
+			expect(all).toContain(`(${code})`);
+			expect(all).toContain("remove this runner in the web app");
+			expect(all).not.toContain(CREDENTIAL);
+			expect(all).not.toContain(CODE);
+		}
+	);
+
+	test.each([1006, 1012])(
+		"no answer (%d): the credential is kept, the service starts, verified is false",
+		async (code) => {
+			const ctx = context(["enroll", "--api", API, "--json"], { stdin: CODE });
+			expect(await run(ctx, deps(undefined, [], false, relayAnswering(code)))).toBe(0);
+			expect(readFileSync(uplinkTokenPath(ctx.env), "utf8").trim()).toBe(CREDENTIAL);
+			expect(existsSync(servicePaths(ctx.env).plist)).toBe(true);
+			expect(JSON.parse(ctx.stdout.join(""))).toMatchObject({ hostId: "host_1", verified: false });
+			expect(ctx.stderr.join("\n")).toContain("could not confirm");
+			expect(printed(ctx)).not.toContain(CREDENTIAL);
+		}
+	);
+
+	test("a reply that hands the code back as the credential is refused before any dial", async () => {
+		const log: string[] = [];
+		const ctx = context(["enroll", "--api", API], { stdin: CODE, fetch: fakeApi(200, { ...REPLY, credential: CODE }) });
+		expect(await run(ctx, deps(undefined, [], false, relayAnswering("policy", log)))).toBe(1);
+		expect(log).toEqual([]);
+		expect(existsSync(uplinkTokenPath(ctx.env))).toBe(false);
+		expect(printed(ctx)).toContain("code is spent");
+		expect(printed(ctx)).not.toContain(CODE);
+	});
+
+	test("a request that may have arrived says the code may be spent; one that never left does not", async () => {
+		const failing = async (error: Error) => {
+			const ctx = context(["enroll", "--api", API], {
+				stdin: CODE,
+				fetch: async () => {
+					throw error;
+				},
+			});
+			expect(await run(ctx)).toBe(1);
+			return printed(ctx);
+		};
+		expect(await failing(new DOMException("timed out", "TimeoutError"))).toContain("may be spent");
+		const refused = Object.assign(new Error("Unable to connect"), { code: "ConnectionRefused" });
+		expect(await failing(refused)).not.toContain("may be spent");
 	});
 });
 

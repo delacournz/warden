@@ -797,7 +797,7 @@ Another Mac's devices, through warden's relay (an organization runner) or over s
 
 ### `warden host enroll`
 
-On the runner Mac: join an organization with a one-time code (`wre_…`) an owner or admin made in the web app, then run the uplink as a LaunchAgent. The code is read from a hidden prompt, from `--token-file <file>` or from stdin, never as an argument. `--api <url>` (the warden-api that made the code; default `$WARDEN_API_URL`, else the one your `warden login` account uses, else the hosted one; `https://` only, `http://` for localhost; printed on stderr before the code is read), `--no-service` (install no LaunchAgent; run `warden host uplink` yourself), `--json` (`{ hostId, organizationId, apiUrl, relayUrl, tokenFile, service }`, never the code or the credential). Stores the credential in `$WARDEN_HOME/hosts/uplink.token` (0600). Already enrolled: `warden host unenroll` first. A refused code: check the API named in the error is the one that made it (`--api`), else ask for a new one (codes are single-use and expire after 15 minutes).
+On the runner Mac: join an organization with a one-time code (`wre_…`) an owner or admin made in the web app, then run the uplink as a LaunchAgent. The code is read from a hidden prompt, from `--token-file <file>` or from stdin, never as an argument. `--api <url>` (the warden-api that made the code; default `$WARDEN_API_URL`, else the one your `warden login` account uses, else the hosted one; `https://` only, `http://` for localhost; printed on stderr before the code is read), `--no-service` (install no LaunchAgent; run `warden host uplink` yourself), `--json` (`{ hostId, organizationId, apiUrl, relayUrl, tokenFile, verified, service }`, never the code or the credential). Stores the credential in `$WARDEN_HOME/hosts/uplink.token` (0600), then checks that the relay accepts it before starting the service. Refused: nothing is kept and it exits 1. No answer from the relay within 15 seconds, or a dropped connection: the credential is kept, the service starts, a warning is printed and `verified` is `false`. Already enrolled: `warden host unenroll` first. A refused code: check the API named in the error is the one that made it (`--api`), else ask for a new one (codes are single-use and expire after 15 minutes).
 
 ### `warden host unenroll`
 
@@ -813,7 +813,7 @@ On an enrolled runner Mac: keep the outbound connection to the relay that member
 
 ### `warden host ls`
 
-Local hosts, then, when signed in, your organization's runners (`RUNNER`, `VIA`, `STATUS` `pending|online|offline|paused`, `WARDEN`, `HERE AS`). `--json`: `{ hosts, runners, runnersUnavailable? }`. Logged out or the API down: local hosts only, exit 0.
+Local hosts, then, when signed in, your organization's runners (`RUNNER`, `VIA` `relayed|tailscale`, `STATUS` `pending|online|offline|paused`, `WARDEN`, `HERE AS`). `--json`: `{ hosts, runners, runnersUnavailable? }`. Logged out or the API down: local hosts only, exit 0.
 
 ### `warden host add <name> --cloud [--host-id <id>]`
 
@@ -821,7 +821,7 @@ On a laptop, signed in: record one of your organization's runners under a local 
 
 ### `warden host doctor [name]`
 
-With a name: check that host (reachable, key accepted, same warden version, lease drift there, its `ios` and `android` tools: a missing one warns, without failing); a runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns) and, on macOS, the LaunchAgent running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for sleep, automatic login off and Remote Login on. `--json`.
+With a name: check that host (reachable, key accepted, same warden version, lease drift there, its `ios` and `android` tools: a missing one warns, without failing; for a runner set to Tailscale only, whether the path is direct or through a DERP relay); a runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns), Tailscale (fails only on a runner set to Tailscale only that laptops cannot reach) and, on macOS, the LaunchAgent running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for sleep, automatic login off and Remote Login on. `--json`.
 
 ## Setup
 

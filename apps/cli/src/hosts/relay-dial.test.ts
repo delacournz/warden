@@ -9,6 +9,7 @@ import {
 	relayFailureFromError,
 	relayFailureLine,
 	relayFailureOfFrame,
+	relayKindOfCopy,
 } from "./relay-dial";
 import { RELAY_LIMITS } from "./relay-protocol";
 
@@ -116,6 +117,7 @@ describe("relay failures", () => {
 			[{ code: "HOST_OFFLINE", message: "the host is paused by an organization admin" }, "offline"],
 			[{ code: "HOST_PAUSED", message: "anything" }, "paused"],
 			[{ code: "HOST_EXPIRED", message: "session over" }, "expired"],
+			[{ code: "HOST_DIRECT_ONLY", message: "anything" }, "direct-only"],
 			[{ code: "RELAY", message: "you have 8 channels open on this host" }, "relay"],
 			[{ code: "RELAY", message: "the relay is restarting; try again" }, "relay"],
 		];
@@ -163,6 +165,36 @@ describe("relay failures", () => {
 		expect(line.endsWith("\n")).toBe(true);
 		expect(parseRelayFailureLine(`some noise\n${line}`)).toEqual({ kind: "paused", message: copy({ kind: "paused" }) });
 		expect(parseRelayFailureLine("ssh: connect to host x port 22: Connection refused")).toBeUndefined();
+	});
+
+	test("every failure round-trips: its line and its bare copy both read back as its kind", () => {
+		const all: { [K in RelayFailure["kind"]]: Extract<RelayFailure, { kind: K }> } = {
+			offline: { kind: "offline" },
+			paused: { kind: "paused" },
+			"no-access": { kind: "no-access" },
+			session: { kind: "session" },
+			expired: { kind: "expired" },
+			unreachable: { kind: "unreachable", where: "relay.test" },
+			closed: { kind: "closed", code: 1006 },
+			"bad-relay-url": {
+				kind: "bad-relay-url",
+				why: "the runner's relay address is not usable (x); nothing was dialled",
+			},
+			"direct-only": { kind: "direct-only" },
+			"tailnet-down": { kind: "tailnet-down" },
+			"tailnet-off": { kind: "tailnet-off" },
+			"tailnet-unreachable": { kind: "tailnet-unreachable", port: 47_600 },
+			"bad-direct-url": { kind: "bad-direct-url" },
+			ticket: { kind: "ticket", why: "rate limited" },
+			runner: { kind: "runner", message: "this runner is busy" },
+			relay: { kind: "relay", message: "busy" },
+		};
+		for (const failure of Object.values(all)) {
+			const message = relayFailureCopy(failure);
+			expect(message).not.toContain("\n");
+			expect(parseRelayFailureLine(relayFailureLine(failure))).toEqual({ kind: failure.kind, message });
+			expect(relayKindOfCopy(message)).toBe(failure.kind);
+		}
 	});
 });
 
