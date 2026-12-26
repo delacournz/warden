@@ -412,6 +412,27 @@ describe("an upload and the relay's flow control", () => {
 		expect(await dial.done).toBe(0);
 	});
 
+	// an in-memory or cached stdin resolves in microtasks, which run ahead of anything the socket has received
+	test("a frame the socket already has is read before the next data frame goes", async () => {
+		const socket = new FakeSocket();
+		const clock = polls();
+		const send = socket.send.bind(socket);
+		socket.send = (data) => {
+			send(data);
+			if (typeof data !== "string" && socket.binarySent === 1) setImmediate(() => socket.onmessage?.(flow(false)));
+		};
+		const dial = dialWith(socket, undefined, threeChunks(), clock.sleep);
+		socket.open();
+		await Bun.sleep(5);
+		expect(socket.binarySent).toBe(1);
+		socket.onmessage?.(flow(true));
+		await clock.tick();
+		await Bun.sleep(5);
+		expect(socket.binarySent).toBe(3);
+		socket.onmessage?.(exit);
+		expect(await dial.done).toBe(0);
+	});
+
 	test("an exit or a close while held ends the wait", async () => {
 		for (const end of ["exit", "close"] as const) {
 			const { socket, clock, dial } = await heldUpload();

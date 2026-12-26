@@ -25,8 +25,15 @@ export function isBlocked(state: SendState): boolean {
 	return state.alive() && (state.held() || state.backlog() > SEND_BACKLOG_MAX_BYTES);
 }
 
-/** Wait until a data frame may be sent; false = never (the socket or channel ended). */
+/** one turn of the event loop, in which what the socket has received is dispatched */
+const takeTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * Wait until a data frame may be sent; false = never (the socket or channel ended). Takes a turn first: a source that
+ * is already in memory resolves in microtasks, and a `flow send: false` would wait behind megabytes of them.
+ */
 export async function clearToSend(state: SendState, sleep: Sleep): Promise<boolean> {
+	await takeTurn();
 	while (isBlocked(state)) await sleep(POLL_MS);
 	return state.alive();
 }

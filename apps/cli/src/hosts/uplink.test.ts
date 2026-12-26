@@ -379,7 +379,8 @@ describe("open", () => {
 		const text = Array.from({ length: 300_000 }, (_, i) => `${i}\n`).join("") + "x".repeat(RELAY_LIMITS.maxFrameBytes);
 		h.stub.procs[0]?.stdoutWrite(text);
 		h.stub.procs[0]?.exit(0);
-		await flush();
+		// each frame takes a turn of the event loop
+		for (let i = 0; i < 50 && !h.controls().some((c) => c?.t === "exit"); i++) await flush();
 		const frames = h.sent.filter((f): f is Uint8Array => typeof f !== "string");
 		expect(frames.length).toBeGreaterThan(1);
 		expect(Math.max(...frames.map((f) => f.byteLength))).toBeLessThanOrEqual(RELAY_LIMITS.maxFrameBytes);
@@ -699,7 +700,7 @@ describe("output and the relay's flow control", () => {
 		h.relayClose(1000);
 	});
 
-	test("it waits while the uplink's own socket has more than 4 MiB unsent", async () => {
+	test("it waits while the uplink's own socket has more than 1 MiB unsent", async () => {
 		const { h, first } = await twoChannels();
 		h.unsent.bytes = 1024 * 1024 + 1;
 		first.stdoutWrite("later");
