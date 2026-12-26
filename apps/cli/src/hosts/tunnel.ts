@@ -1,4 +1,3 @@
-import { mkdirSync } from "node:fs";
 import { claimError } from "@delacour/warden-core/claim-errors";
 import type { HostRecord } from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
@@ -7,7 +6,7 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { remoteTtl } from "./claim";
 import { lookupHost, parseJsonOutput, remoteFailure, wardenArgv, wardenJson } from "./remote";
-import { classifySshFailure, hostControlDir, sshArgv } from "./ssh";
+import { classifySshFailure, sshArgv } from "./ssh";
 
 /**
  * Laptop side of `warden dev --host`: Metro stays here, and one `ssh -R` makes it answer on the host's loopback.
@@ -161,7 +160,6 @@ export async function openTunnel(
 		);
 	}
 	const home = wardenHome(ctx.env);
-	mkdirSync(hostControlDir(home), { recursive: true, mode: 0o700 });
 	const target = { remotePort: claimed.data.port, localPort, leaseId: claimed.data.leaseId };
 	const proc = (deps.spawn ?? spawnTunnel)(tunnelArgv(host.data, home, target));
 	const answer = await firstAnswer(proc);

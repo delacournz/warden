@@ -283,6 +283,9 @@ Options:
                          "dev", "simulator", "release")
   --no-eas               --app: don't download EAS builds
   --no-build             --app: don't build locally on a cache miss
+  --host <name|auto>     claim the devices on a warden host (warden host add), a
+                         runner of your organization, or auto; the command runs
+                         here
   -h, --help             display help for command
 
 Example:
@@ -400,7 +403,8 @@ Metro output of a running \`warden dev\` session, classified (bundle errors, HMR
 warnings)
 
 Options:
-  --udid <udid>    the session on this device (default: the only running one)
+  --udid <udid>    the session on this device, or with this lease id (a \`dev
+                   --host\` one whose id is also used here)
   --since <when>   30s | 5m | ISO time: entries seen since (metro.log has no
                    per-line times, so this only skips a log not written since,
                    and filters followed entries)
@@ -561,6 +565,9 @@ Options:
                               every job (preset keychainAcl)
   --no-keychain-acl           WARDEN_KEYCHAIN_ACL=0 for every job, even when the
                               preset sets keychainAcl
+  --host <name|auto>          claim the devices on a warden host (warden host
+                              add), a runner of your organization, or auto; the
+                              command runs here
   -h, --help                  display help for command
 
 Examples:

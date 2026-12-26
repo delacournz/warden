@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { bundleIdFor } from "@delacour/warden-core/builds/config";
 import type { ProjectContext } from "@delacour/warden-core/builds/ensure";
 import type { EnsureResult } from "@delacour/warden-core/builds/resolve";
@@ -5,19 +6,22 @@ import { parseDuration } from "@delacour/warden-core/duration";
 import { readGitFactsSync } from "@delacour/warden-core/git-facts";
 import { processAlive } from "@delacour/warden-core/liveness";
 import { claimPorts, parsePortSpec } from "@delacour/warden-core/ports";
+import { wardenHome } from "@delacour/warden-core/store";
 import type { Owner, Platform } from "@delacour/warden-core/types";
 import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
+import { removeDevSession, writeDevSession } from "../dev-session";
+import { openSessionLog } from "../dev-tui/session-log";
 import type { HostEnsureDeps } from "../hosts/app";
 import type { HostLease } from "../hosts/claim";
-import type { HostDevDeps, HostDevEnd } from "../hosts/dev";
+import type { HostDevDeps, HostDevEnd, HostDevReady } from "../hosts/dev";
 import { splitCommand } from "../lease-session";
-import { startMetro } from "../metro";
+import { metroUrl, startMetro } from "../metro";
 import { heading, note, reportError, success, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import type { EnsureOptions } from "./app";
-import type { DevDeps } from "./dev";
+import type { DevDeps, DevSpawnOutput } from "./dev";
 
 /** What `warden dev` resolved before handing a `--host` run over (the project, its build, the scheme). */
 export type HostDevRequest = {
@@ -152,6 +156,47 @@ export async function ensureDevAppOnHost(
 	return r.success ? ok({ source: r.data.source, hash: r.data.hash }) : r;
 }
 
+/**
+ * The session in the dev-session registry, so `dev logs` and the MCP server find it: Metro and its log are here, the
+ * device is the host's. Metro's output is recorded unless it has a person's terminal to itself: piped, Expo takes no
+ * key commands.
+ */
+function hostDevRecord(ctx: CommandContext, req: HostDevRequest, pid: number) {
+	const json = req.flags.json === true;
+	// the directory is named after the device lease, so what Metro prints is held until there is one
+	const log = openSessionLog(undefined, { now: ctx.now });
+	let recorded: string | undefined;
+	const output: DevSpawnOutput =
+		ctx.ui.interactive && !json
+			? "inherit"
+			: { kind: "tee", to: json ? "stderr" : "stdout", onData: (chunk) => log.metro(chunk) };
+	return {
+		output,
+		ready: ({ lease, localPort }: HostDevReady): void => {
+			const logDir = join(wardenHome(ctx.env), "dev", lease.id);
+			log.attach(logDir);
+			recorded = lease.id;
+			writeDevSession(ctx.env, {
+				version: 1,
+				leaseId: lease.id,
+				pid,
+				platform: req.platform,
+				deviceId: lease.resource.id,
+				host: req.host,
+				port: localPort,
+				metroUrl: metroUrl(localPort),
+				logDir,
+				projectRoot: req.project.project.root,
+				startedAt: new Date(ctx.now()).toISOString(),
+			});
+		},
+		end: (): void => {
+			log.close();
+			if (recorded !== undefined) removeDevSession(ctx.env, recorded);
+		},
+	};
+}
+
 /** The orchestrator's effects for this run: real leases, Metro, ssh and the host's driver. */
 export function hostDevDeps(
 	ctx: CommandContext,
@@ -167,6 +212,7 @@ export function hostDevDeps(
 	const json = req.flags.json === true;
 	const store = ctx.store();
 	const pid = deps.pid ?? process.pid;
+	const record = hostDevRecord(ctx, req, pid);
 	let held: string[] = [];
 	return ok({
 		onSignal: deps.onSignal,
@@ -209,7 +255,7 @@ export function hostDevDeps(
 					probe: deps.probe,
 					now: ctx.now,
 					sleep: deps.sleep,
-					spawn: (cmd, env, cwd) => deps.spawn(cmd, env, cwd, json ? "stderr" : "inherit"),
+					spawn: (cmd, env, cwd) => deps.spawn(cmd, env, cwd, record.output),
 					...(deps.expoBin ? { expoBin: deps.expoBin } : {}),
 					...(deps.reactNativeBin ? { reactNativeBin: deps.reactNativeBin } : {}),
 					git: (dir) => readGitFactsSync(dir, { cache: ctx.git }),
@@ -237,6 +283,7 @@ export function hostDevDeps(
 		launch: (lease, url) => launchOnHost(ctx, lease, req, bundleId, url),
 		ready: (info) => {
 			const { lease } = info;
+			record.ready(info);
 			const doc = {
 				host: req.host,
 				udid: lease.resource.id,
@@ -266,6 +313,7 @@ export function hostDevDeps(
 			);
 		},
 		release: async (ids) => {
+			record.end();
 			const { hostLeases, releaseHostLeases } = await import("../hosts/claim");
 			const onHost = hostLeases(ids.flatMap((id) => store.getLease(id) ?? []));
 			const r = await releaseHostLeases(ctx, onHost, {});
@@ -276,7 +324,13 @@ export function hostDevDeps(
 }
 
 /** `warden dev --host <name>`: plain output only (no dashboard), one device; a dev client or a bare app. */
-export async function devOnHost(ctx: CommandContext, deps: DevDeps, req: HostDevRequest): Promise<number> {
+export async function devOnHost(
+	ctx: CommandContext,
+	deps: DevDeps,
+	req: HostDevRequest,
+	/** test seam: the host's side of the run */
+	overrides: Partial<HostDevDeps> = {}
+): Promise<number> {
 	const { project } = req.project;
 	const [{ getHost }, { RELAY_NO_TUNNEL }] = await Promise.all([
 		import("@delacour/warden-core/hosts/registry"),
@@ -298,7 +352,7 @@ export async function devOnHost(ctx: CommandContext, deps: DevDeps, req: HostDev
 	}
 	if (req.flags.json !== true) heading(ctx, "dev", `${req.platform} · host ${req.host}`);
 	const { runHostDev } = await import("../hosts/dev");
-	const ran = await runHostDev(req.platform, effects.data);
+	const ran = await runHostDev(req.platform, { ...effects.data, ...overrides });
 	if (!ran.success) return reportClaimFailure(ctx, "dev", ran.error);
 	const end = ran.data;
 	const code = endCode(end);

@@ -243,6 +243,26 @@ warden e2e mobile --host auto
 
 It runs simulator and release builds, not the dev client, and takes at most 6 devices on a runner reached through the relay. It needs an app to install (the suite's `app`, or `--app`), and refuses before claiming anything what would run on your machine or be silently dropped: Metro, `--perf`, `--record`, ports, `serve`, a suite `setup`, physical devices, biometrics, camera, conditions, accessibility injection, the Keychain ACL shim, install modes and `devices` legs.
 
+### Run a script on a host
+
+```bash
+warden run ios --host mac --count 2 -- ./script.sh
+warden batch ios --host mac --count 2 --jobs a,b -- ./job.sh {job} {udid}
+```
+
+The devices are claimed with the host's warden and your command runs on your machine. Each `batch` job gets its own device as `WARDEN_UDID` (also `{udid}`), with `WARDEN_HOST` and `WARDEN_HOST_DRIVER`; `run` gets the first device there, and device `<i>` as `WARDEN_UDID_<i>` and `WARDEN_HOST_DRIVER_<i>`. Both sides are released when the command ends, fails or you press Ctrl-C.
+
+A job drives its device with the usual commands:
+
+```bash
+warden app install build/App.app --udid "$WARDEN_UDID" --launch
+warden ui snapshot -i
+```
+
+A job may only drive a device its own `warden` owns. An agent session or CI is the same owner in every job. From a plain terminal, give the run a session id (`WARDEN_SESSION_ID=my-run warden batch …`), or the job gets `device_foreign`.
+
+`--app` sends and installs the project's build first. Unless you pass `--kind release` or a `--variant`, it is the `simulator` build, as for `e2e --host`. A dev build is refused (`--kind dev`, `--variant dev`): it needs Metro, which a host run does not have. What would need your machine is refused before anything is claimed: ports, `serve`, `--record`, physical devices, biometrics, camera, headless and slim flags, the Keychain ACL shim and install modes. A runner reached through the relay takes at most 6 devices.
+
 ## Run a dev client on a host
 
 Over ssh only:
@@ -252,6 +272,8 @@ warden dev ios --host mac
 ```
 
 Metro and the project stay on your laptop. `warden dev --host` claims a device on the host, starts Metro here, sends and installs the dev build there, and opens one `ssh -R` so Metro answers on the host's loopback. The app is pointed at it, and fast refresh and devtools ride the same port. The host leases its end of the forward and frees it as soon as the ssh closes.
+
+`warden dev logs` and the MCP `dev_sessions` / `metro_logs` tools find the session, under the host device's udid. If the same id is also in use on your Mac (two `emulator-5554`), `--udid` picks the session on your Mac; pass the host session's lease id to read the host's. Metro's output is recorded when you pass `--json` or run without a terminal; at a terminal Metro keeps it, so Expo's key commands work and `dev logs` answers `metro_log_unavailable`. `warden dev status`, `enable`, `disable` and `restart-metro` work on sessions on this Mac only. A `--host` session has no devtools broker, so the MCP `app_*`, `logpoint_*` and `profile_*` tools say so.
 
 Output is plain (no dashboard). Ctrl-C stops Metro, closes the tunnel and releases the device here and on the host, also while the session is still coming up. `--udid`, `--lease`, `--install-mode`, `--hud` and `--devtools` don't apply to a host run yet.
 

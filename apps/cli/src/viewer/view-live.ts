@@ -5,7 +5,7 @@ import type { CommandContext } from "../context";
 import { lookupHost, wardenArgv } from "../hosts/remote";
 import { sshArgv } from "../hosts/ssh";
 import { closeHint, isHostLease, leaseAliveBeat, type ViewLease } from "../hosts/view-run";
-import { emit, note, reportError } from "../output";
+import { emitLine, note, reportError } from "../output";
 import { selfCommand } from "../self-command";
 import { type IceServer, iceServersFor, type ResolvedIce } from "../stream/ice";
 import { ensureViewer, type ViewerBinary } from "./ensure";
@@ -91,7 +91,7 @@ export async function viewLive(
 	const host = isHostLease(lease) ? lease.resource.host : undefined;
 	const where = host ?? "this Mac";
 	const onConnected = (phases: Phases) => {
-		emit(
+		emitLine(
 			ctx,
 			opts.json,
 			{ leaseId: lease.id, ...(host ? { host } : {}), mode: "stream", watch: opts.watch, phases },

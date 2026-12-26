@@ -1,4 +1,3 @@
-import { mkdirSync } from "node:fs";
 import { wardenHome } from "@delacour/warden-core/store";
 import type { Owner } from "@delacour/warden-core/types";
 import { sameOwner } from "@delacour/warden-core/types";
@@ -8,7 +7,7 @@ import { reportClaimFailure } from "../physical-lock";
 import { type HostLease, hostLeases } from "./claim";
 import { parseRelayFailureLine } from "./relay-dial";
 import { hostTransportFailure, lookupHost, reportHostFailure, wardenArgv } from "./remote";
-import { hostControlDir, sshArgv } from "./ssh";
+import { sshArgv } from "./ssh";
 
 /**
  * `warden host run <name> -- <cmd…>` (`warden --host <name> <cmd…>`): one allowed warden command run on the host
@@ -142,7 +141,6 @@ export async function runPassthrough(
 	const remoteArgs = passthroughArgs(ctx, deps.owner ?? resolveOwner(ctx), hostName, args);
 	if (!remoteArgs.success) return reportClaimFailure(ctx, "host run", remoteArgs.error);
 	const home = wardenHome(ctx.env);
-	mkdirSync(hostControlDir(home), { recursive: true, mode: 0o700 });
 	const argv = sshArgv(host.data, wardenArgv(host.data, remoteArgs.data), {
 		home,
 		...(deps.tty ? { forwards: ["-t"] } : {}),

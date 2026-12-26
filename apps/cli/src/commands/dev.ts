@@ -87,6 +87,7 @@ import {
 	resolveExpoBin,
 	resolveNodeBin,
 } from "../metro";
+import { spawnTee } from "../metro-tee";
 import { heading, note, reportError, warn } from "../output";
 import { projectContextFor } from "../project-context";
 import { providerFor } from "../providers";
@@ -109,11 +110,15 @@ export const DEV_PORT_SPEC = DEFAULT_METRO_PORT_SPEC;
 /** How long to wait for Metro's `/status` before giving up. */
 export const DEV_READY_TIMEOUT = DEFAULT_METRO_READY_TIMEOUT;
 
-/** Where Metro's output goes: the user's terminal, stderr (`--json`), or a PTY whose raw bytes the ui renders. */
+/**
+ * Where Metro's output goes: the user's terminal, stderr (`--json`), a PTY whose raw bytes the ui renders, or pipes
+ * passed on to stdout / stderr with a copy to `onData` (`--host`, which has no dashboard to record it).
+ */
 export type DevSpawnOutput =
 	| "inherit"
 	| "stderr"
-	| { kind: "pty"; cols: number; rows: number; onData(chunk: Uint8Array): void };
+	| { kind: "pty"; cols: number; rows: number; onData(chunk: Uint8Array): void }
+	| { kind: "tee"; to: "stdout" | "stderr"; onData(chunk: Uint8Array): void };
 
 /** Side effects of `warden dev`, injectable for tests. */
 export type DevDeps = Omit<LeaseSessionDeps, "ensureApp"> & {
@@ -1708,6 +1713,17 @@ export const defaultDevDeps: DevDeps = {
 	},
 	isPortFree: (port) => isPortFree(port),
 	spawn(cmd, env, cwd, stdout) {
+		if (typeof stdout === "object" && stdout.kind === "tee") {
+			const out = stdout.to === "stderr" ? process.stderr : process.stdout;
+			return spawnTee(
+				cmd,
+				env,
+				cwd,
+				stdout.onData,
+				(chunk) => void out.write(chunk),
+				(chunk) => void process.stderr.write(chunk)
+			);
+		}
 		if (typeof stdout === "object") {
 			const { cols, rows, onData } = stdout;
 			const proc = Bun.spawn(cmd, {

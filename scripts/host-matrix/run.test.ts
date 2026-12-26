@@ -146,9 +146,8 @@ describe("runMatrix", () => {
 		expect(laptop.WARDEN_GOLDEN).toBe("0");
 		expect(host.WARDEN_GOLDEN).toBe("0");
 		expect(JSON.parse(f.files.get("/work/host/host-matrix-env.json") ?? "{}")).toMatchObject({
-			PATH: "/usr/bin",
-			WARDEN_CAPACITY_HEADROOM_GB: "1",
-			WARDEN_GOLDEN: "0",
+			restore: { WARDEN_CAPACITY_HEADROOM_GB: "1", WARDEN_GOLDEN: "0" },
+			expect: { PATH: "/usr/bin" },
 		});
 		expect(f.files.get("/work/shim/xcrun")).toContain("exit 97");
 	});
@@ -202,6 +201,18 @@ describe("runMatrix", () => {
 		expect(cells.find((c) => c.id === "app-simulator")?.detail).toContain("upload failed");
 		expect(statuses(cells)).toMatchObject({ "ui-open": "skipped", spec: "skipped", release: "pass" });
 		expect(f.events).toContain("kill attach");
+	});
+
+	test("a host that answers no version is asked why: host add drops the served command's error", async () => {
+		const why = "host-warden: host attach did not hand the served warden PATH, DEVELOPER_DIR";
+		const f = fake((w) => {
+			if (w.startsWith("host add")) return ok({ host: { name: "loop" }, warden: null });
+			return w.startsWith("host doctor") ? bad(`warden host: loop: \`warden version\` exited 1: ${why}`) : undefined;
+		});
+		const { cells } = await runMatrix(f.deps, f.config);
+		expect(failed(cells)).toEqual(["host-add"]);
+		expect(cells.find((c) => c.id === "host-add")?.detail).toContain(why);
+		expect(statuses(cells)).toMatchObject({ "host-doctor": "skipped", "attach-stop": "pass" });
 	});
 
 	test("a claim that fails releases whatever this run may hold, and stops the sshd", async () => {

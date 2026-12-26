@@ -10,7 +10,7 @@ import { devInstallCommand, expoInstallCommand, missingPackages } from "../expo-
 import { emit, note, reportError, success, warn } from "../output";
 import { currentBuild } from "../update/build-info";
 import { projectStart } from "./app";
-import { type InitApp, SMOKE_SPEC_SOURCE, wardenConfigSource } from "./init.data";
+import { type InitApp, SMOKE_SPEC_SOURCE, wardenConfigSource, withWardenIgnores } from "./init.data";
 
 const PLATFORMS = ["ios", "android"] as const;
 type InitPlatform = (typeof PLATFORMS)[number];
@@ -113,12 +113,21 @@ type Plan = {
 	files: Array<{ path: string; content: string; exists: boolean }>;
 	/** rewritten `app.json`, when `--bundle-id` filled in a missing id */
 	appJson?: string;
+	/** `.gitignore` with warden's line added, when it lacks it */
+	gitignore?: string;
 };
 
 const isPlatform = (value: string): value is InitPlatform => PLATFORMS.some((p) => p === value);
 
 const hasSpecs = (dir: string): boolean =>
 	existsSync(dir) && readdirSync(dir, { recursive: true }).some((entry) => TS_SPEC.test(String(entry)));
+
+/** The app's `.gitignore` as init would leave it; empty when nothing changes. */
+function plannedIgnores(root: string): Pick<Plan, "gitignore"> {
+	const path = join(root, ".gitignore");
+	const gitignore = withWardenIgnores(existsSync(path) ? readFileSync(path, "utf8") : undefined);
+	return gitignore === undefined ? {} : { gitignore };
+}
 
 /** What init would write for the app in `root`. */
 function plan(root: string, opts: InitOpts, platform: InitPlatform): Result<Plan> {
@@ -143,7 +152,12 @@ function plan(root: string, opts: InitOpts, platform: InitPlatform): Result<Plan
 		...(foreign ? [] : [{ path: "warden.config.ts", content: wardenConfigSource(app, { platform }) }]),
 		...(hasSpecs(join(root, DEFAULT_SPECS_DIR)) ? [] : [{ path: smoke, content: SMOKE_SPEC_SOURCE }]),
 	].map((file) => ({ ...file, exists: existsSync(join(root, file.path)) }));
-	return ok({ app, files, ...(updated ? { appJson: `${JSON.stringify(updated, null, 2)}\n` } : {}) });
+	return ok({
+		app,
+		files,
+		...(updated ? { appJson: `${JSON.stringify(updated, null, 2)}\n` } : {}),
+		...plannedIgnores(root),
+	});
 }
 
 /**
@@ -168,9 +182,9 @@ function installCommands(root: string): string[] {
 
 /**
  * `warden init`: make an Expo app ready for `warden dev` / `warden e2e`. Writes the bundle id into
- * `app.json` when it has none (`--bundle-id`), a starter `warden.config.ts` and a first
- * `@delacour/warden-e2e` spec. Existing files are kept unless `--force`; packages are never installed,
- * only named.
+ * `app.json` when it has none (`--bundle-id`), a starter `warden.config.ts`, a first
+ * `@delacour/warden-e2e` spec and a `.gitignore` line for by-hand spec output. Existing files are kept
+ * unless `--force` (`.gitignore` is only ever appended to); packages are never installed, only named.
  */
 function init(ctx: CommandContext, opts: InitOpts): number {
 	const fail = (message: string) => {
@@ -184,7 +198,7 @@ function init(ctx: CommandContext, opts: InitOpts): number {
 	if (!isPlatform(platform)) return fail(`--platform must be ios or android, got "${platform}"`);
 	const planned = plan(root, opts, platform);
 	if (!planned.success) return fail(planned.error);
-	const { files, appJson } = planned.data;
+	const { files, appJson, gitignore } = planned.data;
 	const dry = opts.dryRun === true;
 	const verb = dry ? "would write" : "wrote";
 	const write = (path: string, content: string) => {
@@ -205,6 +219,10 @@ function init(ctx: CommandContext, opts: InitOpts): number {
 		}
 		write(file.path, file.content);
 		written.push(file.path);
+	}
+	if (gitignore !== undefined) {
+		write(".gitignore", gitignore);
+		written.push(".gitignore");
 	}
 	const install = installCommands(root);
 	for (const command of install) warn(ctx, `warden init: install first: ${command}`);

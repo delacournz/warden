@@ -17,6 +17,7 @@ import {
 } from "../claim-flags";
 import { type Command, defineCommand } from "../command";
 import type { CommandContext } from "../context";
+import type { HostSideDeps } from "../hosts/session";
 import { defaultLeaseHealthDeps } from "../lease-health";
 import {
 	type AppFlagValues,
@@ -24,9 +25,12 @@ import {
 	type ChildHandle,
 	claimAll,
 	exitCodeOf,
+	HOST_OPTION_HELP,
 	holdLeases,
+	INTERRUPTED,
 	intervalEvery,
 	type LeaseArgs,
+	type LeaseSession,
 	type LeaseSessionDeps,
 	leasedProgress,
 	leasedText,
@@ -39,14 +43,16 @@ import { heading, note, reportError } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import { canPrompt, pickPhysical, reportPick } from "../physical-pick";
 import { withSpinner } from "../spinner-context";
+import type { RemoteRun } from "./batch";
 
 /** Where the child's stdout goes: the terminal, or stderr under `--json` so stdout stays the one JSON line. */
 export type RunChildStdout = "inherit" | "stderr";
 
 /** Side effects of `warden run`, injectable for tests. */
-export type RunDeps = LeaseSessionDeps & {
-	spawn: (cmd: string[], env: Record<string, string | undefined>, stdout: RunChildStdout) => ChildHandle;
-};
+export type RunDeps = LeaseSessionDeps &
+	HostSideDeps & {
+		spawn: (cmd: string[], env: Record<string, string | undefined>, stdout: RunChildStdout) => ChildHandle;
+	};
 
 /** Commander option values of `warden run` (claim options + `--port` / `--app` family). */
 export type RunOpts = ClaimFlagValues &
@@ -54,6 +60,8 @@ export type RunOpts = ClaimFlagValues &
 	PhysicalOptionValues & {
 		json?: true;
 		port: string[];
+		/** `--host <name|auto>`: claim the devices on a host */
+		host?: string;
 	};
 
 type RunArgs = LeaseArgs & { json: boolean };
@@ -78,7 +86,9 @@ async function supervise(
 	env: Record<string, string | undefined>,
 	leaseIds: string[],
 	release: () => Promise<void>,
-	stdout: RunChildStdout
+	stdout: RunChildStdout,
+	/** the devices are a host's: no health probe, which would ask this machine's simctl / adb about them */
+	remote: boolean
 ): Promise<number> {
 	let child: ChildHandle;
 	try {
@@ -88,13 +98,94 @@ async function supervise(
 		reportError(ctx, "run", error instanceof Error ? error.message : String(error));
 		return 127;
 	}
-	const stop = holdLeases(ctx, deps, leaseIds, (signal) => child.kill(signal));
+	const stop = holdLeases(ctx, remote ? { every: deps.every, onSignal: deps.onSignal } : deps, leaseIds, (signal) =>
+		child.kill(signal)
+	);
 	try {
 		return await child.exited;
 	} finally {
 		stop();
 		await release();
 	}
+}
+
+type Claimable = { platform: Platform; args: RunArgs; cmd: string[] };
+
+/** The `summary` of a run's devices printed before its command, then the command itself. */
+function launch(
+	ctx: CommandContext,
+	deps: RunDeps,
+	{ args, cmd }: Claimable,
+	session: LeaseSession,
+	env: Record<string, string | undefined>,
+	remote: boolean
+): Promise<number> {
+	const { outcome, ports, release, leaseIds } = session;
+	const summary = { leases: claimedJson(outcome), ports, cmd };
+	// one line: the child runs on, so a reader takes the summary from the first stdout line
+	if (args.json) ctx.out(JSON.stringify(summary));
+	else note(ctx, `warden run: leased ${summary.leases.map((l) => `${l.udid} (${l.leaseId})`).join(", ")}`);
+	return supervise(ctx, deps, cmd, env, leaseIds, release, args.json ? "stderr" : "inherit", remote);
+}
+
+/**
+ * The child's env on a host's devices: `WARDEN_HOST`, the first device as `WARDEN_UDID` with the argv serving its
+ * driver (`WARDEN_HOST_DRIVER`), and `WARDEN_HOST_DRIVER_<i>` beside each `WARDEN_UDID_<i>`.
+ */
+function hostEnv(session: LeaseSession, remote: RemoteRun): Record<string, string | undefined> {
+	const udids = session.outcome.claimed.map((c) => c.device.id);
+	const [first] = udids;
+	const drivers = udids.map((udid, i) => [`WARDEN_HOST_DRIVER_${i}`, remote.jobEnv(udid).WARDEN_HOST_DRIVER]);
+	return {
+		...session.env,
+		...(first === undefined ? {} : { ...remote.jobEnv(first), WARDEN_UDID: first }),
+		...Object.fromEntries(drivers),
+	};
+}
+
+/** `--host`: claim there (Ctrl-C then releases there), run the command here, release on both sides. */
+async function runOnHost(
+	ctx: CommandContext,
+	deps: RunDeps,
+	host: string,
+	target: Claimable,
+	opts: RunOpts
+): Promise<number> {
+	const [{ hostSide }, { hostRunDeps }] = await Promise.all([
+		import("../hosts/run-target"),
+		import("../hosts/session"),
+	]);
+	const { platform, args, cmd } = target;
+	const passed = new Set(Object.keys(opts).filter((k) => opts[k as keyof RunOpts] !== undefined));
+	const there = await hostSide(ctx, { name: "run", host, platform, opts, passed, app: args.app }, hostRunDeps(deps));
+	if (!there.ok) return there.exit;
+	const { remote } = there;
+	const { count, profile } = args.flags.request;
+	if (!args.json) heading(ctx, "run", `${platform} · ${profile} ×${count} · host ${host} · ${cmd.join(" ")}`);
+	const controller = new AbortController();
+	const offs = (["SIGINT", "SIGTERM"] as const).map((signal) => deps.onSignal(signal, () => controller.abort()));
+	const claimed = await withSpinner(
+		ctx,
+		`claiming ${count} ${platform} device(s) on ${host}…`,
+		async (sctx, spinner) => {
+			const result = await remote.claim(sctx, args, {
+				aborted: () => controller.signal.aborted,
+				signal: controller.signal,
+			});
+			if (!result.success) spinner.fail("claim failed");
+			else spinner.succeed(leasedText(result.data.outcome));
+			return result;
+		}
+	);
+	// before supervise subscribes its own (holdLeases)
+	for (const off of offs) off();
+	if (controller.signal.aborted) {
+		if (claimed.success) await claimed.data.release();
+		reportError(ctx, "run", INTERRUPTED);
+		return 130;
+	}
+	if (!claimed.success) return remote.reportClaimError(ctx, claimed.error);
+	return launch(ctx, deps, target, claimed.data, hostEnv(claimed.data, remote), true);
 }
 
 /** Claim (under a spinner) → spawn child with leases in env → heartbeat → release on exit; exit code passthrough. */
@@ -115,6 +206,8 @@ async function run(ctx: CommandContext, deps: RunDeps, operands: readonly string
 	});
 	if (!args.success) return fail(args.error);
 	const { cmd } = target.data;
+	if (opts.host !== undefined)
+		return runOnHost(ctx, deps, opts.host, { platform: platform.data, args: args.data, cmd }, opts);
 	const owner = resolveOwner(ctx);
 	// before the spinner and any lease or build: several usable phones are asked about, or refused (ambiguous_device, exit 2)
 	const picked = await pickPhysical(ctx, owner, [args.data.flags], {
@@ -146,12 +239,7 @@ async function run(ctx: CommandContext, deps: RunDeps, operands: readonly string
 	// after the claim: its own leases keep the background gc off the devices it just took (16-1)
 	maybeAutoGc(ctx);
 	if (!claimed.success) return reportClaimFailure(ctx, "run", claimed.error);
-	const { outcome, ports, env, release, leaseIds } = claimed.data;
-	const summary = { leases: claimedJson(outcome), ports, cmd };
-	// one line: the child runs on, so a reader takes the summary from the first stdout line
-	if (args.data.json) ctx.out(JSON.stringify(summary));
-	else note(ctx, `warden run: leased ${summary.leases.map((l) => `${l.udid} (${l.leaseId})`).join(", ")}`);
-	return supervise(ctx, deps, cmd, env, leaseIds, release, args.data.json ? "stderr" : "inherit");
+	return launch(ctx, deps, { platform: platform.data, args: args.data, cmd }, claimed.data, claimed.data.env, false);
 }
 
 /** `warden run [platform] [claim options] [--port …] [--app …] -- <cmd…>` with injectable effects. */
@@ -170,6 +258,7 @@ export function createRunCommand(deps: RunDeps): Command {
 					)
 				)
 			)
+				.option("--host <name|auto>", HOST_OPTION_HELP)
 				.addHelpText("after", "\nExample:\n  warden run ios --count 2 --port 8091:20 -- bun e2e")
 				.action(async (platform, rest, opts) =>
 					done(await run(ctx, deps, platform === undefined ? rest : [platform, ...rest], opts))

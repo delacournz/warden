@@ -25,7 +25,7 @@ import { SCHEMA_VERSIONS } from "../contracts/versions";
 import type { HostClaimDeps, HostLease } from "../hosts/claim";
 import type { RelayAdmission } from "../hosts/policy-claim";
 import type { ForwardedSignal } from "../lease-session";
-import { emit, heading, note, reportError, table, warn } from "../output";
+import { emit, emitLine, heading, note, reportError, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import { canPrompt, pickPhysical, reportPick } from "../physical-pick";
 import { withSpinner } from "../spinner-context";
@@ -282,7 +282,9 @@ async function claimRemoteCommand(
 			action: "remote",
 		},
 	];
-	emit(
+	// with --view the command stays in the viewer, so its document is one line
+	const print = opts.view ? emitLine : emit;
+	print(
 		ctx,
 		opts.json === true,
 		{ leases, remoteIds: [device.id], ...billingJson(billedTo) },

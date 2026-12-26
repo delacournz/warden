@@ -223,6 +223,9 @@ export type AppFlagValues = {
 	build: boolean;
 };
 
+export const HOST_OPTION_HELP =
+	"claim the devices on a warden host (warden host add), a runner of your organization, or auto; the command runs here";
+
 /** `--port` / `--app` family options shared by `run` and `batch`. */
 export function withLeaseOptions<Args extends unknown[], Opts extends OptionValues, Globals extends OptionValues>(
 	cmd: Commander<Args, Opts, Globals>
