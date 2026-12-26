@@ -156,7 +156,7 @@ export async function openTunnel(
 	if (deps.remotePort !== undefined && claimed.data.port !== deps.remotePort) {
 		await release(claimed.data.leaseId);
 		return err(
-			`port ${deps.remotePort} is in use on ${hostName}: a bare React Native app on an emulator only dials it (10.0.2.2:${deps.remotePort}); stop what holds it there`
+			`port ${deps.remotePort} is in use on ${hostName}: a bare React Native app on an emulator only dials it (10.0.2.2:${deps.remotePort}); stop what holds it there (an earlier dev --host session that lost its connection can hold it until the host's ssh drops that connection)`
 		);
 	}
 	const home = wardenHome(ctx.env);
