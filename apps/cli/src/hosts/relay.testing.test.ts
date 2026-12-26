@@ -7,6 +7,18 @@ import { serveUplink } from "./uplink";
 
 const MIB = 1024 * 1024;
 const UPLINK = `${import.meta.dir}/uplink.ts`;
+const DIALER = `${import.meta.dir}/relay-dial.ts`;
+
+/** `dialRelay` in a process of its own, as each upload has: it reads the relay on its own event loop. */
+const UPLOADER = `
+const [url, module, mib] = process.argv.slice(1);
+const { dialRelay } = await import(module);
+const chunk = new Uint8Array(1024 * 1024).fill(7);
+let sent = 0;
+const stdin = new ReadableStream({ pull: (c) => { if (sent++ === Number(mib)) c.close(); else c.enqueue(chunk); } });
+const err = (c) => process.stderr.write(c);
+process.exit(await dialRelay({ url, token: "user-token", machine: "m-laptop", cmd: ["warden", "__host-recv", mib], stdin, out: () => {}, err }));
+`;
 
 /**
  * The real uplink in its own process (the relay's event loop must keep sending while the runner lags), each channel
@@ -79,6 +91,18 @@ async function upload(relay: FakeRelay, chunks: number) {
 	return { code, err: err.join("") };
 }
 
+async function uploadElsewhere(relay: FakeRelay, mib: number) {
+	const url = dialUrl(relay.relayUrl, relay.hostId);
+	if (!url.success) throw new Error(url.error);
+	const child = Bun.spawn([process.execPath, "-e", UPLOADER, url.data, DIALER, String(mib)], {
+		stdout: "ignore",
+		stderr: "pipe",
+	});
+	cleanups.push(() => child.kill("SIGKILL"));
+	const [code, err] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+	return { code, err };
+}
+
 /** A socket upgraded by hand at `path`, which then never reads again. */
 async function stalledSocket(relay: FakeRelay, path: string, token: string) {
 	const { port, hostname } = new URL(relay.url);
@@ -125,8 +149,8 @@ async function slowRunner(relay: FakeRelay): Promise<void> {
 	await until(() => relay.hostFrames.some((f) => f.t === "hello"));
 }
 
-/** A dialer of an older CLI: it sends everything at once and ignores every `flow` frame. */
-function deafUpload(relay: FakeRelay, chunks: number) {
+/** A raw dialer: after `open` it sends `frames` of `bytes` payload at once and ignores every `flow` frame. */
+function deafUpload(relay: FakeRelay, frames: number, bytes = MIB - 5) {
 	const url = dialUrl(relay.relayUrl, relay.hostId);
 	if (!url.success) throw new Error(url.error);
 	const ws = new WebSocket(url.data, { headers: { Authorization: "Bearer user-token" } });
@@ -135,11 +159,14 @@ function deafUpload(relay: FakeRelay, chunks: number) {
 	ws.onmessage = (e: MessageEvent) => got.push(String(e.data));
 	ws.onopen = () => {
 		ws.send(JSON.stringify({ t: "open", cmd: ["warden", "__host-recv"] }));
-		const frame = encodeData(STREAM.stdin, 0, new Uint8Array(MIB - 5));
-		for (let i = 0; i < chunks; i++) ws.send(frame);
+		const frame = encodeData(STREAM.stdin, 0, new Uint8Array(bytes));
+		for (let i = 0; i < frames; i++) ws.send(frame);
 	};
 	return got;
 }
+
+const toldToWait = (got: string[]) => got.some((m) => decodeControl(m)?.t === "flow");
+const ended = (got: string[]) => got.some((m) => decodeControl(m)?.t === "error");
 
 describe("fake relay uploads", () => {
 	test("an upload far bigger than the relay's buffer reaches a slow runner whole", async () => {
@@ -157,6 +184,57 @@ describe("fake relay uploads", () => {
 		expect(await upload(relay, 2)).toEqual({ code: 0, err: "" });
 		expect(await bulk).toEqual({ code: 0, err: "" });
 	}, 60_000);
+
+	test.each([2, 4, 8])(
+		"%i bulk uploads to one runner at once all arrive whole",
+		async (count) => {
+			const relay = relayOf();
+			await slowRunner(relay);
+			const results = await Promise.all(Array.from({ length: count }, () => uploadElsewhere(relay, 100)));
+			expect(results).toEqual(Array.from({ length: count }, () => ({ code: 0, err: "" })));
+		},
+		60_000
+	);
+
+	test("every channel feeding a socket that is behind is told to wait, a new one at once", async () => {
+		const relay = relayOf();
+		await stalledHost(relay);
+		const idle = deafUpload(relay, 0);
+		await until(() => relay.dials.length === 1);
+		deafUpload(relay, 12);
+		await until(() => toldToWait(idle));
+		const late = deafUpload(relay, 0);
+		await until(() => toldToWait(late));
+		expect([idle, late].map(ended)).toEqual([false, false]);
+	}, 30_000);
+
+	test("a small channel is never ended for the bytes of a bulk upload", async () => {
+		const relay = relayOf();
+		await stalledHost(relay);
+		// ended itself, and its bytes stay queued: the runner's socket is over the limit from here on
+		const bulk = deafUpload(relay, 64);
+		await until(() => ended(bulk));
+		const small = deafUpload(relay, 4, 1024);
+		await until(() => toldToWait(small));
+		await Bun.sleep(500);
+		expect(ended(small)).toBe(false);
+		expect(relay.dataFrames.filter((f) => f.bytes === 1029)).toHaveLength(4);
+	}, 30_000);
+
+	test("four times the limit is a hard cap: the next sender is ended, however little it sent", async () => {
+		const relay = relayOf({ bufferMaxBytes: 4 * MIB });
+		await stalledHost(relay);
+		const senders: string[][] = [];
+		// 3 MiB each, less than the limit: only the cap can end one
+		for (let i = 0; i < 10; i++) {
+			const before = relay.dataFrames.length;
+			const got = deafUpload(relay, 3);
+			senders.push(got);
+			await until(() => ended(got) || relay.dataFrames.length === before + 3);
+		}
+		await until(() => senders.some(ended));
+		expect(senders.slice(0, 4).map(ended)).toEqual([false, false, false, false]);
+	}, 30_000);
 
 	test("a dialer waits for a stalled runner instead of being ended", async () => {
 		const relay = relayOf();

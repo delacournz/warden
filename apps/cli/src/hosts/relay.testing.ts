@@ -15,18 +15,26 @@ import {
  * `policy` (when given) as the host connects, keeps every control frame the host sent in `hostFrames` and the size of
  * every data frame in `dataFrames`, and tells the host to end (`exit`) a channel whose dial went away mid-command.
  *
- * Flow control: once the socket a data frame went to is more than a quarter of `bufferMaxBytes` behind, that
- * channel's sender is told `flow send: false`, and `send: true` once it is back under.
+ * Flow control, per socket that data is going to, with L = `bufferMaxBytes` and the bytes queued on it as its backlog:
+ * 1. After any frame leaves the backlog over L/4, every channel feeding that socket that was not yet told gets
+ *    `flow send: false` (all dials for the runner's socket, its one channel for a caller's). Back under L/4, each gets
+ *    `send: true`.
+ * 2. From `send: false` to `send: true` each channel counts the data bytes (frames as they are on the wire, header
+ *    included) it forwards to that socket. The frame that took the backlog over L/4 is not counted.
+ * 3. A channel is ended only when the backlog is over L AND its own count is over L. One that waits when asked
+ *    overshoots by less than L, so it is never ended for another channel's bytes.
+ * 4. Hard cap: with the backlog over 4 x L, the channel that sends next is ended, whatever it sent.
+ * Rules 3 and 4 are applied before a frame is sent, to control frames (`open`, `eof`, `exit`) too; those are not counted.
  *
- * It never loses a frame silently: a channel whose peer is more than `bufferMaxBytes` behind, or whose frame `send`
- * reports dropped, fails with a `RELAY` error. (Past its `backpressureLimit` Bun drops the message and only says so
- * in the return value: an upload arrived with a hole in it.)
+ * It never loses a frame silently: a channel ended by rule 3 or 4, or whose frame `send` reports dropped, fails with a
+ * `RELAY` error. (Past its `backpressureLimit` Bun drops the message and only says so in the return value: an upload
+ * arrived with a hole in it.)
  */
 
 type DialRole = { role: "dial"; machine: string; ch?: number };
 type Role = { role: "host" } | DialRole | { role: "refused"; error: string };
 
-/** how far a peer may fall behind before the channel writing to it is failed */
+/** L in the flow control rule above */
 const DEFAULT_BUFFER_MAX_BYTES = 16 * 1024 * 1024;
 
 /** how often a held sender is looked at again, besides on `drain` */
@@ -84,8 +92,9 @@ export function startFakeRelay(o: {
 	const org = o.org === undefined ? "org-1" : o.org;
 	const bufferMaxBytes = o.bufferMaxBytes ?? DEFAULT_BUFFER_MAX_BYTES;
 	const lowMarkBytes = bufferMaxBytes / 4;
-	/** channels whose sender was told to stop, by the direction of their data */
-	const held: Record<Toward, Set<number>> = { runner: new Set(), caller: new Set() };
+	const hardCapBytes = bufferMaxBytes * 4;
+	/** channels told to wait, by the direction of their data, each with the data bytes it forwarded since */
+	const held: Record<Toward, Map<number, number>> = { runner: new Map(), caller: new Map() };
 	let nextCh = 1;
 	const targetOf = (ch: number, to: Toward) => (to === "runner" ? host : dialsByCh.get(ch));
 	const tell = (ch: number, to: Toward, send: boolean) => {
@@ -98,7 +107,7 @@ export function startFakeRelay(o: {
 	};
 	const release = () => {
 		for (const to of ["runner", "caller"] as const) {
-			for (const ch of held[to]) {
+			for (const ch of held[to].keys()) {
 				const target = targetOf(ch, to);
 				if (target !== undefined && target.getBufferedAmount() > lowMarkBytes) continue;
 				held[to].delete(ch);
@@ -119,14 +128,24 @@ export function startFakeRelay(o: {
 		dial.close(1011, message.slice(0, 120));
 		if (host?.send(encodeControl({ t: "exit", ch, code: 255 })) === 0) host.close(1011, message.slice(0, 120));
 	};
+	/** tell every channel feeding the socket that channel `ch` sends `to` to wait */
+	const holdFeeders = (ch: number, to: Toward) => {
+		for (const feeder of to === "runner" ? dialsByCh.keys() : [ch]) {
+			if (held[to].has(feeder)) continue;
+			held[to].set(feeder, 0);
+			tell(feeder, to, false);
+		}
+	};
 	const forward = (ch: number, to: Toward, frame: string | Uint8Array) => {
 		const target = targetOf(ch, to);
 		if (target === undefined) return;
 		// judged before the send, so the `error` / `exit` behind a lagging peer still fits under Bun's own limit
-		if (target.getBufferedAmount() > bufferMaxBytes || target.send(frame) === 0) return fail(ch, to);
-		if (typeof frame === "string" || held[to].has(ch) || target.getBufferedAmount() <= lowMarkBytes) return;
-		held[to].add(ch);
-		tell(ch, to, false);
+		const backlog = target.getBufferedAmount();
+		const sentSinceHold = held[to].get(ch);
+		const ignored = backlog > bufferMaxBytes && (sentSinceHold ?? 0) > bufferMaxBytes;
+		if (ignored || backlog > hardCapBytes || target.send(frame) === 0) return fail(ch, to);
+		if (sentSinceHold !== undefined && typeof frame !== "string") held[to].set(ch, sentSinceHold + frame.byteLength);
+		if (target.getBufferedAmount() > lowMarkBytes) holdFeeders(ch, to);
 	};
 	const onHost = (message: string | Buffer) => {
 		if (typeof message !== "string") {
@@ -227,8 +246,8 @@ export function startFakeRelay(o: {
 			return route.serve(srv, req);
 		},
 		websocket: {
-			// twice the cap checked in `forward`, so this limit is never what decides
-			backpressureLimit: bufferMaxBytes * 2,
+			// well past the hard cap checked in `forward`, so this limit is never what decides
+			backpressureLimit: hardCapBytes + bufferMaxBytes,
 			open(ws) {
 				if (ws.data.role === "refused") {
 					ws.send(ws.data.error);
