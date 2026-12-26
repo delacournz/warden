@@ -14,7 +14,7 @@ import type { Fetch } from "../update/npm-registry";
 import { CHECKSUMS_ASSET, downloadRelease, parseChecksums, releaseRepo } from "../update/release";
 import { keyComment } from "./keys";
 import { hostVersion, runOnHost, wardenJson } from "./remote";
-import { classifySshFailure, hostControlDir, sshArgv } from "./ssh";
+import { classifySshFailure, sshArgv } from "./ssh";
 
 /** The laptop side of `warden host setup`: its key, the binary for the host, the upload and the grant. */
 
@@ -249,7 +249,6 @@ export async function setupHost(
 		if (!existsSync(binary)) return err(`--binary ${binary}: no such file`);
 		log(`installing warden on ${host.name}…`);
 		const home = wardenHome(ctx.env);
-		mkdirSync(hostControlDir(home), { recursive: true, mode: 0o700 });
 		const argv = sshArgv(shell, ["sh", "-c", installScript(opts.installDir)], { home });
 		const uploaded = await (opts.upload ?? spawnUpload)(argv, binary);
 		const sshFailure = classifySshFailure(uploaded.exitCode, uploaded.stderr);
