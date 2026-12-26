@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync } from "node:fs";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import type { Owner } from "@delacour/warden-core/types";
+import { uiDir } from "../agent-ui/paths";
 import { readState, updateState } from "../agent-ui/state";
 import { INTERRUPTED } from "../lease-session";
 import { type TestContext, testContext } from "../testing";
@@ -162,6 +164,20 @@ describe("claimOnHost", () => {
 		updateState(ctx, "UDID-1", (state) => ({ ...state, app: "com.mine" }));
 		await claimOnHost(ctx, { ...input, idempotencyKey: "same", remoteArgs: [] });
 		expect(readState(ctx, "UDID-1").app).toBe("com.mine");
+	});
+
+	test("a record that cannot be written does not fail the claim the leases are already recorded for", async () => {
+		const ctx = context(() => ({ stdout: claimed() }));
+		updateState(ctx, "UDID-1", (state) => ({ ...state, app: "com.earlier" }));
+		const dir = uiDir(ctx, "UDID-1");
+		chmodSync(dir, 0o500);
+		try {
+			const r = await claimOnHost(ctx, { ...input, remoteArgs: [] });
+			expect(r.success).toBe(true);
+			expect(hostLeases(ctx.db.listLeases())).toHaveLength(1);
+		} finally {
+			chmodSync(dir, 0o700);
+		}
 	});
 
 	test("a repeat claim marks the lease as one the caller already held; a first claim does not", async () => {
