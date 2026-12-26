@@ -348,6 +348,8 @@ describe("runMatrix over the relay", () => {
 		expect(find(f, "host add").env).toMatchObject({ WARDEN_API_URL: "http://127.0.0.1:6000" });
 		expect(find(f, "host add").env.WARDEN_TOKEN).toBeDefined();
 		expect(find(f, "host uplink").env.WARDEN_HOME).toBe("/work/host");
+		// names its own work dir, so the CI leftover check of one leg cannot match another leg's uplink
+		expect(find(f, "host uplink").words).toBe("host uplink --token-file /work/host/hosts/uplink.token");
 		expect(f.calls.some((c) => c.words.startsWith("host attach") || c.words.startsWith("host key"))).toBe(false);
 	});
 

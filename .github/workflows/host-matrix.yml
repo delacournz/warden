@@ -177,8 +177,8 @@ jobs:
             echo "::error title=host-matrix::the attach sshd was still running"
             exit 1
           fi
-          if pgrep -f "host-warden.ts host uplink" > /dev/null; then
-            pkill -f "host-warden.ts host uplink" || true
+          if pgrep -f "host uplink --token-file $work/host/" > /dev/null; then
+            pkill -f "host uplink --token-file $work/host/" || true
             echo "::error title=host-matrix::the relay uplink was still running"
             exit 1
           fi
