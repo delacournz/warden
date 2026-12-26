@@ -100,6 +100,7 @@ Claim devices, run a command with `WARDEN_UDIDS` set, release on exit. Takes eve
 | `--reset-keychain` | `--install-mode`: also reset the iOS simulator's keychain (not cleared by uninstall either) |
 | `--clean` | deprecated alias of `--install-mode reinstall` |
 | `--host <name\|auto>` | claim the devices on another Mac ([Hosts and runners](/docs/sims/hosts#run-a-script-on-a-host)); the command runs here, both sides are released on exit. `--app` installs the `simulator` build there unless `--kind release` or a `--variant` says otherwise; dev builds are refused. Sets `WARDEN_HOST`, `WARDEN_HOST_DRIVER`, `WARDEN_UDID` (first device; `WARDEN_HOST_DRIVER_<i>` beside each `WARDEN_UDID_<i>`). Refused with it: `--port`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--physical` / `--serial` / `--udid`, `--install-mode` / `--reset-keychain` / `--clean`; `batch` also `--serve`, `--record`, `--keychain-acl` |
+| `--no-shutdown` | with `--host`: leave the devices running there after a success. Default: shut down the ones warden created or the claim booted; kept under CI, after a failure and after Ctrl-C. An iOS simulator warden created is deleted once shut down, with its apps and logins |
 
 See [e2e scripts](/docs/sims/scripts).
 
