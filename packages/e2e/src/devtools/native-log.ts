@@ -41,6 +41,8 @@ export type NativeLogWindow = {
 	nowMs: number;
 	/** nothing logged or crashed before this is read, slack included (the caller's lease began then) */
 	floorMs?: number;
+	/** Android: read the crash buffer from where the main log starts (default: all of it, from `floorMs`) */
+	crashWindow?: true;
 	timeoutMs?: number;
 	/** `error` keeps errors and faults only (crash reports and the crash buffer are kept whole); default everything */
 	level?: "all" | "error";
@@ -240,8 +242,9 @@ async function androidNativeLog(
 	const since = epoch(Math.max(win.sinceMs - SLACK_S * 1000, win.floorMs ?? 0));
 	const severity = win.level === "error" ? ["*:E"] : [];
 	// the crash buffer first: it is small, and a slow main log must not leave it without time
-	const floor = win.floorMs === undefined ? [] : ["-T", epoch(win.floorMs)];
-	const crash = await adb("logcat", "-d", "-b", "crash", "-v", "epoch", ...floor);
+	const leaseStart = win.floorMs === undefined ? [] : ["-T", epoch(win.floorMs)];
+	const crashFrom = win.crashWindow ? ["-T", since] : leaseStart;
+	const crash = await adb("logcat", "-d", "-b", "crash", "-v", "epoch", ...crashFrom);
 	const main = await adb("logcat", "-d", "-v", "epoch", ...pidArg, "-T", since, ...severity);
 	if (main.exitCode !== 0 && crash.exitCode !== 0) {
 		capture.problems.push(`native log: ${failed("logcat", main)}`);

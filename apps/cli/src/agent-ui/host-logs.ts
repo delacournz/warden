@@ -1,7 +1,15 @@
 import { join } from "node:path";
-import { canReadDeviceLog, deviceLogReplySchema, writeDeviceLog } from "@delacour/warden-e2e/devtools/device-log";
+import {
+	canReadDeviceLog,
+	type DeviceLogQuery,
+	type DeviceLogReply,
+	deviceLogReplySchema,
+	type ReadsDeviceLog,
+	writeDeviceLog,
+} from "@delacour/warden-e2e/devtools/device-log";
 import { NATIVE_LOG } from "@delacour/warden-e2e/devtools/native-log";
-import { logLines } from "@delacour/warden-e2e/devtools/native-log-tail";
+import { logLines, shortenLine } from "@delacour/warden-e2e/devtools/native-log-tail";
+import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { parseSince } from "./broker-client";
@@ -86,6 +94,50 @@ function parseQuery(
 	});
 }
 
+async function readWindow(driver: ReadsDeviceLog, query: DeviceLogQuery): Promise<Result<DeviceLogReply, UiError>> {
+	const answered = fromDriver(await driver.deviceLog(query));
+	if (!answered.success) return answered;
+	const reply = deviceLogReplySchema.safeParse(answered.data);
+	return reply.success ? ok(reply.data) : failed("failed", "the host's reply was not a log window");
+}
+
+type AppWindow = { reply: DeviceLogReply; app?: string; missing?: string };
+
+/**
+ * The window of `app`'s log; the whole device's when that app is no longer there (the record outlives an uninstall,
+ * and a device id is reused). On iOS such a read gets no log, so only then is it asked whether the app is installed,
+ * and the window is read again. Android answers the whole device's log for a package with no process, so it is asked
+ * with a log too and the reply in hand is kept.
+ */
+async function readAppWindow(
+	driver: Driver & ReadsDeviceLog,
+	platform: UiDevice["platform"],
+	query: DeviceLogQuery,
+	app: string | undefined
+): Promise<Result<AppWindow, UiError>> {
+	const first = await readWindow(driver, app === undefined ? query : { ...query, app });
+	if (!first.success) return first;
+	const asked = { reply: first.data, ...(app === undefined ? {} : { app }) };
+	const unread = first.data.log === undefined;
+	if (app === undefined || (platform === "ios" && !unread)) return ok(asked);
+	const installed = await driver.app.isInstalled(app);
+	if (!installed.success || installed.data) return ok(asked);
+	if (!unread) return ok({ reply: first.data, missing: app });
+	const whole = await readWindow(driver, query);
+	return whole.success ? ok({ reply: whole.data, missing: app }) : whole;
+}
+
+/** What the caller should know beside the lines. */
+function logWarnings(problems: readonly string[], log: string, missing: string | undefined): string[] {
+	return [
+		...(missing === undefined ? [] : [`${missing} is not installed on this device: showing the whole device's log`]),
+		...problems,
+		...(log.startsWith("--- truncated:")
+			? ["the window was too large: older lines were cut (narrow it with --since or --level error)"]
+			: []),
+	];
+}
+
 export async function hostLogs(
 	ctx: CommandContext,
 	device: UiDevice,
@@ -99,21 +151,23 @@ export async function hostLogs(
 	if (!driver.success) return driver;
 	if (!canReadDeviceLog(driver.data)) return failed("unsupported", "this device's driver reads no device log");
 	const { lastMs, level, grep, limit } = query.data;
-	const app = readState(ctx, device.udid).app;
-	const answered = fromDriver(
-		await driver.data.deviceLog({
+	const read = await readAppWindow(
+		driver.data,
+		device.platform,
+		{
 			lastMs,
 			timeoutMs: HOST_TIMEOUT_MS,
-			...(app === undefined ? {} : { app }),
+			// `--since` after a fix must not show the crash from before it
+			crashWindow: true,
 			...(level === undefined ? {} : { level }),
-		})
+		},
+		readState(ctx, device.udid).app
 	);
-	if (!answered.success) return answered;
-	const reply = deviceLogReplySchema.safeParse(answered.data);
-	if (!reply.success) return failed("failed", "the host's reply was not a log window");
+	if (!read.success) return read;
+	const { reply, app, missing } = read.data;
 	const dir = uiDir(ctx, device.udid);
-	const written = writeDeviceLog(dir, reply.data);
-	const { log } = reply.data;
+	const written = writeDeviceLog(dir, reply);
+	const { log } = reply;
 	if (log === undefined) return failed("failed", written.problems.join("; ") || "the host read no log");
 	const matched = logLines(device.platform, log).filter((line) => !grep || line.toLowerCase().includes(grep));
 	const lines = matched.slice(-limit);
@@ -128,12 +182,10 @@ export async function hostLogs(
 			total: matched.length,
 			lines,
 		},
-		text: lines.length > 0 ? lines.join("\n") : `no matching lines (full log: ${file})`,
-		warnings: log.startsWith("--- truncated:")
-			? [
-					...written.problems,
-					"the window was too large: older lines were cut (narrow it with --since or --level error)",
-				]
-			: written.problems,
+		text:
+			lines.length > 0
+				? lines.map((line) => shortenLine(line, grep)).join("\n")
+				: `no matching lines (full log: ${file})`,
+		warnings: logWarnings(written.problems, log, missing),
 	});
 }

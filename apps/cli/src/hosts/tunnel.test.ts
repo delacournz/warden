@@ -100,6 +100,29 @@ describe("openTunnel", () => {
 		expect(proc.state.ended).toBe(true);
 	});
 
+	test("a required host port is asked for and forwarded", async () => {
+		const remotes: string[][] = [];
+		const ctx = context(remotes);
+		const proc = fakeProc(['{"ready":true,"port":8093}']);
+		const r = await openTunnel(ctx, "mac", 8085, { spawn: proc.spawn, remotePort: 8093 });
+		if (!r.success) throw new Error(r.error);
+		expect(remotes[0]).toEqual(["port", "claim", "--from", "8093", "--ttl", "90s", "--json"]);
+		expect(proc.state.argv).toContain("127.0.0.1:8093:127.0.0.1:8085");
+		await r.data.close();
+	});
+
+	test("the required port is taken on the host: the other one it offered is released, no ssh starts", async () => {
+		const remotes: string[][] = [];
+		const ctx = context(remotes);
+		const proc = fakeProc([]);
+		const r = await openTunnel(ctx, "mac", 8085, { spawn: proc.spawn, remotePort: 8081 });
+		expect(!r.success && r.error).toContain("port 8081 is in use on mac");
+		// an earlier session of the caller that lost its connection is the likely holder: the message says so
+		expect(!r.success && r.error).toContain("lost its connection");
+		expect(proc.state.argv).toEqual([]);
+		expect(remotes.at(-1)).toEqual(["port", "release", "--lease", "P1", "--json"]);
+	});
+
 	test("a relayed host has no ssh to forward over: refused before any port is leased there", async () => {
 		const remotes: string[][] = [];
 		const ctx = context(remotes);

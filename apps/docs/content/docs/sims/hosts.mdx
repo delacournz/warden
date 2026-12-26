@@ -216,7 +216,7 @@ warden ui open com.example.app
 warden ui snapshot -i
 ```
 
-`app ensure` builds or fetches the app here, sends it to the host once per content hash, and installs it there. A build that holds a symlink, a hard link or a special file is refused before anything is sent (copy it with `cp -RL` first). `warden ui` runs its driver on the host, over ssh or the relay. Screenshots are saved on your machine, `home` presses the host device's button, and `warden ui logs` reads the device's own log (the app you opened, else the whole device, last 5 minutes; `--since`, `--level error`, `--grep`, `--limit`), not the JavaScript console. It never reads from before you claimed the device: on a fresh claim the 5 minutes start at the claim, and a longer `--since` reaches no further. Rotation, video, network conditions and devtools (`eval`, `tree`) don't reach a host's device yet.
+`app ensure` builds or fetches the app here, sends it to the host once per content hash, and installs it there. A build that holds a symlink, a hard link or a special file is refused before anything is sent (copy it with `cp -RL` first). `warden ui` runs its driver on the host, over ssh or the relay. Screenshots are saved on your machine, `home` presses the host device's button, and `warden ui logs` reads the device's own log (the app you opened; the whole device when there is none or it is no longer installed; last 5 minutes; `--since`, `--level error`, `--grep`, `--limit`), not the JavaScript console. It never reads from before you claimed the device: on a fresh claim the 5 minutes start at the claim, and a longer `--since` reaches no further. `--since` limits Android crash lines too, once the host runs this warden version. Rotation, video, network conditions and devtools (`eval`, `tree`) don't reach a host's device yet.
 
 To watch or drive it yourself, open it live in the desktop viewer:
 
@@ -271,11 +271,13 @@ Over ssh only:
 warden dev ios --host mac
 ```
 
-Metro and the project stay on your laptop. `warden dev --host` claims a device on the host, starts Metro here, sends and installs the dev build there, and opens one `ssh -R` so Metro answers on the host's loopback. The dev client is pointed at it, and fast refresh and devtools ride the same port. The host leases its end of the forward and frees it as soon as the ssh closes.
+Metro and the project stay on your laptop. `warden dev --host` claims a device on the host, starts Metro here, sends and installs the dev build there, and opens one `ssh -R` so Metro answers on the host's loopback. The app is pointed at it, and fast refresh and devtools ride the same port. The host leases its end of the forward and frees it as soon as the ssh closes.
 
 `warden dev logs` and the MCP `dev_sessions` / `metro_logs` tools find the session, under the host device's udid. If the same id is also in use on your Mac (two `emulator-5554`), `--udid` picks the session on your Mac; pass the host session's lease id to read the host's. Metro's output is recorded when you pass `--json` or run without a terminal; at a terminal Metro keeps it, so Expo's key commands work and `dev logs` answers `metro_log_unavailable`. `warden dev status`, `enable`, `disable` and `restart-metro` work on sessions on this Mac only. A `--host` session has no devtools broker, so the MCP `app_*`, `logpoint_*` and `profile_*` tools say so.
 
-Output is plain (no dashboard). Ctrl-C stops Metro, closes the tunnel and releases the device here and on the host, also while the session is still coming up. `--udid`, `--lease`, `--install-mode`, `--hud` and `--devtools` don't apply to a host run yet, and only Expo dev clients are supported.
+Output is plain (no dashboard). Ctrl-C stops Metro, closes the tunnel and releases the device here and on the host, also while the session is still coming up. `--udid`, `--lease`, `--install-mode`, `--hud` and `--devtools` don't apply to a host run yet.
+
+Both Expo dev clients and bare React Native apps work. A bare app on an iOS simulator is relaunched with `-RCT_jsLocation`. A bare Android debug build on an emulator only dials `10.0.2.2:8081`, so warden forwards the host's port 8081 and stops with `port 8081 is in use on <name>` when something else holds it: one bare Android session per host. An app built with a different `reactNativeDevServerPort`, or with a saved debug server host in its dev menu, does not reach your Metro. Neither does an emulator image React Native does not recognise as an emulator (a build fingerprint without `generic` that does not start with `google/sdk_gphone`, such as AOSP `sdk_phone` images): it dials `localhost:8081` on the device, and warden sets no `adb reverse` on a host. If 8081 is reported in use right after one of your own sessions lost its connection, that session's forward can hold the port until the host's ssh drops it.
 
 ## Run warden commands on a host
 
