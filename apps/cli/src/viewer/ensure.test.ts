@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { bunExec } from "@delacour/warden-core/exec";
 import { fakeExec, type TestContext, testContext } from "../testing";
+import { makeTgz } from "../update/tar.testing";
 import { readDesktopRecord, writeDesktopRecord } from "./desktop-record";
 import { ensureViewer } from "./ensure";
 
@@ -88,6 +91,22 @@ describe("ensureViewer", () => {
 			fetch: async () => new Response("not found", { status: 404 }),
 		});
 		expect(r.success).toBe(false);
+	});
+
+	test("a released viewer with no executable names WARDEN_VIEWER_PATH and how to build one", async () => {
+		ctx = testContext([]);
+		ctx.os = "darwin";
+		ctx.exec = bunExec;
+		const tgz = makeTgz([{ name: "readme", content: "no app in here" }]);
+		const sum = createHash("sha256").update(tgz).digest("hex");
+		const asset = `warden-viewer-darwin-${process.arch}.tgz`;
+		const r = await ensureViewer(ctx, {
+			version: "0.0.1",
+			fetch: async (url) => new Response(url.endsWith("SHA256SUMS") ? `${sum}  ${asset}\n` : tgz),
+		});
+		expect(!r.success && r.error).toBe(
+			`${asset} has no Warden.app/Contents/MacOS/warden-viewer; set WARDEN_VIEWER_PATH to a viewer built in a warden checkout: \`bun run --cwd apps/desktop tauri:build -- --no-bundle\`, then apps/desktop/src-tauri/target/release/warden-viewer`
+		);
 	});
 
 	test("an OS without a viewer build is an error", async () => {

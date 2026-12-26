@@ -79,16 +79,16 @@ import { helperDir } from "../e2e/bun-runner";
 import { readE2ePackageVersion, stageBundledRuntime } from "../e2e/e2e-runtime";
 import { residentSocket, warmConnect } from "../e2e/warm-connect";
 import { claimLateWorkers, type ElasticPlan, type LateWorker, planElastic } from "../elastic";
-import type { HostEnsureDeps } from "../hosts/app";
-import type { HostClaimDeps } from "../hosts/claim";
+import type { HostSideInput } from "../hosts/run-target";
+import type { HostSideDeps } from "../hosts/session";
 import { defaultLeaseHealthDeps } from "../lease-health";
 import {
 	type AppFlagValues,
 	appPhaseProgress,
-	type BuildApp,
 	claimAll,
 	exitCodeOf,
 	type ForwardedSignal,
+	HOST_OPTION_HELP,
 	holdLeases,
 	INTERRUPTED,
 	intervalEvery,
@@ -197,15 +197,7 @@ export type BatchDeps = LeaseSessionDeps & {
 	bundledE2e: (ctx: CommandContext) => AsyncResult<string>;
 	/** where the spec drivers' native helper lives next to this warden (`WARDEN_HELPER_DIR`) */
 	helperDir: () => string | undefined;
-	/** `warden e2e --build-only` / `--host`: build the run's app into the cache, no device (default: `buildAppIntoCache`) */
-	buildApp?: BuildApp;
-	/** `warden e2e --host`: send and install a build on a host's device (default: `installOnHost`) */
-	installOnHost?: HostEnsureDeps["install"];
-	/** `warden e2e --host`: start the host's detached keepalive (default: `ensureKeepalive`) */
-	keepalive?: (ctx: CommandContext, host: string) => void;
-	/** `warden e2e --host`: wait until the claimed iOS devices answer (default: `awaitHostDevices`) */
-	hostReady?: HostClaimDeps["ready"];
-};
+} & HostSideDeps;
 
 /** Commander option values of `warden batch`. */
 export type BatchOpts = ClaimFlagValues &
@@ -227,6 +219,8 @@ export type BatchOpts = ClaimFlagValues &
 		tui: boolean;
 		/** `--keychain-acl` / `--no-keychain-acl` (over the preset's `keychainAcl`): `WARDEN_KEYCHAIN_ACL` for every job */
 		keychainAcl?: boolean;
+		/** `--host <name|auto>`: run the jobs against a host's devices */
+		host?: string;
 	};
 
 /** `cmd` and `ready` may hold `{port}` / `{metroUrl}`, known only once the run has its leases. */
@@ -2382,6 +2376,55 @@ export function clampToJobs(args: BatchArgs, jobCount: number): BatchArgs {
 	return unchanged ? args : { ...args, flags, ...(legs ? { legs } : {}) };
 }
 
+/** `--host`: the jobs run here against devices claimed (and released) on the host. */
+async function batchOnHost(
+	ctx: CommandContext,
+	deps: BatchDeps,
+	input: Omit<HostSideInput, "name" | "app">,
+	args: BatchArgs,
+	cmd: string[]
+): Promise<number> {
+	const [{ hostSide }, { hostRunDeps }] = await Promise.all([
+		import("../hosts/run-target"),
+		import("../hosts/session"),
+	]);
+	const there = await hostSide(ctx, { ...input, name: "batch", app: args.app }, hostRunDeps(deps));
+	if (!there.ok) return there.exit;
+	const jobs = await loadJobs(ctx, deps, args);
+	if (!jobs.success) {
+		reportError(ctx, "batch", jobs.error);
+		return 1;
+	}
+	return (await runSession(ctx, deps, args, jobs.data, cmd, { remote: there.remote })).code;
+}
+
+/** The run's args: the preset-merged options with the run's resolved headless. */
+function batchArgs(
+	ctx: CommandContext,
+	platform: Platform,
+	preset: BatchPreset | undefined,
+	merged: { opts: BatchOpts; base: BatchBase },
+	passed: ReadonlySet<string>
+): Result<BatchArgs> {
+	const explicit = passed.has("headless") ? merged.opts.headless : undefined;
+	// a physical device is never headless-hidden: only an explicit --headless reaches the claim (which refuses it)
+	const headless = isPhysicalClaim(withNamedPhysical(merged.opts))
+		? explicit
+		: resolveHeadless({ flag: explicit, config: preset?.headless, env: ctx.env });
+	return parseBatchArgs(
+		platform,
+		{
+			...merged.opts,
+			headless,
+			...(preset?.slim !== undefined ? { slimConfig: preset.slim } : {}),
+			...(preset?.biometrics === true ? { biometrics: true } : {}),
+			...(preset?.reclaim !== undefined ? { reclaimConfig: preset.reclaim } : {}),
+		},
+		ctx.cwd,
+		merged.base
+	);
+}
+
 /** Parse → load jobs → claim (under a spinner) → supervise; exit 0 only when every job passed. */
 async function batch(
 	ctx: CommandContext,
@@ -2406,24 +2449,12 @@ async function batch(
 		// the shim is an iOS simulator thing: an Android preset sharing a top-level `keychainAcl` gets nothing
 		platform === "ios" ? (passed.has("keychainAcl") ? opts.keychainAcl : preset?.keychainAcl) : undefined
 	);
-	const explicit = passed.has("headless") ? opts.headless : undefined;
-	// a physical device is never headless-hidden: only an explicit --headless reaches the claim (which refuses it)
-	const headless = isPhysicalClaim(withNamedPhysical(merged.opts))
-		? explicit
-		: resolveHeadless({ flag: explicit, config: preset?.headless, env: ctx.env });
-	const args = parseBatchArgs(
-		platform,
-		{
-			...merged.opts,
-			headless,
-			...(preset?.slim !== undefined ? { slimConfig: preset.slim } : {}),
-			...(preset?.biometrics === true ? { biometrics: true } : {}),
-			...(preset?.reclaim !== undefined ? { reclaimConfig: preset.reclaim } : {}),
-		},
-		ctx.cwd,
-		merged.base
-	);
+	const args = batchArgs(ctx, platform, preset, merged, passed);
 	if (!args.success) return fail(args.error);
+	if (opts.host !== undefined) {
+		const input = { host: opts.host, platform, opts: merged.opts, passed, preset };
+		return batchOnHost(ctx, deps, input, args.data, cmd);
+	}
 	const jobs = await loadJobs(ctx, deps, args.data);
 	if (!jobs.success) return fail(jobs.error);
 	// before any lease or build: several usable phones are asked about, or refused (ambiguous_device, exit 2)
@@ -2743,6 +2774,7 @@ export function createBatchCommand(deps: BatchDeps): Command {
 					"iOS simulators: Keychain items with access control prompt on read; sets WARDEN_KEYCHAIN_ACL=1 for every job (preset keychainAcl)"
 				)
 				.option("--no-keychain-acl", "WARDEN_KEYCHAIN_ACL=0 for every job, even when the preset sets keychainAcl")
+				.option("--host <name|auto>", HOST_OPTION_HELP)
 				.addHelpText(
 					"after",
 					"\nExamples:\n  warden batch ios --count 3 --jobs a,b,c,d -- bun e2e --spec {job} --device {udid}\n  warden batch e2e --count 2    # batches.e2e from warden.config.ts, --count overridden"

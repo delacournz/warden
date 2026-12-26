@@ -1,7 +1,7 @@
 import { parseDuration } from "@delacour/warden-core/duration";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
-import { emit, note, reportError, success, warn } from "../output";
+import { emitLine, note, reportError, success, warn } from "../output";
 import { type AttachJump, type AttachOptions, startAttach } from "./attach";
 import {
 	describeServeLine,
@@ -103,7 +103,12 @@ function hold(exited: Promise<number>, forMs: number | undefined): Promise<strin
 }
 
 /** `warden host attach`: start, print the laptop's `host add` line, hold, stop. */
-export async function attachHost(ctx: CommandContext, flags: AttachFlags): Promise<number> {
+export async function attachHost(
+	ctx: CommandContext,
+	flags: AttachFlags,
+	/** test seam: the sshd and the grant */
+	start: typeof startAttach = startAttach
+): Promise<number> {
 	const forMs = flags.for === undefined ? ok(undefined) : parseDuration(flags.for);
 	if (!forMs.success) {
 		reportError(ctx, "host attach", `--for: ${forMs.error}`);
@@ -125,7 +130,7 @@ export async function attachHost(ctx: CommandContext, flags: AttachFlags): Promi
 		if (event.kind === "connected" && event.fingerprint === laptop.fingerprint) seen = true;
 		if (described) print(described);
 	};
-	const started = await startAttach(ctx, opts.data, (line) => {
+	const started = await start(ctx, opts.data, (line) => {
 		if (granted === undefined) sshdLines.push(line);
 		else onSshd(line, granted);
 	});
@@ -134,7 +139,7 @@ export async function attachHost(ctx: CommandContext, flags: AttachFlags): Promi
 		return 1;
 	}
 	const a = started.data;
-	emit(
+	emitLine(
 		ctx,
 		flags.json === true,
 		{ name: opts.data.name, port: a.port, hostKey: a.hostKey, add: a.add },

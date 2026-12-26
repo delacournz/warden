@@ -14,7 +14,7 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import { wardenArgv } from "../../apps/cli/src/hosts/remote";
 import { sshArgv } from "../../apps/cli/src/hosts/ssh";
 import { pngSize } from "../../apps/cli/src/hosts/view-page";
-import { HOST_ENV_FILE, HOST_ENV_MARKER, pickHostEnv } from "./host-env";
+import { HOST_ENV_FILE, HOST_ENV_MARKER, hostEnvFile } from "./host-env";
 import {
 	type CellDef,
 	type CellId,
@@ -230,7 +230,7 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			deps.fs.write(path, shimScript({ tool, ...(real ? { real } : {}), log: paths.shimLog, udidFile: paths.udid }));
 			deps.fs.chmod(path, 0o755);
 		}
-		deps.fs.write(join(paths.host, HOST_ENV_FILE), JSON.stringify(pickHostEnv(hostEnv)));
+		deps.fs.write(join(paths.host, HOST_ENV_FILE), JSON.stringify(hostEnvFile(hostEnv)));
 	}
 
 	const leaseId = (): string => {
@@ -279,7 +279,10 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			]);
 			if (added.code !== 0) return fail(errorOf(added));
 			const version = text(parseJson(added.stdout), "warden");
-			return version ? pass(`warden ${version}`) : fail(`the host answered no warden version: ${errorOf(added)}`);
+			if (version) return pass(`warden ${version}`);
+			// `add` exits 0 and drops why the served `warden version` failed; `doctor` says it
+			const why = await warden(["host", "doctor", HOST]);
+			return fail(`the host answered no warden version; host doctor ${errorOf(why)}`);
 		},
 		"host-doctor": async () => passIf(await warden(["host", "doctor", HOST])),
 		claim: async () => {

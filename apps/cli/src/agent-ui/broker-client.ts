@@ -14,7 +14,7 @@ import type {
 	ResponseOf,
 } from "../dev-broker/broker.types";
 import type { CallOptions } from "../dev-broker/ipc";
-import { type DevSessionRecord, findDevSession, listDevSessions } from "../dev-session";
+import { type DevSessionRecord, findDevSession, hostBrokerMissing, listDevSessions } from "../dev-session";
 import { type UiError, uiError } from "./output";
 
 /**
@@ -120,7 +120,11 @@ export async function resolveBroker(
 	deps: BrokerClientDeps = {}
 ): Promise<Result<BrokerHandle, UiError>> {
 	if (target.handle !== undefined) return ok(target.handle);
-	const found = findDevSession(target.env, target.udid === undefined ? {} : { udid: target.udid }, sessionDeps(deps));
+	const found = findDevSession(
+		target.env,
+		target.udid === undefined ? { preferLocal: true } : { udid: target.udid },
+		sessionDeps(deps)
+	);
 	if (!found.success) {
 		const { code, message, hint } = found.error;
 		if (code === "ambiguous_dev_session") {
@@ -133,6 +137,13 @@ export async function resolveBroker(
 				hint: gone ? START_HINT : (hint ?? START_HINT),
 				details: { reason: code },
 			}),
+		};
+	}
+	if (found.data.host !== undefined) {
+		const { message, hint } = hostBrokerMissing(found.data.host);
+		return {
+			success: false,
+			error: uiError("devtools_unavailable", message, { hint, details: { reason: "broker_unreachable" } }),
 		};
 	}
 	const handle = await probe(found.data, deps);

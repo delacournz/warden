@@ -16,11 +16,10 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { VIEWER_BINARY } from "../src/npm/viewer";
 import { linkPaths, restoreLink, type ShimEnv, type Snapshot, snapshotLink, writeShim } from "./link/state";
+import { type ViewerProfile, viewerBuild } from "./link/viewer";
 
 const repoRoot = join(import.meta.dir, "..", "..", "..");
-const viewerDir = join(repoRoot, "apps", "viewer");
 const cliPath = join(import.meta.dir, "..", "src", "cli.ts");
 const paths = linkPaths(process.env.HOME ?? homedir());
 
@@ -55,14 +54,13 @@ function run(cmd: string[], cwd: string): void {
 }
 
 /** Builds the viewer app for this Mac and returns its executable. */
-function buildViewer(profile: "debug" | "release"): string {
+function buildViewer(profile: ViewerProfile): string {
 	if (process.platform !== "darwin") fail("--viewer builds the macOS app; link without it on this platform.");
 	if (!existsSync(join(repoRoot, "node_modules", "@delacournz", "apogee"))) {
 		fail("@delacournz/apogee is not installed: set NPM_TOKEN (read:packages) and run `bun install` first.");
 	}
-	const flags = profile === "debug" ? ["--debug", "--bundles", "app"] : ["--bundles", "app"];
-	run(["bun", "run", "tauri:build", "--", ...flags], viewerDir);
-	const binary = join(viewerDir, "src-tauri", "target", profile, "bundle", "macos", VIEWER_BINARY["darwin-arm64"]);
+	const { cmd, cwd, binary } = viewerBuild(repoRoot, profile);
+	run(cmd, cwd);
 	if (!existsSync(binary)) fail(`the build finished but ${binary} is missing.`);
 	return binary;
 }
