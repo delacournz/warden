@@ -105,19 +105,24 @@ type AppWindow = { reply: DeviceLogReply; app?: string; missing?: string };
 
 /**
  * The window of `app`'s log; the whole device's when that app is no longer there (the record outlives an uninstall,
- * and a device id is reused). Only a read that got no log asks whether it is installed.
+ * and a device id is reused). On iOS such a read gets no log, so only then is it asked whether the app is installed,
+ * and the window is read again. Android answers the whole device's log for a package with no process, so it is asked
+ * with a log too and the reply in hand is kept.
  */
 async function readAppWindow(
 	driver: Driver & ReadsDeviceLog,
+	platform: UiDevice["platform"],
 	query: DeviceLogQuery,
 	app: string | undefined
 ): Promise<Result<AppWindow, UiError>> {
 	const first = await readWindow(driver, app === undefined ? query : { ...query, app });
 	if (!first.success) return first;
 	const asked = { reply: first.data, ...(app === undefined ? {} : { app }) };
-	if (app === undefined || first.data.log !== undefined) return ok(asked);
+	const unread = first.data.log === undefined;
+	if (app === undefined || (platform === "ios" && !unread)) return ok(asked);
 	const installed = await driver.app.isInstalled(app);
 	if (!installed.success || installed.data) return ok(asked);
+	if (!unread) return ok({ reply: first.data, missing: app });
 	const whole = await readWindow(driver, query);
 	return whole.success ? ok({ reply: whole.data, missing: app }) : whole;
 }
@@ -148,6 +153,7 @@ export async function hostLogs(
 	const { lastMs, level, grep, limit } = query.data;
 	const read = await readAppWindow(
 		driver.data,
+		device.platform,
 		{
 			lastMs,
 			timeoutMs: HOST_TIMEOUT_MS,
