@@ -98,7 +98,7 @@ Every action accepts `--settle [ms]`: wait for a quiet screen afterwards (defaul
 
 | Command | Effect |
 |---|---|
-| `open <bundleId\|url> [--relaunch] [--metro <url>] [--args …] [--a11y] [--keychain-acl]` | launch the app, or open a URL (on iOS the "Open in …?" sheet is accepted). A bundle id that is already running is attached to, not restarted (`attached to <id>`, `--json` `attached: true`); `--relaunch` starts it fresh. `--metro` starts the dev client on that Metro and remembers it for the devtools commands. `--a11y` launches an iOS app with the injected accessibility library (relaunches once; `WARDEN_A11Y=1` does the same). `--keychain-acl` (iOS simulator) makes Keychain items behind Face ID or the passcode prompt as on a phone, until `--no-keychain-acl` or release: [Keychain items behind Face ID](/docs/sims/conditions/biometrics#keychain-items-behind-face-id) |
+| `open <bundleId\|url> [--relaunch] [--metro <url>] [--kind dev\|simulator\|release [--project <dir>]] [--args …] [--a11y] [--keychain-acl]` | launch the app, or open a URL (on iOS the "Open in …?" sheet is accepted). A bundle id that is already running is attached to, not restarted (`attached to <id>`, `--json` `attached: true`); `--relaunch` starts it fresh. `--metro` starts the dev client on that Metro and remembers it for the devtools commands. `--kind` installs that build first (`simulator`: Release with this worktree's JS repacked in seconds, no Metro; `dev`; `release`), from `--project` (default the working directory). `--a11y` launches an iOS app with the injected accessibility library (relaunches once; `WARDEN_A11Y=1` does the same). `--keychain-acl` (iOS simulator) makes Keychain items behind Face ID or the passcode prompt as on a phone, until `--no-keychain-acl` or release: [Keychain items behind Face ID](/docs/sims/conditions/biometrics#keychain-items-behind-face-id) |
 | `press <target>` (alias `tap`) | tap. `--verify` re-checks an `@eN` first |
 | `fill <target> <text>` | focus the field, empty it, put the text in, then read it back (retried once). The text is typed key by key; `--via paste` pastes it on iOS (one Cmd+V) instead. Xcode syncs the simulator pasteboard with your Mac clipboard in both directions, so a pasted value shows up in your clipboard history and on every other booted simulator. A paste that cannot be confirmed is typed, and the retry always types. `--secure` skips the read-back and never echoes the text; `--no-verify` skips only the read-back. Use `--` before text that starts with `-` |
 | `type <text> [--submit]` | type into whatever has focus; `--submit` then presses Enter |
@@ -148,15 +148,17 @@ For a dev client launched with `open --metro <url>`. A release build, or a dev c
 | `eval <expression> [--await]` | run JavaScript in the app (Hermes) and print the value; an exception is reported as `failed` with its details |
 | `tree [--all] [--max n] [--screen <name>]` | the React components with `testID`, label, text, screen and rect. Use it for a `testID` the accessibility tree does not show; `--all` includes inactive screens |
 | `logs start [--bodies]` | start a background collector that records the app's console and `fetch` calls (`--bodies` also records bodies) |
-| `logs [n]` · `logs mark <label>` · `logs clear` · `logs stop` | read the last `n` console lines (default 50), drop a marker line, empty the log, stop the collector |
-| `network log [n] [--include headers,body] [--id <id>]` | the recorded `fetch` calls; `--id` prints one in full |
+| `logs [n]` · `logs mark <label>` · `logs clear` · `logs stop` | read the last `n` console lines (default 50), drop a marker line, empty the log, stop the collector. `logs` filters with `--since <30s\|5m\|ISO>`, `--level debug\|log\|info\|warn\|error`, `--grep <text>` and `--limit <n>` |
+| `exceptions [--since] [--limit]` · `route` | the app's uncaught exceptions; the route key of the screen it is on |
+| `network log [n] [--include headers,body] [--id <id>] [--grep <url text>] [--status 404\|4xx] [--since] [--limit]` | the recorded `fetch` calls; `--id` prints one in full |
+| `logpoint …` · `devtools status\|resume` | logpoints and the devtools broker: [Debug the running app](/docs/sims/debug) |
 | `reload` | reload the app's JavaScript |
 
-`logs` and `network log` read what `logs start` collected; run it before the action you want to observe.
+With a [devtools broker](/docs/sims/debug#the-devtools-broker) running (`warden dev --devtools`), `logs`, `exceptions` and `network log` read the broker's live record, so nothing needs starting. Otherwise they read what `logs start` collected: run it before the action you want to observe.
 
 Two things to know:
 
-- Without a running collector, `logs` and `network log` read the files of the previous run, not the live app. Run `logs start` first, then interact.
+- Without a broker or a running collector, `logs` and `network log` read the files of the previous run, not the live app. Run `logs start` first, then interact.
 - A collector started before the app was restarted (`open --relaunch`, a crash, a rebuild) gives up after a 30 s reconnect budget and ends as `lost`. Run `logs start` again after the restart.
 - The collector also stops by itself after 60 s without a console line or `fetch` call. Run `logs start` again before the next action.
 
@@ -198,14 +200,32 @@ What differs from iOS:
 - **Multi-finger gestures need `warden-uiad`.** `gesture pinch`, `gesture rotate` and 2-finger `gesture path` run through it (default on Android 8+/API 26+). With `WARDEN_ANDROID_UIAD=0` they fail with `failed` and `details.driver: E_UNSUPPORTED`; a 1-finger `gesture path` falls back to `input motionevent` (API 26+). Limits on both platforms: at most 2 fingers, going down and lifting together.
 - **Not supported:** the clipboard (`E_UNSUPPORTED`, exit 1), text that is not printable ASCII (`E_UNSUPPORTED_TEXT`), and `open <bundleId>` with `--metro` or `--args` (fails; use `open <url>` with the dev client's deep link instead).
 
+## On a host's device
+
+`warden ui` also drives a device you claimed on a [warden host](/docs/sims/hosts) or an [organization runner](/docs/sims/runners) (`warden claim --host <name>`). The driver runs on the host and its calls cross ssh or the relay, so the device name or lease id works like a local udid. These verbs reach it:
+
+| Verbs | Notes |
+|---|---|
+| `status`, `close` | `close --release` releases the lease on the host too |
+| `open`, `snapshot`, `find`, `wait`, `is`, `get` | `open` takes a bundle id or URL of an app already installed there; `--metro`, `--kind` and `--project` are refused (use [`warden dev --host`](/docs/sims/dev#on-a-host) for a dev client) |
+| `press`, `tap`, `fill`, `type`, `key`, `scroll`, `home`, `gesture …` | |
+| `screen screenshot` | saved on your machine |
+| `logs` | the device's own log, not the JS console: the app you opened (else the whole device), the last 5 minutes by default; `--since`, `--level error`, `--grep`, `--limit` and a line count. It never reads from before your lease |
+
+Every other verb (`alert`, `back`, `screen rotate|appearance|video`, `biometrics`, the condition verbs, `eval`, `tree`, `record`, …) fails `usage` naming the verbs that work. A host with an older warden answers `unsupported` and names the host to update. Host setup: [Hosts](/docs/sims/hosts), [Runners](/docs/sims/runners).
+
+## Watch and drive in the desktop app
+
+`warden view [leaseId]` opens a leased device, local, a host's or hosted, in the Warden desktop app: the live screen, taps and typing from your keyboard (`--watch` for read-only), a dock under the screen (home, rotate, screenshot, record, open a URL, shake, watch/drive) and a docked **Conditions** panel (`Tools`, ⌘I) with tiles for appearance, accessibility, text size, location and permissions, a strip of what you changed and a reset. Changes made there are recorded on the lease and undone on release, like `warden ui` ones. `warden desktop` opens the app's dashboard of every device session on this Mac, with New iOS / Android session, View and Release. `warden desktop --install` copies `Warden.app` into `~/Applications`. macOS; flags in the [CLI reference](/docs/reference/cli).
+
 ## Options on every subcommand
 
 | Flag | Effect |
 |---|---|
 | `--udid <udid>` · `--serial <serial>` · `--lease <id>` | the device. Otherwise `WARDEN_UDID`, a single `WARDEN_UDIDS` entry, then your only device lease |
-| `--claim` | take a device when none is leased (`--platform ios\|android`, `--profile`, `--runtime` choose it), or take over a stale lease |
+| `--claim` | take a device when none is leased (`--platform ios\|android`, `--profile`, `--runtime` choose it; `--physical` takes a connected phone), or take over a stale lease |
 | `--timeout <ms>` | per-command deadline (default 5000) |
-| `--force` | drive the device even while a live warden process (`warden e2e`, `batch`, `run`) holds your lease on it. Without it every subcommand but `status` exits 2 (`device_busy`) naming the owner, pid and label. Not needed for your own `warden dev` device (see [Lease rules](#lease-rules)) |
+| `--force` | drive the device even while a live warden process (`warden e2e`, `batch`, `run`) holds your lease on it, or while you hold it from another shell (a terminal of yours, not an agent session): the call borrows the lease and never releases it. Without it every subcommand but `status` exits 2 (`device_busy`, or `device_foreign` for a lease from another shell) naming the owner, pid and label. Not needed for your own `warden dev` device (see [Lease rules](#lease-rules)) |
 | `--no-record` | while a [recording](/docs/e2e/author-specs) is active, do not append this call to it |
 | `--json` | the envelope above |
 
@@ -218,6 +238,7 @@ What differs from iOS:
 - **Your lease:** the call proceeds and heartbeats the lease, so a device you keep driving does not expire.
 - **Your own running `warden dev`:** the call shares that device instead of failing with `device_busy`, no `--force` needed. The `--json` envelope carries `"attachedTo": "<leaseId>"` and `open` prints `sharing <leaseId> with warden dev (pid N)`. With no device named and several leased, the live `warden dev` device is picked. `close --release` stops the helper but keeps the lease, with a warning: `warden dev` releases it when you stop it (Ctrl-C). A running `warden e2e`, `batch` or `run` is still refused (`device_busy`).
 - **Another live session's lease:** exit 2 (`device_foreign`). Claim your own device and switch to it.
+- **A device you hold from another shell** (you claimed it in a terminal, the agent is a different session): `--force` borrows it. The call prints `borrowing <leaseId> from <owner> (--force)` and the `--json` envelope carries `"attachedTo": "<leaseId>"`. `close --release` stops the helper but keeps the lease, with `not released: … belongs to <owner>`: release it from that shell or with `warden release <leaseId>`. As an agent, add `--force` only when the user asked you to drive their device; otherwise claim your own.
 - **No lease, or a stale one:** exit 2 with a hint, unless you pass `--claim`, which leases the device for your session (labelled `warden ui`).
 - **Several devices leased and none named:** exit 2 (`ambiguous_device`) listing them, unless exactly one is your live `warden dev` device. Pick one with `--udid`.
 

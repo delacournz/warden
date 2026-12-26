@@ -55,6 +55,8 @@ Lease rules:
 - A device held by someone else with a live process is refused (`device_foreign` / `device_busy`). `--allow-mutate-foreign` only helps when no live warden process holds the lease.
 - One session per device (`session_active` names it). `warden release` and `warden ui close --release` stop a running session first.
 - Several candidate devices exit 2 with `ambiguous_device`: pass `--udid`, `--serial` or `--lease`.
+- `--force` borrows a device you hold from another shell, as for [`warden ui`](/docs/sims/ui#options-on-every-subcommand). `--join` (on `start`) attaches read-only to the device's running session instead of starting one.
+- On a [host's](/docs/sims/hosts) device, run it there with `warden --host <name> perf …`. A session records who started it, and `report`, `query` and `diff` over a host read only your own sessions.
 
 ## One-shots
 

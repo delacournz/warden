@@ -62,7 +62,7 @@ export WARDEN_PHYSICAL_IDS=00008140-000A0B0C0D0E0F10,R5CT123ABC   # wins over th
 
 ## Drive with `warden ui`
 
-`warden ui` works on a leased phone like on a simulator: `snapshot`, `press`, `fill`, `type`, `swipe`, `screenshot`, `open`, `wait`. Single-finger input only on an iPhone: `pinch`, `rotate`, `gesture`, `press shake` and `press back` fail `E_UNSUPPORTED`.
+`warden ui` works on a leased phone like on a simulator: `snapshot`, `press`, `fill`, `type`, `scroll`, `gesture swipe`, `screen screenshot`, `open`, `wait`. Single-finger input only on an iPhone: `gesture pinch`, `gesture rotate` and a two-finger `gesture path` fail `E_UNSUPPORTED`. The condition verbs (`network`, `location`, `clock`, `biometrics`, `camera`, `keyboard`, …) never reach a phone: they fail `E_UNSUPPORTED` before the device is opened, because on a phone they would change the device itself.
 
 ```bash
 warden ui open --claim --physical --platform android
@@ -71,6 +71,16 @@ warden ui close --release
 ```
 
 A locked phone exits 2 with `device_locked`; warden never unlocks one. Rotation, dark mode and animation scales on Android are saved before the first change and restored on close. `uninstall` and clearing data only touch your own app's bundle id and apps warden installed.
+
+## Run the dev client on a phone
+
+```bash
+warden dev ios --physical                          # a ready iPhone (a picker when several)
+warden dev ios --physical --udid 00008140-000A0B0C0D0E0F10
+warden dev android --physical                      # a USB-connected Android phone
+```
+
+`warden dev --physical` claims a connected phone instead of a simulator, installs the dev build for this fingerprint and opens the dev client against Metro. An iPhone gets the signed `dev` device build (see [iPhone signing](#iphone-signing-team)) and its dev client is relaunched through `devicectl` at this Mac's LAN address, so phone and Mac must share a network; `REACT_NATIVE_PACKAGER_HOSTNAME` overrides the address. An Android phone reaches Metro through `adb reverse` over USB. warden never boots, shows, restarts or shuts down a phone, and the session does not keep it persistent. `--variant` and `--headless` are refused. With several phones ready and no `--udid`, a picker asks on a terminal and `ambiguous_device` is the error otherwise. More in [`warden dev`](/docs/sims/dev).
 
 ## Test with `warden e2e`
 

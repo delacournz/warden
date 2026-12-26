@@ -20,6 +20,7 @@ warden port release --mine
 | `--count <n>` | `1` | how many ports |
 | `--ttl <duration>` | `30m` | lease TTL without heartbeat |
 | `--label <label>` | | shown in `warden port ls` |
+| `--json` | | machine-readable output (also on `port ls` and `port release`) |
 
 `warden port ls` lists port leases. `port release` takes `<port…>`, `--lease <id…>` or `--mine`, and only releases your own leases unless you pass `--force`.
 

@@ -87,4 +87,6 @@ warden queue [--json]      # waiting claims: position, effective priority, age, 
 | `WARDEN_CAPACITY_MAX=<n>` | hard cap on weighted cpu units |
 | `WARDEN_CAPACITY_HEADROOM_GB=<n>` | RAM held back instead of `max(8 GB, 25%)` (`0` in CI) |
 
+With limits on, `warden claim --host`, `run --host`, `batch --host` and `e2e --host` queue on the [host's](/docs/sims/hosts) own boot queue at the same priority as here. `warden --host <name> capacity` and `queue` show that host's budget and waiting claims. A physical phone costs no capacity and never queues for it.
+
 `--max` caps how many devices of one profile warden creates; with limits on it does not raise the capacity budget, so passing it never jumps the queue. `WARDEN_CAPACITY_MAX`, `WARDEN_CAPACITY_HEADROOM_GB` and `--priority` only matter with limits on. `--wait` also covers waiting for a leased-out device or a runner's cap.

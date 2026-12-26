@@ -32,7 +32,7 @@ So when `warden claim ios` needs a **new** pool device, it clones it (`simctl cl
 - Clones are APFS copy-on-write (~30 MB each).
 - On CI (`CI` or `GITHUB_ACTIONS` set), each clone boots once and shuts down before the claim boots it, so the claim's boot is the clone's second. Local claims skip this, so the timings above hold there. On a 3-vCPU CI runner a clone's first boot left the accessibility service silent on the e2e driver's first read: the driver then restarted backboardd or rebooted the sim, ~100 s. A second boot answers at once. The priming boot and shutdown took 69.5 s there (measured), against the ~100 s recovery it saves. The claim logs `primed the clone (first boot) in <s> s`; a failed prime logs `clone not primed (…)` and the claim boots the clone as before.
 - If cloning fails, warden falls back to `simctl create`. `WARDEN_GOLDEN=0` turns cloning off.
-- A pool device that already exists is always reused first; a second boot takes ~6.5 s.
+- A pool device that already exists is reused first; a second boot takes ~6.5 s. iOS simulators warden creates are [ephemeral](/docs/sims/leases#ephemeral-ios-simulators) by default (deleted once shut down), so most claims clone a fresh one from the golden. `WARDEN_EPHEMERAL=0` keeps the persistent pool.
 - Goldens are never allocated, adopted, booted by `gc` or counted in the pool; `warden devices` labels them `golden`.
 
 ## Commands
