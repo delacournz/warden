@@ -413,12 +413,26 @@ function shellRefusal(words: readonly string[]): string | undefined {
 const SESSION_ID = /^\d{8}-\d{6}-[0-9a-f]{6}$/;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
-/** non-empty, no control characters (below space, DEL), not starting with `-` (it would read as a flag) */
+/**
+ * A character a terminal acts on, or that reorders or breaks the line it is printed in: C0, DEL, C1 (U+009B is CSI
+ * where C1 is honoured), the line and paragraph separators, bidi embeddings, overrides and isolates.
+ */
+function isControlCode(c: number): boolean {
+	return (
+		c < 0x20 ||
+		(c >= 0x7f && c <= 0x9f) ||
+		c === 0x2028 ||
+		c === 0x2029 ||
+		(c >= 0x202a && c <= 0x202e) ||
+		(c >= 0x2066 && c <= 0x2069)
+	);
+}
+
+/** non-empty, no control or bidi-override characters ({@link isControlCode}), not starting with `-` (it would read as a flag) */
 function plainText(raw: string): boolean {
 	if (raw === "" || raw.startsWith("-")) return false;
 	for (let i = 0; i < raw.length; i++) {
-		const c = raw.charCodeAt(i);
-		if (c < 0x20 || c === 0x7f) return false;
+		if (isControlCode(raw.charCodeAt(i))) return false;
 	}
 	return true;
 }

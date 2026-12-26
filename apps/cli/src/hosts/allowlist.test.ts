@@ -164,6 +164,13 @@ describe("per-command flag allow-lists", () => {
 		return r.success ? "" : r.error;
 	};
 
+	test("text a terminal acts on or that reorders a line is refused in a label", () => {
+		for (const bad of ["\u009b2J", "a\u0085b", "a\u009db", "x\u202egnp", "a\u2066b\u2069", "a\u2028b", "a\u2029b"]) {
+			refused(`warden claim ios --json --label ${bad}`);
+		}
+		expect(checkHostCommand("warden claim ios --json --label héllo-שלום-你好").success).toBe(true);
+	});
+
 	test("RSEC-5 lines are refused", () => {
 		for (const line of [
 			"warden claim ios --ttl 365d --json --remote",

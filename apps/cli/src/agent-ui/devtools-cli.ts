@@ -16,6 +16,7 @@ import { formatTree } from "@delacour/warden-e2e/devtools/tree";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { selfCommand } from "../autogc";
 import type { CommandContext } from "../context";
+import { sanitizeEntry, sanitizeField } from "../dev-tui/ansi";
 import { metroOwner } from "../metro";
 import {
 	type BrokerClientDeps,
@@ -380,9 +381,10 @@ function readJsonl<T>(path: string): T[] {
 
 const clock = (ts: number): string => new Date(ts).toISOString().slice(11, 23);
 
+/** One console entry; the app's text through the terminal sanitiser, its later lines indented (`--json` keeps it whole). */
 function consoleLine(line: ConsoleLine): string {
 	const mark = line.kind === "note" ? "--" : line.kind === "exception" ? "!!" : line.level;
-	return `${clock(line.ts)} ${mark} ${line.text}`;
+	return `${clock(line.ts)} ${mark} ${sanitizeEntry(line.text)}`;
 }
 
 /** The filter flags `logs`, `exceptions` and `network` share. */
@@ -680,13 +682,22 @@ type NetworkOptionValues = UiOptionValues & FilterOptionValues & { include?: str
 
 const INCLUDES = ["headers", "body"] as const;
 
+/** a body's later lines sit under its first, deeper than any entry or header line */
+const BODY_INDENT = "        ";
+
+/**
+ * One entry on one line. The method, URL, error, headers and bodies are the app's: each is printed through the
+ * terminal sanitiser (`dev-tui/ansi.ts`), so none can end the line and start what reads as another entry, or carry
+ * an escape sequence. `--json` carries them as they are.
+ */
 function networkLine(entry: NetworkEntry): string {
 	const status = entry.status === 0 ? "ERR" : String(entry.status);
-	return `#${entry.id} ${entry.method} ${entry.url} ${status} ${entry.durationMs}ms${entry.error ? ` ${entry.error}` : ""}`;
+	const error = entry.error ? ` ${sanitizeField(entry.error)}` : "";
+	return `#${entry.id} ${sanitizeField(entry.method)} ${sanitizeField(entry.url)} ${status} ${entry.durationMs}ms${error}`;
 }
 
 function headerLines(label: string, headers: Record<string, string>): string[] {
-	return Object.entries(headers).map(([name, value]) => `    ${label} ${name}: ${value}`);
+	return Object.entries(headers).map(([name, value]) => `    ${label} ${sanitizeField(name)}: ${sanitizeField(value)}`);
 }
 
 function networkDetail(entry: NetworkEntry, include: ReadonlySet<string>): string {
@@ -695,9 +706,10 @@ function networkDetail(entry: NetworkEntry, include: ReadonlySet<string>): strin
 		lines.push(...headerLines(">", entry.requestHeaders), ...headerLines("<", entry.responseHeaders));
 	}
 	if (include.has("body")) {
-		if (entry.requestBody !== undefined) lines.push(`    > body ${entry.requestBody}`);
+		if (entry.requestBody !== undefined) lines.push(`    > body ${sanitizeEntry(entry.requestBody, BODY_INDENT)}`);
 		if (entry.responseBody !== undefined) {
-			lines.push(`    < body ${entry.responseBody}${entry.responseBodyTruncated ? " (truncated)" : ""}`);
+			const body = sanitizeEntry(entry.responseBody, BODY_INDENT);
+			lines.push(`    < body ${body}${entry.responseBodyTruncated ? " (truncated)" : ""}`);
 		}
 	}
 	return lines.join("\n");

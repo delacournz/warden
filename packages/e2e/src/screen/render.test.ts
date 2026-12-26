@@ -105,6 +105,29 @@ describe("renderEntryLine", () => {
 		);
 	});
 
+	test("an id, label or value with a control or bidi character is quoted and escaped", () => {
+		const entry = indexSnapshot(
+			snap([
+				el("button", {
+					label: "ok\u009b2J\u202e",
+					identifier: "go\u001b]52;c;aGVsbG8=\u0007",
+					value: "v\u2028w",
+					frame: { x: 0, y: 0, width: 10, height: 10 },
+				}),
+			])
+		).entries[0];
+		if (entry === undefined) throw new Error("no entry");
+		const line = renderEntryLine(entry);
+		expect(line).toContain('"ok\\u009b2J\\u202e"');
+		expect(line).toContain('id="go\\u001b]52;c;aGVsbG8=\\u0007"');
+		expect(line).toContain('value="v\\u2028w"');
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: the line must hold none
+		expect(line).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/);
+		const plain = indexSnapshot(snap([el("button", { label: "Go", identifier: "héllo-你好" })])).entries[0];
+		if (plain === undefined) throw new Error("no entry");
+		expect(renderEntryLine(plain)).toContain('id="héllo-你好"');
+	});
+
 	test("indent", () => {
 		expect(renderEntryLine(byId("0.0"), { indent: 2 }).startsWith("    [text]")).toBe(true);
 	});
