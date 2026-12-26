@@ -39,17 +39,34 @@ export function isTailnetIp(ip: string): boolean {
 	return isTailnetAddr(`${ip}:1`);
 }
 
+/** A `tailscale status --json` answer. Its shape is not promised, so one this cannot read is `unknown`. */
+function lookupOf(stdout: string): TailnetLookup {
+	let status: unknown;
+	try {
+		status = JSON.parse(stdout);
+	} catch {
+		return { kind: "unknown" };
+	}
+	if (typeof status !== "object" || status === null) return { kind: "unknown" };
+	const state: unknown = Reflect.get(status, "BackendState");
+	if (typeof state !== "string") return { kind: "unknown" };
+	const ips: unknown = Reflect.get(status, "TailscaleIPs");
+	const ip = Array.isArray(ips) ? ips.find((i): i is string => typeof i === "string" && isTailnetIp(i)) : undefined;
+	return state === "Running" && ip !== undefined ? { kind: "up", ip } : { kind: "down" };
+}
+
 /**
- * This machine's own tailnet IPv4, from `tailscale ip -4`. `TAILSCALE_BE_CLI`: the app's binary is the GUI too, and
- * started without a terminal it would open that instead of answering.
+ * This machine's own tailnet IPv4 while Tailscale is connected. Not from `tailscale ip -4`: that prints the address
+ * after `tailscale down` too. `TAILSCALE_BE_CLI`: the app's binary is the GUI too, and started without a terminal it
+ * would open that instead of answering.
  */
 export async function tailnetIp(exec: Exec, binaries: readonly string[] = TAILSCALE_BINARIES): Promise<TailnetLookup> {
 	for (const binary of binaries) {
-		const r = await exec([binary, "ip", "-4"], { timeoutMs: LOOKUP_TIMEOUT_MS, env: { TAILSCALE_BE_CLI: "1" } });
+		const cmd = [binary, "status", "--json", "--peers=false"];
+		const r = await exec(cmd, { timeoutMs: LOOKUP_TIMEOUT_MS, env: { TAILSCALE_BE_CLI: "1" } });
 		if (r.exitCode === NOT_FOUND) continue;
 		if (TIMED_OUT.includes(r.exitCode)) return { kind: "unknown" };
-		const ip = r.stdout.split("\n")[0]?.trim() ?? "";
-		return r.exitCode === 0 && isTailnetIp(ip) ? { kind: "up", ip } : { kind: "down" };
+		return r.exitCode === 0 ? lookupOf(r.stdout) : { kind: "down" };
 	}
 	return { kind: "not-installed" };
 }

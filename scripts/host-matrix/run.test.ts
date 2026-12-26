@@ -26,7 +26,7 @@ function wordsOf(argv: readonly string[]): string {
 }
 
 function answer(words: string): RunResult {
-	if (words.endsWith("ip -4")) return { code: 0, stdout: "100.101.102.103\n", stderr: "" };
+	if (words.includes("status --json")) return ok({ BackendState: "Running", TailscaleIPs: ["100.101.102.103"] });
 	if (words === "id -un") return { code: 0, stdout: "runner\n", stderr: "" };
 	if (words.startsWith("host key")) return ok({ publicKey: "ssh-ed25519 LAPTOP c", identity: "/k" });
 	if (words.startsWith("host add")) return ok({ host: { name: "loop" }, warden: "1.0.0" });
@@ -446,7 +446,8 @@ describe("runMatrix straight over the tailnet", () => {
 	});
 
 	test("off a tailnet every cell is skipped, the run is green and nothing is started", async () => {
-		const f = direct((w) => (w.endsWith("ip -4") ? bad("Tailscale is stopped.") : undefined));
+		const stopped = ok({ BackendState: "Stopped", TailscaleIPs: ["100.101.102.103"] });
+		const f = direct((w) => (w.includes("status --json") ? stopped : undefined));
 		const { cells, exitCode } = await runMatrix(f.deps, f.config);
 		expect(exitCode).toBe(0);
 		expect(cells.every((c) => c.status === "skipped" && c.detail?.includes("tailnet"))).toBe(true);

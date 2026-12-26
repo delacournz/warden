@@ -12,11 +12,15 @@ function answering(by: Record<string, { exitCode: number; stdout?: string }>) {
 	return { exec, calls };
 }
 
+const status = (ips: unknown, state = "Running"): string =>
+	JSON.stringify({ Version: "1.106.7", BackendState: state, TailscaleIPs: ips, Self: {} }, null, 2);
+
 describe("tailnetIp", () => {
-	test("reads the first address and asks with a deadline", async () => {
-		const h = answering({ tailscale: { exitCode: 0, stdout: "100.101.102.103\n" } });
+	test("reads the IPv4 address and asks with a deadline", async () => {
+		const stdout = status(["fd7a:115c:a1e0::1", "100.101.102.103"]);
+		const h = answering({ tailscale: { exitCode: 0, stdout } });
 		expect(await tailnetIp(h.exec)).toEqual({ kind: "up", ip: "100.101.102.103" });
-		expect(h.calls[0]?.cmd).toEqual(["tailscale", "ip", "-4"]);
+		expect(h.calls[0]?.cmd).toEqual(["tailscale", "status", "--json", "--peers=false"]);
 		expect(h.calls[0]?.opts?.timeoutMs).toBeGreaterThan(0);
 		// the app's binary would open its window without this
 		expect(h.calls[0]?.opts?.env).toEqual({ TAILSCALE_BE_CLI: "1" });
@@ -24,7 +28,7 @@ describe("tailnetIp", () => {
 
 	test("a bare PATH: tries where the CLI lives", async () => {
 		const app = TAILSCALE_BINARIES[3];
-		const h = answering({ [app]: { exitCode: 0, stdout: "100.64.0.1\n" } });
+		const h = answering({ [app]: { exitCode: 0, stdout: status(["100.64.0.1"]) } });
 		expect(await tailnetIp(h.exec)).toEqual({ kind: "up", ip: "100.64.0.1" });
 		expect(h.calls.map((c) => c.cmd[0])).toEqual([...TAILSCALE_BINARIES]);
 	});
@@ -35,10 +39,30 @@ describe("tailnetIp", () => {
 		expect(await tailnetIp(answering({ tailscale: { exitCode: 143 } }).exec)).toEqual({ kind: "unknown" });
 	});
 
-	test.each(["", "192.168.1.5\n", "100.63.0.1\n", "100.128.0.1\n", "0.0.0.0\n", "fd7a:115c:a1e0::1\n", "runner\n"])(
-		"never takes %j for a tailnet address",
+	// `tailscale down` keeps the address, and the CLI still exits 0
+	test.each(["Stopped", "NeedsLogin", "NoState", "Starting"])("%s is down, even with an address", async (state) => {
+		const stdout = status(["100.101.102.103"], state);
+		expect(await tailnetIp(answering({ tailscale: { exitCode: 0, stdout } }).exec)).toEqual({ kind: "down" });
+	});
+
+	test.each([
+		[[]],
+		[null],
+		[["192.168.1.5"]],
+		[["100.63.0.1"]],
+		[["100.128.0.1"]],
+		[["0.0.0.0"]],
+		[["fd7a:115c:a1e0::1"]],
+		[["runner", 7]],
+	])("never takes %j for a tailnet address", async (ips) => {
+		const stdout = status(ips);
+		expect(await tailnetIp(answering({ tailscale: { exitCode: 0, stdout } }).exec)).toEqual({ kind: "down" });
+	});
+
+	test.each(["", "100.64.0.1\n", "null", "[]", "{}", '{"BackendState":7}'])(
+		"an answer it cannot read (%j) says nothing about the tailnet",
 		async (stdout) => {
-			expect(await tailnetIp(answering({ tailscale: { exitCode: 0, stdout } }).exec)).toEqual({ kind: "down" });
+			expect(await tailnetIp(answering({ tailscale: { exitCode: 0, stdout } }).exec)).toEqual({ kind: "unknown" });
 		}
 	);
 });
@@ -54,7 +78,7 @@ test("WARDEN_DIRECT_PORT", () => {
 
 describe("a laptop", () => {
 	test("under WSL the Windows app answers", async () => {
-		const h = answering({ "tailscale.exe": { exitCode: 0, stdout: "100.64.0.9\r\n" } });
+		const h = answering({ "tailscale.exe": { exitCode: 0, stdout: status(["100.64.0.9"]).replaceAll("\n", "\r\n") } });
 		expect(await tailnetIp(h.exec, LAPTOP_TAILSCALE_BINARIES)).toEqual({ kind: "up", ip: "100.64.0.9" });
 	});
 
