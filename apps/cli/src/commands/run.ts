@@ -25,6 +25,7 @@ import {
 	type ChildHandle,
 	claimAll,
 	exitCodeOf,
+	HOST_NO_SHUTDOWN_HELP,
 	HOST_OPTION_HELP,
 	holdLeases,
 	INTERRUPTED,
@@ -62,6 +63,8 @@ export type RunOpts = ClaimFlagValues &
 		port: string[];
 		/** `--host <name|auto>`: claim the devices on a host */
 		host?: string;
+		/** false = `--no-shutdown`: a successful `--host` run leaves its devices running */
+		shutdown?: boolean;
 	};
 
 type RunArgs = LeaseArgs & { json: boolean };
@@ -78,6 +81,12 @@ export function parseRunArgs(platform: Platform, opts: RunOpts): Result<RunArgs>
 	return ok(args);
 }
 
+/**
+ * The devices are a host's: no health probe, which would ask this machine's simctl / adb about them. `succeeded` is
+ * called before the release when the command exited 0 and nothing interrupted it.
+ */
+type HostEnd = { succeeded: () => void };
+
 /** Spawn the child, heartbeat `leaseIds`, forward SIGINT/SIGTERM; always `release()` at the end. */
 async function supervise(
 	ctx: CommandContext,
@@ -87,9 +96,9 @@ async function supervise(
 	leaseIds: string[],
 	release: () => Promise<void>,
 	stdout: RunChildStdout,
-	/** the devices are a host's: no health probe, which would ask this machine's simctl / adb about them */
-	remote: boolean
+	host: HostEnd | undefined
 ): Promise<number> {
+	let interrupted = false;
 	let child: ChildHandle;
 	try {
 		child = deps.spawn(cmd, env, stdout);
@@ -98,11 +107,14 @@ async function supervise(
 		reportError(ctx, "run", error instanceof Error ? error.message : String(error));
 		return 127;
 	}
-	const stop = holdLeases(ctx, remote ? { every: deps.every, onSignal: deps.onSignal } : deps, leaseIds, (signal) =>
-		child.kill(signal)
-	);
+	const stop = holdLeases(ctx, host ? { every: deps.every, onSignal: deps.onSignal } : deps, leaseIds, (signal) => {
+		interrupted = true;
+		child.kill(signal);
+	});
 	try {
-		return await child.exited;
+		const code = await child.exited;
+		if (code === 0 && !interrupted) host?.succeeded();
+		return code;
 	} finally {
 		stop();
 		await release();
@@ -118,14 +130,14 @@ function launch(
 	{ args, cmd }: Claimable,
 	session: LeaseSession,
 	env: Record<string, string | undefined>,
-	remote: boolean
+	host?: HostEnd
 ): Promise<number> {
 	const { outcome, ports, release, leaseIds } = session;
 	const summary = { leases: claimedJson(outcome), ports, cmd };
 	// one line: the child runs on, so a reader takes the summary from the first stdout line
 	if (args.json) ctx.out(JSON.stringify(summary));
 	else note(ctx, `warden run: leased ${summary.leases.map((l) => `${l.udid} (${l.leaseId})`).join(", ")}`);
-	return supervise(ctx, deps, cmd, env, leaseIds, release, args.json ? "stderr" : "inherit", remote);
+	return supervise(ctx, deps, cmd, env, leaseIds, release, args.json ? "stderr" : "inherit", host);
 }
 
 /**
@@ -143,7 +155,7 @@ function hostEnv(session: LeaseSession, remote: RemoteRun): Record<string, strin
 	};
 }
 
-/** `--host`: claim there (Ctrl-C then releases there), run the command here, release on both sides. */
+/** `--host`: claim there (Ctrl-C then releases there), run the command here, release on both sides; a success also shuts the devices down there (`shutsHostDown`). */
 async function runOnHost(
 	ctx: CommandContext,
 	deps: RunDeps,
@@ -151,9 +163,10 @@ async function runOnHost(
 	target: Claimable,
 	opts: RunOpts
 ): Promise<number> {
-	const [{ hostSide }, { hostRunDeps }] = await Promise.all([
+	const [{ hostSide }, { hostRunDeps }, { shutsHostDown }] = await Promise.all([
 		import("../hosts/run-target"),
 		import("../hosts/session"),
+		import("../hosts/run-flags"),
 	]);
 	const { platform, args, cmd } = target;
 	const passed = new Set(Object.keys(opts).filter((k) => opts[k as keyof RunOpts] !== undefined));
@@ -185,7 +198,11 @@ async function runOnHost(
 		return 130;
 	}
 	if (!claimed.success) return remote.reportClaimError(ctx, claimed.error);
-	return launch(ctx, deps, target, claimed.data, hostEnv(claimed.data, remote), true);
+	return launch(ctx, deps, target, claimed.data, hostEnv(claimed.data, remote), {
+		succeeded: () => {
+			if (shutsHostDown(ctx.env, opts.shutdown)) remote.shutdownOnRelease();
+		},
+	});
 }
 
 /** Claim (under a spinner) → spawn child with leases in env → heartbeat → release on exit; exit code passthrough. */
@@ -239,7 +256,7 @@ async function run(ctx: CommandContext, deps: RunDeps, operands: readonly string
 	// after the claim: its own leases keep the background gc off the devices it just took (16-1)
 	maybeAutoGc(ctx);
 	if (!claimed.success) return reportClaimFailure(ctx, "run", claimed.error);
-	return launch(ctx, deps, { platform: platform.data, args: args.data, cmd }, claimed.data, claimed.data.env, false);
+	return launch(ctx, deps, { platform: platform.data, args: args.data, cmd }, claimed.data, claimed.data.env);
 }
 
 /** `warden run [platform] [claim options] [--port …] [--app …] -- <cmd…>` with injectable effects. */
@@ -259,6 +276,7 @@ export function createRunCommand(deps: RunDeps): Command {
 				)
 			)
 				.option("--host <name|auto>", HOST_OPTION_HELP)
+				.option("--no-shutdown", HOST_NO_SHUTDOWN_HELP)
 				.addHelpText("after", "\nExample:\n  warden run ios --count 2 --port 8091:20 -- bun e2e")
 				.action(async (platform, rest, opts) =>
 					done(await run(ctx, deps, platform === undefined ? rest : [platform, ...rest], opts))

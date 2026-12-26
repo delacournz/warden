@@ -108,6 +108,34 @@ describe("warden run --host", () => {
 		expect(host.local).toEqual([]);
 	});
 
+	test.each([
+		["a command that succeeded", [], undefined, 0, true],
+		["a command that failed", [], undefined, 3, false],
+		["--no-shutdown", ["--no-shutdown"], undefined, 0, false],
+		["CI", [], "true", 0, false],
+	])("after %s", async (_what, flags, ci, code, down) => {
+		const host = setup(["ios", "--host", "mini", ...flags, "--", "true"]);
+		ctx.env = { ...ctx.env, CI: ci };
+		const h = harness();
+		const running = run(h);
+		await until(() => h.spawned.length > 0);
+		h.finish(code);
+		expect(await running).toBe(code);
+		expect(releases(host)).toEqual([["release", "R1", "--json", ...(down ? ["--shutdown"] : [])]]);
+	});
+
+	test("Ctrl-C leaves the devices up even when the command then exits 0", async () => {
+		const host = setup(["ios", "--host", "mini", "--", "true"]);
+		const h = harness();
+		const spawn = h.deps.spawn;
+		h.deps.spawn = (...args) => ({ ...spawn(...args), kill: () => h.finish(0) });
+		const running = run(h);
+		await until(() => h.spawned.length > 0);
+		h.signals.get("SIGINT")?.();
+		expect(await running).toBe(0);
+		expect(releases(host)).toEqual([["release", "R1", "--json"]]);
+	});
+
 	test("--app installs on each device there", async () => {
 		setup(["ios", "--host", "mini", "--app", "--", "true"]);
 		const h = harness();
