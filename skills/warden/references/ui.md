@@ -105,7 +105,7 @@ Line: `@eN [role] "name" id=<testID> value="..." placeholder="..." <states> (x,y
 | Command | Args / flags | Notes |
 |---|---|---|
 | `status` | | device, lease, helper, recording in progress (name, target, step count), conditions set on the lease (`conditions network 3g · location 37.3,-122`) |
-| `close` | `[--app [bundleId]] [--release]` | stops this device's helper; `--app` quits the app (default: the one `open` launched); `--release` frees the lease |
+| `close` | `[--app [bundleId]] [--release] [--no-shutdown]` | stops this device's helper; `--app` quits the app (default: the one `open` launched); `--release` frees the lease, and shuts a host's device down there unless `--no-shutdown` |
 | `snapshot` | `[-i\|--interactive] [--keys] [--all] [--depth n] [--settle [ms]] [--a11y]` | `--settle` ends with a `-`/`+` diff and `= N unchanged`. `--a11y` adds `hint="…"`, `actions=[…]`, `a11y-focused`, `not-important`, `live=…` per line (`--json`: `a11y` per element); iOS needs `open --a11y` or it warns. `--keys`: with `-i`, list the keyboard's keys instead of one `[keyboard]` line |
 | `find` | `<selector>` | matches with fresh `@eN` |
 | `open` | `<bundleId\|url> [--relaunch] [--metro url] [--args ...] [--kind dev\|simulator\|release] [--project dir] [--a11y] [--settle]` | URL on iOS accepts the "Open in ...?" sheet; running app is attached, not restarted. `--kind` installs that build first (`simulator` = the cached sim build with this worktree's JS repacked in, seconds; no Metro, so no `--metro`), relaunches when the build changed, and reports `kind` / `jsKey` (a repack fallback adds `fallbackReason`). Without `--kind` nothing is installed |
