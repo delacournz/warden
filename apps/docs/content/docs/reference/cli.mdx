@@ -81,7 +81,7 @@ Lease iOS sims / Android emulators — reuse, boot or create — booted and read
 
 ### `warden release [leaseIds...]`
 
-Release leases, selected by id, `--udid <udid...>`, `--mine` or `--session <id>`. `--label <label>` narrows `--mine` to leases with that label (what subagents should use). `--shutdown` also shuts down devices warden created (or the lease owner booted).
+Release leases, selected by id, `--udid <udid...>`, `--mine` or `--session <id>`. `--label <label>` narrows `--mine` to leases with that label (what subagents should use). `--shutdown` also shuts down devices warden created (or the lease owner booted). A device on a host is shut down by default; `--no-shutdown` leaves it running. An iOS simulator warden created is deleted once shut down, with its apps and logins.
 
 ### `warden run [platform] -- <cmd...>`
 
@@ -465,7 +465,7 @@ Exit codes: 0 ok · 1 failed or usage (also the `record` errors `no_recording`, 
 |---|---|
 | `status` | device, your lease and the helper |
 | `open <bundleId\|url>` | `--relaunch`, `--metro <url>`, `--args <args...>`, `--settle [ms]`. Without `--relaunch` an app that is already running is attached to, not restarted: the output says `attached to <id>` and `--json` has `attached: true` |
-| `close` | stops this device's helper; `--app [bundleId]` quits the app, `--release` frees the lease |
+| `close` | stops this device's helper; `--app [bundleId]` quits the app, `--release` frees the lease and shuts a host's device down there (`--no-shutdown` leaves it running) |
 | `snapshot` | `-i`/`--interactive` interactive only, `--all` no line cap, `--depth <n>`, `--settle [ms]` quiet-screen diff |
 | `find <selector...>` | elements matching `id=… label=… text=… role=… value=… editable=… nth=…`, with refs |
 | `press <target>` (alias `tap`) | target = `@eN` \| selector \| `x y`; `--verify`, `--settle [ms]` |
