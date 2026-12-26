@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { nodePrivateFs } from "@delacour/warden-core/private-fs";
 import { type AccessUnit, AuFlag, AuReader } from "./au-framing";
 import { openAuSocket } from "./au-socket";
 
@@ -35,6 +36,26 @@ const until = async (check: () => boolean, ms = 2_000) => {
 };
 
 describe("openAuSocket", () => {
+	test("the socket's directory is made owner-only when it is warden's own", async () => {
+		const own = join(dir, "warden-own");
+		const path = join(own, "s.sock");
+		const socket = await openAuSocket({ path, onNeedKeyframe: () => undefined, socketScope: { tmp: () => own } });
+		expect(statSync(own).mode & 0o777).toBe(0o700);
+		socket.close();
+	});
+
+	test("a directory of warden's that another user owns is refused, and nothing is bound in it", async () => {
+		const path = join(dir, "s.sock");
+		const otherUid = statSync(dir).uid + 1;
+		const opening = openAuSocket({
+			path,
+			onNeedKeyframe: () => undefined,
+			socketScope: { tmp: () => dir, fs: { ...nodePrivateFs, uid: () => otherUid } },
+		});
+		await expect(opening).rejects.toThrow(/owned by uid/);
+		expect(existsSync(path)).toBe(false);
+	});
+
 	test("a 0600 socket; units before a reader are not kept; a new reader asks for a keyframe", async () => {
 		let keyframes = 0;
 		const path = join(dir, "s.sock");
