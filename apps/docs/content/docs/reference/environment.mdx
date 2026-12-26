@@ -17,6 +17,27 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 | `CI` (`true` / `1`), `GITHUB_ACTIONS=true` | detected as a CI owner; run id from `GITHUB_RUN_ID`, `CI_PIPELINE_ID` or `BUILDKITE_BUILD_ID`. Either also flips the e2e `shutdown` default to `idle` (devices stay booted after a pass) |
 | `WARDEN_TRACE_PROCESSOR` | path to a `trace_processor_shell` for `warden perf` Android native analysis, instead of the pinned copy in `$WARDEN_HOME/tools/` ([profile an app](/docs/sims/perf)) |
 | `WARDEN_GOLDEN=0` | don't clone new sims from golden images |
+| `WARDEN_TOKEN` | warden cloud: an API token used instead of a saved `warden login` account (CI). The organization comes from `WARDEN_ORG`, else the session's active one. Wins over every saved account |
+| `WARDEN_API_URL` | the warden-api to talk to (default `https://api.warden.co.nz`): `warden login --api-url`, `host enroll --api` and every cloud call. A saved account is used only against the API it logged in to |
+| `WARDEN_ACCOUNT` | the saved warden cloud account to use (name from `warden account`), over a `warden org link` and the default account |
+| `WARDEN_ORG` | the warden cloud organization (slug or id) remote devices are billed to, over a `warden org link` and the account's saved one |
+| `WARDEN_IDEMPOTENCY_KEY` | `warden claim`: the `--idempotency-key` when the flag is not given; a repeat claim with the same key by the same owner returns the same leases |
+| `WARDEN_MAX_PER_OWNER` | most separate claims one owner may hold: `2` for every platform, or `ios=2,android=1`. Unset: unlimited. One command's claims count once; over the limit a claim fails `REQUESTER_LIMIT`. A malformed value fails the claim before any lease |
+| `WARDEN_SLIM=0` | iOS: don't slim simulator daemons, unless a flag, suite / preset `slim` or top-level `slim` decides ([`warden sim slim`](/docs/reference/cli#warden-sim-slim-udid)) |
+| `WARDEN_RECLAIM` | `erase`, `uninstall` or `none` (default): what happens to a warden device's state when its lease is released, when no suite, preset or top-level `reclaim` decides. An unknown value is ignored |
+| `WARDEN_EPHEMERAL=0` | keep shut-down warden iOS simulators instead of letting `warden gc` delete them. Also off with `WARDEN_GOLDEN=0` |
+| `WARDEN_GOLDEN_PRUNE=0` | `warden gc`: don't prune stale goldens (otherwise once a day) |
+| `WARDEN_WARM=1` | `warden gc` keeps a learned warm pool: as many slim, idle, warden-created devices booted per platform and profile as the last 24 h needed at once |
+| `WARDEN_EVENTS_DAYS` | days `warden gc` keeps lease events (default `7`); a bad value keeps the default, with a note |
+| `WARDEN_HEALTH_MONITOR=0` | turn off the health monitor that `run`, `dev`, `batch` and `e2e` run under a held lease: it reboots a warden-created device that stops answering, under the same lease (`0`, `off`, `false` or `no`) |
+| `WARDEN_PREBUILT_RN=0` | iOS builds: don't opt into React Native's precompiled core (RN 0.81 to 0.83; newer RN has it on by default). Same as `build.prebuiltReactNative: false` |
+| `WARDEN_NATIVE_LOG_PRIVATE=0` | specs on an iOS simulator: don't switch the simulator's logd to private data on, so `native.log` keeps `<private>` values |
+| `WARDEN_REMOTE_TTL` | `claim --host`: how long a lease on a host lives without a heartbeat (default `90s`), so a laptop that vanishes frees the device soon |
+| `WARDEN_REMOTE_TTL_MAX` | on a host: the longest TTL it grants a laptop (default `10m`, never below `60s`) ([Hosts](/docs/sims/hosts)) |
+| `WARDEN_STREAM_ICE` | `warden view`: `auto`, `lan` or `turn`, over config `stream.ice` and under `--ice` |
+| `WARDEN_STREAM_ICE_SERVERS` | `warden view`: your own `iceServers` as JSON (TURN / STUN); read here and handed to `warden-stream` in its environment, never its arguments or logs. Same as `--ice-servers` |
+| `WARDEN_STREAM_PATH` | `warden view`: the `warden-stream` binary to use instead of the one beside the iOS helper. A set value that names nothing is an error |
+| `WARDEN_ANDROID_HOST_IDLE_TIMEOUT`, `WARDEN_IOS_RUNNER_IDLE_TIMEOUT` | how long the resident Android host / physical-iPhone runner host `warden ui` starts waits with no client before it exits (default 10 minutes; a duration such as `90s`) |
 | `WARDEN_ANDROID_SNAPSHOT=0` | Android: cold-boot claimed emulators instead of launching them from warden's quick-boot snapshot of the AVD, and never build one; `=1` turns it on over a config `android.snapshot: false`. Only `0/1/true/false/on/off/yes/no` count; another value is warned about and the config decides ([Golden images](/docs/sims/golden-images#android-wardens-quick-boot-snapshot)) |
 | `WARDEN_IOS_TEAM_ID=<team id>` | physical iPhone: the Apple developer team (10 characters) that signs warden's on-device runner; wins over config `ios.teamId`. Without either, warden uses the keychain's `Apple Development` team when there is exactly one and fails `ios_team_ambiguous` otherwise |
 | `WARDEN_PHYSICAL_IDS=<id>,<id>` | physical devices: an allowlist (adb serials / CoreDevice UDIDs, comma-separated). A `--physical` claim with no `--serial` / `--udid` picks only from it; naming a device still works. Wins over config `physical.allow` ([Physical devices](/docs/sims/physical-devices#restrict-which-devices-warden-may-take)) |
@@ -66,6 +87,7 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 |---|---|
 | `WARDEN_UDIDS` | every claimed udid / serial |
 | `WARDEN_UDID_<i>` | the i-th device |
+| `WARDEN_HOST`, `WARDEN_HOST_DRIVER`, `WARDEN_HOST_DRIVER_<i>` | `run --host` / `batch --host`: the host the devices are on, and the JSON argv whose stdio serves the driver of the first device (`WARDEN_HOST_DRIVER_<i>` beside each `WARDEN_UDID_<i>`); `WARDEN_UDID` is the first device |
 | `WARDEN_LEASE_IDS` | every lease id |
 | `WARDEN_PORTS` | every leased port |
 | `WARDEN_PORT_<i>` | the i-th `--port` lease |
@@ -97,6 +119,7 @@ export default { name: worktree ? `My App · ${worktree}` : "My App" /* … */ }
 |---|---|
 | `WARDEN_UDID` | this job's device |
 | `WARDEN_WORKER`, `WARDEN_JOB`, `WARDEN_JOB_SEQ`, `WARDEN_PASS`, `WARDEN_BATCH_DIR`, `WARDEN_PORT` | worker index, job, run count on the worker, consecutive-pass index, batch directory, first leased port |
+| `WARDEN_LEASE_ID` | the id of the lease holding this job's device, so a spec can record its conditions on it |
 | `WARDEN_LEG` | with `devices` legs: the leg's profile name; `WARDEN_UDIDS` / `WARDEN_UDID_<i>` then hold only that leg's devices |
 | `WARDEN_METRO_URL` | `e2e` suites with a `metro` section: the run's Metro, also set for `serve` and `setup` |
 | `WARDEN_LOG_TIMESTAMPS` | `1`: warden stamps every log line with its arrival time, so the job prints no clock of its own |
@@ -130,6 +153,13 @@ export default { name: worktree ? `My App · ${worktree}` : "My App" /* … */ }
 | `WARDEN_SIMD_STREAM_IDLE_S` | read by the helper process: close the quiescence stream after this many seconds without a `settle`. Unset or `0` keeps it open for the helper's life ([iOS driver helper](/docs/reference/e2e-driver)) |
 | `WARDEN_SIMD_TRACE` | `1`: the helper logs one debug event per quiescence sample (same as `warden-simd --trace`). Set it yourself |
 | `WARDEN_HEADLESS` | `1` on a headless run |
+| `WARDEN_HOST`, `WARDEN_HOST_DRIVER` | `e2e --host`: the host the device is on (named in errors), and the JSON argv whose stdio serves the device's driver (`ssh … warden __driver-serve --lease <id>`) |
+| `WARDEN_DEVICE_KIND` | `physical` when the job's device is a real phone or tablet; absent for a simulator or emulator |
+| `WARDEN_LEASE_ID` | the id of the lease holding `WARDEN_UDID`: conditions a spec sets are recorded on it |
+| `WARDEN_BIOMETRICS` | `1` when the suite's devices are biometrics devices: the session enrolls an iOS simulator again before the app is installed |
+| `WARDEN_KEYCHAIN_ACL` | `1` / `0`: the Keychain ACL shim on / off for the session's iOS simulator launches ([Keychain access control](/docs/e2e/conditions/keychain-acl)) |
+| `WARDEN_CONDITIONS`, `WARDEN_CAMERA_FEEDS` | JSON of the suite's `conditions` and of its `camera` (absolute paths), applied before the first `app.open()` |
+| `WARDEN_DEV_CLIENT_SCHEME` | the dev client's URL scheme (`exp+<slug>`): an Android launch takes no arguments, so Metro's `--initialUrl` becomes a deep link on it |
 | `WARDEN_E2E_DEBUG` | `1`: log every helper operation and `simctl` call with its duration to stderr. Set it yourself |
 | `WARDEN_BUN` | read by `warden e2e`: the `bun` to run specs with (default: warden itself, run as bun with `BUN_BE_BUN=1`) |
 

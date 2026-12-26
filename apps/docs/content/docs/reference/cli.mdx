@@ -1,12 +1,14 @@
 ---
 title: CLI
-description: Every warden command and flag. All commands accept --json.
+description: Every warden command and flag. Almost every command accepts --json.
 icon: Terminal
 ---
 
 This is the exhaustive list of `warden` commands and flags; use it to look up an option, and `warden <command> --help` for the version you have installed.
 
-With `--json`, stdout holds exactly one JSON document, success or failure, and everything else (progress, Metro, a child command's output) goes to stderr. A failure that has no report of its own prints `{"ok":false,"schemaVersion":1,"command":"<command>","error":{"code":"usage"|"failed","message":"…"}}`, with the exit code unchanged: `usage` for an unknown option or a missing argument, `failed` for the rest. A claim refused for credit has the code `credits_exhausted` and, when the server gave one, a `billingUrl`. `warden ui` and `warden perf` failures carry their own codes (`stale_ref`, `device_not_leased`, …). `warden dev`, `warden run`, `warden view`, `warden host attach` and `warden claim --remote --view` keep running, so their document is the first stdout line. Versioned outputs carry `schemaVersion` and have a published JSON Schema: see [JSON output](/docs/reference/json).
+Almost every command takes `--json` (the exceptions are `completion`, `mcp`, `hook session-end`, `sim unquarantine`, `host run` and `host uplink`). `warden --version` / `-V` is `warden version`, and `warden --host <name> <command…>` is `warden host run <name> -- <command…>`.
+
+With `--json`, stdout holds exactly one JSON document, success or failure, and everything else (progress, Metro, a child command's output) goes to stderr. A failure that has no report of its own prints `{"ok":false,"schemaVersion":1,"command":"<command>","error":{"code":"usage"|"failed","message":"…"}}`, with the exit code unchanged: `usage` for an unknown option or a missing argument, `failed` for the rest. A claim refused for credit has the code `credits_exhausted` and, when the server gave one, a `billingUrl`. `warden ui` and `warden perf` failures carry their own codes (`stale_ref`, `device_not_leased`, …). `warden dev`, `warden run`, `warden view`, `warden host attach` and `warden claim --view` keep running, so their document is the first stdout line. Versioned outputs carry `schemaVersion` and have a published JSON Schema: see [JSON output](/docs/reference/json).
 
 ## Quick reference
 
@@ -42,11 +44,16 @@ With `--json`, stdout holds exactly one JSON document, success or failure, and e
 | why does this screen re-render? | `warden perf react --duration 10s` |
 | native CPU / hangs / leaks | `warden perf native --duration 10s` |
 | the boot queue and host budget | `warden capacity` · `warden queue` |
-| a simulator on your organization's runner, or on a Warden Mac when none is free | `warden claim ios --host auto` · `warden host ls` ([guide](/docs/sims/hosts)) |
+| a simulator on your organization's runner, or on a Warden Mac when none is free | `warden claim ios --host auto` · `warden host ls` ([guide](/docs/sims/runners)) |
+| make this machine a runner | `warden host enroll` (a code from the web app; [guide](/docs/sims/runners)) |
+| a device on a Mac you ssh into | `warden host add <name> --ssh user@host` · `warden host setup <name>` · `warden claim ios --host <name>` ([guide](/docs/sims/hosts)) |
+| a hosted device (warden cloud) | `warden login` · `warden claim android --remote` ([guide](/docs/sims/remote)) |
 | sign in to warden cloud | `warden login` ([guide](/docs/sims/remote#log-in)) |
-| which account and organization this directory uses | `warden whoami` · `warden account` |
+| which account, organization and balance this directory uses | `warden whoami` · `warden account` · `warden billing` |
 | switch organization | `warden org use <org>` · `warden org link <org>` |
-| make this Mac a runner | `warden host enroll` (a code from the web app) |
+| lease history, claim wait times | `warden events [--follow]` · `warden stats` |
+| watch and drive a device live | `warden view [leaseId]` · `warden desktop` |
+| warden's MCP server | `warden mcp` |
 | a dev client per worktree | `warden dev` ([guide](/docs/sims/dev)) |
 | set an Expo app up for warden | `warden init` |
 | install warden + agent hooks, tab completion | `warden install` · `warden completion zsh` |
@@ -75,9 +82,16 @@ Lease iOS sims / Android emulators — reuse, boot or create — booted and read
 | `--adopt` | | allow allocating foreign (non-warden) devices |
 | `--slim` / `--no-slim` | config `slim`, `WARDEN_SLIM=0`, else on | iOS: boot and keep the claimed sims slim (see [`warden sim slim`](#warden-sim-slim-udid)); `--no-slim` leaves every daemon running. Ignored on Android. Also on `run`, `dev`, `batch` and `e2e` |
 | `--headless` / `--no-headless` | `WARDEN_HEADLESS`, else off | iOS: close the claimed sims' Simulator.app windows instead of tiling them; `--no-headless` overrides config and env. See [Headless e2e](/docs/sims/headless) |
-| `--host <name\|auto\|cloud>` | `auto` for `ios` on Linux and WSL2, else this machine | claim on another Mac: a host you added (`warden host add`), your organization's runner of that name, `auto` (the least busy online runner, else for `ios` a [Warden Mac](/docs/sims/remote#warden-macs)) or `cloud` (`ios`: always a Warden Mac). A Warden Mac that has to start is waited for up to `--wait` (default 10 minutes). See [Hosts and runners](/docs/sims/hosts) |
+| `--biometrics` | config `biometrics` | claim devices with a fingerprint / Face ID enrolled (own pool and golden) |
+| `--camera` | | Android: launch the emulator with a file-fed camera (a `+cam` device); iOS: no effect, the simulated camera needs no special device (see [`warden ui camera`](#warden-ui-subcommand)) |
+| `--physical` | | claim a connected physical phone / tablet instead (never booted, shut down or created by warden). See [Physical devices](/docs/sims/physical-devices) |
+| `--serial <serial...>` | | Android: claim these physical devices by adb serial (implies `--physical`) |
+| `--udid <udid...>` | | iOS: claim these physical devices by CoreDevice UDID (implies `--physical`) |
+| `--idempotency-key <key>` | `WARDEN_IDEMPOTENCY_KEY` | a repeat claim with this key (same owner, leases alive) returns the same leases |
 | `--remote` | | a device that is not on this machine: `ios` is claimed as with `--host auto`, `android` leases a [hosted device](/docs/sims/remote). With `--json`, `ios` answers `udids` on a runner or Warden Mac, and `remoteIds` only for a hosted simulator: [handle both](/docs/sims/remote#warden-macs) |
+| `--host <name\|auto\|cloud>` | `auto` for `ios` on Linux and WSL2, else this machine | claim on another Mac: a host you added (`warden host add`, [Hosts](/docs/sims/hosts)), your organization's runner of that name ([Runners](/docs/sims/runners)), `auto` (the least busy online runner, else for `ios` a [Warden Mac](/docs/sims/remote#warden-macs)) or `cloud` (`ios`: always a Warden Mac). A Warden Mac that has to start is waited for up to `--wait` (default 10 minutes). |
 | `--view` | | with `--host` or `--remote` (or `ios` off macOS): open the device in the viewer and stay until it closes; closing the window asks to keep the device running or shut it down. One device; with `--host`, no `--json` |
+| `--json` | | machine-readable output |
 
 ### `warden capacity` / `warden queue`
 
@@ -100,12 +114,12 @@ Claim devices, run a command with `WARDEN_UDIDS` set, release on exit. Takes eve
 | `--project <dir>` | `--app`: project directory (default: cwd) |
 | `--variant <name>` | `--app`: install this `projects[].variants` build (`dev`, `e2e`…) |
 | `--bundle-id <id>` | `--app`: override the bundle id / package. Must be an app id for the platform (Android: `com.example.app`, two or more dot-separated segments of letters, digits and `_`, each starting with a letter; iOS: letters, digits, `.` and `-`) |
-| `--variant <name>` | `--app`: install this `projects[].variants` build (`dev`, `e2e`…) |
+| `--kind <dev\|simulator\|release>` | `--app`: install this build kind: `dev` (Debug, needs Metro), `simulator` (Release with this worktree's JS repacked in seconds), `release` (JS embedded at build). Not with `--variant` |
 | `--no-eas` / `--no-build` | `--app`: skip EAS downloads / local builds |
 | `--install-mode <clean\|reinstall>` | `--app`: `clean` = fresh app data each run without reinstalling an unchanged build (falls back to reinstall if the reset fails); `reinstall` = uninstall + install each run. Default: install only when the build differs |
 | `--reset-keychain` | `--install-mode`: also reset the iOS simulator's keychain (not cleared by uninstall either) |
 | `--clean` | deprecated alias of `--install-mode reinstall` |
-| `--host <name\|auto\|cloud>` | claim the devices on another Mac ([Hosts and runners](/docs/sims/hosts#run-a-script-on-a-host)); the command runs here, both sides are released on exit. `--app` installs the `simulator` build there unless `--kind release` or a `--variant` says otherwise; dev builds are refused. Sets `WARDEN_HOST`, `WARDEN_HOST_DRIVER`, `WARDEN_UDID` (first device; `WARDEN_HOST_DRIVER_<i>` and `WARDEN_HOST_LEASE_<i>` beside each `WARDEN_UDID_<i>`; `WARDEN_HOST_LEASE` with one device). Refused with it: `--port`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--physical` / `--serial` / `--udid`, `--install-mode` / `--reset-keychain` / `--clean`; `batch` also `--serve`, `--record`, `--keychain-acl` |
+| `--host <name\|auto\|cloud>` | claim the devices on another Mac, an ssh host or your organization's runner ([Hosts](/docs/sims/hosts#run-a-script-on-a-host), [Runners](/docs/sims/runners)); the command runs here, both sides are released on exit. `--app` installs the `simulator` build there unless `--kind release` or a `--variant` says otherwise; dev builds are refused. Sets `WARDEN_HOST`, `WARDEN_HOST_DRIVER`, `WARDEN_UDID` (first device; `WARDEN_HOST_DRIVER_<i>` beside each `WARDEN_UDID_<i>`). Refused with it: `--port`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--physical` / `--serial` / `--udid`, `--install-mode` / `--reset-keychain` / `--clean`; `batch` and a preset also `--serve`, `--record`, `--keychain-acl` and a preset `reclaim` |
 | `--no-shutdown` | with `--host`: leave the devices running there after a success. Default: shut down the ones warden created or the claim booted; kept under CI, after a failure and after Ctrl-C. An iOS simulator warden created is deleted once shut down, with its apps and logins |
 
 See [e2e scripts](/docs/sims/scripts).
@@ -126,6 +140,7 @@ Claim devices and fan a job queue out over them, one worker per device; the comm
 | `--record <dir>` | iOS: record every simulator and the TUI (`batch.json`, `tui.cast`, `dev-<i>.mp4`) |
 | `--logs <dir>` | per-job logs (default: `<record dir>/logs`, else `$WARDEN_HOME/batches/<id>/logs`) |
 | `--no-tui` | plain log lines instead of the live grid |
+| `--keychain-acl` / `--no-keychain-acl` | iOS simulators: Keychain items with access control prompt on read, like a phone; sets `WARDEN_KEYCHAIN_ACL=1` / `0` for every job (preset `keychainAcl`) ([Keychain access control](/docs/e2e/conditions/keychain-acl)) |
 
 With `--headless` (or the preset's `headless`), the leased sims' windows are closed at claim and again before the first job, serve and jobs get `WARDEN_HEADLESS=1`, and `batch.json` has `"headless": true`. `--label` also labels the port leases (default `warden batch`). With fewer jobs than `--count`, only one device per job is claimed.
 
@@ -176,6 +191,7 @@ With no `e2e` suite configured (and none named), the Expo app around the cwd get
 | Flag | |
 |---|---|
 | `--dry-run` | select and explain, run nothing |
+| `--build-only` | build (or find) the app the run would install into the cache, then stop: no device, no spec (a CI step before the timed run) |
 | `--all` | run every spec of the suite (after `include` / `exclude`), no git diff |
 | `--specs <list>` | run exactly these spec ids / globs (comma-separated), no git diff; a list matching nothing fails |
 | `--report <file>` | also write `e2e-report.json` here |
@@ -189,7 +205,7 @@ With no `e2e` suite configured (and none named), the Expo app around the cwd get
 | `--dev` | run on the dev client (kind `dev`) against a Metro warden starts: the suite's `metro` block, else the defaults. Not with `--kind` / `--variant` |
 | `--kind <kind>` | `dev`, `simulator` (default: the suite's `app.kind`, else the repacked simulator build) or `release` |
 | `--no-warm` | skip the iOS driver-helper warm-up (the suite's `warmDrivers: false`); with `--host`, don't wait for the host's simulator to answer before the app is sent |
-| `--host <name\|auto\|cloud>` | run on another Mac's devices ([Hosts and runners](/docs/sims/hosts#run-a-suite-on-a-host)): claim and install there, run the specs here. Simulator and release builds only; `--dev`, `--perf`, `--port`, `--serve`, physical devices, camera, biometrics and a suite `setup` are refused |
+| `--host <name\|auto\|cloud>` | run on another Mac's devices (an ssh host or your organization's runner: [Hosts](/docs/sims/hosts#run-a-suite-on-a-host), [Runners](/docs/sims/runners)): claim and install there, run the specs here. Simulator and release builds only; `--dev`, `--perf`, `--a11y`, `--build-only`, `--record`, `--port`, `--serve`, physical devices, camera, biometrics, keychain ACL and a suite `setup` are refused |
 
 The suite's `count`, `profile`, `retry`, `passes`, `app`, `ports`, `env`, `serve`, `serveReady` and `serveTimeout` apply unless the flag is passed; `project` sets the cwd. With [`metro`](/docs/reference/configuration#e2e) warden starts and verifies its own Metro before any spec and stops it last. With `devices`, every picked leg claims its own pool and runs the specs concurrently (`--profile` / `--count` replace the legs with one claim); the report then has one verdict per spec and leg. By default (`isolate: "device"`) one spec process per device runs its share of the specs (round-robin by spec id) and every spec still gets its own verdict; `--retry` reruns only the specs that did not pass, and `--job-timeout` / `jobTimeoutMs` is per spec. With `isolate: "spec"` every spec is its own process. 
 
@@ -203,7 +219,24 @@ A passed gate shuts down the devices warden created (or booted for the run) befo
 
 ### `warden ls`
 
-List leases: resource, state, owner, repo/worktree, age, heartbeat.
+List leases: resource, state, owner, repo/worktree, age, heartbeat. `--hosts` lists only leases on warden hosts (`claim --host`).
+
+### `warden events`
+
+Lease history: requested, queued, granted, released, expired, evicted, quarantined and so on.
+
+| Flag | |
+|---|---|
+| `--since <duration>` | only events from the last duration, e.g. `1h` (default: all kept; with `--follow`: new ones only) |
+| `--lease <id>` | only this lease's events |
+| `--owner <owner>` | only events whose owner key (`agent:<session>`, `user:<pid>`, `ci:<run>`) contains this |
+| `--follow` | keep printing new events (polls every 1 s) until Ctrl-C; with `--json`, NDJSON |
+
+`warden gc` deletes events older than `WARDEN_EVENTS_DAYS` (default 7).
+
+### `warden stats`
+
+Claim wait (median, p95), lease durations and peak concurrency per profile, from the lease history. `--since <duration>` sets the window (default `7d`); `--csv` prints rows `scope,platform,profile,metric,value` (not with `--json`).
 
 ### `warden desktop`
 
@@ -213,6 +246,23 @@ Opens the dashboard of the **Warden** desktop app (the same app `warden view` op
 - `--json`: `{ "schemaVersion": 1, "app": "<path>", "installed": boolean }` ([`warden.desktop`](/schemas/warden.desktop/1.json)).
 
 The app finds the CLI through `~/.warden/desktop.json` (always under `$HOME/.warden`, whatever `WARDEN_HOME` is), which `warden desktop` writes (and `warden view` too, when the file is missing or names a warden that is gone): how to run warden, its `WARDEN_HOME` and the `PATH` / Android SDK variables it needs. Without that file the app looks for `warden` on your login shell's `PATH`.
+
+### `warden view [leaseId|remoteId]`
+
+Watch and drive a leased device live in the desktop viewer: a local lease, a host's, or a hosted device (`leaseId|remoteId`; default: your only one). Keeps running until the window closes, so `--json` prints its document as the first stdout line.
+
+| Flag | |
+|---|---|
+| `--watch` | read-only: no taps, swipes or typing |
+| `--browser` | open the screenshot page in a browser tab instead of the live viewer |
+| `--keep` | keep a host lease when the view closes (default: release it, here and on the host) |
+| `--release` | also release a lease on this Mac when the window closes (default: kept) |
+| `--no-shutdown` | on close, release the host lease but leave its device running (default: shut down one warden created or the claim booted) |
+| `--ice <mode>` | `auto` (LAN, tailnet and Cloudflare STUN, plus warden cloud TURN when logged in), `lan` (no external call) or `turn` (relay only, warden cloud TURN; needs `warden login`); config `stream.ice` sets `auto` or `lan` |
+| `--ice-servers <json>` | your own `iceServers` (TURN); prefer `WARDEN_STREAM_ICE_SERVERS` |
+| `--detach` | hosted device: leave the window open and return (one 30 min token; the lease TTL applies) |
+
+See [Remote devices](/docs/sims/remote) and [Hosts](/docs/sims/hosts#drive-and-view-the-device).
 
 ### `warden devices [platform]` (alias `list`)
 
@@ -349,12 +399,12 @@ Duplicate a shut-down iOS simulator (udid or name) into warden's pool. `--name` 
 
 ### `warden golden ensure | ls | prune | key | export | import`
 
-Golden iOS images / Android snapshots new devices start from. All three take `--platform ios|android` (default `ios`). `ensure [--profile] [--runtime]` builds once or reuses (profile default `iphone-17`; Android: first AVD); `ls` lists them; `prune` deletes stale goldens (`--all` every golden, `-y` skips the prompt before `--all`). See [Golden images](/docs/sims/golden-images).
+Golden iOS images / Android snapshots new devices start from. `ensure`, `ls` and `prune` take `--platform ios|android` (default `ios`); `key`, `export` and `import` are iOS only (Android has no portable golden). `ensure [--profile] [--runtime]` builds once or reuses (profile default `iphone-17`; Android: first AVD); `ls` lists them; `prune` deletes stale goldens (`--all` every golden, `-y` skips the prompt before `--all`). See [Golden images](/docs/sims/golden-images).
 
 iOS only, to carry a golden between machines (a CI cache):
 
 - `key [--profile] [--runtime] [--json]` — print the golden's name, `warden-golden-<profile>-<key>-r<recipe>`, without building it; `--json` → `{ profile, key, name, recipe, xcodeBuild, runtimeId, runtimeBuild, deviceType }`.
-- `export <dir> [--profile] [--runtime] [--json]` — copy the golden (built first when missing) into `<dir>/<name>/` (`golden.json` + `device/`), replacing an older copy; `--json` → `{ name, key, udid, built, path }`.
+- `export <dir> [--profile] [--runtime] [--allow-unsettled] [--json]` — copy the golden (built first when missing) into `<dir>/<name>/` (`golden.json` + `device/`), replacing an older copy; `--allow-unsettled` exports a golden whose first boot never settled (a host too small to settle one, e.g. a 3-core CI runner); `--json` → `{ name, key, udid, built, path }`.
 - `import <dir> [--json]` — register each archive in `<dir>` whose key this machine would build; exit 0 when there is nothing to import, the dir is missing, or an archive is stale or broken (each skip has a `reason`). `--json` → `[{ name, profile, imported, udid?, reason? }]`.
 
 ### `warden check`
@@ -367,7 +417,7 @@ Refresh heartbeats so leases don't go stale. Same selectors as `release`, except
 
 ### `warden gc`
 
-Reclaim stale leases and shut down unleased warden devices idle for `--idle` (default `20m`). A stale lease on another host's device or a hosted device is also released there, and its device shut down; one that cannot be reached is a note and is tried again by later passes for a day. Never deletes devices — use `warden sims prune` to free sim disk. Then prunes the build cache, least-recently-used first, down to `--max-cache-size` (else `WARDEN_MAX_CACHE_SIZE`, default `20G`; the same cap as `warden builds prune --max-size`); builds used in the last 30 min and builds being fetched or built stay, and the notes list what was pruned. A bad `WARDEN_MAX_CACHE_SIZE` only skips the prune, with a note; a bad `--max-cache-size` exits 1. Background auto-gc also runs when the cache is over that cap. `--quiet` prints nothing (used by background auto-gc). `--no-boot` starts no device: it skips warm-pool boots and pending Android snapshot builds.
+Reclaim stale leases and shut down unleased warden devices idle for `--idle` (default `20m`). A stale lease on another host's device or a hosted device is also released there, and its device shut down; one that cannot be reached is a note and is tried again by later passes for a day. With ephemeral sims on (the default; `WARDEN_EPHEMERAL=0` turns them off, as does `WARDEN_GOLDEN=0`), it also deletes every shut-down, unleased warden iOS sim that is not quarantined, not `warden dev`'s and not a golden; it never deletes a sim warden did not create, and `warden sims prune` is what frees the rest of the sim disk. Once a day it prunes stale goldens (`WARDEN_GOLDEN_PRUNE=0` skips that), and with `WARDEN_WARM=1` it keeps a learned warm pool of booted devices. Then prunes the build cache, least-recently-used first, down to `--max-cache-size` (else `WARDEN_MAX_CACHE_SIZE`, default `20G`; the same cap as `warden builds prune --max-size`); builds used in the last 30 min and builds being fetched or built stay, and the notes list what was pruned. A bad `WARDEN_MAX_CACHE_SIZE` only skips the prune, with a note; a bad `--max-cache-size` exits 1. Background auto-gc also runs when the cache is over that cap. `--quiet` prints nothing (used by background auto-gc). `--no-boot` starts no device: it skips warm-pool boots and pending Android snapshot builds.
 
 ## Ports
 
@@ -407,16 +457,26 @@ Then the dev client is opened on the device: iOS relaunches the app with `--init
 
 On an interactive terminal it draws a dashboard (task rows, live output, Metro's terminal, a perf HUD and action keys; [guide](/docs/sims/dev#dashboard)). `--no-tui` or `WARDEN_TUI=0` prints plain lines with Metro on the terminal instead; `--json` and non-terminal output are always plain. The HUD and the devtools broker are off by default: `--hud` / `--devtools` start them, and `warden dev enable|disable <hud|perf|devtools|all>` flips them on a running session (`warden dev status` reads them). `--hud-interval <duration>` sets the HUD's sampling interval (default `1s`, at least `200ms`). `--no-shutdown` leaves the simulator dev booted running when dev ends. Session logs go to `$WARDEN_HOME/dev/<leaseId>/`, which `warden gc` sweeps once the lease is gone and the files are 24 h old.
 
+`--host <name>` runs the dev client on a device of an ssh host you added: Metro stays on this machine and the host reaches it over `ssh -R` (a name, not `auto`; [Hosts](/docs/sims/hosts#run-a-dev-client-on-a-host)). `--keychain-acl` / `--no-keychain-acl` switch the iOS simulator Keychain ACL shim on / off for the device. A bare React Native app (no `expo`) is started with `react-native start` instead; see `framework` in [`warden.config.ts`](/docs/reference/configuration#projects).
+
+| Subcommand | |
+|---|---|
+| `warden dev logs` | Metro output of a running session, classified (bundle errors, HMR, warnings). `--udid <udid>` picks the session by device or lease id, `--since <30s\|5m\|ISO time>`, `--tail <n>`, `--grep <regexp>` (case-insensitive), `--kind <kinds>` (comma list of `bundle_start,bundle_done,bundle_failed,hmr,error,warn,info`), `--follow`, `--json` (one object per line) |
+| `warden dev enable <hud\|perf\|devtools\|all>...` / `disable ...` | start or stop the perf HUD sampler and / or the CDP devtools broker of a running session (comma or space separated). `--udid <udid>` (default: the only running session), `--json` prints `{ udid, features }` |
+| `warden dev status` | which extras the running session has on. `--udid`, `--json` |
+| `warden dev restart-metro` | stop and start Metro of a running session on the same port; the device, lease and app stay. `--clear` resets Metro's cache, `--udid`, `--json` prints `{ udid, metroUrl, clear }` |
+
 ### `warden init`
 
-Set an Expo app up for `warden dev` / `warden e2e`, in the app's root (`--project <dir>`). Writes a starter `warden.config.ts` (the project and a dev-client e2e suite) and an `@delacour/warden-e2e` spec `e2e/smoke.e2e.ts` when the app has no specs, and adds `.warden-e2e/` (what a spec run by hand writes) to `.gitignore`, keeping the lines already there. `--bundle-id <id>` fills in `expo.ios.bundleIdentifier` / `expo.android.package` in `app.json` when they are missing (required for an app with no id). Existing files are kept unless `--force`; a warden config in another format is never replaced. Missing packages (`expo-dev-client`, `@delacour/warden-e2e` pinned to this warden's version) are named, not installed. `--dry-run`, `--json` (`{ root, written, skipped, install }`).
+Set an Expo app up for `warden dev` / `warden e2e`, in the app's root (`--project <dir>`). Writes a starter `warden.config.ts` (the project and a dev-client e2e suite) and an `@delacour/warden-e2e` spec `e2e/smoke.e2e.ts` when the app has no specs, and adds `.warden-e2e/` (what a spec run by hand writes) to `.gitignore`, keeping the lines already there. `--bundle-id <id>` fills in `expo.ios.bundleIdentifier` / `expo.android.package` in `app.json` when they are missing (required for an app with no id). Existing files are kept unless `--force`; a warden config in another format is never replaced. Missing packages (`expo-dev-client`, `@delacour/warden-e2e` pinned to this warden's version) are named, not installed. `--platform <ios|android>` sets the platform of the e2e suite it writes (default `ios`). `--dry-run`, `--json` (`{ root, written, skipped, install }`).
 
 ### `warden ci cache`
 
-Prints what a CI job caches between runs: `builds` (the native simulator base), `repack` (the JS bundled into it) and `golden`, each with its `key` and `paths`; the golden adds the `afterRestore` / `beforeSave` commands (`warden golden import` / `export --allow-unsettled`). Keys are `<prefix>-builds-<os>-<arch>-<fp>`, `<prefix>-repack-<os>-<arch>-<fp>-<js>` and `<prefix>-<os>-<arch>-<golden>`, with `RUNNER_OS-RUNNER_ARCH` when set. iOS only. See [Bring your own cache](/docs/e2e/ci/github-actions#bring-your-own-cache).
+Prints what a CI job caches between runs: `builds` (the native simulator base), `repack` (the JS bundled into it), `golden`, `ccache` (the compiler cache; `null` when the project sets `build.cache: false`) and `metro` (Metro's transform cache), each with its `key` and `paths`; the golden adds the `afterRestore` / `beforeSave` commands (`warden golden import` / `export --allow-unsettled`), and `ccache` and `metro` carry `restoreKeys` to fall back to on a miss. Keys are `<prefix>-builds-<os>-<arch>-<fp>`, `<prefix>-repack-<os>-<arch>-<fp>-<js>`, `<prefix>-<os>-<arch>-<golden>`, `<prefix>-ccache-<os>-<arch>-<fp>` and `<prefix>-metro-<os>-<arch>-<js>`, with `RUNNER_OS-RUNNER_ARCH` when set. iOS only. See [Bring your own cache](/docs/e2e/ci/github-actions#bring-your-own-cache).
 
 | Option | Default | |
 |---|---|---|
+| `--platform <platform>` | `ios` | the only value: only iOS has cacheable builds and a golden |
 | `--project <dir>` | cwd | the project to fingerprint |
 | `--prefix <prefix>` | `warden-e2e-v1` | prefix of every key |
 | `--profile <slug>` | `iphone-17` | device profile of the golden |
@@ -425,9 +485,9 @@ Prints what a CI job caches between runs: `builds` (the native simulator base), 
 | `--suite <name>` | the only suite | e2e suite whose `golden` applies: `golden` is `null` unless it sets `golden: true` |
 | `--json` | | the groups as JSON |
 
-### `warden repack <ios|android>`
+### `warden repack [platform]`
 
-Bundle this worktree's JS into the cached simulator build (building that base once per native fingerprint) without installing it. `--project <dir>`, `--force` (repack even when this JS is cached), `--json` → `{ result: "reused" | "repacked" | "fallback", platform, baseHash, hash, jsKey, artifact, bundleMs }` (`fallback` carries `reason`; a `repacked` over a cached repack that could not be reused carries `reason: "base-changed"`, the simulator base was replaced since, `"base-unrecorded"`, the repack predates base tracking, or `"signer-changed"`, Android: the cached repack was signed by another key than its base). Exit 0 on a repack, 1 on an error or a fallback (Android images changed). See [App builds](/docs/sims/app-builds).
+`platform` is `ios | android`, asked for when omitted in a terminal. Bundle this worktree's JS into the cached simulator build (building that base once per native fingerprint) without installing it. `--project <dir>`, `--force` (repack even when this JS is cached), `--json` → `{ result: "reused" | "repacked" | "fallback", platform, baseHash, hash, jsKey, artifact, bundleMs }` (`fallback` carries `reason`; a `repacked` over a cached repack that could not be reused carries `reason: "base-changed"`, the simulator base was replaced since, `"base-unrecorded"`, the repack predates base tracking, or `"signer-changed"`, Android: the cached repack was signed by another key than its base). Exit 0 on a repack, 1 on an error or a fallback (Android images changed). See [App builds](/docs/sims/app-builds).
 
 ### `warden builds ls | rm | prune | path | import`
 
@@ -460,20 +520,20 @@ The agent CLI over the e2e driver: read the screen, act on it, wait. Full guide:
 | Option | Effect |
 |---|---|
 | `--udid <udid>` · `--serial <serial>` · `--lease <id>` | the device (else `WARDEN_UDID`, a single `WARDEN_UDIDS`, your only device lease) |
-| `--claim` | take a device when none is leased, or take over a stale lease; `--platform ios\|android`, `--profile <slug>`, `--runtime <runtime>` pick it |
+| `--claim` | take a device when none is leased, or take over a stale lease; `--platform ios\|android`, `--profile <slug>`, `--runtime <runtime>`, `--physical` (a connected phone) pick it |
 | `--timeout <ms>` | per-command deadline (default 5000) |
 | `--force` | drive the device even while a live warden process (`warden e2e`, `batch`, `run`) holds your lease on it; without it the call exits 2 (`device_busy`) naming the owner, pid and label. Your own `warden dev` device needs no `--force`: the call shares it (`"attachedTo": "<leaseId>"` in `--json`; `close --release` keeps that lease). A device you hold from another terminal (a `warden claim` or `warden dev` there) is refused with `device_foreign` and a hint; `--force` borrows it: the call uses that lease as it is (no heartbeat, `attachedTo` in `--json`, `close --release` keeps it). An agent's or CI's live lease still refuses |
 | `--no-record` | while a `record` is active, do not append this call to it |
 | `--json` | one JSON document on stdout: `{ok, command, device, generation?, durationMs, result, warnings?}` or `{ok:false, command, error:{code, message, hint?}}` |
 
-Exit codes: 0 ok · 1 failed or usage (also the `record` errors `no_recording`, `recording_active`, `target_exists`, `empty_recording`, `verify_failed`, `verify_unavailable`; and from `--claim` on a Warden Mac, `credits_exhausted` with `error.details.billingUrl`, and `machine_required_for_trial`) · 2 lease · 3 engine unavailable (`engine_unavailable`, `devtools_unavailable`) · 4 stale ref · 130 interrupted.
+Exit codes: 0 ok · 1 failed or usage (also the `record` errors `no_recording`, `recording_active`, `target_exists`, `empty_recording`, `verify_failed`, `verify_unavailable`; and from `--claim` on a Warden Mac, `credits_exhausted` with `error.details.billingUrl`, and `machine_required_for_trial`) · 2 lease (`device_foreign`, `device_busy`, `device_not_leased`, `device_locked`, `device_unauthorized`, `device_offline`, `no_device_leased`, `ambiguous_device`, `lease_not_found`) · 3 engine unavailable (`engine_unavailable`, `devtools_unavailable`, `tool_missing`) · 4 stale ref · 5-11 a failed claim (`--claim`) and 12-15 an unusable host, as for [`warden claim`](/docs/reference/json#any-other-failure) · 130 interrupted.
 
 | Subcommand | Notes |
 |---|---|
 | `status` | device, your lease and the helper |
-| `open <bundleId\|url>` | `--relaunch`, `--metro <url>`, `--args <args...>`, `--settle [ms]`. Without `--relaunch` an app that is already running is attached to, not restarted: the output says `attached to <id>` and `--json` has `attached: true` |
+| `open <bundleId\|url>` | `--relaunch`, `--metro <url>`, `--args <args...>`, `--settle [ms]`, `--kind <dev\|simulator\|release>` (install that build first; `--project <dir>` is its project, default cwd), `--a11y` (iOS: launch with the injected accessibility library, remembered for the device), `--keychain-acl` / `--no-keychain-acl` (iOS simulator Keychain ACL shim, kept for the device). Without `--relaunch` an app that is already running is attached to, not restarted: the output says `attached to <id>` and `--json` has `attached: true` |
 | `close` | stops this device's helper; `--app [bundleId]` quits the app, `--release` frees the lease and shuts a host's device down there (`--no-shutdown` leaves it running) |
-| `snapshot` | `-i`/`--interactive` interactive only, `--all` no line cap, `--depth <n>`, `--settle [ms]` quiet-screen diff |
+| `snapshot` | `-i`/`--interactive` interactive only, `--all` no line cap, `--depth <n>`, `--settle [ms]` quiet-screen diff, `--a11y` adds hint, actions, a11y-focused and live-region facts (iOS: needs `open --a11y`), `--keys` with `-i` lists the on-screen keyboard's keys (default: one `[keyboard]` line) |
 | `find <selector...>` | elements matching `id=… label=… text=… role=… value=… editable=… nth=…`, with refs |
 | `press <target>` (alias `tap`) | target = `@eN` \| selector \| `x y`; `--verify`, `--settle [ms]` |
 | `fill <target> <text>` · `type <text>` · `key <name>` | `fill`: `--secure`, `--no-verify`, `--via type|paste` (types by default; `paste` pastes on iOS); `type`: `--submit` |
@@ -489,10 +549,23 @@ Exit codes: 0 ok · 1 failed or usage (also the `record` errors `no_recording`, 
 | `record use <module#fn>` | `--suite <name>`. Runs the exported helper once on this device (a generated one-test spec through the spec process `stop` verifies with); on a pass appends a `use` step, which the spec calls as `await fn(fixtures)` imported relative to its path. Exit 1 `helper_missing` (module or export not found), `use_failed` (helper failed; `details.evidence`), `verify_unavailable` (no suite), `no_recording`; nothing is recorded on failure |
 | `record note <text>` · `record undo [n]` · `record status` · `record cancel` | `note`: a comment above the next action; `undo`: drop the last n steps (notes count); `status`: target, step count, last 5 steps, lints; `cancel`: drop the journal (a written spec stays) |
 | `record stop` | `--no-verify`, `--suite <name>`, `--overwrite`. Writes the spec or helper, merges ids, prints lints and the `specs.<id>` entry for `warden.config.ts` (`--json`: `result.config` `{ id, suite?, snippet, entries, routes, unresolved, captured, hints }`, `null` for a helper; routes are read on dev clients only, need the suite's `routerRoot`, and capture stops after 3 failed reads), then runs the spec once on this device (helpers are not run). Exit 1 (`verify_failed`, `verify_unavailable`, `target_exists`) keeps the journal; `--force` is the busy / borrow device option, not this one |
-| `eval <expr>` · `tree` · `logs` · `network log` · `reload` | dev client only (`--metro <url>`): `eval --await`; `tree --all --max <n> --screen <name>`; `logs [n]\|start [--bodies]\|stop\|mark <label>\|clear`; `network log [n]` (default 50; bare `network [n]` is a deprecated alias) `--include headers,body --id <id>`; `eval`, `tree`, `logs` and `reload` take `--metro <url>` (default: `WARDEN_METRO_URL`, `state.json`, then this owner's leased ports) |
+| `eval <expr>` · `tree` · `logs` · `network log` · `reload` | dev client only (`--metro <url>`): `eval --await`; `tree --all --max <n> --screen <name>`; `logs [n]\|start [--bodies]\|stop\|mark <label>\|clear` with `--since <30s\|5m\|2h\|ISO time>`, `--level debug\|log\|info\|warn\|error`, `--grep <text>`, `--limit <n>`; `network log [n]` (default 50; bare `network [n]` is a deprecated alias) `--include headers,body --id <id>`, `--since`, `--grep <text>` (URLs), `--status <404\|4xx>`, `--limit <n>`; `eval`, `tree`, `logs`, `route` and `reload` take `--metro <url>` (default: `WARDEN_METRO_URL`, `state.json`, then this owner's leased ports) |
+| `exceptions` · `route` | `exceptions`: the app's uncaught exceptions (`--since <when>`, `--limit <n>`); `route`: the route key of the screen the app is on (dev client, `--metro <url>`) |
+| `devtools status\|resume` | the dev session's devtools broker: `status` says attached, yielded or lost; `resume` takes the page back after the broker yielded to Chrome DevTools |
+| `logpoint add <file:line[:col]> <expression>` · `list` · `rm <id>` · `clear` · `hits [id]` | log a value each time a source line runs, without pausing (needs `warden dev` and a Fusebox debugger). `add`: `--id <id>` (default `lp1`, `lp2`, …), `--hits <n>` removes it after n hits; `hits`: `--since <when>`, `--limit <n>` (default 50) |
+| `biometrics [status\|enroll\|unenroll\|reenroll\|match\|fail]` | simulated Face ID / Touch ID / fingerprint (default `status`; `reenroll` is a new enrollment) |
+| `network set <condition>` · `flap` · `fault` · `status` · `reset` | device network conditions: `set` takes `online`, `offline`, `edge`, `3g`, `4g`, `lte`, `wifi`, `slow` or `lossy`, with `--latency <ms>`, `--jitter <ms>`, `--down <kbps>`, `--up <kbps>`, `--loss <pct>` and `--relaunch` (iOS: relaunch the app with the network dylib when it runs without). `flap` alternates the network up and down (`--up <dur>` default 3s, `--down <dur>` default 10s, `--jitter <pct>`, `--seed <n>` default 1, `--relaunch`). `fault <host-glob> <status:503\|reset\|delay:2s\|blackhole>` fails requests to a host; `fault --clear` removes every fault. `status` shows the condition recorded on the lease; `reset` puts the network back and stops the flap scheduler and the faults |
+| `location set <lat,lon>` · `route <lat,lon>...` · `gpx <file>` · `scenario <name>` · `clear` · `status` | simulated location. `set --alt <m>`; `route` / `gpx`: `--speed <m/s>` (default 20); `route`: `--interval <s>` between fixes (default 1), `--loop` starts over at the end (Android; simctl cannot loop) |
+| `clock set <iso>` · `advance <dur>` · `status` · `reset` | mock the device wall clock. `set --frozen` holds it at that instant (iOS only); `--relaunch` (iOS: relaunch the app with the dylib when it runs without; else it applies from the next launch) |
+| `permission set <name>=<granted\|denied\|unset>...` · `reset` · `status` | app permissions (`location`, `locationAlways`, `camera`, `photos`, …); `--app <bundle>` (default: the app `open` launched) |
+| `timezone <IANA name\|reset\|status>` · `locale <BCP 47 tag\|reset\|status>` | device timezone (iOS: applies to the app launched next); the app's locale (Android 13+; iOS: next launch); `locale` takes `--app <bundle>` |
+| `a11y set` · `reset` · `status` · `audit` · `order` · `speak <locator>` · `announcements` · `spoken` · `focus next\|prev\|activate\|status` | accessibility ([Accessibility](/docs/e2e/accessibility)). `set`: `--text-size <name\|scale>`, `--bold` / `--no-bold`, `--contrast increased\|normal` (iOS), `--reduce-motion`, `--screen-reader`, `--reduce-transparency`, `--button-shapes`, `--differentiate-without-color`, `--on-off-labels` (iOS), `--high-contrast-text`, `--color-inversion` (Android), each with a `--no-` form. `audit`: `--rule <id>` and `--ignore <rule[:identifier]>` (repeatable), `--min-severity error\|warning`, `--no-native` (warden's rules only), `--text-size`. `announcements` / `spoken`: `--since <cursor>` |
+| `battery set [--level <0-100>] [--charging\|--no-charging]` · `reset` · `status` | Android emulator: real; iOS: status bar only |
+| `keyboard software\|hardware\|toggle\|status\|reset` | on-screen keyboard: `software` shows it (default), `hardware` hides it and takes input as from a keyboard |
+| `memory-warning` · `push <payload>` | `memory-warning` (Android only; iOS has no mechanism that works) and `push` (iOS only: a JSON file or inline JSON with an `aps` object) take `--app <bundle>` |
+| `camera set <path>` · `status` · `clear` | simulated camera (png, jpg, heic, mp4, mov). `set`: `--facing back\|front\|both` (default `back`), `--no-loop` (video stops on the last frame); `clear`: `--facing` (default both). iOS: live in an app launched with the camera, else from its next launch. Android emulator: needs a `--camera` device; an image shows on the app's next camera open, a video reboots the emulator |
+| `passkey set <auto\|cancel\|fail\|unavailable>` · `off` · `add` · `list` · `remove <credentialId>` · `clear` · `status` | simulated passkeys that answer the app's real passkey calls. `set`: `--uv match\|nomatch\|skip` (default `match`). `add` prints the credential id: `--rp <id>`, `--user-name`, `--display-name`, `--user-handle <b64url>`, `--id <b64url>`, `--key <path>` (P-256 PKCS#8 PEM / DER; a fresh key without it), `--sign-count <n>`; `list`: `--rp`, `--with-keys`. Android: warden's credential provider (API 34+ emulator) |
 
-
-The old top-level `rotate`, `appearance`, `screenshot`, `video`, `swipe` and `longpress` are removed (unknown command, no aliases).
 
 The old top-level `rotate`, `appearance`, `screenshot`, `video`, `swipe` and `longpress` are removed (unknown command, no aliases).
 
@@ -517,7 +590,7 @@ A metric passes up to its target times 1.5 (`ok` in the JSON; a loaded machine s
 
 Profile an app on a warden simulator / emulator. Sessions live in `$WARDEN_HOME/perf/<id>/` (`session.json` plus what each capturer writes); `id` is `<yyyymmdd-hhmmss>-<hash6>` in UTC. Simulator and emulator numbers run on host CPU and GPU: compare relative, not absolute. Dev builds (`__DEV__`) inflate JS and React costs. One-shot and start/stop subcommands (`metrics`, `memory`, `frames`, `startup`, `js`, `heap`, `react`, `native`, `logs`, `crashes`, `tools`) work on their own; `start`, `stop` and `record` run several of them as one session whose `report` merges them, and `query` and `diff` read what it left behind.
 
-Device-bound subcommands take the `warden ui` options (`--udid`, `--serial`, `--lease`, `--claim`, `--platform`, `--timeout`, `--json`) plus:
+Device-bound subcommands take the `warden ui` options (`--udid`, `--serial`, `--lease`, `--claim`, `--platform`, `--physical`, `--profile`, `--runtime`, `--force`, `--timeout`, `--json`) plus:
 
 | Option | Effect |
 |---|---|
@@ -799,7 +872,9 @@ Downloads the pinned Perfetto `trace_processor_shell` (about 14 MB; sha256-verif
 
 ## Account and organizations
 
-Signing in to warden cloud, for hosted devices and your organization's runners. The guide is [Remote devices](/docs/sims/remote).
+Signing in to warden cloud, for hosted devices, Warden Macs and your organization's runners. See [Remote devices](/docs/sims/remote) and [Runners](/docs/sims/runners).
+
+Which account and organization a command acts for: `WARDEN_TOKEN` (an API token; the organization from `WARDEN_ORG`, else the session's active one) beats saved accounts. For a saved account: the lease's own pin, then `WARDEN_ACCOUNT`, then the account a [`warden org link`](#warden-org) matches for this directory or repo remote, then the default account. The organization: the lease's pin, `WARDEN_ORG`, the link, the account's saved organization, then the session's active one. A saved account is used only against the API it logged in to, so `WARDEN_API_URL` at another API never sends its token.
 
 ### `warden login`
 
@@ -831,6 +906,10 @@ The logins saved on this machine. Every subcommand takes `--json`.
 | `warden account default <name>` | make an account the default, used where no link or `WARDEN_ACCOUNT` applies |
 | `warden account rm <name>` | the same as `warden logout --account <name>`. Removing the default makes the first one left, by name, the default |
 
+### `warden billing`
+
+Show the warden cloud balance and ledger, or top up credit. `--limit <n>` ledger entries (default 10); `--top-up [amount]` buys credit in USD ($10 to $500) through Stripe Checkout (no amount: pick one); `--no-browser` prints the checkout link instead of opening it; `--json`. Only an organization owner or admin can top up.
+
 ### `warden org`
 
 Which organization hosted devices are billed to. `<org>` is a slug or an id. Every subcommand takes `--json`; `list`, `use`, `create` and `link` also take `--account <name>` (default: the account this directory uses).
@@ -846,7 +925,7 @@ Which organization hosted devices are billed to. `<org>` is a slug or an id. Eve
 
 ## Hosts and runners
 
-Another machine's devices, through warden's relay (an organization runner) or over ssh. The guide is [Hosts and runners](/docs/sims/hosts); these are the commands for a runner and for finding runners.
+Another machine's devices, over ssh ([Hosts](/docs/sims/hosts)) or through warden's relay (an organization runner, [Runners](/docs/sims/runners)). `warden host --help` groups them by the machine they run on: the laptop (`add`, `key`, `setup`, `doctor <name>`, `run`, `fetch`, `ls`, `rm`), the runner Mac (`enroll`, `unenroll`, `service`, `uplink`, `doctor`) and the ssh host (`attach`, `grant`, `revoke`, `grants`).
 
 ### `warden host enroll`
 
@@ -906,6 +985,38 @@ On a laptop, signed in: record one of your organization's runners under a local 
 
 With a name: check that host (reachable, key accepted, same warden version for a host you reach over ssh, lease drift there, its `ios` and `android` tools: a missing one warns, without failing; for a runner set to Tailscale only, whether the path is direct or through a DERP relay). An organization runner updates itself, so another version there passes and both are shown. A runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns), Tailscale (fails only on a runner set to Tailscale only that laptops cannot reach) and the background service running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for an update that failed or a warden that cannot [update itself](/docs/sims/hosts#updates), and for what takes it offline unseen: on a Mac, sleep, automatic login off and Remote Login on; on Linux, no Android emulator or KVM, a service that does not start at boot and, in WSL2, no task keeping the distro running. `--json`.
 
+### `warden host add <name>`
+
+On the laptop: record a Mac to drive and pin its host key (first contact). `--ssh <user@host[:port]>` for an ssh host; `--identity <file>` (ssh key for the setup shell, default ssh's own), `--proxy-command <cmd>` (cloudflared, `tailscale nc`, an SSM bridge), `--jump <host>` (ProxyJump), `--host-key <key>` (pin `ssh-ed25519 AAAA…` instead of trusting the first one seen), `--granted` (the host already grants this laptop's key through `host attach`: use it, no setup). `--cloud [--host-id <id>]` records one of your organization's runners instead (see below). `--json`. Next: `warden host setup <name>`.
+
+### `warden host key`
+
+Print this laptop's warden key (made on first use), to grant on a host (`warden host grant --key`) or pass to `warden host attach --grant`. `--json`.
+
+### `warden host setup <name>`
+
+Install this warden on the host (no sudo), fetch its helper and grant this laptop's key. `--setup-identity <file>` (ssh key that opens a normal shell on the host; default the one the last setup used, else `--identity`), `--binary <file>` (install this warden binary, a dev / local build, instead of the release), `--install-dir <dir>` (default `~/.local/bin`), `--authorized-keys <file>` (default `~/.ssh/authorized_keys`), `--golden` (also build the iOS golden image there; takes minutes), `--no-helper` (skip fetching the iOS driver helper there), `--json`.
+
+### `warden host run <name> [args...]`
+
+Run one allowed warden command on the host (`perf`, `golden ls` / `ensure`, `builds ls`, `capacity`, `queue`); the command and its flags follow `--`. `warden --host <name> <command…>` is the same. No `--json`.
+
+### `warden host fetch <name> <kind> <id>`
+
+Copy a perf session's files back from the host (`kind` is `perf`) into `$WARDEN_HOME/perf`, where `warden perf report` reads. `--out <dir>` puts them there instead, `--json`.
+
+### `warden host rm <name>`
+
+Forget a host. `--json`.
+
+### `warden host attach`
+
+On a machine with no inbound ssh (a CI runner): start a user-level sshd that lets one laptop key in, and keep running. `--grant <key>` (the laptop's key from `warden host key`: a public key line or `.pub` file), `--as <name>` (the name the laptop gives this host, default `ci`), `--listen <addr>` (default `127.0.0.1`), `--port <port>` (default a free one), `--tailscale` (listen on this machine's tailnet address), `--advertise <addr>` (the address the laptop dials, e.g. a userspace tailscaled's IP or a NAT; sshd stays on `--listen`), `--jump <user@host>` with `--jump-port <port>` and `--jump-identity <file>` (dial out to a bastion and forward its loopback port here), `--for <duration>` (stop after this long; default until Ctrl-C / SIGTERM), `--json`.
+
+### `warden host grant | revoke | grants`
+
+On the host: `grant --key <key>` lets a laptop key in through the forced `warden __host-serve` (`--machine <id>` and `--user <name>` when the key comment `warden:<machine>:<user>` has none, `--authorized-keys <file>`, `--warden <path>` the warden the forced command runs, `--replace` revokes another key already granted to this machine id, `--json`); `revoke --key <fingerprint|key|file>` removes a laptop's grant and its `authorized_keys` line (`--authorized-keys`, `--json`); `grants [--json]` lists the laptops granted.
+
 ## Setup
 
 ### `warden install`
@@ -941,6 +1052,10 @@ Every doctor (`warden doctor`, `warden host doctor`, `warden perf doctor`) print
 ### `warden version`
 
 Print the version and build channel (`dev` / `local` / `release`).
+
+### `warden mcp`
+
+An MCP server on stdio: drive a leased simulator / emulator (snapshot, press, fill, scroll, wait) and debug `warden dev` (Metro logs, console, network, eval, logpoints, profiles). Not a `--json` command; it speaks MCP. See [agent setup](/docs/sims/ai-agents).
 
 ### `warden telemetry [status|enable|disable]`
 
