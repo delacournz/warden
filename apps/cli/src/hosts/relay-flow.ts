@@ -1,0 +1,27 @@
+/**
+ * The sending side of the relay's flow control. A relay cannot stop reading a socket, so it says `flow send: false`
+ * and the sender waits; a sender also keeps its own unsent bytes low, so little is in flight when that frame arrives.
+ */
+
+/** a sender waits while its own socket has more than this unsent */
+export const SEND_BACKLOG_MAX_BYTES = 4 * 1024 * 1024;
+
+/** neither the relay's release nor Bun's client socket has a callback to wait on */
+const POLL_MS = 10;
+
+export type Sleep = (ms: number) => Promise<unknown>;
+
+export type SendState = {
+	/** false once the socket or the channel is gone: the wait ends */
+	alive: () => boolean;
+	/** the relay said `send: false` */
+	held: () => boolean;
+	/** the sending socket's `bufferedAmount` */
+	backlog: () => number;
+};
+
+/** Wait until a data frame may be sent; false = never (the socket or channel ended). */
+export async function clearToSend(state: SendState, sleep: Sleep): Promise<boolean> {
+	while (state.alive() && (state.held() || state.backlog() > SEND_BACKLOG_MAX_BYTES)) await sleep(POLL_MS);
+	return state.alive();
+}

@@ -20,6 +20,7 @@ class FakeSocket {
 	sent: string[] = [];
 	binarySent = 0;
 	binarySizes: number[] = [];
+	bufferedAmount = 0;
 	onopen: (() => void) | null = null;
 	onmessage: ((e: { data: unknown }) => void) | null = null;
 	onerror: (() => void) | null = null;
@@ -43,7 +44,8 @@ class FakeSocket {
 function dialWith(
 	socket: FakeSocket | FakeSocket[],
 	url = "wss://relay.test/v1/hosts/h1/dial",
-	stdin?: ReadableStream<Uint8Array>
+	stdin?: ReadableStream<Uint8Array>,
+	sleep?: (ms: number) => Promise<void>
 ) {
 	const sockets = Array.isArray(socket) ? [...socket] : [socket];
 	const err: string[] = [];
@@ -58,6 +60,7 @@ function dialWith(
 		out: () => {},
 		err: (c) => err.push(decoder.decode(c)),
 		restartRetryMs: 1,
+		...(sleep !== undefined ? { sleep } : {}),
 		connect: (u) => {
 			connects.push(u);
 			return sockets.shift() as unknown as WebSocket;
@@ -335,5 +338,105 @@ describe("dialRelay", () => {
 		c.onmessage?.({ data: offline });
 		expect(await first.done).toBe(RELAY_FAILED);
 		expect(first.err.join("")).toContain("relay[offline]: the runner is offline");
+	});
+});
+
+const MIB = 1024 * 1024;
+
+/** A sleep that resolves only when the test says so, so a waiting sender is stepped one poll at a time. */
+function polls() {
+	const waiting: (() => void)[] = [];
+	let count = 0;
+	return {
+		sleep: () => {
+			count++;
+			return new Promise<void>((resolve) => waiting.push(resolve));
+		},
+		count: () => count,
+		tick: async () => {
+			for (const wake of waiting.splice(0)) wake();
+			await Bun.sleep(2);
+		},
+	};
+}
+
+const threeChunks = () =>
+	new ReadableStream<Uint8Array>({
+		start: (c) => {
+			for (let i = 0; i < 3; i++) c.enqueue(new Uint8Array(10));
+			c.close();
+		},
+	});
+
+const flow = (send: boolean) => ({ data: JSON.stringify({ t: "flow", send }) });
+const exit = { data: JSON.stringify({ t: "exit", code: 0 }) };
+const eofSent = (socket: FakeSocket) => socket.sent.some((f) => f.includes('"eof"'));
+
+/** An upload that the relay has told to wait before its first chunk. */
+async function heldUpload(sockets: FakeSocket | FakeSocket[] = new FakeSocket()) {
+	const socket = Array.isArray(sockets) ? (sockets[0] as FakeSocket) : sockets;
+	const clock = polls();
+	const dial = dialWith(sockets, undefined, threeChunks(), clock.sleep);
+	socket.open();
+	socket.onmessage?.(flow(false));
+	await Bun.sleep(5);
+	return { socket, clock, dial };
+}
+
+describe("an upload and the relay's flow control", () => {
+	test("nothing is sent while the relay holds the channel; it carries on when released", async () => {
+		const { socket, clock, dial } = await heldUpload();
+		await clock.tick();
+		expect(socket.binarySent).toBe(0);
+		expect(eofSent(socket)).toBe(false);
+		socket.onmessage?.(flow(true));
+		await clock.tick();
+		expect(socket.binarySent).toBe(3);
+		expect(eofSent(socket)).toBe(true);
+		socket.onmessage?.(exit);
+		expect(await dial.done).toBe(0);
+	});
+
+	test("it waits while its own socket has more than 4 MiB unsent", async () => {
+		const socket = new FakeSocket();
+		socket.bufferedAmount = 4 * MIB + 1;
+		const clock = polls();
+		const dial = dialWith(socket, undefined, threeChunks(), clock.sleep);
+		socket.open();
+		await Bun.sleep(5);
+		expect(socket.binarySent).toBe(0);
+		socket.bufferedAmount = 4 * MIB;
+		await clock.tick();
+		expect(socket.binarySent).toBe(3);
+		socket.onmessage?.(exit);
+		expect(await dial.done).toBe(0);
+	});
+
+	test("an exit or a close while held ends the wait", async () => {
+		for (const end of ["exit", "close"] as const) {
+			const { socket, clock, dial } = await heldUpload();
+			if (end === "exit") socket.onmessage?.(exit);
+			else socket.onclose?.({ code: 1006 });
+			expect(await dial.done).toBe(end === "exit" ? 0 : RELAY_FAILED);
+			await clock.tick();
+			const polled = clock.count();
+			await clock.tick();
+			expect(clock.count()).toBe(polled);
+			expect(socket.binarySent).toBe(0);
+		}
+	});
+
+	test("a relay restart while still held retries with every byte", async () => {
+		const second = new FakeSocket();
+		const { socket, clock, dial } = await heldUpload([new FakeSocket(), second]);
+		socket.onclose?.({ code: 1012 });
+		for (let i = 0; i < 50 && second.onopen === null; i++) await Bun.sleep(2);
+		second.open();
+		await clock.tick();
+		await Bun.sleep(5);
+		expect(second.binarySizes).toEqual([15, 15, 15]);
+		expect(socket.binarySent).toBe(0);
+		second.onmessage?.(exit);
+		expect(await dial.done).toBe(0);
 	});
 });
