@@ -215,6 +215,34 @@ describe("passkey add / list / remove / clear / status", () => {
 		expect(doc(h.c).result.credentials).toHaveLength(0);
 	});
 
+	test("remove takes an id that starts with a dash, wherever the flags are", async () => {
+		for (const id of ["-AbCdEfGhIjKlMnOpQrStU", "--bCdEfGhIjKlMnOpQrStU", "-hbCdEfGhIjKlMnOpQrStU"]) {
+			const h = setup();
+			expect(await h.run("passkey", "add", "--rp", "a.com", "--user-name", "x", "--id", id)).toBe(0);
+			expect(await h.run("passkey", "remove", id, "--json")).toBe(0);
+			expect(h.driver.callsOf("passkeys").at(-1)?.op).toEqual({ kind: "remove", credentialId: id });
+			expect(doc(h.c).result.credentials).toHaveLength(0);
+			expect(await h.run("passkey", "remove", "--json", id)).toBe(0);
+			expect(h.driver.callsOf("passkeys").at(-1)?.op).toEqual({ kind: "remove", credentialId: id });
+		}
+	});
+
+	test("remove still refuses an unknown flag, alone or after an id", async () => {
+		const h = setup();
+		expect(await h.run("passkey", "remove", "--all", "--json")).toBe(1);
+		expect(doc(h.c)).toMatchObject({ ok: false, error: { code: "usage", message: "unknown option '--all'" } });
+		expect(await h.run("passkey", "remove", "-abc", "--json")).toBe(1);
+		expect(doc(h.c)).toMatchObject({ ok: false, error: { code: "usage", message: "unknown option '-abc'" } });
+		expect(await h.run("passkey", "remove", "abc", "--all", "--json")).toBe(1);
+		expect(h.driver.callsOf("passkeys")).toHaveLength(0);
+	});
+
+	test("remove takes a short dashed id after --", async () => {
+		const h = setup();
+		expect(await h.run("passkey", "remove", "--json", "--", "-abc")).toBe(0);
+		expect(h.driver.callsOf("passkeys").at(-1)?.op).toEqual({ kind: "remove", credentialId: "-abc" });
+	});
+
 	test("remove needs a credential id", async () => {
 		const h = setup();
 		expect(await h.run("passkey", "remove", "--json")).toBe(1);

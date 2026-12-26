@@ -256,7 +256,7 @@ A virtual authenticator answers the app's real passkey calls (create + sign in; 
 | `passkey off` | | authenticator off, credentials kept; not on = `changed: false` |
 | `passkey add` | `--rp <id> --user-name <n> [--display-name <n>] [--user-handle <b64url>] [--id <b64url>] [--key <path>] [--sign-count <n>]` | prints the new credential id (`result.credentialId`). `--rp` a bare lowercase host; `--key` a P-256 PKCS#8 PEM or DER file (default: generated); ids default to 16 random bytes; display name defaults to the user name; bad input = exit 1 `usage` before the driver |
 | `passkey list` | `[--rp <id>] [--with-keys]` | newest first; private keys only with `--with-keys`; reads only |
-| `passkey remove` | `<credentialId>` | |
+| `passkey remove` | `<credentialId>` | an id may start with `-`; one shorter than 22 characters then goes last, after `--` |
 | `passkey clear` | | removes every credential |
 | `passkey status` | | mode, uv, credentials now; reads only |
 

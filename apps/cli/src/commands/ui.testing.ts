@@ -146,7 +146,10 @@ export function harness(screens: Snapshot[] | (() => Snapshot), options: Harness
 		steps,
 		opens,
 		run: (...argv) => {
-			c.argv = [...argv, "--udid", UDID];
+			// flags go before a `--`: past it every word is an argument
+			const end = argv.indexOf("--");
+			const at = end === -1 ? argv.length : end;
+			c.argv = [...argv.slice(0, at), "--udid", UDID, ...argv.slice(at)];
 			c.stdout.length = 0;
 			c.stderr.length = 0;
 			return command.run(c);

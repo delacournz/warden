@@ -4,6 +4,16 @@ import type { UiDeps } from "./driver";
 import { withUiOptions } from "./ui-options";
 
 /**
+ * A word that can only be a credential id: ids are base64url, so about 1 in 64 starts with `-`, and WebAuthn ids are at
+ * least 16 bytes (22 characters), longer than any flag here.
+ */
+const DASHED_ID = /^-[A-Za-z0-9_-]{21,}$/;
+
+/** `word` was meant as a flag: it starts with `-`, is no credential id, and does not follow a `--`. */
+const isMistypedFlag = (word: string, argv: readonly string[]) =>
+	word.startsWith("-") && !DASHED_ID.test(word) && !argv.includes("--");
+
+/**
  * `warden ui passkey set | off | add | list | remove | clear | status`: the simulated passkey authenticator. A command
  * group like `camera`; the mode and uv are the lease's `passkeys` condition, shared with `device.passkeys` in specs.
  * One call from `commands/ui.ts`; `passkey.ts` is imported by the subcommand that runs.
@@ -63,8 +73,13 @@ export function registerPasskeyGroup(
 		done(await uiPasskey(ctx, deps, "list", undefined, opts));
 	});
 	withUiOptions(
-		group.command("remove").description("remove one credential").argument("<credentialId>", "credential id (base64url)")
-	).action(async (credentialId, opts) => {
+		group
+			.command("remove")
+			.description("remove one credential")
+			.argument("<credentialId>", "credential id (base64url); put a short one that starts with - after --")
+			.allowUnknownOption()
+	).action(async (credentialId, opts, command) => {
+		if (isMistypedFlag(credentialId, ctx.argv)) command.error(`error: unknown option '${credentialId}'`);
 		const { uiPasskey } = await import("./passkey");
 		done(await uiPasskey(ctx, deps, "remove", credentialId, opts));
 	});
