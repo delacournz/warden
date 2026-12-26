@@ -194,6 +194,8 @@ Pin the action to a commit SHA or release tag. In order, it:
 | `args` | none | extra `warden e2e` flags (`--all`, `--base origin/main`, `--specs a,b`) |
 | `app-path` | none | a simulator `.app` built earlier in the workflow, imported as the base |
 | `warden-version` | `latest` | release tag, or `none` when warden is already on `PATH` |
+| `warden-repo` | `delacournz/warden` | repo that publishes the warden releases |
+| `npm-token` | the job token (empty on a pull request from a fork) | exported as `NPM_TOKEN` for `install-command` |
 | `bun-version` | root `packageManager` | bun to install from npm when none is on `PATH`; `none` skips |
 | `install-command` | `bun install --frozen-lockfile` | empty skips; `install-working-directory` picks where it runs |
 | `github-token` | `github.token` | reads the job's start for the `job timing` line (needs `actions: read`); never passed to warden |

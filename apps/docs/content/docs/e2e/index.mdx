@@ -158,6 +158,14 @@ warden e2e --count 5
 
 `--count` leases that many devices and spreads the specs over them, one `bun test` process per device (the clip at the top is 37 specs on 5 simulators). Suite keys (`count`, `platform`, `app`, `metro` and the rest) are in [Suites](/docs/e2e/suites); one spec against a device you claimed yourself is [Run a spec by hand](/docs/e2e/specs#run-a-spec-by-hand).
 
+## Run on another Mac
+
+```bash
+warden e2e --host auto
+```
+
+`--host <name|auto>` runs the suite on another Mac's simulators or emulators: a runner of your organization, or a host you added with `warden host add`. The specs run here and the evidence lands here. See [Run on another Mac](/docs/e2e/suites#run-on-another-mac) for what it needs and refuses.
+
 ## Let your agent write specs
 
 Your agent drives the app with [`warden ui`](/docs/sims/ui) between `warden ui record start <name>` and `warden ui record stop`. `stop` writes `<specsDir>/<name>.e2e.ts`, lints it, merges the testIDs it used into a module and runs it once on the same device. Details: [Record specs](/docs/e2e/author-specs).
