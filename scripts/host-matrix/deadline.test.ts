@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runWithDeadline } from "./deadline";
@@ -48,5 +48,16 @@ describe("runWithDeadline", () => {
 
 	test("a command that cannot start fails", async () => {
 		expect(await runWithDeadline(["/nonexistent/hm"], { ms: 1000 })).toEqual({ kind: "exited", code: 127 });
+	});
+
+	test("a cancelled run takes the grandchildren with it", async () => {
+		const file = pidFile();
+		const cli = [process.execPath, join(import.meta.dir, "deadline.ts"), "1", ...withGrandchild(file, "wait")];
+		const run = Bun.spawn(cli, { stdout: "ignore", stderr: "ignore" });
+		for (let i = 0; i < 250 && !existsSync(file); i++) await Bun.sleep(20);
+		await Bun.sleep(50);
+		run.kill("SIGINT");
+		expect(await run.exited).not.toBe(0);
+		expect(await gone(Number(readFileSync(file, "utf8")))).toBe(true);
 	});
 });

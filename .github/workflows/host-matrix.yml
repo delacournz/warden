@@ -133,7 +133,7 @@ jobs:
         timeout-minutes: 45
         working-directory: apps/example
         run: |
-          bun "$GITHUB_WORKSPACE/scripts/host-matrix/deadline.ts" 40 \
+          exec bun "$GITHUB_WORKSPACE/scripts/host-matrix/deadline.ts" 40 \
             warden app ensure ios --kind dev --no-install --no-eas
 
       - name: Save the dev client
