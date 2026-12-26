@@ -13,8 +13,7 @@ import {
 	LANDING,
 	LEASE_FLOW,
 	PARALLEL,
-	type PendingClaim,
-	type PendingProof,
+	type RemoteClaim,
 	type WardenCell,
 } from "./landing.data";
 import { driveFinal, flowFinal, hostFinal, raceAt } from "./landing.scripts";
@@ -26,7 +25,6 @@ import { driveFinal, flowFinal, hostFinal, raceAt } from "./landing.scripts";
  *
  * The copy is read as three corpora, so one rule never has to bend for another:
  * - **live**: everything warden claims today, scanned for commands, flags and never-say words;
- * - **pending**: the `pending-remote` claims, held back until the skill and a docs page carry them;
  * - **matrix**: what other tools say about themselves, allowed to name them and their flags.
  */
 
@@ -56,22 +54,15 @@ const page = (href: string) =>
 	[`${href}.mdx`, `${href}/index.mdx`].some((file) => existsSync(join(DOCS, "content", "docs", file)));
 
 const WARDEN_CELLS: readonly WardenCell[] = COMPARE.rows.map((row) => row.warden);
-/** A table cell for a claim that ships with remote: shown as shipped, its proof still pending. */
-const isPending = (cell: WardenCell): cell is Extract<WardenCell, { proof: PendingProof }> =>
-	cell.mark !== "missing" && cell.proof.status === "pending-remote";
 const LIVE_CELLS = WARDEN_CELLS.filter(
-	(cell): cell is Exclude<WardenCell, { proof: PendingProof }> => !isPending(cell)
+	(cell): cell is Exclude<WardenCell, { mark: "missing" }> => cell.mark !== "missing"
 );
-const PENDING: readonly PendingClaim[] = [
-	...ANYWHERE.remote,
-	...WARDEN_CELLS.flatMap((cell) => (isPending(cell) ? [{ text: cell.text, proof: cell.proof }] : [])),
-];
+const REMOTE: readonly RemoteClaim[] = ANYWHERE.remote;
 
-/** Every section but the comparison and the pending-remote lines: what warden says about itself today. */
-const { COMPARE: _matrix, ANYWHERE: anywhere, ...REST } = LANDING;
+/** Every section but the comparison: what warden says about itself today. */
+const { COMPARE: _matrix, ...REST } = LANDING;
 const LIVE_JSON = JSON.stringify({
 	...REST,
-	ANYWHERE: { ...anywhere, remote: [] },
 	COMPARE: {
 		title: COMPARE.title,
 		accent: COMPARE.accent,
@@ -80,7 +71,6 @@ const LIVE_JSON = JSON.stringify({
 	},
 });
 const LIVE = plainText(LIVE_JSON);
-const PENDING_TEXT = plainText(JSON.stringify(PENDING));
 const MATRIX_TEXT = plainText(JSON.stringify(COMPARE));
 
 /**
@@ -119,7 +109,10 @@ describe("the live claims", () => {
 		expect(commands(CODE)).toEqual(
 			expect.arrayContaining(["claim", "ui", "e2e", "dev", "golden", "affected", "host", "view"])
 		);
-		expect(flags(CODE)).toEqual(expect.arrayContaining(["--physical", "--adopt", "--json", "--host", "--release"]));
+		expect(flags(CODE)).toEqual(
+			expect.arrayContaining(["--physical", "--adopt", "--json", "--host", "--release", "--remote"])
+		);
+		expect(commands(CODE)).toEqual(expect.arrayContaining(["login"]));
 	});
 
 	test("every warden command it names is in the warden skill", () => {
@@ -138,7 +131,8 @@ describe("the live claims", () => {
 			...CLIPS.map((clip) => clip.proof),
 			...HERO.stack.map((job) => job.proof),
 			...FAQS.flatMap((faq) => (faq.proof ? [faq.proof] : [])),
-			...LIVE_CELLS.flatMap((cell) => (cell.mark === "missing" ? [] : [cell.proof])),
+			...LIVE_CELLS.map((cell) => cell.proof),
+			...REMOTE.map((claim) => claim.proof),
 		].map((proof) => proof.source);
 		expect(sources.length).toBeGreaterThan(20);
 		expect(sources.filter((source) => !existsSync(join(REPO, source)))).toEqual([]);
@@ -149,7 +143,8 @@ describe("the live claims", () => {
 			...ROWS.map((row) => row.href),
 			...CLIPS.map((clip) => clip.href),
 			...HERO.stack.map((job) => job.href),
-			...LIVE_CELLS.flatMap((cell) => (cell.mark === "missing" ? [] : [cell.href])),
+			...LIVE_CELLS.map((cell) => cell.href),
+			...REMOTE.map((claim) => claim.href),
 			...[ANYWHERE, LANDING.CLAIM, DRIVE, LANDING.KEEP, PARALLEL, COMPARE.bench].map((section) => section.link.to),
 			HERO.primary.to,
 		];
@@ -197,43 +192,45 @@ describe("the hero's stack strip", () => {
 	});
 });
 
-/** Whether a pending claim has shipped: its full command is in the skill and in the docs page it names. */
-function shipped(claim: PendingClaim): boolean {
-	const docs = join(DOCS, claim.proof.docs);
-	return (
-		SKILL.includes(claim.proof.command) && existsSync(docs) && readFileSync(docs, "utf-8").includes(claim.proof.command)
-	);
-}
-
-describe("the pending-remote claims", () => {
-	test("there are three, each tagged in the copy by its full command", () => {
-		const commandsPending = [...new Set(PENDING.map((claim) => claim.proof.command))];
-		expect(commandsPending.sort()).toEqual([
-			"warden claim --remote",
+describe("the remote claims", () => {
+	test("there are three, each naming its full command", () => {
+		expect(REMOTE.map((claim) => claim.command).sort()).toEqual([
 			"warden claim ios --host auto",
+			"warden claim ios --remote",
 			"warden host enroll",
 		]);
-		expect(
-			PENDING.filter((claim) => !plainText(claim.text).includes(claim.proof.command.replace(/^warden /, "")))
-		).toEqual([]);
+		const unnamed = REMOTE.filter((claim) => !plainText(claim.text).includes(claim.command));
+		expect(unnamed).toEqual([]);
 	});
 
-	test("none is in the live copy", () => {
-		const leaked = ["--host auto", "--remote", "host enroll", "warden login"].filter((word) => LIVE.includes(word));
-		expect(leaked).toEqual([]);
+	test("each full command is in the skill and in the docs page it links", () => {
+		for (const claim of REMOTE) {
+			expect(SKILL).toContain(claim.command.replace(/^warden /, ""));
+			const doc = join(DOCS, "content", "docs", `${claim.href}.mdx`);
+			expect(readFileSync(doc, "utf-8")).toContain(claim.command);
+		}
 	});
 
-	for (const claim of PENDING) {
-		test.skipIf(!shipped(claim))(`${claim.proof.command} has shipped: move it to a live claim`, () => {
-			const status: string = claim.proof.status;
-			expect(status).toBe("live");
-		});
-	}
+	test("each says which path needs warden login, and the ssh host path says it needs none", () => {
+		const login = REMOTE.filter((claim) => /warden login/.test(plainText(claim.text)));
+		expect(login.map((claim) => claim.command)).toEqual(["warden claim ios --host auto", "warden claim ios --remote"]);
+		expect(ANYWHERE.caption).toMatch(/ssh host needs no warden account/);
+	});
 
-	test("the hero's 'no account' line goes once a hosted claim needs a login", () => {
-		const remote = PENDING.find((claim) => claim.proof.command === "warden claim --remote");
-		if (remote && shipped(remote)) expect(HERO.stackNote).not.toMatch(/no account/i);
-		else expect(HERO.stackNote).toMatch(/no account/i);
+	test("the hero's 'no account' line is scoped to your own Macs, and the cost answer names the paid path", () => {
+		expect(HERO.stackNote).toMatch(/no account for your own Macs/i);
+		const cost = FAQS.find((faq) => faq.q === "How much does it cost?");
+		expect(cost?.a).toMatch(/warden cloud/);
+		expect(cost?.a).toMatch(/warden login/);
+		expect(cost?.a).toMatch(/credit/);
+	});
+
+	test("it never calls a host's e2e, screenshots or logs unshipped, and names what a host still lacks", () => {
+		const everything = JSON.stringify([ANYWHERE, FAQS, COMPARE.gaps]);
+		expect(everything).not.toMatch(/runs on this Mac only|Not on a host yet: `warden e2e`/);
+		expect(ANYWHERE.limits).toMatch(/conditions/);
+		expect(ANYWHERE.limits).toMatch(/devtools/);
+		expect(ANYWHERE.limits).not.toMatch(/screenshot|e2e/);
 	});
 });
 
@@ -380,17 +377,20 @@ describe("the comparison", () => {
 		expect(WARDEN_CELLS.some((cell) => cell.mark === "missing")).toBe(true);
 	});
 
-	test("the table shows its pending-remote cells as shipped: a tick, no coming tag, no docs link until the page exists", () => {
-		const pending = WARDEN_CELLS.filter(isPending);
-		expect(pending.map((cell) => cell.text)).toEqual(["`claim ios --host auto`", "`claim --remote`"]);
-		expect(pending.every((cell) => cell.mark === "has" && !("href" in cell))).toBe(true);
+	test("the table ticks the routing and hosted rows with a docs link and a source file", () => {
+		const cells = WARDEN_CELLS.filter((cell) => /host auto|remote/.test(cell.text));
+		expect(cells.map((cell) => cell.text)).toEqual([
+			"`claim ios --host auto`",
+			"`claim ios --remote`; `warden ui` not yet",
+		]);
+		expect(cells.every((cell) => cell.mark !== "missing" && cell.href.length > 0)).toBe(true);
 		expect(read("apps/docs/src/components/landing/compare.tsx")).not.toMatch(/kind="coming"|"coming"/);
 	});
 
-	test("the page shows pending-remote claims as shipped: no coming tag anywhere, no gap that calls them unshipped", () => {
+	test("the page has no coming tag anywhere, and no gap that calls a shipped thing unshipped", () => {
 		const sources = [read("apps/docs/src/routes/index.tsx"), ...landingComponents()];
 		expect(sources.filter((source) => /ComingTag|>\s*coming\s*</.test(source))).toEqual([]);
-		expect(COMPARE.gaps.filter((gap) => /coming|not shipped/i.test(gap.text))).toEqual([]);
+		expect(COMPARE.gaps.filter((gap) => /coming|not shipped|this Mac only/i.test(gap.text))).toEqual([]);
 	});
 
 	test("it is dated", () => {
@@ -487,13 +487,37 @@ describe("what it never says", () => {
 		expect(MATRIX_TEXT).toMatch(/simlock/);
 	});
 
+	test("says native e2e as the native-apps page does: builds and spec selection work, a live run is not yet validated", () => {
+		const page = read("apps/docs/content/docs/sims/native-apps.mdx");
+		expect(page).toContain("a live spec run on a native app is not yet validated");
+		expect(plainText(JSON.stringify(LANDING))).not.toMatch(/`?warden e2e`? is Expo-only/);
+		expect(plainText(JSON.stringify(LANDING))).toMatch(/live run on a native app is not validated yet/);
+	});
+
+	test("says MCP drives and can claim a device, as ui-tools.ts does; never that it is for debugging only", () => {
+		const tools = read("apps/cli/src/mcp/ui-tools.ts");
+		expect(tools).toContain("claim a device when you hold none");
+		const copy = plainText(JSON.stringify(LANDING));
+		expect(copy).not.toMatch(
+			/MCP covers debugging|MCP for debugging|Yes, for debugging|Claiming devices and running specs stay on the CLI/
+		);
+		expect(copy).toMatch(/ui_press/);
+	});
+
+	test("never says warden installs no app on an iPhone: `app install` and `dev --physical` do; only `warden e2e` doesn't", () => {
+		expect(read("apps/cli/src/commands/app-install.ts")).toContain("physical");
+		const copy = plainText(JSON.stringify(LANDING));
+		expect(copy).not.toMatch(/warden installs no app/);
+		expect(copy).toMatch(/`?warden e2e`? installs no app on a physical iPhone/);
+	});
+
 	test("never says warden listens on the network, sandboxes agents or keeps a pool", () => {
 		expect(LIVE).not.toMatch(/HTTP API|web console|gateway|fleet|sandboxes your|warm pool/i);
 	});
 
-	test("says cloud or relay only in the pending-remote lines", () => {
-		expect(LIVE).not.toMatch(/\bcloud\b|\brelay\b/i);
-		expect(PENDING_TEXT).toMatch(/cloud/);
+	test("says warden cloud only for the hosted path, and never the relay", () => {
+		expect(LIVE).not.toMatch(/\brelay\b/i);
+		expect(plainText(JSON.stringify(REMOTE))).toMatch(/warden cloud/);
 	});
 
 	test("shares no line with the page it was once too close to", () => {

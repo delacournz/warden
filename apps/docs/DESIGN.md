@@ -215,7 +215,7 @@ A Sheet with hairline border and 6px radius holds `$ command` in 12.5px mono (th
 A Sheet figure with a mono 11px tab (file or tool name) divided by a hairline, then 12.5px mono code. The agent prompt uses the same figure with sans text and a copy button in the tab.
 
 ### Stack strip
-Four hairline cells in one Sheet under the hero lede, 2x2 on mobile and 4 across from `md`, under a mono `one CLI · four jobs` label: the job (sans, wdth 112 wght 620), its command as a mono 12.5px Fill chip, one Ink 2 line. Each cell links to its docs page and takes Fill on hover. A plain sentence under it says how leasing works ("No daemon, no account: …").
+Four hairline cells in one Sheet under the hero lede, 2x2 on mobile and 4 across from `md`, under a mono `one CLI · four jobs` label: the job (sans, wdth 112 wght 620), its command as a mono 12.5px Fill chip, one Ink 2 line. Each cell links to its docs page and takes Fill on hover. A plain sentence under it says how leasing works ("No daemon, and no account for your own Macs: …").
 
 ### Mechanism rows
 Hairline rows, one or two columns: the command as a mono 11.5px Fill chip on the left, the row title (a link to its docs page) and one or two Ink 2 sentences on the right. They replace the old card grids; no cards on the landing.
@@ -229,7 +229,7 @@ An HTML stage on a Sheet that shows how a mechanism works, played from a script 
 One Sheet table, the capability column pinned on the left (9.5em on a phone, 13em from `sm`), one column per tool with its name linked to its site, and warden's column last on Fill. Each cell is a drawn 14px mark (1.5 stroke: tick stated, half-filled ring stated with a limit, dot not found on its site, dash missing in warden) plus what the tool's own page says, linked to that page; every mark carries hidden text, so meaning never rests on a glyph or colour. A legend and the check date sit under a hairline. It scrolls sideways inside its sheet on mobile and takes keyboard focus to do so. Under it: the bench bars (warden Orange, others Ink, scaled by `transform`), the losses sentence in Ink, and the gaps as hairline rows.
 
 ### Remote claims
-`pending-remote` claims (`--host auto`, `--remote`, `host enroll`) read as shipped: no tag, a tick in the compare sheet, and no docs link until their page exists.
+The remote claims (`--host auto`, `--remote`, `host enroll`) are shipped like any other: three plain rows under the points, each naming its full command, a tick (or half tick) in the compare sheet linked to its docs page, no tag. A row says which path needs `warden login`, and what the path can't do yet (`warden ui` on a hosted device).
 
 ### Section heading accent
 A section H2 may end in its accent tail: the claim's last words ("around the app.") on its own balanced line in the Accent voice, Foundry Orange. One per section, never mid-sentence.

@@ -35,7 +35,7 @@ Run these in the Expo app's repo. Full page with a copy-paste prompt: ${siteUrl}
 
 ## Key facts
 
-- Free and open source, MIT. Runs on your own Mac or CI runner: no account, no cloud.
+- Free and open source, MIT. Runs on your own Mac or CI runner with no account. Hosted devices from warden cloud and organization runner Macs are opt-in, after \`warden login\`.
 - iOS simulators need macOS with Xcode; Android emulators need the Android SDK. Plugged-in phones are opt-in with \`--physical\`.
 - Targets Expo and React Native for builds, the dev client and Metro; \`warden ui\` and specs drive any installed app by bundle id.
 - The skill installs into Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, OpenCode, Windsurf and Zed; Claude Code and Codex also get a SessionEnd hook that releases what a session leased.

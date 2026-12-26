@@ -170,20 +170,12 @@ function ToolCellView({ cell }: { cell: ToolCell }): ReactElement {
 	);
 }
 
-/** warden's cell: shipped rows link to their docs page (a row shipping with remote has none yet); a gap reads as missing. */
+/** warden's cell: a shipped row links to its docs page; a gap reads as missing. */
 function WardenCellView({ cell }: { cell: WardenCell }): ReactElement {
 	if (cell.mark === "missing") {
 		return (
 			<span className="flex items-start gap-1.5 text-ink-2">
 				<Mark kind="missing" />
-				<RichText text={cell.text} />
-			</span>
-		);
-	}
-	if (!("href" in cell)) {
-		return (
-			<span className="flex items-start gap-1.5 text-ink">
-				<Mark kind={cell.mark} />
 				<RichText text={cell.text} />
 			</span>
 		);

@@ -104,7 +104,7 @@ function Home(): ReactElement {
 						<div className="flex flex-col gap-5">
 							<ul className="flex flex-col border-hairline border-t">
 								{ANYWHERE.remote.map((claim) => (
-									<li className="border-hairline border-b py-2.5 text-ink leading-relaxed" key={claim.proof.command}>
+									<li className="border-hairline border-b py-2.5 text-ink leading-relaxed" key={claim.command}>
 										<RichText text={claim.text} />
 									</li>
 								))}

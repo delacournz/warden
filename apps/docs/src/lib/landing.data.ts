@@ -4,23 +4,14 @@
  * names must be in the warden skill (which `skill-coverage.test.ts` holds to the CLI), every number to the constant it
  * quotes, every link to a docs page that exists.
  *
- * A claim is `live` (shipped: its source file exists) or `pending-remote` (ships with remote, not on this branch yet: its
- * test stays skipped until the skill and the docs page both carry its full command). The page shows it as shipped,
- * with no tag, and links it to no docs page until that page exists.
+ * A claim is `live`: it names the source file that does it, and a line about a command also names the docs page that
+ * carries that full command. Nothing here is announced ahead of the code.
  *
  * Text fields are `RichText`: `` `code` `` and `[text](url)` only.
  */
 
 /** A shipped claim and the file whose behaviour it describes. Repo-relative. */
 export type LiveProof = { status: "live"; source: string };
-
-/**
- * A claim that ships later. `command` is the full string the skill will carry (flag and value together, never just
- * `--host`), `docs` the page (under `apps/docs/`) that will document it.
- */
-export type PendingProof = { status: "pending-remote"; command: string; docs: string };
-
-export type Proof = LiveProof | PendingProof;
 
 const live = (source: string): LiveProof => ({ status: "live", source });
 
@@ -48,8 +39,8 @@ export type Clip = {
 
 export type Faq = { q: string; a: string; proof?: LiveProof };
 
-/** A line that ships with remote: what it does, and the command and page that will prove it. */
-export type PendingClaim = { text: string; proof: PendingProof };
+/** A line about a remote path: what it does, the full command it names (flag and value together), its docs page and source. */
+export type RemoteClaim = { text: string; command: string; href: string; proof: LiveProof };
 
 /** A numbered section head: `01 · anywhere`, a display title whose tail is in the accent voice, one sentence. */
 export type SectionCopy = { n: string; name: string; title: string; accent: string; lede: string };
@@ -81,7 +72,7 @@ export const HERO = {
 		{
 			job: "Remote devices",
 			command: "--host",
-			line: "a simulator on another Mac",
+			line: "a device on another Mac or hosted",
 			href: "sims/hosts",
 			proof: live("apps/cli/src/commands/host.ts"),
 		},
@@ -93,7 +84,7 @@ export const HERO = {
 			proof: live("apps/cli/src/commands/e2e.ts"),
 		},
 	] satisfies readonly StackJob[],
-	stackNote: "No daemon, no account: leases are rows in one sqlite file.",
+	stackNote: "No daemon, and no account for your own Macs: leases are rows in one sqlite file.",
 	installNote: "Installs the CLI and the skill for every agent it finds.",
 	primary: { to: "getting-started/quickstart", text: "Get started" },
 	secondary: { anchor: "#anywhere", text: "See it on another Mac" },
@@ -131,7 +122,7 @@ export const ANYWHERE = {
 	name: "anywhere",
 	title: "A simulator on another Mac,",
 	accent: "driven from yours.",
-	lede: "Add a Mac you own over ssh and claim on it with `--host`. `warden ui`, `warden dev` and `warden view` work on that device from your laptop, Linux and WSL included.",
+	lede: "Add a Mac you own over ssh and claim on it with `--host`. `warden ui`, `warden dev`, `warden e2e` and `warden view` work on that device from your laptop, Linux and WSL included.",
 	laptop: { name: "your laptop", note: "macOS · Linux · WSL" },
 	studio: { name: "studio · Mac mini", note: "warden view" },
 	lines: [
@@ -146,27 +137,34 @@ export const ANYWHERE = {
 	label:
 		"A laptop terminal adds a Mac called studio over ssh, sets it up and claims an iOS simulator on it with --host studio. warden view then shows that simulator live on the laptop, where clicks tap and keys type.",
 	caption:
-		"Illustrative. The host grants your laptop's ssh key a forced `warden` command, and no warden account is needed.",
+		"Illustrative. The host grants your laptop's ssh key a forced `warden` command, and an ssh host needs no warden account.",
 	points: [
 		"Watch and drive it live in `warden view`.",
 		"Run a dev client there with `warden dev ios --host studio`; Metro stays on your laptop.",
+		"Run a suite on it with `warden e2e <suite> --host studio`, simulator builds only.",
 		"A CI runner joins as a host with `warden host attach`.",
 	],
-	limits: "Not on a host yet: `warden e2e`, screenshots, network conditions and devtools.",
+	limits: "Not on a host yet: device conditions (network, location, clock) and devtools.",
 	remote: [
 		{
-			text: "`warden claim ios --host auto` takes whichever of your team's Macs is free.",
-			proof: { status: "pending-remote", command: "warden claim ios --host auto", docs: "content/docs/sims/hosts.mdx" },
+			text: "`warden claim ios --host auto` takes the least busy of your organization's runner Macs, after `warden login`.",
+			command: "warden claim ios --host auto",
+			href: "sims/runners",
+			proof: live("apps/cli/src/hosts/cloud.ts"),
 		},
 		{
-			text: "`warden claim --remote` leases a hosted simulator from warden cloud the same way, after `warden login`.",
-			proof: { status: "pending-remote", command: "warden claim --remote", docs: "content/docs/sims/remote.mdx" },
+			text: "`warden claim ios --remote` leases a hosted simulator from warden cloud after `warden login`, billed from prepaid credit. `warden view` drives it; `warden ui` doesn't yet.",
+			command: "warden claim ios --remote",
+			href: "sims/remote",
+			proof: live("apps/cli/src/remote/claim.ts"),
 		},
 		{
-			text: "`warden host enroll` adds a Mac to your team with a one-time code, no ssh keys.",
-			proof: { status: "pending-remote", command: "warden host enroll", docs: "content/docs/sims/hosts.mdx" },
+			text: "`warden host enroll` makes a Mac an organization runner with a one-time code from the web app: no ssh keys, no inbound port.",
+			command: "warden host enroll",
+			href: "sims/runners",
+			proof: live("apps/cli/src/hosts/enroll.ts"),
 		},
-	] satisfies readonly PendingClaim[],
+	] satisfies readonly RemoteClaim[],
 	link: { to: "sims/hosts", text: "Remote hosts" },
 } as const;
 
@@ -513,12 +511,10 @@ export const PARALLEL = {
 export type ToolCell = { kind: "stated"; mark: "has" | "partial"; text: string; url: string } | { kind: "not-stated" };
 
 /**
- * warden's cell: shipped (with its docs page and source), shipping with remote (a tick, no link until its docs page
- * exists) or missing (naming a gap the page lists).
+ * warden's cell: shipped (with its docs page and source) or missing (naming a gap the page lists).
  */
 export type WardenCell =
 	| { mark: "has" | "partial"; text: string; href: string; proof: LiveProof }
-	| { mark: "has"; text: string; proof: PendingProof }
 	| { mark: "missing"; text: string; gap: string };
 
 export type ToolId = "simlock" | "router" | "agentDevice" | "argent" | "e2e";
@@ -542,17 +538,6 @@ const ARGENT = "https://github.com/software-mansion/argent";
 const ARGENT_CLOUD = "https://argent.swmansion.com/cloud/";
 const E2E = "https://e2e.com/";
 const E2E_MOBILE = "https://e2e.com/docs/mobile";
-
-const HOST_AUTO: PendingProof = {
-	status: "pending-remote",
-	command: "warden claim ios --host auto",
-	docs: "content/docs/sims/hosts.mdx",
-};
-const REMOTE: PendingProof = {
-	status: "pending-remote",
-	command: "warden claim --remote",
-	docs: "content/docs/sims/remote.mdx",
-};
 
 export const COMPARE = {
 	n: "07",
@@ -726,7 +711,12 @@ export const COMPARE = {
 				argent: NS,
 				e2e: NS,
 			},
-			warden: { mark: "has", text: "`claim ios --host auto`", proof: HOST_AUTO },
+			warden: {
+				mark: "has",
+				text: "`claim ios --host auto`",
+				href: "sims/runners",
+				proof: live("apps/cli/src/hosts/cloud.ts"),
+			},
 		},
 		{
 			capability: "Hosted cloud devices",
@@ -737,7 +727,12 @@ export const COMPARE = {
 				argent: has("from $299 a month", ARGENT_CLOUD),
 				e2e: has("hosted providers", E2E_MOBILE),
 			},
-			warden: { mark: "has", text: "`claim --remote`", proof: REMOTE },
+			warden: {
+				mark: "partial",
+				text: "`claim ios --remote`; `warden ui` not yet",
+				href: "sims/remote",
+				proof: live("apps/cli/src/remote/claim.ts"),
+			},
 		},
 		{
 			capability: "CI reports",
@@ -766,7 +761,7 @@ export const COMPARE = {
 			},
 			warden: {
 				mark: "partial",
-				text: "CLI with `--json`; MCP for debugging",
+				text: "CLI with `--json`; MCP drives and debugs a device",
 				href: "reference/cli",
 				proof: live("apps/cli/src/mcp/tools.ts"),
 			},
@@ -784,15 +779,22 @@ export const COMPARE = {
 		},
 	] satisfies readonly MatrixRow[],
 	gaps: [
-		{ id: "api", text: "No HTTP API, Node lease client or web console." },
-		{ id: "remote-e2e", text: "`warden e2e` runs on this Mac only, not on a host." },
+		{ id: "api", text: "No HTTP API or Node lease client." },
+		{ id: "remote-ui", text: "`warden ui`, `warden e2e` and `warden dev` don't drive a hosted cloud device yet." },
+		{ id: "host-conditions", text: "Device conditions and devtools don't reach a host's device." },
 		{ id: "agentic", text: "No natural-language test steps or goal-driven exploration." },
 		{ id: "visual", text: "No visual regression." },
 		{ id: "ci", text: "No JUnit flag or pull request comment." },
 		{ id: "platforms", text: "iOS and Android only." },
-		{ id: "expo", text: "`warden e2e` is Expo-only." },
-		{ id: "mcp", text: "MCP covers debugging, not leasing." },
-		{ id: "iphone", text: "On a physical iPhone, warden installs no app." },
+		{
+			id: "expo",
+			text: "`warden e2e` builds and picks specs for a native app, but a live run on a native app is not validated yet.",
+		},
+		{ id: "mcp", text: "MCP drives, debugs and claims a device; suites, ports and hosts are CLI only." },
+		{
+			id: "iphone",
+			text: "`warden e2e` installs no app on a physical iPhone: put a signed build there with `warden app install`.",
+		},
 		{ id: "perf", text: "Performance numbers on simulators are relative." },
 	],
 	bench: {
@@ -885,7 +887,7 @@ export const FAQ = {
 		},
 		{
 			q: "Does warden work with Expo?",
-			a: "Yes, Expo is the main target. `warden init` sets an Expo app up, `warden dev` runs its dev client per worktree, and `warden e2e` installs a build cached by the app's Expo fingerprint and runs your specs on leased iOS simulators or Android emulators. A bare React Native app works with `warden dev` and `warden ui`; `warden e2e` is Expo-only.",
+			a: "Yes, Expo is the main target. `warden init` sets an Expo app up, `warden dev` runs its dev client per worktree, and `warden e2e` installs a build cached by the app's Expo fingerprint and runs your specs on leased iOS simulators or Android emulators. A bare React Native app works with `warden dev` and `warden ui`. For a native app, `warden app install` and `warden ui` work, and `warden e2e` builds and picks its specs; a live run on a native app is not validated yet.",
 			proof: live("apps/cli/src/commands/e2e.ts"),
 		},
 		{
@@ -900,7 +902,7 @@ export const FAQ = {
 		},
 		{
 			q: "Can my agent use a simulator on another Mac?",
-			a: "Yes. Add a Mac you own with `warden host add` and claim on it with `warden claim ios --host <name>`. `warden ui`, `warden dev` and `warden view` then work on that device over ssh, with no warden account. `warden e2e` runs on this Mac only for now.",
+			a: "Yes. Add a Mac you own with `warden host add` and claim on it with `warden claim ios --host <name>`. `warden ui`, `warden dev`, `warden e2e <suite> --host <name>` and `warden view` then work on that device over ssh, with no warden account. Device conditions and devtools are still local. Your organization's runner Macs (`warden host enroll`) and `--host auto` need `warden login`.",
 			proof: live("apps/cli/src/commands/host.ts"),
 		},
 		{
@@ -929,7 +931,7 @@ export const FAQ = {
 		},
 		{
 			q: "Is there an MCP server?",
-			a: "Yes, for debugging. `warden mcp` serves a `warden dev` session's Metro output, console, exceptions, network, eval, logpoints and profiles over stdio. Claiming devices and running specs stay on the CLI.",
+			a: "Yes. `warden mcp` serves the device verbs (`ui_open`, `ui_snapshot`, `ui_press`, `ui_fill`, `ui_scroll`, `ui_wait`, `ui_find`, `ui_close`), which claim a device when you hold none and release it on close, and a `warden dev` session's Metro output, console, exceptions, network, eval, logpoints and profiles, over stdio. Specs, suites, ports and hosts stay on the CLI.",
 			proof: live("apps/cli/src/mcp/tools.ts"),
 		},
 		{
@@ -938,7 +940,7 @@ export const FAQ = {
 		},
 		{
 			q: "How much does it cost?",
-			a: "Nothing. warden is MIT-licensed and runs on Macs and CI runners you own. No account to make.",
+			a: "Nothing for the CLI: warden is MIT-licensed and runs on Macs and CI runners you own, with no account. Hosted devices from warden cloud are the exception: `warden login`, then they bill from prepaid credit.",
 		},
 	] satisfies readonly Faq[],
 } as const;
