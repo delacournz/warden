@@ -73,7 +73,7 @@ Suite settings are defaults. A flag passed on the command line wins.
 | Skipped | a preset's `slim` / `headless` (a note each), driver warm-up, failure screenshots, elastic workers |
 | Queue priority | on the host as here: `--priority`, else `WARDEN_PRIORITY`, else `run` `normal` / `batch` and `e2e` `low`; a number is sent as the named level at or below it |
 | Relayed host | `--count` 6 at most |
-| End | the command exiting 0 (`batch`: every job passing) shuts the devices down on the host (ones warden created or the claim booted); `--no-shutdown` and CI keep them up. A failure or Ctrl-C releases them and leaves them booted. Without `--host`, `run` / `batch` never shut devices down |
+| End | the command exiting 0 (`batch`: every job passing) shuts the devices down on the host (ones warden created or the claim booted), and an iOS sim warden created is then deleted (ephemeral), its apps and logins with it; `--no-shutdown` and CI keep them up, state kept. A failure or Ctrl-C releases them and leaves them booted. Without `--host`, `run` / `batch` never shut devices down |
 | `--app` | with no `--kind` / `--variant` (or preset `app.kind`), the `simulator` build, as `e2e --host`; `release` and a `--variant` also work. `--kind dev`, `--variant dev` and a preset asking for either are refused (no Metro there) |
 
 A job drives its own device:

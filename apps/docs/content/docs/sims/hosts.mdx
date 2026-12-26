@@ -258,7 +258,7 @@ warden run ios --host mac --count 2 -- ./script.sh
 warden batch ios --host mac --count 2 --jobs a,b -- ./job.sh {job} {udid}
 ```
 
-The devices are claimed with the host's warden and your command runs on your machine. Each `batch` job gets its own device as `WARDEN_UDID` (also `{udid}`), with `WARDEN_HOST` and `WARDEN_HOST_DRIVER`; `run` gets the first device there, and device `<i>` as `WARDEN_UDID_<i>` and `WARDEN_HOST_DRIVER_<i>`. Both sides are released when the command ends, fails or you press Ctrl-C. A command that succeeds (for `batch`, every job) also shuts the devices down on the host; after a failure or Ctrl-C they stay up for a look. Keep them up for the next run with `--no-shutdown`; under CI they stay up anyway.
+The devices are claimed with the host's warden and your command runs on your machine. Each `batch` job gets its own device as `WARDEN_UDID` (also `{udid}`), with `WARDEN_HOST` and `WARDEN_HOST_DRIVER`; `run` gets the first device there, and device `<i>` as `WARDEN_UDID_<i>` and `WARDEN_HOST_DRIVER_<i>`. Both sides are released when the command ends, fails or you press Ctrl-C. A command that succeeds (for `batch`, every job) also shuts the devices down on the host; after a failure or Ctrl-C they stay up for a look. An iOS simulator warden created is deleted once shut down, so an app or login one run leaves is gone for the next. Keep the devices and their state for the next run with `--no-shutdown`; under CI they stay up anyway.
 
 A job drives its device with the usual commands:
 
