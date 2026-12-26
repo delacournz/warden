@@ -66,9 +66,6 @@ export type MatrixFs = {
 	chmod(path: string, mode: number): void;
 };
 
-/** How the laptop reaches the host: a user-level sshd, or the relay. */
-export type Route = "ssh" | "relay";
-
 export type Relay = {
 	/** also the `WARDEN_API_URL` that lists the host */
 	url: string;
