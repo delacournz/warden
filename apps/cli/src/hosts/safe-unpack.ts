@@ -14,8 +14,10 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 export type SafeUnpackOptions = {
 	/** the parent of the fresh scratch dir (`.unpack-<uuid>`); on the same filesystem as `final` */
 	scratchDir: string;
-	/** where the single top-level entry ends up; one already there is kept (content-addressed callers) */
+	/** where the single top-level entry ends up; one already there is kept (content-addressed callers) unless `replace` */
 	final: string;
+	/** an entry already at `final` is removed once the new one passed every check, then replaced */
+	replace?: boolean;
 	/** the one top-level name the archive may hold */
 	expectName: string;
 	/** archive bytes read from the stream, at most (headers and padding included) */
@@ -329,7 +331,10 @@ export async function safeUnpack(input: ReadableStream<Uint8Array>, opts: SafeUn
 			const verified = await opts.verify(got);
 			if (!verified.success) return verified;
 		}
-		if (existsSync(opts.final)) return ok(opts.final);
+		if (existsSync(opts.final)) {
+			if (opts.replace !== true) return ok(opts.final);
+			rmSync(opts.final, { recursive: true, force: true });
+		}
 		mkdirSync(dirname(opts.final), { recursive: true });
 		renameSync(got, opts.final);
 		return ok(opts.final);
