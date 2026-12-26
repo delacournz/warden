@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { analyticsConfig } from "./usage/config";
 import {
 	compressResponse,
 	hostRobotsTag,
@@ -8,6 +7,7 @@ import {
 	routeRulesFor,
 	shouldCompress,
 } from "./http-cache";
+import { analyticsConfig } from "./usage/config";
 
 const base = {
 	acceptEncoding: "gzip, br",
