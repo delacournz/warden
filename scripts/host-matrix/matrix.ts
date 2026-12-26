@@ -22,6 +22,7 @@ export type CellId =
 	| "release"
 	| "device-isolation"
 	| "device-gone"
+	| "relay-bytes"
 	| "attach-stop";
 
 export type CellDef<Id extends string = CellId> = {

@@ -8,6 +8,7 @@ const UDID = "SIM-UDID-1";
 type Target =
 	| { route: "ssh" }
 	| { route: "relay" }
+	| { route: "direct" }
 	| Pick<Extract<MatrixConfig, { route: "host-add" }>, "route" | "hostAdd" | "proxyCommand">;
 const PNG = new Uint8Array([
 	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 1, 0, 0, 0, 2, 0,
@@ -25,6 +26,7 @@ function wordsOf(argv: readonly string[]): string {
 }
 
 function answer(words: string): RunResult {
+	if (words.endsWith("ip -4")) return { code: 0, stdout: "100.101.102.103\n", stderr: "" };
 	if (words === "id -un") return { code: 0, stdout: "runner\n", stderr: "" };
 	if (words.startsWith("host key")) return ok({ publicKey: "ssh-ed25519 LAPTOP c", identity: "/k" });
 	if (words.startsWith("host add")) return ok({ host: { name: "loop" }, warden: "1.0.0" });
@@ -98,13 +100,14 @@ function fake(
 			return { success: true, data: PNG };
 		},
 		relay: {
-			start: () => {
-				events.push("relay start");
+			start: ({ network }) => {
+				events.push(network === undefined ? "relay start" : `relay start ${network}`);
 				return {
 					url: "http://127.0.0.1:6000",
 					relayUrl: "ws://127.0.0.1:6000",
 					hostId: "h1",
 					connected: () => true,
+					carriedBytes: () => (network === undefined ? 2048 : 0),
 					stop: () => void events.push("relay stop"),
 				};
 			},
@@ -334,7 +337,7 @@ describe("runMatrix over the relay", () => {
 		const { cells, exitCode } = await runMatrix(over.deps, over.config);
 		expect(failed(cells)).toEqual([]);
 		expect(exitCode).toBe(0);
-		expect(cells.map((c): string => c.id).filter((id) => id !== "dev-refused")).toEqual(
+		expect(cells.map((c): string => c.id).filter((id) => id !== "dev-refused" && id !== "relay-bytes")).toEqual(
 			plain.cells.map((c): string => c.id)
 		);
 		expect(plain.cells.map((c) => c.id)).not.toContain("dev-refused");
@@ -403,6 +406,51 @@ describe("runMatrix over the relay", () => {
 		expect(failed(cells)).toEqual(["attach"]);
 		expect(cells.find((c) => c.id === "attach")?.detail).toContain("not starting");
 		expect(f.events).toContain("relay stop");
+	});
+});
+
+describe("runMatrix straight over the tailnet", () => {
+	const direct = (override?: (words: string) => RunResult | undefined) => fake(override, { route: "direct" });
+
+	test("runs every relayed cell against a Tailscale-only runner, on a port of its own", async () => {
+		const over = fake(undefined, { route: "relay" });
+		const f = direct();
+		const relayed = await runMatrix(over.deps, over.config);
+		const { cells, exitCode } = await runMatrix(f.deps, f.config);
+		expect(failed(cells)).toEqual([]);
+		expect(exitCode).toBe(0);
+		expect(cells.map((c) => c.id)).toEqual(relayed.cells.map((c) => c.id));
+		expect(f.events).toContain("relay start tailnet");
+		// a real Tailscale-only runner on this Mac holds the default one
+		expect(find(f, "host uplink").env.WARDEN_DIRECT_PORT).toBe("47610");
+		expect(find(over, "host uplink").env.WARDEN_DIRECT_PORT).toBeUndefined();
+	});
+
+	test("a byte through the relay fails it; none through it fails the relay route", async () => {
+		for (const [route, bytes] of [
+			["direct", 1],
+			["relay", 0],
+		] as const) {
+			const f = fake(undefined, { route });
+			const start = f.deps.relay.start;
+			f.deps.relay = { start: (o) => ({ ...start(o), carriedBytes: () => bytes }) };
+			const { cells } = await runMatrix(f.deps, f.config);
+			expect(failed(cells)).toEqual(["relay-bytes"]);
+		}
+	});
+
+	test("nothing claimed proves nothing about the relay", async () => {
+		const f = direct((w) => (w.startsWith("claim") ? bad("QUEUE_TIMEOUT") : undefined));
+		const { cells } = await runMatrix(f.deps, f.config);
+		expect(statuses(cells)["relay-bytes"]).toBe("skipped");
+	});
+
+	test("off a tailnet every cell is skipped, the run is green and nothing is started", async () => {
+		const f = direct((w) => (w.endsWith("ip -4") ? bad("Tailscale is stopped.") : undefined));
+		const { cells, exitCode } = await runMatrix(f.deps, f.config);
+		expect(exitCode).toBe(0);
+		expect(cells.every((c) => c.status === "skipped" && c.detail?.includes("tailnet"))).toBe(true);
+		expect(f.calls.some((c) => c.words.startsWith("host "))).toBe(false);
 	});
 });
 
@@ -563,6 +611,8 @@ describe("parseArgs", () => {
 	test("takes the route, ssh when none is named", () => {
 		expect(parseArgs(["--work", "/w"])).toMatchObject({ data: { route: "ssh" } });
 		expect(parseArgs(["--work", "/w", "--route", "relay"])).toMatchObject({ data: { route: "relay" } });
+		expect(parseArgs(["--work", "/w", "--route", "direct"])).toMatchObject({ data: { route: "direct" } });
+		expect(parseArgs(["--work", "/w", "--platform", "android", "--route", "direct"]).success).toBe(false);
 		expect(parseArgs(["--work", "/w", "--route", "carrier-pigeon"]).success).toBe(false);
 	});
 

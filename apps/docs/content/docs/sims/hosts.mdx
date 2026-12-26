@@ -87,19 +87,54 @@ With `--json` or without a terminal it never asks: it exits 15 (not signed in) o
 
 ## Limits the owner sets
 
-On the runner's page in the web app, an owner or admin sets limits for that runner. Each one applies to claims that come through the relay, by members. Someone sitting at the Mac, or a laptop reaching it over ssh, is never held back by them. Changes reach the runner within a minute.
+On the runner's page in the web app, an owner or admin sets limits for that runner. Each one applies to members' claims, whether they come through the relay or [straight over your tailnet](#keep-a-runner-on-your-tailnet). Someone sitting at the Mac, or a laptop reaching it over ssh, is never held back by them. Changes reach the runner within a minute.
 
 | Limit | What a member sees |
 |---|---|
-| **Max devices** | A hard cap on the sims and emulators that members hold on the runner, checked in the same step that takes the lease, so two claims racing for the last place never both get it. At the cap a claim waits out its `--wait`, then exits 7 with `NO_CAPACITY[cpu-budget]` and `this runner's device cap (2) is reached`. A cap of 0 lets nobody in. |
+| **Max devices** | A hard cap on the sims and emulators that members hold on the runner, checked in the same step that takes the lease, so two claims racing for the last place never both get it. At the cap a claim waits out its `--wait`, then exits 7 with `NO_CAPACITY[cpu-budget]` and `this runner's device cap (2) is reached`. The smallest cap is 1; to let nobody in, pause the runner. |
 | **RAM ceiling** / **CPU ceiling** | While the runner's measured use, averaged over its last three readings, is over the ceiling, claims that would boot a new device wait; a claim that reuses a booted device still goes through. After `--wait` it exits 7 with `NO_CAPACITY[memory-pressure]` (`this runner's memory ceiling (80%) is reached`) or `NO_CAPACITY[host-load]` (`this runner's CPU ceiling (70%) is reached`). A runner with no reading yet holds nothing. |
 | **Exclusive** | One person at a time. A claim is refused at once, exit 2, with `this runner is exclusive and another user is using it now: try again later` while someone else holds a device on the runner (including a person at the Mac itself) or has a claim queued ahead. Your own other laptops do not count. No names are shown. |
 | **Pause** | The relay refuses new commands and ends running ones; the runner stays connected. Members see `the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls` (exit 12). |
 | **Restrict to members** | Only the members chosen can use the runner. Everyone else, and anyone removed while connected, sees `no such runner, or you do not have access` (exit 15); a removed member's running commands end. |
 
-While a device cap, a RAM or CPU ceiling, or exclusive use is set, `golden ensure` sent through the relay is refused (exit 2, `this runner has runner limits set, so golden images are built on it by its owner only: claim a device instead`), since building a golden image boots a device outside any lease. A member's claim on such a runner also starts no background `gc`.
+While a device cap, a RAM or CPU ceiling, or exclusive use is set, a member's `golden ensure` is refused (exit 2, `this runner has runner limits set, so golden images are built on it by its owner only: claim a device instead`), since building a golden image boots a device outside any lease. A member's claim on such a runner also starts no background `gc`.
 
-Commands that come through the relay also always run with the runner's [capacity budget](/docs/sims/capacity) enforced, whatever the Mac's own setting is. So even with no limits set, a member's claim can queue when the Mac's memory or cores are fully booked.
+Members' commands also always run with the runner's [capacity budget](/docs/sims/capacity) enforced, whatever the Mac's own setting is. So even with no limits set, a member's claim can queue when the Mac's memory or cores are fully booked.
+
+## Keep a runner on your tailnet
+
+By default a member's commands reach the runner through warden's relay. If the Mac and your laptops are on the same [Tailscale](https://tailscale.com) network, you can make the runner **Tailscale only**: commands, app builds and live video then go straight from the laptop to the Mac, and none of them pass through warden's relay.
+
+The relay still decides who may connect, and the runner still reports its status to it, so the Mac needs its connection to the relay too. While that is down, nobody can use the runner.
+
+1. On the Mac, update `warden` and connect Tailscale. `warden host doctor` shows whether Tailscale is up.
+2. Let your laptops reach it in your tailnet's access rules (below).
+3. On the runner's page in the web app, an owner or admin turns on **Tailscale only**. Commands running at that moment end.
+4. On each laptop, update `warden` and connect Tailscale. Nothing else changes: `--host <name>` finds the way by itself.
+
+`warden host doctor <name>` on a laptop then checks the path. `warden host ls` shows `tailscale` for the runner.
+
+If your tailnet limits who can reach what, add a grant for the runner. This one lets every member of the tailnet reach the Macs tagged `warden-runner`:
+
+```json
+{
+  "tagOwners": { "tag:warden-runner": ["autogroup:admin"] },
+  "grants": [
+    {
+      "src": ["autogroup:member"],
+      "dst": ["tag:warden-runner"],
+      "ip": ["tcp:47600", "udp:49152-65535"]
+    }
+  ]
+}
+```
+
+- **TCP 47600** carries commands and app builds. If you set `WARDEN_DIRECT_PORT` on the Mac, use that port.
+- **UDP 49152-65535** carries live video. macOS picks a free port in that range for each stream. Without it commands work, but `warden view` falls back to screenshots.
+
+Reaching the port is not enough to run anything: each connection also needs a ticket that the runner checks with the relay.
+
+When two machines cannot connect directly, Tailscale passes the traffic through one of its own DERP relays. It stays end-to-end encrypted but is slower, and it is Tailscale's relay, not warden's. `warden host doctor <name>` says which path you have.
 
 ## What the runner reports
 
@@ -136,7 +171,9 @@ What a member sees on the laptop, and what an owner finds on the Mac. A member g
 | `the relay: the connection to the runner is too slow for this transfer` (exit 12) | The relay ended a transfer because the receiver was too far behind, for example a big app build over a slow link | Update `warden` on this Mac and on the runner: the CLI waits when the relay asks (it needs a relay that asks). Still failing: push one large build at a time, or reach the runner over ssh |
 | `Tailscale is not connected on this computer, …` (exit 12) | The runner is set to Tailscale only and this laptop is not on a tailnet | Open Tailscale, or run `tailscale up` |
 | `the runner only accepts connections over Tailscale and is not connected to it: …` (exit 12) | Tailscale is off or signed out on the runner | On the Mac: connect Tailscale, then `warden host doctor` |
-| `cannot reach the runner over Tailscale: …` (exit 12) | Nothing answered at the runner's tailnet address: it is on another tailnet, or access rules block the port | Allow your laptops the port in the message in your tailnet's access rules |
+| `cannot reach the runner over Tailscale: …` (exit 12) | Nothing answered at the runner's tailnet address: it is on another tailnet, or access rules block the port | Allow your laptops the port in the message in your [tailnet's access rules](#keep-a-runner-on-your-tailnet) |
+| `the relay: this runner only accepts connections over Tailscale: update warden and join its tailnet` (exit 12) | The runner is set to Tailscale only and this laptop's warden is too old to dial it there | Update `warden` on this laptop, and connect Tailscale |
+| `warden view` shows screenshots on a Tailscale only runner while its commands work | Your tailnet's access rules let laptops reach the command port, but not the UDP ports live video uses | Allow [UDP too](#keep-a-runner-on-your-tailnet) |
 | `the relay: …` (exit 12) | Any other refusal from the relay, in its own words, such as too many commands open at once | Do what it says; wait for your other commands on that runner to finish |
 | `warden host uplink: refused: …` (exit 2) | The runner itself refused the command: you are signed in to another organization, the command is too long, or the runner or you have too many channels open (32 per runner, 8 per person) | Switch organization with `warden login`, or wait for your other commands to finish |
 | On the Mac: `another uplink for this runner took over (is it enrolled on another Mac too?)` | The same credential connected from somewhere else; the newest connection wins and this one stops | Keep one: `warden host service stop` on the other Mac, or enroll each Mac as its own runner |
@@ -153,13 +190,13 @@ The service stops for good after any message on the Mac above (so launchd does n
 ## Runner security
 
 - **The Mac dials out.** The runner opens one outbound connection to the relay. No inbound port, no Remote Login, no ssh key exchange; `warden host doctor` suggests turning Remote Login off.
-- **Tailscale only is the one exception.** A runner an admin sets to Tailscale only also listens on its own tailnet address, port 47600 (`WARDEN_DIRECT_PORT`), and nowhere else. Your tailnet's access rules must allow laptops that port. Each connection carries a short-lived ticket that the runner checks with the relay before it runs anything. Commands and video then go over your tailnet, not through warden's relay. `warden host doctor` on the Mac says when it cannot be reached. Your laptop needs Tailscale connected too; `--host` works as before and never falls back to the relay. `warden host doctor <name>` says whether the path is direct or goes through one of Tailscale's own DERP relays, which is still encrypted but slower.
+- **Tailscale only is the one exception.** A runner an admin sets to Tailscale only also listens on its own tailnet address, port 47600 (`WARDEN_DIRECT_PORT`), and nowhere else. Your tailnet's access rules must [let laptops in](#keep-a-runner-on-your-tailnet). Each connection carries a short-lived ticket that the runner checks with the relay before it runs anything. Commands and video then go over your tailnet, not through warden's relay. `warden host doctor` on the Mac says when it cannot be reached. Your laptop needs Tailscale connected too; `--host` works as before and never falls back to the relay. `warden host doctor <name>` says whether the path is direct or goes through one of Tailscale's own DERP relays, which is still encrypted but slower.
 - **The relay checks who you are.** A member's command reaches the runner only with a valid `warden login` session, in the runner's organization, with access to that runner. The runner checks again that the organization matches the one it enrolled in.
 - **Commands are limited to an allow-list.** A member can claim, heartbeat, release and list their own leases, drive and stream the devices they hold, send an app build, and run the `warden host run` commands below. Each command takes only the flags on its list; anything else exits 2 with `refused: …`. Nothing is run through a shell.
 - **Each member's leases are theirs.** On the runner, an owner is the member, on their laptop, in their organization. Nobody can release, drive or read another member's device or perf session, and messages show other people as a short hash, never by name.
 - **Uploads are checked and capped.** An app build is accepted only as a plain archive of files and directories (no links), up to 4 GiB and 100,000 entries, and kept only if its contents match the hash the laptop sent.
 - **The credential is the Mac's only secret.** It lives in a 0600 file, is never printed, and an owner or admin can revoke it from the web app at any time, which stops the runner.
-- **Activity is recorded.** An owner or admin sees the runner's activity in the web app: enrollments, limit and access changes, pauses, and each command a member ran through the relay (its name, how long it took and the bytes each way; not its arguments).
+- **Activity is recorded.** An owner or admin sees the runner's activity in the web app: enrollments, limit and access changes, pauses, and each command a member ran (its name, how long it took and the bytes each way; not its arguments).
 
 ## Cost and license
 

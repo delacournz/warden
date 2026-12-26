@@ -2,7 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { connect } from "node:net";
 import { type FakeRelay, startFakeRelay } from "./relay.testing";
 import { dialRelay, dialUrl } from "./relay-dial";
-import { decodeControl, encodeData, STREAM } from "./relay-protocol";
+import {
+	DIRECT_CAP,
+	decodeControl,
+	encodeControl,
+	encodeData,
+	RELAY_PROTO,
+	type RelayControl,
+	STREAM,
+} from "./relay-protocol";
 import { serveUplink } from "./uplink";
 
 const MIB = 1024 * 1024;
@@ -58,7 +66,7 @@ afterEach(() => {
 	for (const c of cleanups.splice(0).reverse()) c();
 });
 
-function relayOf(o: { bufferMaxBytes?: number } = {}): FakeRelay {
+function relayOf(o: { bufferMaxBytes?: number; network?: "tailnet" } = {}): FakeRelay {
 	const relay = startFakeRelay({ hostToken: "host-token", userToken: "user-token", ...o });
 	cleanups.push(() => relay.stop());
 	return relay;
@@ -295,4 +303,83 @@ describe("fake relay uploads", () => {
 		expect(frames.filter((f) => f?.t === "flow")).toEqual([{ t: "flow", send: false }]);
 		expect(got.join("")).toContain("a frame to the runner would have been dropped");
 	}, 30_000);
+});
+
+describe("a Tailscale-only runner", () => {
+	const ADDR = "100.101.102.103:47600";
+
+	/** The runner's end of the uplink: what the relay told it, and a way to talk back. */
+	async function tailnetRunner(caps: string[] = [DIRECT_CAP]) {
+		const relay = relayOf({ network: "tailnet" });
+		const told: RelayControl[] = [];
+		const ws = new WebSocket(`${relay.relayUrl}/v1/hosts/uplink`, {
+			headers: { authorization: "Bearer host-token" },
+		} as unknown as string[]);
+		cleanups.push(() => ws.close());
+		ws.onmessage = (e) => {
+			const frame = typeof e.data === "string" ? decodeControl(e.data) : undefined;
+			if (frame !== undefined) told.push(frame);
+		};
+		await new Promise((opened) => {
+			ws.onopen = opened;
+		});
+		const say = (frame: RelayControl) => ws.send(encodeControl(frame));
+		say({ t: "hello", proto: RELAY_PROTO, version: "1.0.0", os: "darwin", arch: "arm64", caps });
+		const next = async (t: RelayControl["t"]) => {
+			for (let i = 0; i < 200; i++) {
+				const at = told.findIndex((f) => f.t === t);
+				if (at !== -1) return told.splice(at, 1)[0];
+				await Bun.sleep(5);
+			}
+			throw new Error(`the relay never sent ${t}`);
+		};
+		const mint = (token = "user-token") =>
+			fetch(`${relay.url}/v1/hosts/${relay.hostId}/direct-tickets`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${token}`, "x-warden-machine": "m-laptop" },
+			});
+		return { relay, say, next, mint };
+	}
+
+	test("is told so once it says it can, and gets a ticket's holder as the owner", async () => {
+		const { relay, say, next, mint } = await tailnetRunner();
+		expect(await next("policy")).toMatchObject({ network: "tailnet" });
+		expect((await mint()).status).toBe(409);
+		say({ t: "direct-ready", addr: ADDR });
+		await Bun.sleep(20);
+		expect((await mint("nobody")).status).toBe(401);
+		const { ticket, directUrl } = (await (await mint()).json()) as { ticket: string; directUrl: string };
+		expect(directUrl).toBe(`ws://${ADDR}`);
+
+		say({ t: "direct-check", id: 1, ticket, word: "claim" });
+		expect(await next("direct-grant")).toMatchObject({ id: 1, owner: { machineId: "m-laptop", org: "org-1" } });
+		say({ t: "direct-check", id: 2, ticket: `wdt_${"x".repeat(43)}`, word: "claim" });
+		expect(await next("direct-deny")).toMatchObject({ id: 2, code: "HOST_AUTH" });
+		expect(relay.directChecks).toEqual(["claim", "claim"]);
+	});
+
+	test("is never dialled through the relay", async () => {
+		const { relay } = await tailnetRunner();
+		let said = "";
+		const code = await dialRelay({
+			url: `${relay.relayUrl}/v1/hosts/${relay.hostId}/dial`,
+			token: "user-token",
+			machine: "m-laptop",
+			cmd: ["warden", "ls"],
+			stdin: new ReadableStream({ start: (c) => c.close() }),
+			out: () => {},
+			err: (c) => {
+				said += typeof c === "string" ? c : new TextDecoder().decode(c);
+			},
+		});
+		expect(code).not.toBe(0);
+		expect(said).toContain("Tailscale");
+		expect(relay.dataFrames).toEqual([]);
+	});
+
+	test("one too old for it is not told", async () => {
+		const { relay, next } = await tailnetRunner([]);
+		await expect(next("policy")).rejects.toThrow();
+		expect(relay.hostFrames.map((f) => f.t)).toEqual(["hello"]);
+	});
 });

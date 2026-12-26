@@ -1,5 +1,7 @@
+import { randomBytes } from "node:crypto";
 import type { Server, ServerWebSocket } from "bun";
 import {
+	DIRECT_CAP,
 	decodeControl,
 	decodeData,
 	encodeControl,
@@ -29,6 +31,9 @@ import {
  * It never loses a frame silently: a channel ended by rule 3 or 4, or whose frame `send` reports dropped, fails with a
  * `RELAY` error. (Past its `backpressureLimit` Bun drops the message and only says so in the return value: an upload
  * arrived with a hole in it.)
+ *
+ * `network: "tailnet"` makes the runner Tailscale only: it is told once its `hello` lists the cap, laptops get tickets
+ * at `POST /v1/hosts/<id>/direct-tickets`, each `direct-check` is answered from those, and every dial here is refused.
  */
 
 type DialRole = { role: "dial"; machine: string; ch?: number };
@@ -55,8 +60,46 @@ export type FakeRelay = {
 	hostFrames: RelayControl[];
 	/** binary frames that crossed, in order: who sent it and its size on the wire (header included) */
 	dataFrames: { from: "dial" | "host"; bytes: number }[];
+	/** the command words a Tailscale-only runner asked about, in order */
+	directChecks: string[];
 	stop: () => void;
 };
+
+const NO_LIMITS: RelayPolicy = { t: "policy", maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false };
+const TICKET_TTL_MS = 5 * 60_000;
+
+const DIRECT_ONLY: RelayControl = {
+	t: "error",
+	code: "HOST_DIRECT_ONLY",
+	message: "this runner only accepts connections over Tailscale: update warden and join its tailnet",
+};
+
+/** The relay's and the API's part in dials that go straight to the runner. */
+function directDials(owner: { user: string; org: string }, tell: (frame: RelayControl) => void) {
+	/** ticket → the machine it was made for */
+	const tickets = new Map<string, string>();
+	const checks: string[] = [];
+	let addr: string | null = null;
+	return {
+		checks,
+		onFrame(frame: RelayControl | undefined): void {
+			if (frame?.t === "direct-ready") addr = frame.addr;
+			if (frame?.t !== "direct-check") return;
+			checks.push(frame.word);
+			const machineId = tickets.get(frame.ticket);
+			if (machineId === undefined) tell({ t: "direct-deny", id: frame.id, code: "HOST_AUTH" });
+			else tell({ t: "direct-grant", id: frame.id, owner: { machineId, ...owner } });
+		},
+		mint(machine: string): Response {
+			if (addr === null)
+				return Response.json({ code: "HOST_DIRECT_UNAVAILABLE", error: "no address" }, { status: 409 });
+			const ticket = `wdt_${randomBytes(32).toString("base64url")}`;
+			tickets.set(ticket, machine);
+			const expiresAt = new Date(Date.now() + TICKET_TTL_MS).toISOString();
+			return Response.json({ ticket, expiresAt, directUrl: `ws://${addr}` });
+		},
+	};
+}
 
 export function startFakeRelay(o: {
 	hostToken: string;
@@ -68,6 +111,8 @@ export function startFakeRelay(o: {
 	/** the org stamped on every `open` (default "org-1"; null = none, like a proto 1 relay) */
 	org?: string | null;
 	policy?: RelayPolicy;
+	/** laptops reach this runner over its tailnet only */
+	network?: "tailnet";
 	/** the status `GET /v1/hosts` reports (default: online while the uplink is up, else offline) */
 	status?: "pending" | "online" | "offline" | "paused";
 	/**
@@ -95,6 +140,7 @@ export function startFakeRelay(o: {
 	const hardCapBytes = bufferMaxBytes * 4;
 	/** channels told to wait, by the direction of their data, each with the data bytes it forwarded since */
 	const held: Record<Toward, Map<number, number>> = { runner: new Map(), caller: new Map() };
+	const direct = directDials({ user, org: org ?? "org-1" }, (frame) => host?.send(encodeControl(frame)));
 	let nextCh = 1;
 	const targetOf = (ch: number, to: Toward) => (to === "runner" ? host : dialsByCh.get(ch));
 	const tell = (ch: number, to: Toward, send: boolean) => {
@@ -156,6 +202,10 @@ export function startFakeRelay(o: {
 		}
 		const c = decodeControl(message);
 		if (c !== undefined) hostFrames.push(c);
+		direct.onFrame(c);
+		if (c?.t === "hello" && o.network !== undefined && c.caps.includes(DIRECT_CAP)) {
+			host?.send(encodeControl({ ...(o.policy ?? NO_LIMITS), network: o.network }));
+		}
 		if (c?.t === "exit" && c.ch !== undefined) {
 			forward(c.ch, "caller", JSON.stringify({ t: "exit", code: c.code }));
 			dialsByCh.delete(c.ch);
@@ -206,6 +256,7 @@ export function startFakeRelay(o: {
 		status: o.status ?? (host !== undefined ? "online" : "offline"),
 		policy: { maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false },
 		version: null,
+		...(o.network !== undefined ? { network: o.network } : {}),
 		relayUrl: `ws://127.0.0.1:${server.port}`,
 		...(o.expiresAt !== undefined ? { expiresAt: o.expiresAt } : {}),
 	});
@@ -218,6 +269,10 @@ export function startFakeRelay(o: {
 	const routes = new Map<string, Route>([
 		["/v1/hosts", { token: o.userToken, serve: () => Response.json([listed()]) }],
 		["/v1/hosts/uplink", { token: o.hostToken, serve: (srv, req) => upgrade(srv, req, { role: "host" }) }],
+		[
+			`/v1/hosts/${hostId}/direct-tickets`,
+			{ token: o.userToken, serve: (_srv, req) => direct.mint(req.headers.get("x-warden-machine") ?? "") },
+		],
 	]);
 	const bearer = (req: Request) => req.headers.get("authorization")?.replace(/^Bearer /, "");
 	const dialRoute = (srv: Server<Role>, req: Request, path: string): Response | undefined => {
@@ -231,6 +286,7 @@ export function startFakeRelay(o: {
 		if (path !== `/v1/hosts/${hostId}/dial`) {
 			return refuse(srv, req, { t: "error", code: "HOST_UNKNOWN", message: "no such host, or you may not use it" });
 		}
+		if (o.network !== undefined) return refuse(srv, req, DIRECT_ONLY);
 		if (o.refuseDials !== undefined) return refuse(srv, req, o.refuseDials);
 		return upgrade(srv, req, { role: "dial", machine: req.headers.get("x-warden-machine") ?? "" });
 	};
@@ -256,7 +312,7 @@ export function startFakeRelay(o: {
 				}
 				if (ws.data.role !== "host") return;
 				host = ws;
-				if (o.policy !== undefined) ws.send(encodeControl(o.policy));
+				if (o.policy !== undefined && o.network === undefined) ws.send(encodeControl(o.policy));
 			},
 			message(ws, message) {
 				if (ws.data.role === "host") onHost(message);
@@ -280,6 +336,7 @@ export function startFakeRelay(o: {
 		dials,
 		hostFrames,
 		dataFrames,
+		directChecks: direct.checks,
 		stop: () => {
 			clearInterval(releasing);
 			server.stop(true);
