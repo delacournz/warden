@@ -23,6 +23,8 @@ export type ServiceEnv = {
 	exec: Exec;
 	/** the GUI session's user id (`process.getuid()`) */
 	uid: number;
+	/** wait between looks at a starting service (default `Bun.sleep`) */
+	sleep?: (ms: number) => Promise<void>;
 };
 
 export type ServicePaths = {
@@ -153,6 +155,20 @@ function launchctlError(verb: string, r: { exitCode: number; stdout: string; std
 	return `launchctl ${verb} failed (exit ${r.exitCode})${why ? `: ${why}` : ""}`;
 }
 
+const START_POLL_MS = 200;
+const START_POLLS = 15;
+
+/** launchctl returns before the process is up, so a service just started reads as stopped (3 s at most to come up). */
+async function startedStatus(s: ServiceEnv): Promise<ServiceState> {
+	const sleep = s.sleep ?? ((ms: number) => Bun.sleep(ms));
+	let state = await serviceStatus(s);
+	for (let i = 0; i < START_POLLS && state.kind !== "running"; i++) {
+		await sleep(START_POLL_MS);
+		state = await serviceStatus(s);
+	}
+	return state;
+}
+
 /** Load the agent into the GUI session (it starts at once: `RunAtLoad`); already loaded = restart it. */
 export async function startService(s: ServiceEnv): Promise<Result<ServiceState>> {
 	const { plist } = servicePaths(s.env);
@@ -164,7 +180,7 @@ export async function startService(s: ServiceEnv): Promise<Result<ServiceState>>
 		const kick = await s.exec(["launchctl", "kickstart", "-k", target(s.uid)]);
 		if (kick.exitCode !== 0) return err(launchctlError("kickstart", kick));
 	}
-	return ok(await serviceStatus(s));
+	return ok(await startedStatus(s));
 }
 
 /** Boot the agent out of the GUI session. It comes back at the next login while the plist stays installed. */

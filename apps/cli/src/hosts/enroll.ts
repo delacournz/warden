@@ -76,7 +76,12 @@ function fail(ctx: CommandContext, scope: string, message: string): number {
 }
 
 function serviceEnv(ctx: CommandContext, deps: EnrollDeps): ServiceEnv {
-	return { env: ctx.env, exec: ctx.exec, uid: deps.uid ?? process.getuid?.() ?? 0 };
+	return {
+		env: ctx.env,
+		exec: ctx.exec,
+		uid: deps.uid ?? process.getuid?.() ?? 0,
+		...(ctx.sleep ? { sleep: ctx.sleep } : {}),
+	};
 }
 
 const isMac = (ctx: CommandContext) => (ctx.os ?? process.platform) === "darwin";
