@@ -41,10 +41,10 @@ Example GitHub Actions workflow (macOS runner, userspace tailscaled, `TS_AUTHKEY
 |---|---|---|
 | not signed in | exit 15 `HOST_UNKNOWN`; the hint says `warden login` and names hosts already added | offers to sign in, then claims |
 | signed in, in no organization | exit 15 `HOST_UNKNOWN`; the hint says `warden org create <name>` | the same |
-| the organization has no runner you can use | exit 7 `NO_CAPACITY` (`capacityReason` `no-runner`); the hint has the add-runner link, `--host <name>` for each Mac already added over ssh, and, when the organization can rent one, `--remote` with its price | a menu: use a Mac already added over ssh, set up a Mac (opens the page, prints the steps, waits up to 20 min for the runner, then claims) or rent a hosted simulator |
+| the organization has no runner you can use | exit 7 `NO_CAPACITY` (`capacityReason` `no-runner`); the hint has the add-runner link, `--host <name>` for each Mac already added over ssh, and, when the organization can rent one, `--remote` with its price | a menu: use a Mac already added over ssh, set up a Mac (opens the page, prints the steps, waits up to 20 min for the runner saying why it still waits, then claims) or rent a hosted simulator |
 | runners exist, none can take it | exit 7, why for each runner | the same |
 
-A hosted simulator is never started unless a person picks it. As an agent, pass the hint on and ask; do not add `--remote` yourself.
+A repeated `--idempotency-key` goes back to the runner that holds its lease (also with `--host auto`), so it never leases a second device while the first is held. A hosted simulator is offered only for one device, and never started unless a person picks it. As an agent, pass the hint on and ask; do not add `--remote` yourself.
 
 ### Org runner: enroll a Mac with a one-time code (`host enroll`, no ssh keys)
 

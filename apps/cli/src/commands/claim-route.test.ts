@@ -94,6 +94,70 @@ describe("claim ios where iOS simulators cannot run", () => {
 	});
 });
 
+describe("a repeated idempotency key", () => {
+	const stat = (units: number) => ({
+		enforced: true,
+		host: { totalMemGb: 32, perfCores: 8, effCores: 4 },
+		budget: { memMb: 20000, cpu: 4.8, maxUnits: null },
+		usage: { memMb: 1000, units, ios: { booted: 0 }, android: { booted: 0 } },
+		pressure: "normal",
+		blocked: { ios: null, android: null },
+		queue: { depth: 0, byReason: {} },
+		measured: { memUsedPct: 40, cpuUsedPct: 10 },
+		activeOwners: 0,
+	});
+	const ranked = (mini: number, studio: number) => [
+		runner("mini", { capacity: stat(mini) }),
+		runner("studio", { capacity: stat(studio) }),
+	];
+	const hostOf = (ctx: TestContext) => JSON.parse(ctx.stdout.splice(0).join("")).leases[0].host;
+
+	test("goes back to the runner that holds its lease, however the runners rank now", async () => {
+		for (const argv of [
+			["ios", "--json", "--idempotency-key", "k1"],
+			["ios", "--host", "auto", "--json", "--idempotency-key", "k1"],
+		]) {
+			const s = setup(argv, { hosts: ranked(0, 4) });
+			expect(await claimCommand.run(s.ctx)).toBe(0);
+			expect(hostOf(s.ctx)).toBe("mini");
+			s.server.hosts = ranked(4, 0);
+			expect(await claimCommand.run(s.ctx)).toBe(0);
+			expect(hostOf(s.ctx)).toBe("mini");
+			expect(s.ctx.db.listLeases()).toHaveLength(1);
+		}
+	});
+
+	test("picks again once the lease is gone or stale, for another key, and for another owner", async () => {
+		const first = () => setup(["ios", "--json", "--idempotency-key", "k1"], { hosts: ranked(0, 4) });
+		const released = first();
+		expect(await claimCommand.run(released.ctx)).toBe(0);
+		released.ctx.db.deleteLeases(released.ctx.db.listLeases().map((l) => l.id));
+		const stale = first();
+		expect(await claimCommand.run(stale.ctx)).toBe(0);
+		stale.ctx.now = () => 1_000_000 + 24 * 60 * 60_000;
+		const otherKey = first();
+		expect(await claimCommand.run(otherKey.ctx)).toBe(0);
+		otherKey.ctx.argv = ["ios", "--json", "--idempotency-key", "k2"];
+		const otherOwner = first();
+		expect(await claimCommand.run(otherOwner.ctx)).toBe(0);
+		otherOwner.ctx.env = { ...otherOwner.ctx.env, WARDEN_SESSION_ID: "s2" };
+		for (const s of [released, stale, otherKey, otherOwner]) {
+			s.server.hosts = ranked(4, 0);
+			const before = s.dials().length;
+			await claimCommand.run(s.ctx);
+			expect(s.dials()[before]?.join(" ")).toContain("h-studio");
+		}
+	});
+
+	test("a key used on a runner is not taken for a claim on this machine", async () => {
+		const s = setup(["ios", "--json", "--idempotency-key", "k1"], { hosts: [runner("mini")] });
+		expect(await claimCommand.run(s.ctx)).toBe(0);
+		const owner = { kind: "agent", sessionId: "s1", cwd: "" } as const;
+		const { ownerKey } = await import("@delacour/warden-core/store");
+		expect(s.ctx.db.getClaimKey(ownerKey(owner), "k1")).toBeUndefined();
+	});
+});
+
 describe("claims that are never routed", () => {
 	test("a Mac claims its own simulators: no API call", async () => {
 		const { ctx, paths, dials } = setup(["ios", "--no-wait"], { os: "darwin", hosts: [runner("mini")] });
@@ -166,6 +230,58 @@ describe("no runner set up", () => {
 		expect(s.errText()).toContain("owner or admin");
 		expect(polls).toBe(2);
 		expect(s.dials()[0]?.join(" ")).toContain("h-mini");
+	});
+
+	test("set up a Mac: the enroll command names an API that is not the default", async () => {
+		const enroll = async (api: string) => {
+			const s = setup(["ios"], { ui: { select: ["setup"] } });
+			s.ctx.env = { ...s.ctx.env, WARDEN_API_URL: api };
+			s.ctx.sleep = async () => {
+				s.server.hosts = [runner("mini")];
+			};
+			expect(await claimCommand.run(s.ctx)).toBe(0);
+			return s.errText();
+		};
+		expect(await enroll("https://api.staging.warden.test")).toContain(
+			"warden host enroll --api https://api.staging.warden.test"
+		);
+		expect(await enroll("https://api.warden.co.nz")).not.toContain("--api");
+	});
+
+	test("set up a Mac: says why it still waits, and why it gave up", async () => {
+		const s = setup(["ios"], { ui: { select: ["setup"] } });
+		let now = 1_000_000;
+		s.ctx.now = () => now;
+		s.ctx.sleep = async (ms) => {
+			now += ms * 60;
+			s.server.hosts = [runner("mini", { status: "paused" })];
+		};
+		expect(await claimCommand.run(s.ctx)).toBe(7);
+		const why = "mini: paused by an organization admin";
+		expect(s.ui.events.filter((e) => e.startsWith("spin:") && e.includes(why))).toHaveLength(1);
+		expect(s.errText()).toContain(why);
+	});
+
+	test("set up a Mac: a session that ends stops the wait at once", async () => {
+		const s = setup(["ios"], { ui: { select: ["setup"] } });
+		let polls = 0;
+		s.ctx.sleep = async () => {
+			polls++;
+			if (polls > 5) throw new Error("still waiting");
+			s.server.token = "another";
+		};
+		expect(await claimCommand.run(s.ctx)).toBe(15);
+		expect(polls).toBe(1);
+		expect(s.errText()).toContain("warden login");
+	});
+
+	test("more than one device: renting, which takes one, is neither offered nor hinted", async () => {
+		const asked = setup(["ios", "--count", "2"], { ui: { select: ["remote"] } });
+		expect(await claimCommand.run(asked.ctx)).toBe(1);
+		expect(asked.ui.events).toContain("cancelled: Aborted.");
+		const silent = setup(["ios", "--count", "2", "--json"]);
+		expect(await claimCommand.run(silent.ctx)).toBe(7);
+		expect(JSON.parse(silent.ctx.stdout.join("")).error.hint).not.toContain("--remote");
 	});
 
 	test("set up a Mac: a dropped poll is tried again", async () => {
