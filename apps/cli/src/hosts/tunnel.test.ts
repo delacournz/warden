@@ -117,6 +117,8 @@ describe("openTunnel", () => {
 		const proc = fakeProc([]);
 		const r = await openTunnel(ctx, "mac", 8085, { spawn: proc.spawn, remotePort: 8081 });
 		expect(!r.success && r.error).toContain("port 8081 is in use on mac");
+		// an earlier session of the caller that lost its connection is the likely holder: the message says so
+		expect(!r.success && r.error).toContain("lost its connection");
 		expect(proc.state.argv).toEqual([]);
 		expect(remotes.at(-1)).toEqual(["port", "release", "--lease", "P1", "--json"]);
 	});
