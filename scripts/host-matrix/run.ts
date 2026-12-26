@@ -5,15 +5,24 @@
  * `host-matrix.json`, `logs/` and the spec's results under `--work`. For CI (`.github/workflows/host-matrix.yml`): it
  * boots a simulator. The `app-dev` cell never builds: `--seed-builds` must hold the example app's dev client.
  *
- * `bun scripts/host-matrix/run.ts --work <dir> [--seed-builds <dir>] [--deadline-min <n>]`
+ * `--route relay` reaches the host through the relay instead of ssh: the fake relay of the CLI's tests in this process,
+ * a real `warden host uplink` on the host side and `host add --cloud` on the laptop. Same cells, plus `dev --host`,
+ * which is refused on a relayed host.
+ *
+ * `bun scripts/host-matrix/run.ts --work <dir> [--route ssh|relay] [--seed-builds <dir>] [--deadline-min <n>]`
  */
+import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import type { HostRecord } from "@delacour/warden-core/hosts/registry";
+import { openStore } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
+import { saveEnrollment, uplinkTokenPath, writeCredential } from "../../apps/cli/src/hosts/enroll-store";
+import { startFakeRelay } from "../../apps/cli/src/hosts/relay.testing";
 import { wardenArgv } from "../../apps/cli/src/hosts/remote";
 import { sshArgv } from "../../apps/cli/src/hosts/ssh";
+import { RELAY_NO_TUNNEL } from "../../apps/cli/src/hosts/tunnel";
 import { pngSize } from "../../apps/cli/src/hosts/view-page";
 import { HOST_ENV_FILE, HOST_ENV_MARKER, hostEnvFile } from "./host-env";
 import {
@@ -50,7 +59,27 @@ export type MatrixFs = {
 	chmod(path: string, mode: number): void;
 };
 
+/** How the laptop reaches the host: a user-level sshd, or the relay. */
+export type Route = "ssh" | "relay";
+
+export type Relay = {
+	/** also the `WARDEN_API_URL` that lists the host */
+	url: string;
+	relayUrl: string;
+	hostId: string;
+	/** the host's uplink has said hello */
+	connected(): boolean;
+	stop(): void;
+};
+
+export type RelayIdentity = { name: string; hostToken: string; userToken: string };
+
+export type Enrollment = { hostId: string; organizationId: string; apiUrl: string; relayUrl: string };
+
 export type Deps = {
+	relay: { start(identity: RelayIdentity): Relay };
+	/** what `warden host enroll` leaves on a host, without a warden-api to make a code */
+	enroll(home: string, pin: Enrollment, token: string): void;
 	run(argv: readonly string[], opts: RunOptions): Promise<RunResult>;
 	spawn(argv: readonly string[], opts: { env: Record<string, string>; cwd: string }): Child;
 	fetchBytes(url: string, timeoutMs: number): Promise<Result<Uint8Array>>;
@@ -66,6 +95,7 @@ export type MatrixConfig = {
 	workDir: string;
 	bun: string;
 	env: Record<string, string | undefined>;
+	route: Route;
 	/** a `$WARDEN_HOME/builds` whose cached app builds the laptop side starts with */
 	seedBuilds?: string;
 	/** aborting skips to cleanup */
@@ -76,8 +106,10 @@ const HOST = "loop";
 const BUNDLE_ID = "nz.co.delacour.warden.example";
 const SPEC = "./e2e/app/onboarding.e2e.ts";
 const MINUTE = 60_000;
+/** the fake relay stamps every dial with it, and the uplink refuses any other */
+const ORGANIZATION = "org-1";
 
-export const CELLS: readonly CellDef[] = [
+const CELLS: readonly CellDef[] = [
 	{ id: "host-key", needs: [] },
 	{ id: "attach", needs: ["host-key"] },
 	{ id: "host-add", needs: ["attach"] },
@@ -98,6 +130,13 @@ export const CELLS: readonly CellDef[] = [
 	{ id: "device-gone", needs: [], cleanup: true },
 	{ id: "attach-stop", needs: [], cleanup: true },
 ];
+
+/** The ssh cells; over the relay also `dev --host`, before the cleanup cells. */
+export function cellsFor(route: Route): readonly CellDef[] {
+	if (route === "ssh") return CELLS;
+	const at = CELLS.findIndex((c) => c.cleanup);
+	return [...CELLS.slice(0, at), { id: "dev-refused", needs: ["claim"] }, ...CELLS.slice(at)];
+}
 
 /** The JSON document a `--json` command printed, or undefined (none, or not all of it yet). */
 export function parseJson(text: string): unknown {
@@ -139,6 +178,7 @@ type State = {
 	hostKey?: string;
 	claimTried: boolean;
 	lease?: Lease;
+	relay?: Relay;
 };
 
 /** Every cell's implementation over one run's dirs, envs and state. */
@@ -166,7 +206,8 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 		DO_NOT_TRACK: "1",
 	};
 	const realPath = config.env.PATH ?? "/usr/bin:/bin";
-	const laptopEnv = { ...common, WARDEN_HOME: paths.laptop, PATH: `${paths.shim}:${realPath}` };
+	const relayed = config.route === "relay";
+	const laptopEnv: Record<string, string> = { ...common, WARDEN_HOME: paths.laptop, PATH: `${paths.shim}:${realPath}` };
 	const hostEnv = { ...common, WARDEN_HOME: paths.host, PATH: realPath, [HOST_ENV_MARKER]: "1" };
 	const state: State = { claimTried: false };
 	let cell: CellId = "host-key";
@@ -213,6 +254,48 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 		}
 	}
 
+	/** Wait for the host's uplink to reach the fake relay. */
+	async function awaitUplink(child: Child, relay: Relay): Promise<Outcome> {
+		const deadline = deps.now() + MINUTE;
+		while (!relay.connected()) {
+			const code = child.exitCode();
+			if (code !== undefined) return fail(`host uplink exited ${code}: ${tail(child.stderr())}`);
+			if (deps.now() > deadline || config.signal?.aborted) return fail(`no uplink in time: ${tail(child.stderr())}`);
+			await deps.sleep(200);
+		}
+		return pass("uplink connected");
+	}
+
+	/** The relay's stand-in for a laptop key and grant: a session for the laptop, a credential for the host. */
+	function enrollOnRelay(): Outcome {
+		const [hostToken, userToken] = [randomBytes(16).toString("hex"), randomBytes(16).toString("hex")];
+		const relay = deps.relay.start({ name: HOST, hostToken, userToken });
+		state.relay = relay;
+		const { hostId, url: apiUrl, relayUrl } = relay;
+		deps.enroll(paths.host, { hostId, organizationId: ORGANIZATION, apiUrl, relayUrl }, hostToken);
+		Object.assign(laptopEnv, { WARDEN_API_URL: apiUrl, WARDEN_TOKEN: userToken });
+		return pass("enrolled on the fake relay");
+	}
+
+	async function uplink(): Promise<Outcome> {
+		if (!state.relay) return fail("no relay");
+		// the default path, named so the process line says which work dir it belongs to (the CI leftover check reads it)
+		const tokenFile = uplinkTokenPath({ WARDEN_HOME: paths.host });
+		const child = deps.spawn([bun, hostCli, "host", "uplink", "--token-file", tokenFile], { env: hostEnv, cwd: root });
+		state.attach = child;
+		return awaitUplink(child, state.relay);
+	}
+
+	async function addHost(args: readonly string[]): Promise<Outcome> {
+		const added = await warden(["host", "add", HOST, ...args]);
+		if (added.code !== 0) return fail(errorOf(added));
+		const version = text(parseJson(added.stdout), "warden");
+		if (version) return pass(`warden ${version}`);
+		// `add` exits 0 and drops why the served `warden version` failed; `doctor` says it
+		const why = await warden(["host", "doctor", HOST]);
+		return fail(`the host answered no warden version; host doctor ${errorOf(why)}`);
+	}
+
 	async function stop(child: Child): Promise<boolean> {
 		child.kill("SIGTERM");
 		const gone = await Promise.race([child.exited.then(() => true), deps.sleep(15_000).then(() => false)]);
@@ -246,11 +329,13 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 
 	const steps: Record<CellId, () => Promise<Outcome>> = {
 		"host-key": async () => {
+			if (relayed) return enrollOnRelay();
 			const result = await warden(["host", "key"]);
 			state.publicKey = text(parseJson(result.stdout), "publicKey");
 			return result.code === 0 && state.publicKey ? pass() : fail(errorOf(result));
 		},
 		attach: async () => {
+			if (relayed) return uplink();
 			const argv = [bun, hostCli, "host", "attach", "--grant", state.publicKey ?? "", "--as", HOST];
 			// `--for` is the backstop when this script is killed outright
 			const child = deps.spawn([...argv, "--for", "45m", "--json"], { env: hostEnv, cwd: root });
@@ -266,26 +351,12 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			return pass(`port ${up.data.port}`);
 		},
 		"host-add": async () => {
+			if (relayed) return addHost(["--cloud", "--host-id", state.relay?.hostId ?? ""]);
 			const who = await exec(["id", "-un"]);
 			const user = who.stdout.trim();
 			if (who.code !== 0 || user === "") return fail(errorOf(who));
 			const target = `${user}@127.0.0.1:${state.port}`;
-			const added = await warden([
-				"host",
-				"add",
-				HOST,
-				"--ssh",
-				target,
-				"--host-key",
-				state.hostKey ?? "",
-				"--granted",
-			]);
-			if (added.code !== 0) return fail(errorOf(added));
-			const version = text(parseJson(added.stdout), "warden");
-			if (version) return pass(`warden ${version}`);
-			// `add` exits 0 and drops why the served `warden version` failed; `doctor` says it
-			const why = await warden(["host", "doctor", HOST]);
-			return fail(`the host answered no warden version; host doctor ${errorOf(why)}`);
+			return addHost(["--ssh", target, "--host-key", state.hostKey ?? "", "--granted"]);
 		},
 		"host-doctor": async () => passIf(await warden(["host", "doctor", HOST])),
 		claim: async () => {
@@ -340,6 +411,8 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			const driver = sshArgv(host, wardenArgv(host, ["__driver-serve", "--lease", lease.remoteId]), {
 				home: paths.laptop,
 				control: false,
+				// a relayed host is dialled by a warden, and "this one" would be this script
+				dialer: [bun, cli],
 			});
 			const result = await exec(
 				[bun, "test", "--preload", "@delacour/warden-e2e/preload", "--timeout", "150000", SPEC],
@@ -389,6 +462,12 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			const hash = text(parseJson(result.stdout), "hash");
 			return result.code === 0 && hash?.endsWith(":dev") ? pass(hash) : fail(errorOf(result));
 		},
+		"dev-refused": async () => {
+			// refused before it claims or starts Metro; anything else means this cell must now expect a bundle
+			const result = await warden(["dev", "ios", "--host", HOST]);
+			const refused = result.code !== 0 && `${result.stdout}${result.stderr}`.includes(RELAY_NO_TUNNEL);
+			return refused ? pass("refused") : fail(`dev --host was not refused as relayed: ${errorOf(result)}`);
+		},
 		release: async () => {
 			if (!state.claimTried) return skip("nothing was claimed");
 			const lease = state.lease;
@@ -421,19 +500,26 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			return result.stdout.includes(state.lease.udid) ? fail(`${state.lease.udid} is still booted`) : pass();
 		},
 		"attach-stop": async () => {
-			const serveLog = join(paths.host, "attach", "serve.log");
-			if (deps.fs.exists(serveLog)) deps.fs.write(join(paths.logs, "host-serve.log"), deps.fs.read(serveLog));
-			const child = state.attach;
-			if (!child) return skip("host attach never started");
-			const gone = await stop(child);
-			deps.fs.write(join(paths.logs, "attach-stderr.log"), child.stderr());
-			if (!gone) return fail("host attach did not stop on SIGTERM");
-			if (state.port !== undefined && (await deps.portOpen(state.port))) {
-				return fail(`sshd still listens on ${state.port}`);
-			}
-			return pass();
+			const outcome = await stopHost();
+			state.relay?.stop();
+			return outcome;
 		},
 	};
+
+	/** Stop the sshd or the uplink, keeping what it logged. */
+	async function stopHost(): Promise<Outcome> {
+		const serveLog = join(paths.host, "attach", "serve.log");
+		if (deps.fs.exists(serveLog)) deps.fs.write(join(paths.logs, "host-serve.log"), deps.fs.read(serveLog));
+		const child = state.attach;
+		if (!child) return skip("the host side never started");
+		const gone = await stop(child);
+		deps.fs.write(join(paths.logs, "attach-stderr.log"), child.stderr());
+		if (!gone) return fail(`host ${relayed ? "uplink" : "attach"} did not stop on SIGTERM`);
+		if (state.port !== undefined && (await deps.portOpen(state.port))) {
+			return fail(`sshd still listens on ${state.port}`);
+		}
+		return pass();
+	}
 
 	/** Start the laptop with the cached app builds, so the push cells do not build from source. */
 	async function seed(): Promise<void> {
@@ -462,7 +548,7 @@ export async function runMatrix(deps: Deps, config: MatrixConfig): Promise<{ cel
 	steps.prepare();
 	write();
 	await steps.seed();
-	const cells = await runCells(CELLS, (id) => steps.run(id), {
+	const cells = await runCells(cellsFor(config.route), (id) => steps.run(id), {
 		now: deps.now,
 		aborted,
 		onResult: (cell) => {
@@ -476,25 +562,39 @@ export async function runMatrix(deps: Deps, config: MatrixConfig): Promise<{ cel
 	return { cells, exitCode: exitCodeOf(cells, aborted()) };
 }
 
-export type Args = { workDir: string; seedBuilds?: string; deadlineMin: number };
+export type Args = { workDir: string; route: Route; seedBuilds?: string; deadlineMin: number };
 
-export function parseArgs(argv: readonly string[]): Result<Args> {
-	const values: { work?: string; seed?: string; deadline: number } = { deadline: 35 };
+const FLAGS = ["--work", "--route", "--seed-builds", "--deadline-min"] as const;
+type Flag = (typeof FLAGS)[number];
+
+const isFlag = (word: string | undefined): word is Flag => FLAGS.some((flag) => flag === word);
+const isRoute = (word: string): word is Route => word === "ssh" || word === "relay";
+
+function flagValues(argv: readonly string[]): Result<Partial<Record<Flag, string>>> {
+	const values: Partial<Record<Flag, string>> = {};
 	for (let i = 0; i < argv.length; i += 2) {
 		const [flag, value] = [argv[i], argv[i + 1]];
 		if (value === undefined) return err(`${flag}: needs a value`);
-		if (flag === "--work") values.work = value;
-		else if (flag === "--seed-builds") values.seed = value;
-		else if (flag === "--deadline-min") values.deadline = Number(value);
-		else return err(`unknown flag ${flag}`);
+		if (!isFlag(flag)) return err(`unknown flag ${flag}`);
+		values[flag] = value;
 	}
-	if (values.work === undefined) return err("--work <dir> is required");
-	if (!Number.isFinite(values.deadline) || values.deadline <= 0) return err("--deadline-min: a number of minutes");
-	return ok({
-		workDir: values.work,
-		deadlineMin: values.deadline,
-		...(values.seed !== undefined ? { seedBuilds: values.seed } : {}),
-	});
+	return ok(values);
+}
+
+export function parseArgs(argv: readonly string[]): Result<Args> {
+	const values = flagValues(argv);
+	if (!values.success) return values;
+	const {
+		"--work": workDir,
+		"--route": route = "ssh",
+		"--seed-builds": seed,
+		"--deadline-min": min = "35",
+	} = values.data;
+	if (workDir === undefined) return err("--work <dir> is required");
+	if (!isRoute(route)) return err("--route: ssh or relay");
+	const deadlineMin = Number(min);
+	if (!Number.isFinite(deadlineMin) || deadlineMin <= 0) return err("--deadline-min: a number of minutes");
+	return ok({ workDir, route, deadlineMin, ...(seed !== undefined ? { seedBuilds: seed } : {}) });
 }
 
 /** Collect a stream as it arrives, so a child's output can be read while it runs. */
@@ -507,8 +607,28 @@ function collect(stream: ReadableStream<Uint8Array>): { text: () => string; done
 	return { text: () => seen, done };
 }
 
+/** The relay of the CLI's own tests, as this process's server. */
+function startRelay({ name, hostToken, userToken }: RelayIdentity): Relay {
+	const relay = startFakeRelay({ name, hostToken, userToken, org: ORGANIZATION });
+	return {
+		url: relay.url,
+		relayUrl: relay.relayUrl,
+		hostId: relay.hostId,
+		connected: () => relay.hostFrames.some((f) => f.t === "hello"),
+		stop: relay.stop,
+	};
+}
+
 function realDeps(): Deps {
 	return {
+		relay: { start: startRelay },
+		enroll(home, pin, token) {
+			const env = { WARDEN_HOME: home };
+			writeCredential(env, token);
+			const store = openStore(join(home, "warden.db"));
+			saveEnrollment({ env, store: () => store }, { ...pin, enrolledAt: Date.now() });
+			store.close();
+		},
 		async run(argv, opts) {
 			try {
 				const child = Bun.spawn([...argv], {
@@ -598,6 +718,7 @@ async function main(argv: readonly string[]): Promise<number> {
 	const { cells, exitCode } = await runMatrix(deps, {
 		root: resolve(import.meta.dir, "..", ".."),
 		workDir: resolve(args.data.workDir),
+		route: args.data.route,
 		bun: process.execPath,
 		env: process.env,
 		signal: abort.signal,
@@ -605,7 +726,7 @@ async function main(argv: readonly string[]): Promise<number> {
 	});
 	clearTimeout(deadline);
 	const summary = process.env.GITHUB_STEP_SUMMARY;
-	if (summary) appendFileSync(summary, `## host matrix\n\n${summaryMarkdown(cells)}`);
+	if (summary) appendFileSync(summary, `## host matrix (${args.data.route})\n\n${summaryMarkdown(cells)}`);
 	return exitCode;
 }
 

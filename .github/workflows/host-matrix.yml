@@ -1,7 +1,8 @@
-# The runner as its own warden host over a user-level sshd (loopback, a `WARDEN_HOME` per side): claim → push → drive →
-# one spec → view frame → dev-client push → release on a real simulator, one result cell each
-# (scripts/host-matrix/run.ts). The summary table and `host-matrix.json` name the cell that failed. Nightly, by hand, and
-# on pull requests that touch the host paths. Not a required check, and not part of signoff.
+# The runner as its own warden host (loopback, a `WARDEN_HOME` per side): claim → push → drive → one spec → view frame →
+# dev-client push → release on a real simulator, one result cell each (scripts/host-matrix/run.ts). Two legs: `ssh` (a
+# user-level sshd) and `relay` (the CLI tests' fake relay, a real `host uplink`; also `dev --host`, refused there). The
+# `summary` job shows them side by side; each leg's `host-matrix.json` names the cell that failed. Nightly, by hand, and on
+# pull requests that touch the host paths. Not a required check, and not part of signoff.
 #
 # The app comes from the e2e action with `build-only`, so e2e.yml's build caches are restored (never saved here).
 # Runner and fork rule as in e2e.yml.
@@ -22,6 +23,7 @@ on:
       - apps/cli/src/hosts/**
       - apps/cli/src/commands/host*.ts
       - apps/cli/src/commands/driver-serve.ts
+      - apps/cli/src/commands/relay-dial.ts
       - packages/core/src/hosts/**
       - packages/e2e/src/driver/remote/**
       - scripts/host-matrix/**
@@ -40,6 +42,11 @@ concurrency:
 
 jobs:
   loopback:
+    name: loopback (${{ matrix.route }})
+    strategy:
+      fail-fast: false
+      matrix:
+        route: [ssh, relay]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ inputs.runner || vars.WARDEN_E2E_RUNNER || 'xcode-27' }}
     # A cold native build (~70 min, warden stops it at 90) + a cold dev client (45) + the matrix's 45 min.
@@ -106,7 +113,7 @@ jobs:
           save-cache: "false"
           artifacts: none
           warden-version: none
-          artifact-name: host-matrix-build
+          artifact-name: host-matrix-build-${{ matrix.route }}
 
       # The `app-dev` cell pushes the example app's Debug dev client and never builds it: built here into a cache only
       # this workflow writes (the simulator builds above are e2e.yml's), keyed on the native fingerprint and the build script.
@@ -153,10 +160,11 @@ jobs:
       - name: Run the host matrix
         timeout-minutes: 45
         run: |
-          bun scripts/host-matrix/run.ts --work "$HM_WORK" \
+          bun scripts/host-matrix/run.ts --work "$HM_WORK" --route "${{ matrix.route }}" \
             --seed-builds "$HOME/.warden/builds" --deadline-min 40
 
-      # Also when the matrix was killed before its own cleanup cells: no attach sshd and no booted claimed simulator.
+      # Also when the matrix was killed before its own cleanup cells: no attach sshd, no uplink and no booted claimed
+      # simulator.
       - name: Check nothing was left running
         if: always()
         run: |
@@ -167,6 +175,11 @@ jobs:
           if pgrep -f "$work/host/attach/sshd_config" > /dev/null; then
             pkill -f "$work/host/attach/sshd_config" || true
             echo "::error title=host-matrix::the attach sshd was still running"
+            exit 1
+          fi
+          if pgrep -f "host uplink --token-file $work/host/" > /dev/null; then
+            pkill -f "host uplink --token-file $work/host/" || true
+            echo "::error title=host-matrix::the relay uplink was still running"
             exit 1
           fi
           udid=$(cat "$work/claimed-udid" 2>/dev/null || true)
@@ -181,7 +194,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: host-matrix
+          name: host-matrix-${{ matrix.route }}
           path: |
             ${{ env.HM_WORK }}/host-matrix.json
             ${{ env.HM_WORK }}/logs
@@ -196,3 +209,41 @@ jobs:
         if: always()
         run: |
           case "${HM_WORK:-}" in /tmp/hm.*) rm -rf "$HM_WORK" ;; esac
+
+  summary:
+    needs: [loopback]
+    # skipped with the legs (a pull request from a fork)
+    if: always() && needs.loopback.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      # a leg that died before uploading shows as `no report`
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: host-matrix-ssh
+          path: ${{ runner.temp }}/legs/ssh
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: host-matrix-relay
+          path: ${{ runner.temp }}/legs/relay
+
+      - name: Show the legs side by side
+        run: |
+          {
+            echo "## host matrix"
+            echo
+            bun scripts/host-matrix/summary.ts \
+              "ssh=$RUNNER_TEMP/legs/ssh/host-matrix.json" \
+              "relay=$RUNNER_TEMP/legs/relay/host-matrix.json"
+          } >> "$GITHUB_STEP_SUMMARY"
