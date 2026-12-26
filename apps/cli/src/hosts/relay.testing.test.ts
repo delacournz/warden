@@ -23,6 +23,8 @@ process.exit(await dialRelay({ url, token: "user-token", machine: "m-laptop", cm
 /**
  * The real uplink in its own process (the relay's event loop must keep sending while the runner lags), each channel
  * slow to take a frame. A channel exits 0 only when as many MiB came through as its command's last word says.
+ * A 1 MiB chunk is a full frame and a few bytes over: only the full one is slow, else eight uploads outlast their test
+ * on a CI Mac. Smaller uploads are no way to save time: they miss a sender that reads a request to wait too late.
  */
 const SLOW_UPLINK = `
 const [relayUrl, module] = process.argv.slice(1);
@@ -40,7 +42,7 @@ await serveUplink({
 		let finish;
 		const exited = new Promise((resolve) => { finish = resolve; });
 		return {
-			write: (c) => { received += c.byteLength; Bun.sleepSync(5); },
+			write: (c) => { received += c.byteLength; if (c.byteLength > 1024) Bun.sleepSync(5); },
 			end: () => finish(received === expected ? 0 : 3),
 			kill: () => finish(137),
 			stdout: empty(),
