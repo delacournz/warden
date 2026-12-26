@@ -374,3 +374,14 @@ describe("repo policy files", () => {
 		}
 	});
 });
+
+describe("locked dependency versions", () => {
+	test("the zod the CLI bundles is 4.6.6 or newer", () => {
+		const locked = /^ {4}"zod": \["zod@(\d+)\.(\d+)\.(\d+)"/m.exec(readFileSync(join(ROOT, "bun.lock"), "utf8"));
+		const [major, minor, patch] = (locked ?? []).slice(1).map(Number);
+		expect([major, minor, patch].every(Number.isInteger)).toBe(true);
+		const atLeast = [4, 6, 6];
+		const cmp = [major, minor, patch].map((n, i) => (n ?? 0) - (atLeast[i] ?? 0)).find((d) => d !== 0) ?? 0;
+		expect(cmp).toBeGreaterThanOrEqual(0);
+	});
+});

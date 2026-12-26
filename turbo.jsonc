@@ -140,7 +140,7 @@
 		// package.json, the changeset config and the workflows; workflows.test reads .github/workflows;
 		// e2e-action.test runs .github/actions/e2e/artifacts.sh and reads its action.yml;
 		// repo-hardening.test runs evidence.sh and reads dependabot.yml, CODEOWNERS, SECURITY.md, the
-		// docs Dockerfile, the EAS workflows and the bench's EAS script.
+		// docs Dockerfile, the EAS workflows, the bench's EAS script and bun.lock.
 		"@delacour/warden-release#typecheck": {
 			"dependsOn": ["transit", "@delacour/warden#transit"],
 			"cache": true,
@@ -164,7 +164,8 @@
 				"$TURBO_ROOT$/SECURITY.md",
 				"$TURBO_ROOT$/apps/docs/Dockerfile",
 				"$TURBO_ROOT$/apps/example/.eas/workflows/**",
-				"$TURBO_ROOT$/packages/e2e-bench/scripts/eas-bench.sh"
+				"$TURBO_ROOT$/packages/e2e-bench/scripts/eas-bench.sh",
+				"$TURBO_ROOT$/bun.lock"
 			]
 		},
 
