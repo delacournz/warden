@@ -462,6 +462,19 @@ jobs:
           retention-days: 7
           overwrite: true
 
+      # the laptop job stops waiting for a host that will not come
+      - name: Say the host failed
+        if: failure() || cancelled()
+        run: date > "$RUNNER_TEMP/host-failed.txt"
+
+      - name: Publish that the host failed
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tailnet-host-failed-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/host-failed.txt
+          retention-days: 1
+
   tailnet-laptop:
     needs: [tailnet-gate]
     if: needs.tailnet-gate.outputs.enabled == 'true'
@@ -527,8 +540,11 @@ jobs:
 
       - name: Wait for the host
         timeout-minutes: 45
+        # both artifacts are named by run attempt: rerun all jobs, never only the failed ones, or no host answers
         run: |
-          until gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "tailnet-host-add-$GITHUB_RUN_ATTEMPT" -D "$RUNNER_TEMP/host-add" >/dev/null 2>&1; do
+          fetch() { gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "tailnet-$1-$GITHUB_RUN_ATTEMPT" -D "$RUNNER_TEMP/$1" >/dev/null 2>&1; }
+          until fetch host-add; do
+            if fetch host-failed; then echo "the host job failed before it published its host" >&2; exit 1; fi
             sleep 15
           done
           echo "::add-mask::$(sed -n 's/.*@\([0-9.]*\):.*/\1/p' "$RUNNER_TEMP/host-add/host-add.txt")"
