@@ -5,12 +5,14 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
+	readFileSync,
 	readlinkSync,
 	rmdirSync,
 	rmSync,
 	statSync,
 	symlinkSync,
 	utimesSync,
+	writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { wardenHome } from "@delacour/warden-core/store";
@@ -172,12 +174,12 @@ export function pruneUploads(home: string, now: number, keepMs = UPLOAD_KEEP_MS,
 	if (!existsSync(root)) return [];
 	const removed: string[] = [];
 	for (const entry of readdirSync(root)) {
-		if (entry === keep) continue;
+		if (entry === keep || entry === LEDGER) continue;
 		const path = join(root, entry);
 		try {
 			const keepFor = entry.startsWith(".") ? Math.min(keepMs, UPLOAD_SCRATCH_KEEP_MS) : keepMs;
 			if (now - statSync(path).mtimeMs <= keepFor) continue;
-			rmSync(path, { recursive: true, force: true });
+			removeUpload(home, entry);
 			removed.push(entry);
 		} catch {
 			// gone meanwhile, or not ours to read: leave it
@@ -187,18 +189,129 @@ export function pruneUploads(home: string, now: number, keepMs = UPLOAD_KEEP_MS,
 }
 
 /**
+ * How much one caller's uploads, and everybody's, may hold on a host. A caller keeps four full-size builds
+ * ({@link UPLOAD_MAX_BYTES}; dozens of real ones) and the host sixteen, so looping `__host-recv` with new content
+ * cannot fill its disk.
+ */
+export const UPLOAD_OWNER_BYTES = 4 * UPLOAD_MAX_BYTES;
+export const UPLOAD_TOTAL_BYTES = 16 * UPLOAD_MAX_BYTES;
+
+export type UploadBudget = { ownerBytes: number; totalBytes: number };
+
+const UPLOAD_BUDGET: UploadBudget = { ownerBytes: UPLOAD_OWNER_BYTES, totalBytes: UPLOAD_TOTAL_BYTES };
+
+/** an upload asked for within this long may be about to be installed, so making room never removes it */
+export const UPLOAD_IN_USE_MS = 3_600_000;
+
+/** `uploads/.ledger/<hash>.json`: who sent an upload and its size, so the budgets need no walk of every build */
+const LEDGER = ".ledger";
+
+const ledgerPath = (home: string, hash: string) => join(home, "uploads", LEDGER, `${hash}.json`);
+
+function removeUpload(home: string, entry: string): void {
+	rmSync(join(home, "uploads", entry), { recursive: true, force: true });
+	rmSync(ledgerPath(home, entry), { force: true });
+}
+
+function treeBytes(path: string): number {
+	const st = lstatSync(path);
+	if (!st.isDirectory()) return st.size;
+	return readdirSync(path).reduce((sum, name) => sum + treeBytes(join(path, name)), 0);
+}
+
+type Held = { hash: string; owner: string | undefined; bytes: number; usedMs: number };
+
+function ledgerEntry(home: string, hash: string): { owner: string; bytes: number } | undefined {
+	try {
+		const json: unknown = JSON.parse(readFileSync(ledgerPath(home, hash), "utf8"));
+		const owner: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "owner") : undefined;
+		const bytes: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "bytes") : undefined;
+		return typeof owner === "string" && typeof bytes === "number" ? { owner, bytes } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Every upload on the host, least recently used first. One with no ledger entry has no owner and its size on disk. */
+function heldUploads(home: string): Held[] {
+	const root = join(home, "uploads");
+	if (!existsSync(root)) return [];
+	const held: Held[] = [];
+	for (const hash of readdirSync(root)) {
+		if (hash.startsWith(".")) continue;
+		try {
+			const usedMs = statSync(join(root, hash)).mtimeMs;
+			const entry = ledgerEntry(home, hash);
+			held.push({ hash, owner: entry?.owner, bytes: entry?.bytes ?? treeBytes(join(root, hash)), usedMs });
+		} catch {
+			// gone meanwhile
+		}
+	}
+	return held.sort((a, b) => a.usedMs - b.usedMs);
+}
+
+const sumBytes = (held: readonly Held[]): number => held.reduce((sum, h) => sum + h.bytes, 0);
+
+/**
+ * Make sure both budgets have room for one more upload of `want` bytes from `owner`. While one has less, the least
+ * recently used upload it counts (the caller's own for theirs, anyone's for the host's) is removed, unless it was
+ * used within {@link UPLOAD_IN_USE_MS}. A budget still short after that is the error.
+ */
+function makeRoom(home: string, owner: string, want: number, budget: UploadBudget, now: number): Result<void> {
+	let held = heldUploads(home);
+	const scopes = [
+		{ limit: budget.ownerBytes, counts: (h: Held) => h.owner === owner, what: "this caller's uploads on the host" },
+		{ limit: budget.totalBytes, counts: () => true, what: "the host's uploads" },
+	];
+	for (const { limit, counts, what } of scopes) {
+		const free = (): number => limit - sumBytes(held.filter(counts));
+		while (free() < want) {
+			const oldest = held.find((h) => counts(h) && now - h.usedMs > UPLOAD_IN_USE_MS);
+			if (oldest === undefined) {
+				return err(`${what} are at their limit (${limit} bytes): one unused for an hour makes room for the next`);
+			}
+			removeUpload(home, oldest.hash);
+			held = held.filter((h) => h !== oldest);
+		}
+	}
+	return ok(undefined);
+}
+
+function recordUpload(home: string, hash: string, owner: string): void {
+	if (existsSync(ledgerPath(home, hash))) return;
+	try {
+		mkdirSync(dirname(ledgerPath(home, hash)), { recursive: true });
+		writeFileSync(ledgerPath(home, hash), JSON.stringify({ owner, bytes: treeBytes(join(home, "uploads", hash)) }));
+	} catch {
+		// best effort: an unrecorded upload still counts for the host's budget, by its size on disk
+	}
+}
+
+export type ReceiveOptions = {
+	/** who is sending: the budget's key (`WARDEN_HOST_OWNER` on a served host; `""` when nobody is named) */
+	owner?: string;
+	budget?: UploadBudget;
+	now?: number;
+};
+
+/**
  * On the host: unpack the tar on `input` through {@link safeUnpack} (plain files and directories under `name`
- * only, within `limits`) into a fresh scratch dir, check its tree hash, then move it to `uploads/<hash>/` in one
- * rename. A refusal or a mismatch (a truncated or altered stream) leaves nothing behind.
+ * only, within `limits`, once {@link makeRoom} found room for it) into a fresh scratch dir, check its tree hash, then
+ * move it to `uploads/<hash>/` in one rename. A refusal or a mismatch (a truncated or altered stream) leaves nothing
+ * behind.
  */
 export async function receiveUpload(
 	home: string,
 	target: { hash: string; name: string },
 	input: ReadableStream<Uint8Array>,
-	limits: UploadLimits = UPLOAD_LIMITS
+	limits: UploadLimits = UPLOAD_LIMITS,
+	options: ReceiveOptions = {}
 ): Promise<Result<string>> {
 	const { hash, name } = target;
 	if (!isUploadHash(hash) || !isUploadName(name)) return err(`bad upload ${hash}/${name}`);
+	const { owner = "", budget = UPLOAD_BUDGET, now = Date.now() } = options;
+	const room = makeRoom(home, owner, limits.maxBytes, budget, now);
+	if (!room.success) return room;
 	const got = await safeUnpack(input, {
 		scratchDir: join(home, "uploads"),
 		final: uploadPath(home, hash, name),
@@ -211,7 +324,10 @@ export async function receiveUpload(
 				: err(`the upload's content (${actual.slice(0, 12)}) does not match ${hash.slice(0, 12)}`);
 		},
 	});
-	if (got.success) pruneUploads(home, Date.now(), UPLOAD_KEEP_MS, hash);
+	if (got.success) {
+		recordUpload(home, hash, owner);
+		pruneUploads(home, now, UPLOAD_KEEP_MS, hash);
+	}
 	return got;
 }
 
