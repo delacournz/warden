@@ -52,6 +52,25 @@ const IOS_NATIVE = "bunx expo prebuild --platform ios --no-install && pod instal
 /** Android twin: generate `android/`, then Gradle alone (`expo run:android` installs on whatever emulator is booted). */
 const ANDROID_NATIVE = "bunx expo prebuild --platform android --no-install";
 
+/**
+ * The `dev` kind's iOS build: Debug, by a plain `xcodebuild` for any simulator, this Mac's architecture alone. The
+ * default (`expo run:ios`) boots a simulator warden never leased and builds beside it: on a 3-core 7 GB CI runner that
+ * build was not done after 37 minutes. `SKIP_BUNDLING`: a dev client loads its JS from Metro.
+ */
+const IOS_DEV_BUILD = [
+	"{ [ -f ios/Podfile ] || bunx expo prebuild --platform ios --no-install; }",
+	"{ diff -q ios/Podfile.lock ios/Pods/Manifest.lock >/dev/null 2>&1 || pod install --project-directory=ios; }",
+	"rm -rf ios/build/warden.xcresult",
+	"cd ios",
+	'ws="$(ls -d *.xcworkspace | head -n 1)"',
+	[
+		`RCT_NO_LAUNCH_PACKAGER=1 SKIP_BUNDLING=1 xcodebuild -workspace "$ws" -scheme "\${ws%.xcworkspace}"`,
+		'-configuration Debug -sdk iphonesimulator -destination "generic/platform=iOS Simulator"',
+		"-derivedDataPath build -resultBundlePath build/warden.xcresult",
+		'ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=NO COMPILER_INDEX_STORE_ENABLE=NO COCOAPODS_PARALLEL_CODE_SIGN=true build',
+	].join(" "),
+].join(" && ");
+
 /** Spec discovery + the spec → screen graph `warden affected` uses, shared by every run of the suite. */
 const AFFECTED = {
 	project: "example",
@@ -199,6 +218,7 @@ export default {
 			bundleId: { ios: BUNDLE_ID, android: BUNDLE_ID },
 			eas: false,
 			kinds: {
+				dev: { build: { ios: IOS_DEV_BUILD } },
 				simulator: { env: { EXPO_PUBLIC_E2E: "1" }, jsInputs: JS_INPUTS },
 				release: { env: { EXPO_PUBLIC_E2E: "1" }, jsInputs: JS_INPUTS },
 			},
