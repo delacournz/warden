@@ -227,6 +227,40 @@
 				"code": "HOST_ACCESS_REMOVED",
 				"message": "your access to this host was removed"
 			}
+		},
+		{
+			"name": "flow.hold.dial",
+			"direction": "relay->laptop",
+			"json": {
+				"t": "flow",
+				"send": false
+			}
+		},
+		{
+			"name": "flow.release.dial",
+			"direction": "relay->laptop",
+			"json": {
+				"t": "flow",
+				"send": true
+			}
+		},
+		{
+			"name": "flow.hold.uplink",
+			"direction": "relay->host",
+			"json": {
+				"t": "flow",
+				"ch": 3,
+				"send": false
+			}
+		},
+		{
+			"name": "flow.release.uplink",
+			"direction": "relay->host",
+			"json": {
+				"t": "flow",
+				"ch": 3,
+				"send": true
+			}
 		}
 	],
 	"data": [
@@ -377,6 +411,34 @@
 		{
 			"name": "exit.fractional-code",
 			"text": "{\"t\":\"exit\",\"ch\":3,\"code\":1.5}"
+		},
+		{
+			"name": "flow.missing-send",
+			"text": "{\"t\":\"flow\",\"ch\":3}"
+		},
+		{
+			"name": "flow.send-not-boolean",
+			"text": "{\"t\":\"flow\",\"ch\":3,\"send\":0}"
+		},
+		{
+			"name": "flow.send-string",
+			"text": "{\"t\":\"flow\",\"send\":\"false\"}"
+		},
+		{
+			"name": "flow.send-null",
+			"text": "{\"t\":\"flow\",\"send\":null}"
+		},
+		{
+			"name": "flow.negative-ch",
+			"text": "{\"t\":\"flow\",\"ch\":-1,\"send\":false}"
+		},
+		{
+			"name": "flow.fractional-ch",
+			"text": "{\"t\":\"flow\",\"ch\":1.5,\"send\":true}"
+		},
+		{
+			"name": "flow.ch-not-number",
+			"text": "{\"t\":\"flow\",\"ch\":\"3\",\"send\":true}"
 		}
 	]
 }
