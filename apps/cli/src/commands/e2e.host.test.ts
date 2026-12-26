@@ -179,6 +179,12 @@ describe("warden e2e --host", () => {
 		expect(h.installed).toEqual(["HOST-UDID-1"]);
 	});
 
+	test("queues on the host at low, or WARDEN_PRIORITY", async () => {
+		const fake = setupHost(["--host", "mini", "--app"]);
+		expect(await run(hostHarness())).toBe(0);
+		expect(claims(fake)[0]?.join(" ")).toContain("--priority low");
+	});
+
 	test("--no-shutdown releases and leaves the host's device up", async () => {
 		const fake = setupHost(["--host", "mini", "--app", "--no-shutdown"]);
 		expect(await run(hostHarness())).toBe(0);
