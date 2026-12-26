@@ -3,6 +3,7 @@ import {
 	type CellDef,
 	errorAnnotation,
 	exitCodeOf,
+	parseReport,
 	report,
 	runCells,
 	sideBySideMarkdown,
@@ -161,6 +162,34 @@ describe("output", () => {
 	test("an annotation is one line and cannot carry a second workflow command", () => {
 		expect(errorAnnotation("push", "x\n::add-mask::y 50%")).toBe(
 			"::error title=host-matrix push::x : :add-mask: :y 50%25"
+		);
+	});
+});
+
+describe("parseReport", () => {
+	test("reads the cells of a report document", () => {
+		const text = JSON.stringify(report([{ id: "claim", status: "pass", ms: 7 }], false));
+		expect(parseReport(text)).toEqual({ success: true, data: { cells: { claim: { status: "pass", ms: 7 } } } });
+	});
+
+	test("text that is not JSON, or has no cells, is an error rather than a throw", () => {
+		for (const text of ["{", "null", "{}", '{"cells":[]}', '{"cells":"x"}']) {
+			expect(parseReport(text)).toMatchObject({ success: false });
+		}
+	});
+
+	test("a malformed cell stays, and the summary tells it from a cell the leg does not have", () => {
+		const parsed = parseReport('{"cells":{"claim":{"status":"pass"},"push":null}}');
+		if (!parsed.success) throw new Error(parsed.error);
+		const other = parseReport('{"cells":{"claim":{"status":"pass","ms":1},"extra":{"status":"pass","ms":2}}}');
+		if (!other.success) throw new Error(other.error);
+		expect(
+			sideBySideMarkdown([
+				{ leg: "ssh", report: parsed.data },
+				{ leg: "relay", report: other.data },
+			])
+		).toContain(
+			["| claim | malformed | pass 1 ms |", "| push | malformed | - |", "| extra | - | pass 2 ms |"].join("\n")
 		);
 	});
 });

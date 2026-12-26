@@ -23,7 +23,7 @@ import { join, resolve } from "node:path";
 import type { HostRecord } from "@delacour/warden-core/hosts/registry";
 import { openStore } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
-import { saveEnrollment, writeCredential } from "../../apps/cli/src/hosts/enroll-store";
+import { saveEnrollment, uplinkTokenPath, writeCredential } from "../../apps/cli/src/hosts/enroll-store";
 import { startFakeRelay } from "../../apps/cli/src/hosts/relay.testing";
 import { wardenArgv } from "../../apps/cli/src/hosts/remote";
 import { sshArgv } from "../../apps/cli/src/hosts/ssh";
@@ -330,7 +330,9 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 
 	async function uplink(): Promise<Outcome> {
 		if (!state.relay) return fail("no relay");
-		const child = deps.spawn([bun, hostCli, "host", "uplink"], { env: hostEnv, cwd: root });
+		// the default path, named so the process line says which work dir it belongs to (the CI leftover check reads it)
+		const tokenFile = uplinkTokenPath({ WARDEN_HOME: paths.host });
+		const child = deps.spawn([bun, hostCli, "host", "uplink", "--token-file", tokenFile], { env: hostEnv, cwd: root });
 		state.attach = child;
 		return awaitUplink(child, state.relay);
 	}

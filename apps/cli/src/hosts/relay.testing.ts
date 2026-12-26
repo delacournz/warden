@@ -14,10 +14,17 @@ import {
  * `relay-protocol.ts` says, and stamps the owner from the dial's `X-Warden-Machine`, the user and the org. Sends
  * `policy` (when given) as the host connects, keeps every control frame the host sent in `hostFrames` and the size of
  * every data frame in `dataFrames`, and tells the host to end (`exit`) a channel whose dial went away mid-command.
+ *
+ * It never loses a frame silently: a channel whose peer is more than `bufferMaxBytes` behind, or whose frame `send`
+ * reports dropped, fails with a `RELAY` error. (Past its `backpressureLimit` Bun drops the message and only says so
+ * in the return value: an upload arrived with a hole in it.)
  */
 
 type DialRole = { role: "dial"; machine: string; ch?: number };
 type Role = { role: "host" } | DialRole | { role: "refused"; error: string };
+
+/** how far a peer may fall behind before the channel writing to it is failed (an app upload is a few hundred MiB) */
+const DEFAULT_BUFFER_MAX_BYTES = 1024 ** 3;
 
 export type FakeRelay = {
 	/** the http base (`GET /v1/hosts`, laptop dials) */
@@ -51,6 +58,8 @@ export function startFakeRelay(o: {
 	 * a string is sent as is (a frame from a newer relay, say)
 	 */
 	refuseDials?: Extract<RelayControl, { t: "error" }> | string;
+	/** default 1 GiB */
+	bufferMaxBytes?: number;
 	/** end this many dials the way a restarting relay does, right after their `open`: one `error` frame, then a 1012 close */
 	restartDials?: number;
 	/** answer dials itself (no uplink needed): stdout and exit code per command line */
@@ -64,18 +73,35 @@ export function startFakeRelay(o: {
 	const hostFrames: RelayControl[] = [];
 	const dataFrames: FakeRelay["dataFrames"] = [];
 	const org = o.org === undefined ? "org-1" : o.org;
+	const bufferMaxBytes = o.bufferMaxBytes ?? DEFAULT_BUFFER_MAX_BYTES;
 	let nextCh = 1;
+	/** end channel `ch` both ways, saying which side lost a frame: the dial gets the reason, the host an `exit` */
+	const fail = (ch: number, to: "runner" | "caller") => {
+		const dial = dialsByCh.get(ch);
+		if (dial === undefined) return;
+		dialsByCh.delete(ch);
+		const message = `the fake relay's buffer is full: a frame to the ${to} would have been dropped`;
+		dial.send(encodeControl({ t: "error", code: "RELAY", message }));
+		dial.close(1011, message.slice(0, 120));
+		if (host?.send(encodeControl({ t: "exit", ch, code: 255 })) === 0) host.close(1011, message.slice(0, 120));
+	};
+	const forward = (ch: number, to: "runner" | "caller", frame: string | Uint8Array) => {
+		const target = to === "runner" ? host : dialsByCh.get(ch);
+		if (target === undefined) return;
+		// judged before the send, so the `error` / `exit` behind a lagging peer still fits under Bun's own limit
+		if (target.getBufferedAmount() > bufferMaxBytes || target.send(frame) === 0) fail(ch, to);
+	};
 	const onHost = (message: string | Buffer) => {
 		if (typeof message !== "string") {
 			dataFrames.push({ from: "host", bytes: message.byteLength });
 			const d = decodeData(new Uint8Array(message));
-			if (d) dialsByCh.get(d.ch)?.send(encodeData(d.stream, 0, d.payload));
+			if (d) forward(d.ch, "caller", encodeData(d.stream, 0, d.payload));
 			return;
 		}
 		const c = decodeControl(message);
 		if (c !== undefined) hostFrames.push(c);
 		if (c?.t === "exit" && c.ch !== undefined) {
-			dialsByCh.get(c.ch)?.send(JSON.stringify({ t: "exit", code: c.code }));
+			forward(c.ch, "caller", JSON.stringify({ t: "exit", code: c.code }));
 			dialsByCh.delete(c.ch);
 		}
 	};
@@ -101,20 +127,21 @@ export function startFakeRelay(o: {
 		const ch = nextCh++;
 		dial.ch = ch;
 		dialsByCh.set(ch, ws);
-		host.send(
-			JSON.stringify({ t: "open", ch, cmd, owner: { machineId: dial.machine, user, ...(org !== null ? { org } : {}) } })
-		);
+		const owner = { machineId: dial.machine, user, ...(org !== null ? { org } : {}) };
+		forward(ch, "runner", JSON.stringify({ t: "open", ch, cmd, owner }));
 	};
 	const onDial = (ws: ServerWebSocket<Role>, dial: DialRole, message: string | Buffer) => {
 		if (typeof message !== "string") {
 			dataFrames.push({ from: "dial", bytes: message.byteLength });
 			const d = decodeData(new Uint8Array(message));
-			if (d && dial.ch !== undefined) host?.send(encodeData(d.stream, dial.ch, d.payload));
+			if (d && dial.ch !== undefined) forward(dial.ch, "runner", encodeData(d.stream, dial.ch, d.payload));
 			return;
 		}
 		const c = decodeControl(message);
 		if (c?.t === "open") openDial(ws, dial, c.cmd);
-		else if (c?.t === "eof" && dial.ch !== undefined) host?.send(JSON.stringify({ t: "eof", ch: dial.ch }));
+		else if (c?.t === "eof" && dial.ch !== undefined) {
+			forward(dial.ch, "runner", JSON.stringify({ t: "eof", ch: dial.ch }));
+		}
 	};
 	const listed = (): Record<string, unknown> => ({
 		id: hostId,
@@ -162,6 +189,8 @@ export function startFakeRelay(o: {
 			return route.serve(srv, req);
 		},
 		websocket: {
+			// twice the cap checked in `forward`, so this limit is never what decides
+			backpressureLimit: bufferMaxBytes * 2,
 			open(ws) {
 				if (ws.data.role === "refused") {
 					ws.send(ws.data.error);

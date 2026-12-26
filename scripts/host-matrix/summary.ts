@@ -9,11 +9,16 @@ import { type LegReport, parseReport, sideBySideMarkdown } from "./matrix";
 function readLeg(arg: string): LegReport {
 	const at = arg.indexOf("=");
 	const [leg, path] = [arg.slice(0, at), arg.slice(at + 1)];
+	let text: string;
 	try {
-		return { leg, report: parseReport(readFileSync(path, "utf8")) };
+		text = readFileSync(path, "utf8");
 	} catch {
 		return { leg, report: undefined };
 	}
+	const parsed = parseReport(text);
+	if (parsed.success) return { leg, report: parsed.data };
+	console.error(`${leg}: unreadable report ${path}: ${parsed.error}`);
+	return { leg, report: undefined };
 }
 
 process.stdout.write(sideBySideMarkdown(process.argv.slice(2).map(readLeg)));
