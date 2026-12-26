@@ -45,6 +45,7 @@ export function cloudRecord(name: string, host: RelayHost, pin: RelayPin, now: n
 			...(pin.organization !== undefined ? { organization: pin.organization } : {}),
 		},
 		...(host.expiresAt !== undefined ? { expiresAt: host.expiresAt } : {}),
+		...(isManaged(host) ? { managed: true as const } : {}),
 		addedAt: now,
 	};
 }
@@ -56,6 +57,59 @@ export function findRunner(hosts: readonly RelayHost[], name: string): RelayHost
 
 /** `--host auto` and `host add auto` would clash: it is never a host name. */
 export const AUTO_HOST = "auto";
+
+/** `claim --host cloud` starts a cloud runner: reserved like `auto`. */
+export const CLOUD_HOST = "cloud";
+
+export function isReservedHostName(name: string): boolean {
+	return name === AUTO_HOST || name === CLOUD_HOST;
+}
+
+/** A runner warden started in a cloud workspace (or one whose provider this warden cannot tell). */
+export function isManaged(h: RelayHost): boolean {
+	return h.managed !== undefined || (h.provider !== undefined && h.provider !== "self_hosted");
+}
+
+/** Anything a newer server says that this warden cannot read: such a runner is never used. */
+export function unknownWhy(h: RelayHost): string | undefined {
+	const unknown = [h.provider, h.os, h.arch, h.managed?.state].includes("unknown");
+	return unknown ? "reports something this version does not know: update warden (warden update)" : undefined;
+}
+
+/**
+ * Whether the runner's operating system fits `platform`. iOS needs a Mac, and a self-hosted runner that reports no os is
+ * one. Android on a cloud runner needs Linux (cloud Macs have no nested virtualization).
+ */
+export function osWhy(h: RelayHost, platform: Platform): string | undefined {
+	const os = h.os ?? (isManaged(h) ? undefined : "darwin");
+	const wanted = platform === "ios" ? "darwin" : isManaged(h) ? "linux" : undefined;
+	if (wanted === undefined || os === wanted) return undefined;
+	if (os === undefined) return "did not report its operating system";
+	return `runs ${os}: ${platform === "ios" ? "iOS simulators need a Mac" : "Android on a cloud runner needs Linux"}`;
+}
+
+/** Why a cloud runner takes no new claim: only a connected one whose instance is `online` does. */
+function cloudWhy(h: RelayHost): string | undefined {
+	if (!isManaged(h)) return undefined;
+	if (h.managed === undefined) return "did not report the state of its cloud instance";
+	if (h.managed.state !== "online") return `its cloud instance is ${h.managed.state}`;
+	return statusWhy(h);
+}
+
+function statusWhy(h: RelayHost): string | undefined {
+	if (h.status === "offline") return "offline";
+	if (h.status === "pending") return "not connected yet";
+	if (h.status === "paused") return "paused by an organization admin";
+	return undefined;
+}
+
+/**
+ * Why a runner named for `platform` must not be claimed on. A self-hosted one is only checked for what it is (its
+ * status is the dial's to report); a cloud runner for its instance too.
+ */
+export function refusedWhy(h: RelayHost, platform: Platform): string | undefined {
+	return unknownWhy(h) ?? osWhy(h, platform) ?? cloudWhy(h);
+}
 
 const booted = (h: RelayHost): number =>
 	h.capacity === undefined ? 0 : h.capacity.usage.ios.booted + h.capacity.usage.android.booted;
@@ -90,9 +144,8 @@ export function runnerFreeSlots(h: RelayHost): number | undefined {
 
 /** Why `--host auto` cannot use this runner for `platform`, or undefined when it can. */
 export function unusableWhy(h: RelayHost, platform: Platform): string | undefined {
-	if (h.status === "offline") return "offline";
-	if (h.status === "pending") return "not connected yet";
-	if (h.status === "paused") return "paused by an organization admin";
+	const why = refusedWhy(h, platform) ?? statusWhy(h);
+	if (why !== undefined) return why;
 	const blocked = h.capacity?.blocked[platform];
 	if (blocked !== null && blocked !== undefined) return `at capacity for ${platform} (${blocked})`;
 	return undefined;
@@ -103,10 +156,11 @@ export type AutoPick =
 	| { kind: "none"; reasons: Array<{ name: string; why: string }> };
 
 /**
- * Usable first by: a stat (no stat yet goes last), not maybe at the device cap (`runnerMayBeCapped`), most free slots
+ * Usable first by: self-hosted before cloud (which costs money while it runs), a stat (no stat yet goes last), not maybe at the device cap (`runnerMayBeCapped`), most free slots
  * (the cpu budget's for a maybe-capped runner), lowest measured RAM %, name.
  */
 function compareRunners(a: RelayHost, b: RelayHost): number {
+	if (isManaged(a) !== isManaged(b)) return isManaged(a) ? 1 : -1;
 	if ((a.capacity === undefined) !== (b.capacity === undefined)) return a.capacity === undefined ? 1 : -1;
 	if (a.capacity === undefined || b.capacity === undefined) return byName(a, b);
 	if (runnerMayBeCapped(a) !== runnerMayBeCapped(b)) return runnerMayBeCapped(a) ? 1 : -1;

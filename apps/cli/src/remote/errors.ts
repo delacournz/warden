@@ -3,6 +3,18 @@ import type { ApiError } from "./api.types";
 /** The `--json` error codes warden cloud billing adds to `usage` / `failed`. */
 export type CloudErrorCode = "credits_exhausted" | "machine_required_for_trial" | "billing_role";
 
+/** The `--json` error codes of `claim --host cloud`: warden-api's own, and the CLI's for a runner not up in time. */
+export const CLOUD_RUNNER_ERROR_CODES = [
+	"PLAN_REQUIRED",
+	"NAMESPACE_NOT_CONNECTED",
+	"NAMESPACE_TOKEN_INVALID",
+	"POOL_DISABLED",
+	"POOL_AT_MAX",
+	"CLOUD_RUNNER_TIMEOUT",
+] as const;
+
+export type CloudRunnerErrorCode = (typeof CLOUD_RUNNER_ERROR_CODES)[number];
+
 /** A warden-api failure as the CLI reports it: the line to print, plus a JSON code (and link) when it has one. */
 export type CloudFailure = { message: string; code?: CloudErrorCode; billingUrl?: string };
 

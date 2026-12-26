@@ -1,12 +1,15 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { Option } from "@commander-js/extra-typings";
+import { formatDuration } from "@delacour/warden-core/duration";
 import { deleteHost, type HostRecord, listGrants, listHosts, putHost } from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import type { AttachFlags } from "../hosts/attach-run";
-import { AUTO_HOST, type RelayPin } from "../hosts/cloud";
+import type { BootstrapDeps, BootstrapFlags } from "../hosts/bootstrap";
+import { AUTO_HOST, CLOUD_HOST, isManaged, type RelayPin } from "../hosts/cloud";
 import type { EnrollDeps, EnrollFlags, ServiceAction } from "../hosts/enroll";
 import type { FetchSpawn } from "../hosts/evidence";
 import { grantKey, revokeKey } from "../hosts/grant";
@@ -28,6 +31,7 @@ import { ensureLaptopKey, laptopKeyPath, setupHost, type UploadFile } from "../h
 import { formatSshTarget, hostKnownHosts, parseSshTarget } from "../hosts/ssh";
 import { emit, note, reportError, success, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
+import type { RelayHost } from "../remote/api.types";
 import type { AuthPin } from "../remote/context";
 
 /** What `warden host` reaches the outside world through beyond the context; tests inject the upload. */
@@ -37,6 +41,7 @@ export type HostDeps = {
 	fetch?: FetchSpawn;
 	/** `host enroll` / `unenroll` / `service` / local `doctor`: hidden prompt, uid, the argv the LaunchAgent runs */
 	enroll?: EnrollDeps;
+	bootstrap?: BootstrapDeps;
 };
 
 const SCOPE = "host";
@@ -165,6 +170,9 @@ async function add(ctx: CommandContext, name: string, opts: AddOpts): Promise<nu
 	if (name === AUTO_HOST) {
 		return fail(ctx, `${AUTO_HOST} is reserved: claim --host ${AUTO_HOST} picks one of your organization's runners`);
 	}
+	if (name === CLOUD_HOST) {
+		return fail(ctx, `${CLOUD_HOST} is reserved: claim --host ${CLOUD_HOST} starts a cloud runner`);
+	}
 	if (opts.cloud) return addCloud(ctx, name, opts);
 	if (opts.hostId !== undefined) return fail(ctx, "--host-id goes with --cloud");
 	const host = hostFromFlags(ctx, name, opts);
@@ -188,7 +196,7 @@ async function add(ctx: CommandContext, name: string, opts: AddOpts): Promise<nu
 function hostRows(hosts: readonly HostRecord[]): string[][] {
 	return hosts.map((h) => [
 		h.name,
-		h.relay !== undefined ? "relayed" : formatSshTarget(h.ssh),
+		h.managed ? "cloud" : h.relay !== undefined ? "relayed" : formatSshTarget(h.ssh),
 		h.version ?? "-",
 		h.wardenPath !== undefined ? "yes" : "no",
 		[h.jump !== undefined ? `jump ${h.jump}` : "", h.proxyCommand !== undefined ? "proxy" : ""]
@@ -198,7 +206,43 @@ function hostRows(hosts: readonly HostRecord[]): string[][] {
 }
 
 /** A runner in `host ls --json`: no relay address, no credential; `local` = the local host record that dials it. */
-type RunnerRow = { id: string; name: string; status: string; relayed: true; version: string | null; local?: string };
+type RunnerRow = {
+	id: string;
+	name: string;
+	status: string;
+	relayed: true;
+	version: string | null;
+	local?: string;
+	/** the three below: cloud runners only */
+	via?: "cloud";
+	state?: string;
+	/** when it stops taking work, or its instance ends unless extended (epoch ms) */
+	endsAt?: number;
+};
+
+function cloudColumns(r: RelayHost): Pick<RunnerRow, "via" | "state" | "endsAt"> {
+	if (!isManaged(r)) return {};
+	const endsAt = r.expiresAt ?? r.managed?.deadlineAt;
+	return { via: "cloud", state: r.managed?.state ?? "unknown", ...(endsAt !== undefined ? { endsAt } : {}) };
+}
+
+/** The organization's runners as a table; the cloud columns only when one of them is a cloud runner. */
+function runnerTable(ctx: CommandContext, runners: readonly RunnerRow[]): string {
+	const cloud = runners.some((r) => r.via === "cloud");
+	const left = (at: number | undefined) => (at === undefined ? "-" : formatDuration(Math.max(0, at - ctx.now())));
+	return table(
+		ctx,
+		["RUNNER", "VIA", "STATUS", "WARDEN", "HERE AS", ...(cloud ? ["INSTANCE", "ENDS IN"] : [])],
+		runners.map((r) => [
+			r.name,
+			r.via ?? "relayed",
+			r.status,
+			r.version ?? "-",
+			r.local ?? "-",
+			...(cloud ? [r.state ?? "-", left(r.endsAt)] : []),
+		])
+	);
+}
 
 const RUNNERS_TIMEOUT_MS = 5000;
 
@@ -229,6 +273,7 @@ async function orgRunners(
 			relayed: true,
 			version: r.version ?? null,
 			...(local !== undefined ? { local } : {}),
+			...cloudColumns(r),
 		};
 	});
 	return { runners, signedIn: true };
@@ -242,14 +287,7 @@ async function ls(ctx: CommandContext, opts: { json?: true }): Promise<number> {
 		hosts.length === 0
 			? "no hosts (warden host add <name> --ssh user@host)"
 			: table(ctx, ["NAME", "SSH", "WARDEN", "SET UP", "VIA"], hostRows(hosts));
-	const org =
-		runners.length === 0
-			? ""
-			: `\n${table(
-					ctx,
-					["RUNNER", "VIA", "STATUS", "WARDEN", "HERE AS"],
-					runners.map((r) => [r.name, "relayed", r.status, r.version ?? "-", r.local ?? "-"])
-				)}`;
+	const org = runners.length === 0 ? "" : `\n${runnerTable(ctx, runners)}`;
 	// a signed-in member (WARDEN_TOKEN or warden login) is told why the runners are missing; logged out, ls stays local
 	if (unavailable !== undefined && !opts.json && signedIn) note(ctx, unavailable);
 	emit(
@@ -629,6 +667,10 @@ async function localDoctor(ctx: CommandContext, deps: HostDeps, opts: { json?: t
 	return (await import("../hosts/service-doctor")).hostLocalDoctor(ctx, opts, deps.enroll);
 }
 
+async function bootstrap(ctx: CommandContext, deps: HostDeps, opts: BootstrapFlags): Promise<number> {
+	return (await import("../hosts/bootstrap")).bootstrapHost(ctx, opts, deps.bootstrap);
+}
+
 async function attach(ctx: CommandContext, opts: AttachFlags): Promise<number> {
 	const { attachHost } = await import("../hosts/attach-run");
 	return attachHost(ctx, opts);
@@ -702,6 +744,13 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.option("--json", "machine-readable output")
 				.allowExcessArguments()
 				.action(async (opts, command) => done(await enroll(ctx, deps, opts, command.args)));
+			cmd
+				.command("bootstrap", { hidden: true })
+				.description("on a provisioned machine: enroll with the code on stdin and keep the uplink running")
+				.option("--cache <dir>", "import the goldens in <dir>/goldens first")
+				.addOption(new Option("--supervise", "internal: keep one uplink running").hideHelp())
+				.option("--json", "machine-readable output")
+				.action(async (opts) => done(await bootstrap(ctx, deps, opts)));
 			cmd
 				.command("unenroll")
 				.description("on the runner Mac: stop and remove the uplink service, delete the credential and the pin")

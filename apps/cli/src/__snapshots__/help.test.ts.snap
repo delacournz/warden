@@ -187,8 +187,10 @@ Options:
                            warden viewer and stay until it closes (closing
                            releases it)
   --host <name>            claim on a warden host: one you added (warden host
-                           add), your organization's runner of that name, or
-                           auto (the least busy online runner)
+                           add), your organization's runner of that name, auto
+                           (the least busy online runner) or cloud (a cloud
+                           runner, started when none is running; --wait bounds
+                           the start, default 5m)
   --idempotency-key <key>  a repeat claim with this key (same owner, leases
                            alive) returns the same leases (env
                            WARDEN_IDEMPOTENCY_KEY)

@@ -168,3 +168,51 @@ describe("--host auto", () => {
 		expect(r.kind === "picked" ? r.ranked.map((h) => h.name) : []).toEqual(["roomy", "over", "capped", "fresh"]);
 	});
 });
+
+const cloudRunner = (name: string, more: Partial<RelayHost> = {}): RelayHost =>
+	runner(name, { provider: "namespace", os: "darwin", managed: { state: "online" }, ...more });
+
+describe("operating system and cloud instance", () => {
+	test("iOS needs a Mac; a runner that reports no os is one only when self-hosted", () => {
+		expect(unusableWhy(runner("old"), "ios")).toBeUndefined();
+		expect(unusableWhy(runner("tux", { os: "linux" }), "ios")).toContain("Mac");
+		expect(unusableWhy(runner("tux", { os: "linux" }), "android")).toBeUndefined();
+		expect(unusableWhy(cloudRunner("c", { os: undefined }), "ios")).toContain("operating system");
+	});
+
+	test("Android on a cloud runner needs Linux", () => {
+		expect(unusableWhy(cloudRunner("c"), "android")).toContain("Linux");
+		expect(unusableWhy(cloudRunner("c", { os: "linux" }), "android")).toBeUndefined();
+	});
+
+	test("a cloud runner that is not online is never picked", () => {
+		for (const state of ["requested", "creating", "booting", "draining", "stopping", "stopped", "failed"] as const) {
+			expect(unusableWhy(cloudRunner("c", { managed: { state } }), "ios")).toContain(state);
+		}
+		expect(unusableWhy(cloudRunner("c", { managed: undefined }), "ios")).toBeDefined();
+		expect(unusableWhy(cloudRunner("c", { status: "offline" }), "ios")).toBe("offline");
+	});
+
+	test("anything a newer server says that this version does not know: update warden", () => {
+		const newer: Array<Partial<RelayHost>> = [
+			{ provider: "unknown" },
+			{ os: "unknown" },
+			{ arch: "unknown" },
+			{ managed: { state: "unknown" } },
+		];
+		for (const more of newer) expect(unusableWhy(cloudRunner("c", more), "ios")).toContain("update warden");
+	});
+
+	test("auto ranks your own runners before cloud ones, whatever their room", () => {
+		const picked = pickAutoRunner(
+			[cloudRunner("a-cloud", { capacity: stat({}) }), runner("z-own", { capacity: stat({ units: 4 }) })],
+			"ios"
+		);
+		expect(picked.kind === "picked" ? picked.ranked.map((h) => h.name) : []).toEqual(["z-own", "a-cloud"]);
+	});
+
+	test("the record of a cloud runner says so", () => {
+		expect(cloudRecord("c", cloudRunner("c"), { apiUrl: "https://api" }, 5).managed).toBe(true);
+		expect(cloudRecord("m", runner("m"), { apiUrl: "https://api" }, 5).managed).toBeUndefined();
+	});
+});

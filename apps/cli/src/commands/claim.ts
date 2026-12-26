@@ -313,7 +313,9 @@ async function claimHostCommand(
 	deps: ClaimDeps
 ): Promise<number> {
 	const { color } = ctx.ui;
-	const host = await (await import("../hosts/remote")).hostForCommand(ctx, "claim", hostArg, platform);
+	const { claimHost } = await import("../hosts/cloud-runner");
+	// --no-wait and --wait bound the start of a cloud runner too; without either it gets its own, shorter default
+	const host = await claimHost(ctx, hostArg, platform, opts.wait === undefined ? undefined : flags.waitMs);
 	if (!host.ok) return host.code;
 	const hostName = host.name;
 	if (!opts.json) heading(ctx, "claim", `${platform} · host ${hostName}`);
@@ -388,7 +390,7 @@ export function createClaimCommand(deps: ClaimDeps = {}) {
 				)
 				.option(
 					"--host <name>",
-					"claim on a warden host: one you added (warden host add), your organization's runner of that name, or auto (the least busy online runner)"
+					"claim on a warden host: one you added (warden host add), your organization's runner of that name, auto (the least busy online runner) or cloud (a cloud runner, started when none is running; --wait bounds the start, default 5m)"
 				)
 				.option(
 					"--idempotency-key <key>",

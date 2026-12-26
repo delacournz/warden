@@ -485,6 +485,79 @@ describe("warden cloud runners (GET /v1/hosts)", () => {
 		expect(r.data[1]?.version).toBeUndefined();
 	});
 
+	test("a cloud runner carries its provider, os, arch and instance state; a self-hosted one carries none", async () => {
+		const managed = {
+			state: "online",
+			startedAt: 1_798_200_000_000,
+			deadlineAt: 1_798_202_700_000,
+			idleStopAt: 1_798_200_600_000,
+		};
+		const api = authed({
+			"GET /v1/hosts": () =>
+				Response.json([
+					{
+						id: "h1",
+						name: "cloud-ios-1",
+						status: "online",
+						provider: "namespace",
+						os: "darwin",
+						arch: "arm64",
+						managed,
+					},
+					{
+						id: "h2",
+						name: "cloud-android-1",
+						status: "pending",
+						provider: "namespace",
+						os: "linux",
+						arch: "x64",
+						managed: { state: "booting" },
+					},
+					{ id: "h3", name: "mini", status: "online" },
+				]),
+		});
+		const r = await api.listHosts();
+		expect(r.success).toBe(true);
+		if (!r.success) return;
+		expect(r.data[0]).toMatchObject({ provider: "namespace", os: "darwin", arch: "arm64", managed });
+		expect(r.data[1]).toMatchObject({ os: "linux", arch: "x64", managed: { state: "booting" } });
+		expect(r.data[2]?.provider).toBeUndefined();
+		expect(r.data[2]?.os).toBeUndefined();
+		expect(r.data[2]?.managed).toBeUndefined();
+	});
+
+	test("a provider, os, arch or instance state from a newer server reads as unknown, never a dropped runner", async () => {
+		const api = authed({
+			"GET /v1/hosts": () =>
+				Response.json([
+					{ id: "h1", name: "a", status: "online", provider: "hetzner", os: "freebsd", arch: "riscv64" },
+					{
+						id: "h2",
+						name: "b",
+						status: "online",
+						provider: "namespace",
+						managed: { state: "hibernating", deadlineAt: 5 },
+					},
+					{ id: "h3", name: "c", status: "online", provider: "namespace", managed: "soon" },
+					{
+						id: "h4",
+						name: "d",
+						status: "online",
+						provider: "namespace",
+						managed: { state: "online", deadlineAt: "later" },
+					},
+				]),
+		});
+		const r = await api.listHosts();
+		expect(r.success).toBe(true);
+		if (!r.success) return;
+		expect(r.data.map((h) => h.id)).toEqual(["h1", "h2", "h3", "h4"]);
+		expect(r.data[0]).toMatchObject({ provider: "unknown", os: "unknown", arch: "unknown" });
+		expect(r.data[1]?.managed).toEqual({ state: "unknown", deadlineAt: 5 });
+		expect(r.data[2]?.managed).toEqual({ state: "unknown" });
+		expect(r.data[3]?.managed).toEqual({ state: "online" });
+	});
+
 	test("a malformed stat is no stat, not a failed list; an unknown status drops only that runner", async () => {
 		const api = authed({
 			"GET /v1/hosts": () =>
@@ -495,5 +568,41 @@ describe("warden cloud runners (GET /v1/hosts)", () => {
 		});
 		const r = await api.listHosts();
 		expect(r.success && r.data.map((h) => [h.id, h.capacity])).toEqual([["h1", undefined]]);
+	});
+});
+
+describe("cloud runners", () => {
+	const host = { id: "h1", name: "cloud-ios", status: "pending" as const };
+	const api = (routes: Record<string, () => Response>) =>
+		createWardenApi({ baseUrl: "https://api.test", token: "t", fetch: fakeFetch(routes) });
+
+	test("acquire: the host and its instance, on 200 and 202 alike", async () => {
+		const r = await api({
+			"POST /v1/runners/acquire": () => json({ host, instance: { state: "creating", readyEtaS: 90 } }, 202),
+		}).acquireRunner("ios");
+		expect(r).toEqual({
+			success: true,
+			data: { kind: "assigned", host, instance: { state: "creating", readyEtaS: 90 } },
+		});
+	});
+
+	test("acquire: 429 POOL_AT_MAX still names a host; a state from a newer server is unknown", async () => {
+		const r = await api({
+			"POST /v1/runners/acquire": () =>
+				json({ success: false, code: "POOL_AT_MAX", error: "full", host, instance: { state: "resting" } }, 429),
+		}).acquireRunner("android");
+		expect(r).toEqual({ success: true, data: { kind: "pool_full", host, instance: { state: "unknown" } } });
+	});
+
+	test("acquire: any other refusal is an ApiError with its code", async () => {
+		const r = await api({
+			"POST /v1/runners/acquire": () => json({ success: false, code: "POOL_DISABLED", error: "off" }, 409),
+		}).acquireRunner("ios");
+		expect(r).toEqual({ success: false, error: { kind: "http", status: 409, code: "POOL_DISABLED", message: "off" } });
+	});
+
+	test("getHost reads one runner", async () => {
+		const r = await api({ "GET /v1/hosts/h1": () => json(host) }).getHost("h1");
+		expect(r).toEqual({ success: true, data: { id: "h1", name: "cloud-ios", status: "pending" } });
 	});
 });

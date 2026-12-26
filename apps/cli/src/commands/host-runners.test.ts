@@ -143,3 +143,55 @@ describe("the name auto", () => {
 		expect(getHost(ctx.db, "ci")?.relay).toMatchObject({ hostId: "h-studio", relayUrl: "wss://relay.warden.test" });
 	});
 });
+
+describe("cloud runners and the name cloud", () => {
+	test("host add cloud is refused, with or without --cloud", async () => {
+		for (const argv of [
+			["add", "cloud", "--ssh", "a@b"],
+			["add", "cloud", "--cloud"],
+		]) {
+			const { ctx } = setup(argv);
+			expect(await hostCommand.run(ctx)).toBe(1);
+			expect(ctx.stderr.join("\n")).toContain("cloud is reserved");
+			expect(getHost(ctx.db, "cloud")).toBeUndefined();
+		}
+	});
+
+	const CLOUD = {
+		id: "h-cloud",
+		name: "cloud-ios",
+		status: "online",
+		provider: "namespace",
+		os: "darwin",
+		managed: { state: "online", deadlineAt: 1_000_000 + 45 * 60_000 },
+		relayUrl: "wss://relay.warden.test",
+	};
+
+	test("host ls: reached via cloud, with state and time left", async () => {
+		const { ctx, server } = setup(["ls"]);
+		server.hosts = [...RUNNERS, CLOUD];
+		expect(await hostCommand.run(ctx)).toBe(0);
+		const text = ctx.stdout.join("\n");
+		expect(text).toMatch(/cloud-ios\s+cloud\s+online\s+-\s+-\s+online\s+45m/);
+		expect(text).toMatch(/mini\s+relayed\s+online/);
+		expect(text).not.toContain("namespace");
+	});
+
+	test("host ls --json adds via, state and endsAt on cloud runners only", async () => {
+		const { ctx, server } = setup(["ls", "--json"]);
+		server.hosts = [...RUNNERS, CLOUD];
+		await hostCommand.run(ctx);
+		const { runners } = JSON.parse(ctx.stdout.join(""));
+		expect(runners.at(-1)).toEqual({
+			id: "h-cloud",
+			name: "cloud-ios",
+			status: "online",
+			relayed: true,
+			version: null,
+			via: "cloud",
+			state: "online",
+			endsAt: 1_000_000 + 45 * 60_000,
+		});
+		expect(Object.keys(runners[0])).not.toContain("via");
+	});
+});

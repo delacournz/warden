@@ -47,6 +47,20 @@ Org (sent as `X-Warden-Organization`): lease > `WARDEN_ORG=<slug|id>` > link > t
 - A person watches or drives it: `warden view [leaseId|remoteId] [--watch] [--detach] [--json]` or `claim --remote --view` (macOS, Windows). `WARDEN_VIEWER_PATH` = a local build, `WARDEN_VIEWER_URL` = release mirror. Agents never need it. A local or host lease streams live in the same viewer (`warden view <leaseId>`, hosts.md); while logged in its `--ice auto` adds warden cloud TURN as a fallback path, and `--ice turn` (relay only) requires it.
 - Attached viewer: closing the window asks **Keep running** (device and lease stay, lease TTL applies; reopen with `warden view`) or **Shut down device** (stops it, releases the lease). Ctrl+C in the terminal = shut down + release. `--json` then adds `released: true, remoteStopped`. `--detach` (drive scope) asks too: **Shut down device** stops it from the window, but the lease stays (`stop_reason: user`) until `warden release <leaseId>` or gc; a detached `--watch` window just closes.
 
+## Cloud runners (`claim --host cloud`)
+
+Not the hosted devices above: a whole machine your organization runs, with every `warden` feature (hosts.md "Cloud runners"). No warden credit is charged for the machine. All failures exit 1:
+
+| Code | When | Fix |
+|---|---|---|
+| `PLAN_REQUIRED` | the organization's plan has no cloud runners; `error.billingUrl` | a person upgrades at `billingUrl` |
+| `NAMESPACE_NOT_CONNECTED` | no cloud workspace connected | an organization admin connects it in the web app, under Integrations |
+| `NAMESPACE_TOKEN_INVALID` | the workspace token stopped working | an organization admin reconnects it there |
+| `POOL_DISABLED` | the iOS / Android pool is off | an admin turns it on there |
+| `POOL_AT_MAX` | all busy, none may start, none to queue on | retry later |
+| `CLOUD_RUNNER_TIMEOUT` | not online within `--wait` (or `--no-wait` while starting) | claim again, or a longer `--wait` |
+| `failed` | the instance failed, is stopping, or reports something this version does not know | read the message: claim again, or `warden update` |
+
 ## Errors (`--json` failure `error.code`)
 
 | Code | When | Fix |

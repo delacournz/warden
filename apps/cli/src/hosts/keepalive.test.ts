@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ExecResult } from "@delacour/warden-core/exec";
-import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
+import { getHost, type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import type { Owner } from "@delacour/warden-core/types";
+import { fakeServer } from "../remote/api.testing";
 import { type TestContext, testContext } from "../testing";
 import { claimOnHost, hostLeases } from "./claim";
 import { KEEPALIVE_META, keepaliveTick, runKeepalive, shouldStartKeepalive } from "./keepalive";
@@ -158,5 +159,72 @@ describe("shouldStartKeepalive", () => {
 		expect(shouldStartKeepalive(ctx.db, env, "mac", () => true)).toBe(false);
 		expect(shouldStartKeepalive(ctx.db, env, "mac", () => false)).toBe(true);
 		expect(shouldStartKeepalive(ctx.db, ctx.env, "mac", () => false)).toBe(false);
+	});
+});
+
+describe("keepaliveTick on a cloud runner", () => {
+	const END = 2_000_000;
+	const PINNED: HostRecord = {
+		name: "mac",
+		ssh: { hostname: "relay" },
+		relay: { apiUrl: "https://api.warden.test", hostId: "h-cloud", relayUrl: "wss://relay.warden.test" },
+		managed: true,
+		expiresAt: END,
+		addedAt: 1,
+	};
+
+	async function cloudSetup() {
+		const made = await setup(PINNED);
+		const server = fakeServer();
+		made.ctx.fetch = server.fetch;
+		made.ctx.env = { ...made.ctx.env, WARDEN_API_URL: "https://api.warden.test", WARDEN_TOKEN: server.token };
+		const listed = (expiresAt?: number) => {
+			server.hosts = [{ id: "h-cloud", name: "mac", status: "online", ...(expiresAt ? { expiresAt } : {}) }];
+		};
+		return { ...made, server, listed };
+	}
+
+	const endsAt = (ctx: TestContext) => hostLeases(ctx.db.listLeases()).map((l) => l.resource.expiresAt);
+
+	test("the lease keeps its own ttl: the end can move", async () => {
+		const { ctx } = await cloudSetup();
+		expect(ctx.db.listLeases()[0]?.ttlMs).toBe(30 * 60_000);
+	});
+
+	test("an extended instance moves the lease's end, so it is not ended early", async () => {
+		const { ctx, world, listed } = await cloudSetup();
+		listed(END + 3_600_000);
+		world.now = END + 1;
+		expect(await keepaliveTick(ctx, "mac", 0)).toEqual({ done: false, failures: 0 });
+		expect(endsAt(ctx)).toEqual([END + 3_600_000]);
+		expect(getHost(ctx.db, "mac")?.expiresAt).toBe(END + 3_600_000);
+		expect(lost(ctx)).toEqual([]);
+	});
+
+	test("no end from the API any more: the old one is cleared", async () => {
+		const { ctx, listed } = await cloudSetup();
+		listed();
+		await keepaliveTick(ctx, "mac", 0);
+		expect(endsAt(ctx)).toEqual([undefined]);
+		expect(getHost(ctx.db, "mac")?.expiresAt).toBeUndefined();
+	});
+
+	test("the API not answering never counts as expiry", async () => {
+		const { ctx, world } = await cloudSetup();
+		ctx.fetch = async () => {
+			throw new Error("offline");
+		};
+		world.now = END + 1;
+		await keepaliveTick(ctx, "mac", 0);
+		expect(lost(ctx)).toEqual([]);
+		expect(endsAt(ctx)).toEqual([END]);
+	});
+
+	test("an end the API confirms has passed: host_expired", async () => {
+		const { ctx, world, listed } = await cloudSetup();
+		listed(END);
+		world.now = END + 1;
+		expect(await keepaliveTick(ctx, "mac", 0)).toEqual({ done: true, failures: 0 });
+		expect(lost(ctx)).toEqual(["host_expired"]);
 	});
 });

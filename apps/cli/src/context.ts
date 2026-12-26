@@ -5,7 +5,7 @@ import type { HostFacts } from "@delacour/warden-core/host";
 import { openStore, type Store } from "@delacour/warden-core/store";
 import type { UiErrorCode } from "./agent-ui/output";
 import type { Fetch } from "./remote/api";
-import type { CloudErrorCode } from "./remote/errors";
+import type { CloudErrorCode, CloudRunnerErrorCode } from "./remote/errors";
 import { certainlyOff } from "./telemetry/opt-out";
 import { createTracker, type Tracker } from "./telemetry/tracker";
 import { terminalUi, type Ui } from "./ui";
@@ -48,7 +48,7 @@ export type CommandContext = {
 };
 
 /** A machine-readable code (and link) for a failure, carried into the `--json` error envelope. */
-export type FailureDetail = { code: CloudErrorCode; billingUrl?: string };
+export type FailureDetail = { code: CloudErrorCode | CloudRunnerErrorCode; billingUrl?: string };
 
 /**
  * Collects the failures a command reports; `runProgram` keeps the first. `classify` names why a run failed for

@@ -1,3 +1,4 @@
+import { getHost, putHost } from "@delacour/warden-core/hosts/registry";
 import { isLeaseAlive, type PidAlive, processAlive } from "@delacour/warden-core/liveness";
 import type { Store } from "@delacour/warden-core/store";
 import { backgroundAllowed, selfCommand, spawnDetached } from "../autogc";
@@ -22,6 +23,32 @@ function leasesOn(ctx: CommandContext, host: string): HostLease[] {
 }
 
 /**
+ * Re-read a cloud runner's end and stamp it on its record and leases (an extended instance ends them later). False
+ * when it is a cloud runner and the API could not be asked: the end on record may be out of date.
+ */
+async function refreshCloudEnd(ctx: CommandContext, name: string): Promise<boolean> {
+	const record = getHost(ctx.store(), name);
+	if (!record?.managed || record.relay === undefined) return true;
+	const { apiUrl, hostId } = record.relay;
+	const [{ authedApi }, { recordPin }] = await Promise.all([import("../remote/session"), import("./remote")]);
+	const authed = authedApi(ctx, recordPin(record.relay));
+	if (!authed.success || authed.data.apiUrl !== apiUrl) return false;
+	const got = await authed.data.api.getHost(hostId);
+	if (!got.success) return false;
+	const end = got.data.expiresAt !== undefined ? { expiresAt: got.data.expiresAt } : {};
+	const store = ctx.store();
+	store.transaction(() => {
+		const { expiresAt: _old, ...rest } = record;
+		putHost(store, { ...rest, ...end });
+		for (const lease of leasesOn(ctx, name)) {
+			const { expiresAt: _ended, ...resource } = lease.resource;
+			store.setLeaseResource(lease.id, { ...resource, ...end });
+		}
+	});
+	return true;
+}
+
+/**
  * One beat for `host`: release (there and here) the leases whose local holder went away, end every lease once a
  * hosted Mac's session is over (`host_expired`), renew the rest, drop the ones the host no longer holds
  * (`remote_gone`), and after `KEEPALIVE_MAX_FAILURES` unreachable beats in a row, drop them all (`unreachable`).
@@ -34,8 +61,9 @@ export async function keepaliveTick(
 	pidAlive: PidAlive = processAlive
 ): Promise<KeepaliveState> {
 	const now = ctx.now();
+	const known = leasesOn(ctx, host).length === 0 || (await refreshCloudEnd(ctx, host));
 	const all = leasesOn(ctx, host);
-	const expired = all.filter((l) => l.resource.expiresAt !== undefined && l.resource.expiresAt <= now);
+	const expired = known ? all.filter((l) => l.resource.expiresAt !== undefined && l.resource.expiresAt <= now) : [];
 	if (expired.length > 0) {
 		await releaseHostLeases(ctx, expired, {});
 		loseHostLeases(ctx, expired, "host_expired");

@@ -134,9 +134,42 @@ export type RelayHostCapacity = Omit<RelayStat, "t">;
 export type RelayHostPolicy = Omit<RelayPolicy, "t">;
 
 /**
+ * Who runs the machine: the organization (`self_hosted`) or warden, in the organization's own cloud workspace
+ * (`namespace`). `unknown` is never on the wire: it is what this warden reads a value it does not know as (a newer
+ * server), here and in the three types below, so such a runner is listed and refused by name instead of vanishing.
+ */
+export type RelayHostProvider = "self_hosted" | "namespace" | "unknown";
+
+export type RelayHostOs = "darwin" | "linux" | "unknown";
+
+export type RelayHostArch = "arm64" | "x64" | "unknown";
+
+/** The life of one cloud instance. Only `online` takes a new claim; `draining` finishes its owners and stops. */
+export type RelayHostManagedState =
+	| "requested"
+	| "creating"
+	| "booting"
+	| "online"
+	| "draining"
+	| "stopping"
+	| "stopped"
+	| "failed"
+	| "unknown";
+
+/** The cloud instance behind a runner warden started. Times are epoch ms. */
+export type RelayHostManaged = {
+	state: RelayHostManagedState;
+	startedAt?: number;
+	/** when the instance ends unless it is extended */
+	deadlineAt?: number;
+	/** when it stops if nobody uses it before then */
+	idleStopAt?: number;
+};
+
+/**
  * A runner the signed-in member may use (`GET /v1/hosts`, revoked ones never listed). `relayUrl` is the relay service
  * that carries dials (never derived from the API URL); `capacity` is absent until the runner sent a `stat`;
- * `expiresAt` = a hosted session's end (epoch ms).
+ * `expiresAt` = when the runner stops taking work (epoch ms): a cloud runner that is draining.
  */
 export type RelayHost = {
 	id: string;
@@ -148,4 +181,17 @@ export type RelayHost = {
 	/** the warden version the runner last reported */
 	version?: string;
 	expiresAt?: number;
+	/** absent = self-hosted (a server from before cloud runners) */
+	provider?: RelayHostProvider;
+	/** absent = not reported; a self-hosted runner is a Mac */
+	os?: RelayHostOs;
+	arch?: RelayHostArch;
+	/** present only on a runner warden started */
+	managed?: RelayHostManaged;
 };
+
+/** What `POST /v1/runners/acquire` says about the cloud instance it gave. */
+export type RunnerInstance = { state: RelayHostManagedState; readyEtaS?: number };
+
+/** `assigned` = 200 / 202; `pool_full` = 429 `POOL_AT_MAX`, which still names a runner to queue on. */
+export type RunnerAcquired = { kind: "assigned" | "pool_full"; host: RelayHost; instance: RunnerInstance };

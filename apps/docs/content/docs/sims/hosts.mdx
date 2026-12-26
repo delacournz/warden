@@ -69,9 +69,22 @@ warden host ls                        # your hosts, then your organization's run
 
 `--view` claims one device and opens it straight away, the same as [`warden view`](#drive-and-view-the-device). Closing the window or Ctrl-C releases the lease, here and on the runner. It takes one device only and no `--json`; for an agent, claim with `--json` and run `warden view <leaseId>` when a person wants to watch.
 
-`warden host ls` lists your local hosts, then a second table of your organization's runners with the columns `RUNNER`, `VIA` (always `relayed`), `STATUS`, `WARDEN` (its version) and `HERE AS`. A status is `pending` (enrolled, never connected), `online`, `offline` or `paused`. `HERE AS` is the local name this laptop recorded it under. `--json` gives `{ hosts, runners: [{ id, name, status, relayed, version, local? }] }`, never a relay address or a token. Logged out or with the API down, it lists local hosts only and still exits 0.
+`warden host ls` lists your local hosts, then a second table of your organization's runners with the columns `RUNNER`, `VIA` (`relayed`, or `cloud` for a [cloud runner](#cloud-runners)), `STATUS`, `WARDEN` (its version) and `HERE AS`. A status is `pending` (enrolled, never connected), `online`, `offline` or `paused`. `HERE AS` is the local name this laptop recorded it under. `--json` gives `{ hosts, runners: [{ id, name, status, relayed, version, local? }] }`, never a relay address or a token. Logged out or with the API down, it lists local hosts only and still exits 0.
 
 `warden dev --host` does not work through a runner yet: Metro needs a port forward, which only ssh carries. For a dev client, [add the Mac over ssh](#add-a-host-over-ssh).
+
+## Cloud runners
+
+A cloud runner is a machine warden starts on demand in your organization's own cloud workspace: a Mac for iOS simulators, Linux for Android emulators. It needs a paid plan, and an organization admin connects the workspace and turns a pool on in the web app.
+
+```bash
+warden claim ios --host cloud                  # start or reuse a cloud Mac, then claim on it
+warden claim android --host cloud --wait 10m   # a Linux runner
+```
+
+The claim prints a line for each step of the start and waits up to 5 minutes (`--wait` changes that). If the runner is not online in time, nothing is leased and the runner keeps starting, so claim again. Only `--host cloud` starts one: `--host auto` uses runners that are already there, your own first. When every cloud runner is full and no more may start, the claim queues on one of them.
+
+After that it behaves like any runner: `warden ui`, `view`, `app ensure`, `perf` and `release` work the same. It stops when idle and at its deadline; `warden host ls` shows its state and the time left. If you already have a host named `cloud`, it keeps the name until you `warden host rm cloud`.
 
 ## Limits the owner sets
 

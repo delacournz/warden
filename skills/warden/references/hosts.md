@@ -33,7 +33,7 @@ Example GitHub Actions workflow (macOS runner, userspace tailscaled, `TS_AUTHKEY
 
 **Dials go to the runner's relay, never to the API.** Each runner in `GET /v1/hosts` carries `relayUrl`; a dial is `<relayUrl>/v1/hosts/<id>/dial` with the session as `Authorization: Bearer` (header only). A `relayUrl` that is not `wss://` (or `ws://` to localhost), or has a path, query or user info, is refused and nothing is dialled. A record from before relay addresses (no `relayUrl`) is looked up again on its next use and updated.
 
-**`--host auto`** (`warden claim ios --host auto [--view]`): picks one of your organization's runners: `online` only, skipping one whose last stat says the platform is blocked; then most free device slots (the tighter of `policy.maxDevices` − booted and the cpu budget − units in use), then lowest measured RAM %, then name. The device cap counts relay callers' devices only and the stat counts every booted one, so a runner at or over its cap here is ranked after the others (by its cpu budget), never skipped: the runner decides: at its cap it holds the claim in its queue, and when `--wait` runs out the claim ends `NO_CAPACITY[cpu-budget]` (exit 7). Only an `exclusive` runner another user is using refuses at once (exit 2). A runner with no stat yet is usable but ranked last. Recorded under its name (`<name>.relay` when an ssh host holds it). Nothing usable = exit 7, `NO_CAPACITY` (`--json` `error.capacityReason`: `no-runner`) with `no runner can take an <platform> device now: <runner>: offline; <runner>: paused by an organization admin; <runner>: at capacity for ios (<reason>)`. Not signed in, or the runners could not be listed: exit 15, `HOST_UNKNOWN`, as for `--host <name>`.
+**`--host auto`** (`warden claim ios --host auto [--view]`): picks one of your organization's runners (your own before cloud ones, never starting one): `online` only, skipping one whose last stat says the platform is blocked; then most free device slots (the tighter of `policy.maxDevices` − booted and the cpu budget − units in use), then lowest measured RAM %, then name. The device cap counts relay callers' devices only and the stat counts every booted one, so a runner at or over its cap here is ranked after the others (by its cpu budget), never skipped: the runner decides: at its cap it holds the claim in its queue, and when `--wait` runs out the claim ends `NO_CAPACITY[cpu-budget]` (exit 7). Only an `exclusive` runner another user is using refuses at once (exit 2). A runner with no stat yet is usable but ranked last. Recorded under its name (`<name>.relay` when an ssh host holds it). Nothing usable = exit 7, `NO_CAPACITY` (`--json` `error.capacityReason`: `no-runner`) with `no runner can take an <platform> device now: <runner>: offline; <runner>: paused by an organization admin; <runner>: at capacity for ios (<reason>)`. Not signed in, or the runners could not be listed: exit 15, `HOST_UNKNOWN`, as for `--host <name>`.
 
 ### Org runner: enroll a Mac with a one-time code (`host enroll`, no ssh keys)
 
@@ -54,16 +54,37 @@ Then `claim --host`, `ui`, `app ensure`, `host run`, `host fetch` and `host doct
 | runner paused (`HOST_PAUSED`) | `the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls` | 12 | no |
 | unknown, other org, revoked, not permitted (`HOST_UNKNOWN`); access removed while connected (`HOST_ACCESS_REMOVED`) | `no such runner, or you do not have access` | 15 | no |
 | session expired (`HOST_AUTH`) | `your session has expired: run warden login` | 13 | no |
-| the relay's own refusal (`RELAY`: a full channel table, 8 per person per runner, 32 per runner; a slow transfer), or a code this warden does not know yet | `the relay: <the relay's message>` | 12 | no |
+| the relay's own refusal (`RELAY`: a full channel table, 8 per person per runner, 32 per runner; a slow transfer), or a code this version does not know yet | `the relay: <the relay's message>` | 12 | no |
 | relay unreachable (refused connect, 401/429 before the upgrade) | `cannot reach the relay (<host>): check the network and try again (retryable)` | 12 | 3 tries |
 | relay restarting (close 1012) | dialled once more after 3 s (only before any output or stdin), then (also when the runner has not reconnected by then) `the relay is restarting (1012): try again in a moment (retryable)` | 12 | once |
 | relay closed mid-command | `the relay closed the connection before the command ended (<code>): try again` | 12 | no |
 | bad relay address | `the runner's relay address is not usable (…); nothing was dialled` | 12 | no |
 | the runner refused the command itself | its own stderr line, unchanged (`warden host uplink: …`, the runner policy's refusal) | 2 | no |
 
+## Cloud runners (`claim --host cloud`)
+
+A runner warden starts on demand in your organization's cloud workspace (paid plan; an admin connects it and turns on the iOS and/or Android pool in the web app). Signed in, any member who may use hosts:
+
+```bash
+warden claim ios --host cloud                     # start or reuse a cloud Mac, then claim on it
+warden claim android --host cloud --wait 10m      # a Linux runner for emulators
+```
+
+- Only `claim` starts one, and only when you name `cloud`: `--host auto` never does (it ranks your own runners before cloud ones). `host doctor` / `run` / `dev` / `e2e --host cloud` are refused: claim first, then use the runner's name (`warden host ls`).
+- While it starts, stderr gets one `cloud runner: starting (requested|creating|booting|connecting)…` line per state. `--wait` bounds the start (default 5m; the same value also queues on the runner). `--no-wait`: claims if one is already online, else exits 1 at once; the runner keeps starting, so claim again.
+- Nothing local is written until it is online: a timeout or refusal leaves no lease.
+- All runners busy: the claim queues on one (`cloud runner: every cloud runner is busy; queueing on <name>`).
+- A cloud runner is re-read from the API before each `--host <name>` claim, and the keepalive moves a lease's end when the runner is extended. Draining or stopped: the claim is refused; use `--host cloud`.
+- iOS only claims on macOS; Android on a cloud runner only on Linux.
+- `warden host ls`: `VIA cloud`, with `INSTANCE` (state) and `ENDS IN`; `--json` runner rows add `via: "cloud"`, `state`, `endsAt?`.
+- A host of your own already named `cloud` keeps the name (a note says so): `warden host rm cloud` to start cloud runners. `host add cloud` is refused. `host add <name> --cloud` is something else: it records a runner you already have.
+- Release, `ui`, `view`, `app ensure`, `perf`: as for any runner.
+
+Errors: cloud.md and troubleshooting.md.
+
 ## Claim on a host (`claim --host`)
 
-`warden claim ios|android --host <name|auto> [--view] [--profile <slug>] [--runtime <r>] [--count <n>] [--max <n>] [--wait <d> | --no-wait] [--priority <n>] [--label <x>] [--ttl <d>] [--idempotency-key <k>] [--json]`
+`warden claim ios|android --host <name|auto|cloud> [--view] [--profile <slug>] [--runtime <r>] [--count <n>] [--max <n>] [--wait <d> | --no-wait] [--priority <n>] [--label <x>] [--ttl <d>] [--idempotency-key <k>] [--json]`
 
 → `{ leases: [{ leaseId, host, remoteLeaseId, platform, udid, name, action, ttlMs, expiresAt?, label? }], udids }`
 
@@ -191,3 +212,14 @@ Every call is `ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnown
 | `HOST_UNKNOWN` | 15 | no host by that name: `warden host ls` |
 
 Rows 140-151 in troubleshooting.md.
+
+## Provisioned machines (`host bootstrap`)
+
+`warden host bootstrap [--cache <dir>] [--json]` is what a backend runs once on a freshly created cloud runner, with a single-use enrollment code on stdin. It is hidden from `--help`, never prompts, and is not for a person's Mac (use `host enroll` there). macOS only for now.
+
+- Imports the goldens in `<dir>/goldens`. A missing directory or a golden built for another Xcode or runtime is reported in `--json`, never an error.
+- Enrolls like `host enroll --no-service` (API: `$WARDEN_API_URL`, else the default), sending `image_key` from `<dir>/manifest.json` as `imageKey` when the cached goldens were usable.
+- Keeps `host uplink` running with `WARDEN_CAPACITY=on` and `WARDEN_CAPACITY_HEADROOM_GB` (default 4): a LaunchAgent when the user has a GUI session, else a detached process. A crash restarts it; a final relay close (session ended) does not.
+- Run again while the uplink is live, it changes nothing and prints the same result. An enrolled machine whose uplink is down restarts it and spends no code.
+
+`--json`: `{ status: "ready", hostId, organizationId, supervisor: "launch-agent" | "detached", goldens: { status, … }, imageKey? }`.

@@ -13,14 +13,22 @@ import type {
 	Me,
 	Organization,
 	RelayHost,
+	RelayHostArch,
 	RelayHostCapacity,
+	RelayHostManaged,
+	RelayHostManagedState,
+	RelayHostOs,
 	RelayHostPolicy,
+	RelayHostProvider,
 	RelayHostStatus,
 	RemoteConnectionState,
 	RemoteDevice,
+	RemotePlatform,
 	RevylApproval,
 	RtcIce,
 	RtcIceServer,
+	RunnerAcquired,
+	RunnerInstance,
 	SlugAvailability,
 	StopReason,
 	Topup,
@@ -68,6 +76,9 @@ export type WardenApi = {
 	createTopup: (amountUsd: number) => AsyncResult<Topup, ApiError>;
 	/** Macs reachable through the relay: self-hosted ones on `warden host serve --uplink`, and hosted ones */
 	listHosts: () => AsyncResult<RelayHost[], ApiError>;
+	getHost: (id: string) => AsyncResult<RelayHost, ApiError>;
+	/** a cloud runner for `platform`, started when none is running */
+	acquireRunner: (platform: RemotePlatform) => AsyncResult<RunnerAcquired, ApiError>;
 };
 
 /** `organization` (id or slug) is sent as `X-Warden-Organization` with a token: the org this call acts for. */
@@ -328,6 +339,44 @@ function parsePolicy(value: unknown): RelayHostPolicy | undefined {
 	return policy;
 }
 
+const RELAY_HOST_PROVIDERS: readonly RelayHostProvider[] = ["self_hosted", "namespace"];
+const RELAY_HOST_OSES: readonly RelayHostOs[] = ["darwin", "linux"];
+const RELAY_HOST_ARCHS: readonly RelayHostArch[] = ["arm64", "x64"];
+const RELAY_HOST_MANAGED_STATES: readonly RelayHostManagedState[] = [
+	"requested",
+	"creating",
+	"booting",
+	"online",
+	"draining",
+	"stopping",
+	"stopped",
+	"failed",
+];
+
+/** Absent stays absent; a value this warden does not know (a newer server) reads as `unknown`, never as absent. */
+function knownOr<T extends string>(values: readonly T[], v: unknown): T | "unknown" | undefined {
+	if (v === undefined || v === null) return undefined;
+	return oneOf(values, v) ?? "unknown";
+}
+
+const epochMs = (v: unknown): number | undefined =>
+	typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
+
+/** A present `managed` always parses: anything malformed or new is `unknown`, so the runner is refused, not hidden. */
+function parseManaged(value: unknown): RelayHostManaged | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (!isRecord(value)) return { state: "unknown" };
+	const startedAt = epochMs(value.startedAt);
+	const deadlineAt = epochMs(value.deadlineAt);
+	const idleStopAt = epochMs(value.idleStopAt);
+	return {
+		state: oneOf(RELAY_HOST_MANAGED_STATES, value.state) ?? "unknown",
+		...(startedAt !== undefined ? { startedAt } : {}),
+		...(deadlineAt !== undefined ? { deadlineAt } : {}),
+		...(idleStopAt !== undefined ? { idleStopAt } : {}),
+	};
+}
+
 function parseRelayHost(value: unknown): RelayHost | undefined {
 	if (!isRecord(value)) return undefined;
 	const { id, name, expiresAt } = value;
@@ -338,6 +387,10 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 	const version = str(value.version);
 	const capacity = parseCapacity(value.capacity);
 	const policy = parsePolicy(value.policy);
+	const provider = knownOr(RELAY_HOST_PROVIDERS, value.provider);
+	const os = knownOr(RELAY_HOST_OSES, value.os);
+	const arch = knownOr(RELAY_HOST_ARCHS, value.arch);
+	const managed = parseManaged(value.managed);
 	return {
 		id,
 		name,
@@ -347,7 +400,27 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 		...(policy !== undefined ? { policy } : {}),
 		...(version !== undefined ? { version } : {}),
 		...(typeof expiresAt === "number" ? { expiresAt } : {}),
+		...(provider !== undefined ? { provider } : {}),
+		...(os !== undefined ? { os } : {}),
+		...(arch !== undefined ? { arch } : {}),
+		...(managed !== undefined ? { managed } : {}),
 	};
+}
+
+function parseInstance(value: unknown): RunnerInstance | undefined {
+	if (!isRecord(value)) return undefined;
+	const readyEtaS = num(value.readyEtaS);
+	return {
+		state: oneOf(RELAY_HOST_MANAGED_STATES, value.state) ?? "unknown",
+		...(readyEtaS !== undefined ? { readyEtaS } : {}),
+	};
+}
+
+function parseAcquired(value: unknown): Omit<RunnerAcquired, "kind"> | undefined {
+	if (!isRecord(value)) return undefined;
+	const host = parseRelayHost(value.host);
+	const instance = parseInstance(value.instance);
+	return host && instance ? { host, instance } : undefined;
 }
 
 export function createWardenApi(options: WardenApiOptions): WardenApi {
@@ -458,6 +531,21 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 				// a runner this build cannot read (a status it does not know) is left out, not the whole list
 				return b.map(parseRelayHost).filter((h) => h !== undefined);
 			}),
+		getHost: (id) => call("GET", `/v1/hosts/${encodeURIComponent(id)}`, parseRelayHost),
+		acquireRunner: async (platform) => {
+			const r = await send("POST", "/v1/runners/acquire", { platform });
+			if (!r.success) return r;
+			const { status, body } = r.data;
+			const full = status === 429 && isRecord(body) && body.code === "POOL_AT_MAX";
+			if (!full && (status < 200 || status >= 300)) return fail(httpError(status, body));
+			const acquired = parseAcquired(body);
+			if (acquired !== undefined) return ok({ kind: full ? "pool_full" : "assigned", ...acquired });
+			return fail(
+				full
+					? httpError(status, body)
+					: { kind: "invalid_response", message: "unexpected response from POST /v1/runners/acquire" }
+			);
+		},
 		listDevices: () =>
 			call("GET", "/v1/devices", (b) => {
 				if (!Array.isArray(b)) return undefined;

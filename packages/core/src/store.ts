@@ -506,6 +506,11 @@ export class Store {
 		this.db.query("UPDATE leases SET booted_by_owner = 1 WHERE id = ?").run(id);
 	}
 
+	/** Replace what a lease says about its resource, the key unchanged (a cloud runner's end moved). */
+	setLeaseResource(id: string, resource: Resource): void {
+		this.db.query("UPDATE leases SET resource = ? WHERE id = ?").run(JSON.stringify(resource), id);
+	}
+
 	/** Record the process a lease now lives with (an emulator launched after its port was leased). */
 	setLeasePid(id: string, pid: number): void {
 		this.db.query("UPDATE leases SET pid = ? WHERE id = ?").run(pid, id);

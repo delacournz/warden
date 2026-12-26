@@ -43,6 +43,10 @@ export type FakeServer = {
 	topupError?: { status: number; body: Record<string, unknown> };
 	/** `GET /v1/hosts`: the organization's runners as the API sends them (`Host` rows) */
 	hosts: unknown[];
+	/** `POST /v1/runners/acquire`'s answer (unset: 501, as a server without cloud runners) */
+	acquire?: { status: number; body: unknown };
+	/** each `GET /v1/hosts/:id`, counted from 1; unset (or undefined back) = the row of `hosts` with that id */
+	hostGet?: (id: string, nth: number) => Response | unknown;
 };
 
 type Request = { method: string; path: string; body: Record<string, unknown>; query: URLSearchParams };
@@ -87,6 +91,10 @@ const PUBLIC: Record<string, Handler> = {
 const AUTHED: Record<string, Handler> = {
 	"GET /v1/me": (server) => json(server.me),
 	"GET /v1/hosts": (server) => json(server.hosts),
+	"POST /v1/runners/acquire": (server) =>
+		server.acquire
+			? json(server.acquire.body, server.acquire.status)
+			: json({ success: false, error: "not implemented", code: "NOT_IMPLEMENTED" }, 501),
 	"POST /api/auth/sign-out": () => json({ success: true }),
 	"GET /api/auth/organization/list": (server) => json(server.orgs),
 	"POST /api/auth/organization/set-active": (_, req) => json({ id: req.body.organizationId }),
@@ -163,6 +171,17 @@ function deviceRoute(server: FakeServer, req: Request): Response | undefined {
 		device.readyAt = "2026-10-28T00:00:30.000Z";
 	}
 	return json(device);
+}
+
+/** `GET /v1/hosts/:id`: `hostGet` when it answers, else the listed row. */
+function hostRoute(server: FakeServer, req: Request): Response | undefined {
+	const id = req.method === "GET" ? req.path.match(/^\/v1\/hosts\/([^/]+)$/)?.[1] : undefined;
+	if (id === undefined) return undefined;
+	const nth = server.calls.filter((c) => c.method === "GET" && c.path === req.path).length;
+	const answer = server.hostGet?.(id, nth);
+	if (answer instanceof Response) return answer;
+	const row = answer ?? server.hosts.find((h) => typeof h === "object" && h !== null && Reflect.get(h, "id") === id);
+	return row ? json(row) : json({ success: false, error: "no such host", code: "NOT_FOUND" }, 404);
 }
 
 /** Log one request in `server.calls`; returns its bearer and parsed JSON body. */
@@ -256,7 +275,11 @@ export function fakeServer(
 			}
 			const handler = AUTHED[route];
 			if (handler) return handler(server, req);
-			return deviceRoute(server, req) ?? json({ success: false, error: `no route ${route}`, code: "NOT_FOUND" }, 404);
+			return (
+				hostRoute(server, req) ??
+				deviceRoute(server, req) ??
+				json({ success: false, error: `no route ${route}`, code: "NOT_FOUND" }, 404)
+			);
 		},
 	};
 	return server;

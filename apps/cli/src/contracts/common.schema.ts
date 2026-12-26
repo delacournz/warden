@@ -1,6 +1,7 @@
 import { CLAIM_ERRORS, type ClaimCapacityReason, type ClaimErrorCode } from "@delacour/warden-core/claim-errors";
 import { z } from "zod";
 import { UI_ERROR_EXIT, type UiErrorCode } from "../agent-ui/output";
+import { CLOUD_RUNNER_ERROR_CODES } from "../remote/errors";
 import { SCHEMA_VERSIONS, type SchemaName } from "./versions";
 
 /** `schemaVersion: <N>` of a schema, as a literal. */
@@ -45,6 +46,7 @@ export const failureErrorSchema = z.union([
 		details: z.record(z.string(), z.unknown()),
 	}),
 	z.strictObject({ message: z.string(), code: z.literal("device_locked"), hint: z.string() }),
+	z.strictObject({ message: z.string(), code: z.enum(CLOUD_RUNNER_ERROR_CODES), billingUrl: z.string().optional() }),
 	z.strictObject({
 		message: z.string(),
 		code: z.literal("NO_CAPACITY"),

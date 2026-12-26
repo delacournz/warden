@@ -155,6 +155,20 @@ describe("bootedByOwner + meta", () => {
 		expect(store.getLease(plain.id)?.bootedByOwner).toBe(true);
 	});
 
+	test("setLeaseResource replaces one lease's resource and leaves its key and the other leases alone", () => {
+		const lease = store.insertLease(
+			{ resource: { kind: "device", platform: "ios", id: "U3", name: "old" }, owner, ttlMs: 1000 },
+			1
+		);
+		const other = store.insertLease({ resource: { kind: "port", port: 3 }, owner, ttlMs: 1000 }, 1);
+		const before = store.getLease(lease.id);
+		store.setLeaseResource(lease.id, { kind: "device", platform: "ios", id: "U3", name: "new" });
+		const after = store.getLease(lease.id);
+		expect(after?.resource).toEqual({ kind: "device", platform: "ios", id: "U3", name: "new" });
+		expect({ ...after, resource: null }).toEqual({ ...before, resource: null });
+		expect(store.getLease(other.id)?.resource).toEqual({ kind: "port", port: 3 });
+	});
+
 	test("shared: insertLease + markShared round-trip (a `warden dev` lease other own processes may drive)", () => {
 		const resource = { kind: "device", platform: "ios", id: "U2", name: "n" } as const;
 		const shared = store.insertLease({ resource, owner, ttlMs: 1000, shared: true }, 1);

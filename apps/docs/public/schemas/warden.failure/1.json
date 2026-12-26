@@ -93,6 +93,33 @@
 						},
 						"code": {
 							"type": "string",
+							"enum": [
+								"PLAN_REQUIRED",
+								"NAMESPACE_NOT_CONNECTED",
+								"NAMESPACE_TOKEN_INVALID",
+								"POOL_DISABLED",
+								"POOL_AT_MAX",
+								"CLOUD_RUNNER_TIMEOUT"
+							]
+						},
+						"billingUrl": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"message",
+						"code"
+					],
+					"additionalProperties": false
+				},
+				{
+					"type": "object",
+					"properties": {
+						"message": {
+							"type": "string"
+						},
+						"code": {
+							"type": "string",
 							"const": "NO_CAPACITY"
 						},
 						"capacityReason": {

@@ -12,7 +12,7 @@ import { createMeasurer } from "./measure";
 import { saveMeasured, savePolicy, saveStatSent } from "./policy";
 import type { RelayStat } from "./relay-protocol";
 import { buildStat, readStatInput } from "./stat";
-import { runUplink, type UplinkOptions } from "./uplink";
+import { type Connect, runUplink, type UplinkOptions } from "./uplink";
 
 export type UplinkFlags = { tokenFile?: string };
 
@@ -65,7 +65,11 @@ export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
  * the reason on stderr, so the LaunchAgent (`KeepAlive` → `SuccessfulExit: false`) does not restart it into the
  * same refusal; a crash exits non-zero and is restarted.
  */
-export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promise<number> {
+export async function uplinkHost(
+	ctx: CommandContext,
+	flags: UplinkFlags,
+	deps: { connect?: Connect } = {}
+): Promise<number> {
 	const target = uplinkTarget(ctx, flags);
 	if (!target.success) {
 		// exit 0: a restart cannot fix a missing enrollment or credential, so the LaunchAgent (SuccessfulExit false) stops here
@@ -79,6 +83,7 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	const { WARDEN_HOST_TOKEN: _, ...env } = ctx.env;
 	const options: UplinkOptions = {
 		...target.data,
+		...deps,
 		env,
 		hello: { version: currentBuild().version, os: process.platform, arch: process.arch },
 		stat: statSource(ctx),

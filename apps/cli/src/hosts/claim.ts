@@ -136,9 +136,12 @@ function waitLines(onWait: ((line: string) => void) | undefined): ((line: string
 	};
 }
 
-/** The local lease TTL: the caller's, capped by when a hosted Mac's session ends. */
+/**
+ * The local lease TTL: the caller's, capped by when a hosted Mac's session ends. A cloud runner's end moves, so it is
+ * not capped: the keepalive ends the lease when the runner does.
+ */
 function localTtl(host: HostRecord, ttlMs: number, now: number): number {
-	return host.expiresAt === undefined ? ttlMs : Math.min(ttlMs, host.expiresAt - now);
+	return host.expiresAt === undefined || host.managed ? ttlMs : Math.min(ttlMs, host.expiresAt - now);
 }
 
 /** The host's claim, tried again (same argv, so the same key) while the host or its relay can't be reached. */

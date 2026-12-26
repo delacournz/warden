@@ -10,7 +10,16 @@ import { note, reportError } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import type { RelayHost } from "../remote/api.types";
 import { currentBuild } from "../update/build-info";
-import { AUTO_HOST, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
+import {
+	AUTO_HOST,
+	CLOUD_HOST,
+	cloudRecord,
+	findRunner,
+	isManaged,
+	isReservedHostName,
+	pickAutoRunner,
+	refusedWhy,
+} from "./cloud";
 import { dialUrl, parseRelayFailureLine, RELAY_FAILED, type RelayFailureKind, relayKindOfCopy } from "./relay-dial";
 import { classifySshFailure, hostControlDir, sshArgv } from "./ssh";
 
@@ -232,10 +241,11 @@ export async function hostVersion(
 export type ResolvedHost = { host: HostRecord; note?: string };
 
 type Authed = import("../remote/session").Authed;
+type AuthPin = import("../remote/context").AuthPin;
 
-async function signedIn(ctx: CommandContext): Promise<Result<Authed>> {
+async function signedIn(ctx: CommandContext, pin?: AuthPin): Promise<Result<Authed>> {
 	const { authedApi } = await import("../remote/session");
-	return authedApi(ctx);
+	return authedApi(ctx, pin);
 }
 
 async function listRunners(authed: Authed): Promise<Result<RelayHost[]>> {
@@ -244,7 +254,7 @@ async function listRunners(authed: Authed): Promise<Result<RelayHost[]>> {
 }
 
 /** Record `runner` as `name` (relay URL checked first: a bad one is refused, nothing written). */
-async function recordRunner(ctx: CommandContext, name: string, runner: RelayHost, authed: Authed) {
+export async function recordRunner(ctx: CommandContext, name: string, runner: RelayHost, authed: Authed) {
 	if (runner.relayUrl === undefined) return err(`${runner.name}: the API gave no relay address for this runner`);
 	const url = dialUrl(runner.relayUrl, runner.id);
 	if (!url.success) return err(`${runner.name}: ${url.error}`);
@@ -260,8 +270,75 @@ async function recordRunner(ctx: CommandContext, name: string, runner: RelayHost
 		},
 		ctx.now()
 	);
-	putHost(ctx.store(), record);
-	return ok(record);
+	const before = getHost(ctx.store(), name);
+	const kept =
+		before?.relay?.hostId === runner.id && before.version !== undefined
+			? { version: before.version, addedAt: before.addedAt }
+			: {};
+	// written whole, never merged: an end the runner no longer has must not survive
+	const written = { ...record, ...kept };
+	putHost(ctx.store(), written);
+	return ok(written);
+}
+
+/** A cloud runner's record another instance took over, with nothing leased on it: its name is free again. */
+function isRotatedAway(ctx: CommandContext, record: HostRecord, runner: RelayHost): boolean {
+	if (!record.managed || record.relay?.hostId === runner.id || !isManaged(runner)) return false;
+	return !ctx
+		.store()
+		.listLeases()
+		.some((l) => l.resource.kind === "host-device" && l.resource.host === record.name);
+}
+
+/** A local name for `runner` that writes over no other host and is not a reserved word. */
+export function localNameFor(ctx: CommandContext, runner: RelayHost): string | undefined {
+	return [runner.name, `${runner.name}.relay`, `${runner.name}.${runner.id.slice(0, 8)}`].find((name) => {
+		if (isReservedHostName(name)) return false;
+		const record = getHost(ctx.store(), name);
+		return record === undefined || isRotatedAway(ctx, record, runner);
+	});
+}
+
+/** The account and organization a relayed record was made with: what dials it, and what must be asked about it. */
+export function recordPin(relay: HostRecord["relay"]): AuthPin {
+	return {
+		...(relay?.account !== undefined ? { account: relay.account } : {}),
+		...(relay?.organization !== undefined ? { organizationId: relay.organization } : {}),
+	};
+}
+
+/** Why `runner` must not take a `platform` claim as `name`, asked before anything is recorded. */
+function refusal(name: string, runner: RelayHost, platform: Platform | undefined): string | undefined {
+	const why = platform === undefined ? undefined : refusedWhy(runner, platform);
+	if (why === undefined) return undefined;
+	const next = isManaged(runner) ? `; warden claim ${platform} --host cloud starts one that can` : "";
+	return `${name}: ${why}${next}`;
+}
+
+/** A cloud runner's local record only says which one it is: the API is asked for the rest before it is used. */
+async function refreshCloudHost(
+	ctx: CommandContext,
+	local: HostRecord,
+	platform: Platform | undefined
+): Promise<Result<ResolvedHost>> {
+	const fail = (code: "HOST_UNKNOWN" | "HOST_UNREACHABLE", why: string) =>
+		err(claimError({ code }, `${local.name}: ${why}`));
+	const authed = await signedIn(ctx, recordPin(local.relay));
+	if (!authed.success) return fail("HOST_UNKNOWN", `a cloud runner: ${authed.error}`);
+	const runners = await listRunners(authed.data);
+	if (!runners.success) return fail("HOST_UNREACHABLE", runners.error);
+	const runner =
+		runners.data.find((h) => h.id === local.relay?.hostId) ??
+		runners.data.find((h) => h.name === local.name && isManaged(h));
+	if (runner === undefined) {
+		return fail("HOST_UNKNOWN", "this cloud runner is gone; warden claim --host cloud starts one");
+	}
+	const refused = refusal(local.name, runner, platform);
+	if (refused !== undefined) return err(refused);
+	// a stopped instance may list no relay address: the record stays as it is
+	if (runner.relayUrl === undefined) return ok({ host: local });
+	const recorded = await recordRunner(ctx, local.name, runner, authed.data);
+	return recorded.success ? ok({ host: recorded.data }) : recorded;
 }
 
 function runnerList(runners: readonly RelayHost[]): string {
@@ -272,12 +349,24 @@ function runnerList(runners: readonly RelayHost[]): string {
 
 /**
  * The host `--host <name>` means. A local record wins and costs no API call (an ssh host of the same name as a runner
- * is used; `host ls` shows both); with none, a signed-in member's organization runner of exactly that name is recorded (so the next call needs no
+ * is used; `host ls` shows both), except a cloud runner's, which is re-read; with none, a signed-in member's organization runner of exactly that name is recorded (so the next call needs no
  * API) and used. `auto` is `resolveAutoHost`'s.
  */
-export async function resolveHost(ctx: CommandContext, name: string): Promise<Result<ResolvedHost>> {
+export async function resolveHost(
+	ctx: CommandContext,
+	name: string,
+	platform?: Platform
+): Promise<Result<ResolvedHost>> {
 	const local = getHost(ctx.store(), name);
-	if (local !== undefined) return ok({ host: local });
+	if (local !== undefined) return local.managed ? refreshCloudHost(ctx, local, platform) : ok({ host: local });
+	if (name === CLOUD_HOST) {
+		return err(
+			claimError(
+				{ code: "HOST_UNKNOWN" },
+				"cloud is not a runner: only warden claim --host cloud starts a cloud runner; claim first, then name it (warden host ls)"
+			)
+		);
+	}
 	const unknown = (why: string) => err(claimError({ code: "HOST_UNKNOWN" }, `no host named ${name}; ${why}`));
 	const authed = await signedIn(ctx);
 	if (!authed.success) return unknown(`to look among your organization's runners: ${authed.error}`);
@@ -285,6 +374,8 @@ export async function resolveHost(ctx: CommandContext, name: string): Promise<Re
 	if (!runners.success) return unknown(runners.error);
 	const runner = findRunner(runners.data, name);
 	if (runner === undefined) return unknown(runnerList(runners.data));
+	const refused = refusal(name, runner, platform);
+	if (refused !== undefined) return err(refused);
 	const recorded = await recordRunner(ctx, name, runner, authed.data);
 	return recorded.success ? ok({ host: recorded.data }) : recorded;
 }
@@ -339,24 +430,31 @@ export async function resolveAutoHost(
 		return fail(`no runner can take an ${platform} device now: ${why}`, "NO_CAPACITY");
 	}
 	const runner = picked.host;
-	const store = ctx.store();
-	const pinned = listHosts(store).find((h) => h.relay?.hostId === runner.id);
-	if (pinned?.relay !== undefined) {
-		// this runner already has a local record (an explicit `host add --cloud` pin, or an earlier pick): use it as is
-		if (pinned.relay.relayUrl === undefined && runner.relayUrl !== undefined) {
-			putHost(store, { ...pinned, relay: { ...pinned.relay, relayUrl: runner.relayUrl } });
-		}
-		const host = getHost(store, pinned.name) ?? pinned;
-		return ok({ host, note: `--host ${AUTO_HOST}: using runner ${runner.name} (here ${host.name})` });
+	const pinned = listHosts(ctx.store()).find((h) => h.relay?.hostId === runner.id);
+	if (pinned !== undefined) {
+		const used = await pinnedRunner(ctx, pinned, runner, authed.data);
+		if (!used.success) return fail(used.error);
+		return ok({ host: used.data, note: `--host ${AUTO_HOST}: using runner ${runner.name} (here ${used.data.name})` });
 	}
 	// a name no local record holds: never write over another host (ssh, or a pin to a different runner)
-	const name = [runner.name, `${runner.name}.relay`, `${runner.name}.${runner.id.slice(0, 8)}`].find(
-		(n) => getHost(store, n) === undefined
-	);
+	const name = localNameFor(ctx, runner);
 	if (name === undefined) return fail(`${runner.name}: every local name for this runner is taken; warden host ls`);
 	const recorded = await recordRunner(ctx, name, runner, authed.data);
 	if (!recorded.success) return fail(recorded.error);
 	return ok({ host: recorded.data, note: `--host ${AUTO_HOST}: using runner ${name}` });
+}
+
+/**
+ * This runner's existing local record (an explicit `host add --cloud` pin, or an earlier pick): used as is, except a
+ * cloud runner's, which is written afresh.
+ */
+async function pinnedRunner(ctx: CommandContext, pinned: HostRecord, runner: RelayHost, authed: Authed) {
+	if (isManaged(runner)) return recordRunner(ctx, pinned.name, runner, authed);
+	const store = ctx.store();
+	if (pinned.relay !== undefined && pinned.relay.relayUrl === undefined && runner.relayUrl !== undefined) {
+		putHost(store, { ...pinned, relay: { ...pinned.relay, relayUrl: runner.relayUrl } });
+	}
+	return ok(getHost(store, pinned.name) ?? pinned);
 }
 
 /** `--host <name|auto>` for a command: the host's name here (its note printed), or the exit code of why there is none. */
@@ -372,7 +470,7 @@ export async function hostForCommand(
 		if (auto.data.note !== undefined) note(ctx, auto.data.note);
 		return { ok: true, name: auto.data.host.name };
 	}
-	const resolved = await resolveHost(ctx, name);
+	const resolved = await resolveHost(ctx, name, platform);
 	if (!resolved.success) return { ok: false, code: reportHostFailure(ctx, scope, resolved.error) };
 	if (resolved.data.note !== undefined) note(ctx, resolved.data.note);
 	return { ok: true, name: resolved.data.host.name };

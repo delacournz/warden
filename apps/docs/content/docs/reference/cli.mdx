@@ -72,7 +72,7 @@ Lease iOS sims / Android emulators — reuse, boot or create — booted and read
 | `--adopt` | | allow allocating foreign (non-warden) devices |
 | `--slim` / `--no-slim` | config `slim`, `WARDEN_SLIM=0`, else on | iOS: boot and keep the claimed sims slim (see [`warden sim slim`](#warden-sim-slim-udid)); `--no-slim` leaves every daemon running. Ignored on Android. Also on `run`, `dev`, `batch` and `e2e` |
 | `--headless` / `--no-headless` | `WARDEN_HEADLESS`, else off | iOS: close the claimed sims' Simulator.app windows instead of tiling them; `--no-headless` overrides config and env. See [Headless e2e](/docs/sims/headless) |
-| `--host <name\|auto>` | | claim on another Mac: a host you added (`warden host add`), your organization's runner of that name, or `auto` (the least busy online runner). See [Hosts and runners](/docs/sims/hosts) |
+| `--host <name\|auto\|cloud>` | | claim on another machine: a host you added (`warden host add`), your organization's runner of that name, `auto` (the least busy online runner) or `cloud` (a [cloud runner](/docs/sims/hosts#cloud-runners), started when none is running; `--wait` bounds the start, default 5m). See [Hosts and runners](/docs/sims/hosts) |
 | `--view` | | with `--host` or `--remote`: open the device in the viewer and stay until it closes; closing releases it. One device, no `--json` |
 
 ### `warden capacity` / `warden queue`
@@ -811,7 +811,7 @@ On an enrolled runner Mac: keep the outbound connection to the relay that member
 
 ### `warden host ls`
 
-Local hosts, then, when signed in, your organization's runners (`RUNNER`, `VIA`, `STATUS` `pending|online|offline|paused`, `WARDEN`, `HERE AS`). `--json`: `{ hosts, runners, runnersUnavailable? }`. Logged out or the API down: local hosts only, exit 0.
+Local hosts, then, when signed in, your organization's runners (`RUNNER`, `VIA`, `STATUS` `pending|online|offline|paused`, `WARDEN`, `HERE AS`). With a cloud runner among them, `VIA` reads `cloud` for it and `INSTANCE` (its state) and `ENDS IN` are added. `--json`: `{ hosts, runners, runnersUnavailable? }`, cloud runner rows with `via`, `state` and `endsAt?`. Logged out or the API down: local hosts only, exit 0.
 
 ### `warden host add <name> --cloud [--host-id <id>]`
 

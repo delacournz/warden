@@ -94,7 +94,7 @@ function chooseApi(ctx: CommandContext, api: string | undefined): Result<string>
 }
 
 /** The API to enroll with (`chooseApi`); https only, except http to this machine. */
-function enrollApi(ctx: CommandContext, api: string | undefined): Result<string> {
+export function enrollApi(ctx: CommandContext, api: string | undefined): Result<string> {
 	const chosen = chooseApi(ctx, api);
 	if (!chosen.success) return chosen;
 	const raw = chosen.data.replace(/\/+$/, "");
@@ -144,6 +144,11 @@ async function readCode(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDep
 	} else {
 		raw = await ctx.readStdin();
 	}
+	return checkCode(raw);
+}
+
+/** A typed or piped code, trimmed. The messages never echo what was given. */
+export function checkCode(raw: string): Result<string> {
 	const code = raw.trim();
 	if (code === "") {
 		return err("no enrollment code: paste it at the prompt, pipe it on stdin or pass --token-file <file>");
@@ -199,7 +204,12 @@ function httpError(status: number, api: string, detail: string): string {
 }
 
 /** `POST <api>/v1/hosts/enroll` with the code and this machine's totals; never logs the body. */
-async function requestEnroll(ctx: CommandContext, api: string, code: string): Promise<Result<EnrollReply>> {
+async function requestEnroll(
+	ctx: CommandContext,
+	api: string,
+	code: string,
+	imageKey: string | undefined
+): Promise<Result<EnrollReply>> {
 	const facts = await (ctx.hostFacts?.() ?? readHostFacts(ctx.exec));
 	const body = {
 		token: code,
@@ -211,6 +221,7 @@ async function requestEnroll(ctx: CommandContext, api: string, code: string): Pr
 			perfCores: facts.perfCores,
 			effCores: facts.effCores,
 		},
+		...(imageKey === undefined ? {} : { imageKey }),
 	};
 	const fetchFn = ctx.fetch ?? fetch;
 	let res: Response;
@@ -248,6 +259,24 @@ function enrollBlocker(ctx: CommandContext, flags: EnrollFlags): string | undefi
 	return undefined;
 }
 
+export type Enrolled = Omit<Enrollment, "tokenFile"> & { tokenFile: string };
+
+/**
+ * Trade the code for a credential, save it and pin the enrollment (no service). `imageKey` names the cached image a
+ * provisioned machine started from.
+ */
+export async function enrollWithCode(
+	ctx: CommandContext,
+	o: { api: string; code: string; imageKey?: string }
+): Promise<Result<Enrolled>> {
+	const reply = await requestEnroll(ctx, o.api, o.code, o.imageKey);
+	if (!reply.success) return err(redact(reply.error, [o.code]));
+	const { credential, ...ids } = reply.data;
+	const tokenFile = writeCredential(ctx.env, credential);
+	saveEnrollment(ctx, { ...ids, apiUrl: o.api, enrolledAt: ctx.now() });
+	return ok({ ...ids, apiUrl: o.api, tokenFile });
+}
+
 /** Write the plist from this enrollment and load it. */
 async function installAndStart(ctx: CommandContext, deps: EnrollDeps): Promise<Result<ServiceState>> {
 	const s = serviceEnv(ctx, deps);
@@ -272,12 +301,9 @@ export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: 
 	note(ctx, `enrolling with ${api.data}`);
 	const code = await readCode(ctx, flags, deps);
 	if (!code.success) return fail(ctx, SCOPE, code.error);
-	const reply = await requestEnroll(ctx, api.data, code.data);
-	if (!reply.success) return fail(ctx, SCOPE, redact(reply.error, [code.data]));
-
-	const { credential, ...ids } = reply.data;
-	const tokenFile = writeCredential(ctx.env, credential);
-	saveEnrollment(ctx, { ...ids, apiUrl: api.data, enrolledAt: ctx.now() });
+	const enrolled = await enrollWithCode(ctx, { api: api.data, code: code.data });
+	if (!enrolled.success) return fail(ctx, SCOPE, enrolled.error);
+	const { tokenFile, apiUrl, ...ids } = enrolled.data;
 
 	let service: ServiceState | null = null;
 	if (flags.service !== false) {
@@ -291,7 +317,7 @@ export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: 
 		}
 		service = started.data;
 	}
-	const doc: EnrollDoc = { ...ids, apiUrl: api.data, tokenFile, service };
+	const doc: EnrollDoc = { ...ids, apiUrl, tokenFile, service };
 	const text = `enrolled as host ${ids.hostId} in org ${ids.organizationId} (relay ${ids.relayUrl})`;
 	emit(ctx, flags.json === true, doc, text, { scope: SCOPE, detail: ids.hostId });
 	if (flags.json !== true) enrolledNotes(ctx, service, tokenFile);
