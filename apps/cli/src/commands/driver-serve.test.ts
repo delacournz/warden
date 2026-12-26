@@ -7,6 +7,7 @@ import { el, fakeDriver, snapshotOf } from "@delacour/warden-e2e/driver/driver.t
 import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import type { TransportFactory } from "@delacour/warden-e2e/driver/ios/simd-transport";
 import { connectRemoteDriver } from "@delacour/warden-e2e/driver/remote/remote-client";
+import { SCREENSHOT_MAX_BYTES } from "@delacour/warden-e2e/driver/remote/remote-protocol";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { UiDevice } from "../agent-ui/device";
 import { fakeExec, type TestContext, testContext } from "../testing";
@@ -206,6 +207,29 @@ describe("warden __driver-serve", () => {
 		expect(opened.map((d) => [d.udid, d.platform])).toEqual([["SIM-1", "ios"]]);
 		expect(driver.callsOf("tap")).toHaveLength(1);
 		expect(ctx.stdout).toEqual([]);
+	});
+
+	test("a screenshot over the limit is refused here, not sent", async () => {
+		const ctx = context([]);
+		const lease = ctx.db.insertLease(
+			{ resource: { kind: "device", platform: "ios", id: "SIM-1", name: "warden-iphone-1" }, owner: ME, ttlMs: 60_000 },
+			ctx.now()
+		);
+		ctx.argv = ["--lease", lease.id];
+		const driver: Driver = {
+			...fakeDriver({ screens: [screen] }),
+			screenshot: async () => ({ success: true, data: { png: new Uint8Array(SCREENSHOT_MAX_BYTES + 1) } }),
+		};
+		const { deps, transport } = wire(driver);
+		const exit = createDriverServeCommand(deps).run(ctx);
+		const client = await connectRemoteDriver({ transport, label: "pipe", readyTimeoutMs: 5000 });
+		if (!client.success) throw new Error(client.error.message);
+		expect(await client.data.request("screenshot")).toMatchObject({
+			success: false,
+			error: { code: "E_IO", detail: { reason: "oversize", bytes: SCREENSHOT_MAX_BYTES + 1 } },
+		});
+		await client.data.close();
+		await exit;
 	});
 
 	describe("nativeLog.window", () => {

@@ -26,15 +26,34 @@ export const HOST_UI_VERBS: ReadonlySet<string> = new Set([
 	"type",
 	"key",
 	"scroll",
+	"home",
+	"screen screenshot",
+	"logs",
 ]);
 
 const onHost = (verb: string): boolean => HOST_UI_VERBS.has(verb) || verb.startsWith("gesture ");
+
+/** Why a verb is not one of these, where the list alone would not say. */
+const REFUSAL_HINTS: Readonly<Record<string, string>> = {
+	eval: "it needs the app's debugger, which only the Metro tunnel of a running `warden dev --host` session reaches; `warden ui` does not use it yet",
+};
 
 /** `usage` for a verb a host's device can't take yet, else undefined. */
 export function hostVerbError(verb: string): UiError | undefined {
 	if (onHost(verb)) return undefined;
 	return uiError("usage", `warden ui ${verb} does not drive a host's device`, {
-		hint: `on a host device: ${[...HOST_UI_VERBS].join(", ")}, gesture …`,
+		hint: REFUSAL_HINTS[verb] ?? `on a host device: ${[...HOST_UI_VERBS].join(", ")}, gesture …`,
+	});
+}
+
+/**
+ * `error` as a refusal naming the host's warden when it is the answer of one that does not have the request
+ * (`driver/remote/remote-server.ts` `unknown op`), else `error`.
+ */
+export function hostTooOld(host: string, verb: string, error: UiError): UiError {
+	if (!error.message.includes("unknown op `")) return error;
+	return uiError("unsupported", `warden on ${host} is too old for \`warden ui ${verb}\``, {
+		hint: `update warden on ${host}`,
 	});
 }
 
