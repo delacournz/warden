@@ -95,6 +95,8 @@ describe("warden host uplink ↔ host add --cloud (fake warden-api relay)", () =
 		expect(relay.hostFrames[0]?.t).toBe("hello");
 		expect(relay.hostFrames.some((f) => f.t === "stat")).toBe(true);
 		const stored = openStore(join(hostHome, "warden.db"));
+		// the relay sends the policy while the runner sends its first `stat`: that `stat` does not mean the policy is stored
+		for (let i = 0; i < 100 && stored.getMeta(POLICY_META) === undefined; i++) await Bun.sleep(50);
 		expect(JSON.parse(stored.getMeta(POLICY_META) ?? "{}")).toMatchObject({ maxDevices: 3, maxMemPct: 90 });
 		stored.close();
 
