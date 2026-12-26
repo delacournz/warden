@@ -470,6 +470,19 @@ describe("runMatrix on Android", () => {
 		expect(cells.find((c) => c.id === "host-doctor")?.detail).toContain("adb not found");
 	});
 
+	// the workflow kills whatever answers to the serial in this file: a console port that the next emulator may reuse
+	test("an emulator seen gone is forgotten; one still listed keeps its serial for the leftover check", async () => {
+		const gone = android();
+		await runMatrix(gone.deps, gone.config);
+		expect(gone.files.get("/work/claimed-udid")).toBe("");
+
+		const left = android((w) =>
+			w.endsWith("adb devices") ? { code: 0, stdout: "emulator-5554\tdevice\n", stderr: "" } : undefined
+		);
+		await runMatrix(left.deps, left.config);
+		expect(left.files.get("/work/claimed-udid")).toBe("emulator-5554");
+	});
+
 	test("an emulator still listed after release fails device-gone", async () => {
 		const f = android((w) =>
 			w.endsWith("adb devices") ? { code: 0, stdout: "emulator-5554\tdevice\n", stderr: "" } : undefined

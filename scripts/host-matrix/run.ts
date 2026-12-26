@@ -571,7 +571,10 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 				cleanup: true,
 			});
 			if (result.code !== 0) return fail(errorOf(result));
-			return result.stdout.includes(state.lease.udid) ? fail(`${state.lease.udid} is still booted`) : pass();
+			if (result.stdout.includes(state.lease.udid)) return fail(`${state.lease.udid} is still booted`);
+			// no longer this run's device: the workflow's leftover check must not shut down a later one under the same id
+			deps.fs.write(paths.udid, "");
+			return pass();
 		},
 		"attach-stop": async () => {
 			const outcome = await stopHost();

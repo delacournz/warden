@@ -307,6 +307,7 @@ jobs:
             echo "::error title=host-matrix::the attach sshd was still running"
             exit 1
           fi
+          # empty once `device-gone` passed: the serial is a console port, which someone else's emulator may hold now
           udid=$(cat "$work/claimed-udid" 2>/dev/null || true)
           if [ -n "$udid" ] && "$SDK/platform-tools/adb" devices | grep -q "^${udid}[[:space:]]"; then
             "$SDK/platform-tools/adb" -s "$udid" emu kill || true
