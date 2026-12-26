@@ -91,6 +91,7 @@ export function relayFailureFromError(control: Extract<RelayControl, { t: "error
 			return { kind: "offline" };
 		case "HOST_PAUSED":
 			return { kind: "paused" };
+		case "HOST_DIRECT_ONLY":
 		case "RELAY":
 			return { kind: "relay", message: control.message };
 	}
