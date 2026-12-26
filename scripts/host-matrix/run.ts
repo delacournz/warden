@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 /**
  * The host matrix: this machine as its own warden host over a user-level sshd, with a `WARDEN_HOME` per side.
- * claim → push → drive → one spec → view frame → release, one cell each (`matrix.ts`). Writes `host-matrix.json`,
- * `logs/` and the spec's results under `--work`. For CI (`.github/workflows/host-matrix.yml`): it boots a simulator.
+ * claim → push → drive → one spec → view frame → dev-client push → release, one cell each (`matrix.ts`). Writes
+ * `host-matrix.json`, `logs/` and the spec's results under `--work`. For CI (`.github/workflows/host-matrix.yml`): it
+ * boots a simulator. The `app-dev` cell never builds: `--seed-builds` must hold the example app's dev client.
  *
  * `bun scripts/host-matrix/run.ts --work <dir> [--seed-builds <dir>] [--deadline-min <n>]`
  */
@@ -89,6 +90,8 @@ export const CELLS: readonly CellDef[] = [
 	{ id: "ui-wait", needs: ["ui-press"] },
 	{ id: "spec", needs: ["app-simulator"] },
 	{ id: "view-frame", needs: ["claim"] },
+	// after everything that drives the app: the dev client replaces it under the same bundle id
+	{ id: "app-dev", needs: ["app-simulator"] },
 	// release needs the sshd: it stays ahead of attach-stop
 	{ id: "release", needs: [], cleanup: true },
 	{ id: "device-isolation", needs: [], cleanup: true },
@@ -378,6 +381,13 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			} finally {
 				await stop(child);
 			}
+		},
+		"app-dev": async () => {
+			// the cache only: the workflow provides the dev client, so a miss is a failure and never a build here
+			const args = ["app", "ensure", "ios", "--lease", leaseId(), "--kind", "dev", "--no-build", "--no-eas"];
+			const result = await warden(args, { minutes: 5 });
+			const hash = text(parseJson(result.stdout), "hash");
+			return result.code === 0 && hash?.endsWith(":dev") ? pass(hash) : fail(errorOf(result));
 		},
 		release: async () => {
 			if (!state.claimTried) return skip("nothing was claimed");

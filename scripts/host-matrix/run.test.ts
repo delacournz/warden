@@ -30,6 +30,7 @@ function answer(words: string): RunResult {
 		return ok({ leases: [{ leaseId: "L1", remoteLeaseId: "R1", udid: UDID, name: "iPhone" }] });
 	}
 	if (words.startsWith("ui snapshot")) return ok({ data: { lines: ["welcome-title", "welcome-next"] } });
+	if (words.startsWith("app ensure") && words.includes("--kind dev")) return ok({ hash: "fp1:dev", source: "cache" });
 	if (words.startsWith("release")) return ok({ released: ["L1"], hostReleased: ["R1"] });
 	if (words.includes("list devices booted")) return ok({ devices: {} });
 	return ok({});
@@ -125,7 +126,7 @@ describe("runMatrix", () => {
 		const { cells, exitCode } = await runMatrix(f.deps, f.config);
 		expect(failed(cells)).toEqual([]);
 		expect(exitCode).toBe(0);
-		expect(cells).toHaveLength(16);
+		expect(cells).toHaveLength(17);
 		expect(f.events.indexOf("release L1")).toBeGreaterThan(f.events.indexOf("kill view"));
 		expect(f.events.indexOf("kill attach")).toBeGreaterThan(f.events.indexOf("release L1"));
 		expect(JSON.parse(f.files.get("/work/host-matrix.json") ?? "{}")).toMatchObject({ ok: true });
@@ -152,14 +153,18 @@ describe("runMatrix", () => {
 		expect(f.files.get("/work/shim/xcrun")).toContain("exit 97");
 	});
 
-	test("argv: host add pins the key, the only the simulator build is pushed, the view keeps the lease", async () => {
+	test("argv: host add pins the key, the simulator build then the dev client are pushed, the view keeps the lease", async () => {
 		const f = fake();
 		await runMatrix(f.deps, f.config);
 		expect(find(f, "host add").argv).toEqual(
 			expect.arrayContaining(["--ssh", "runner@127.0.0.1:4022", "--host-key", "ssh-ed25519 HOST", "--granted"])
 		);
 		const pushes = f.calls.filter((c) => c.words.startsWith("app ensure"));
-		expect(pushes.map((c) => c.words)).toEqual(["app ensure ios --lease L1 --kind simulator --json"]);
+		expect(pushes.map((c) => c.words)).toEqual([
+			"app ensure ios --lease L1 --kind simulator --json",
+			// only the seeded cache: a build or a download here would hide that the workflow did not provide one
+			"app ensure ios --lease L1 --kind dev --no-build --no-eas --json",
+		]);
 		// longer than the run's deadline: a CI owner has no pid, and the keepalive releases a lease gone stale
 		expect(find(f, "claim").words).toContain("--ttl 60m");
 		expect(find(f, "app ensure ios --lease L1 --kind simulator").cwd).toBe("/repo/apps/example");
@@ -199,8 +204,41 @@ describe("runMatrix", () => {
 		expect(exitCode).toBe(1);
 		expect(failed(cells)).toEqual(["app-simulator"]);
 		expect(cells.find((c) => c.id === "app-simulator")?.detail).toContain("upload failed");
-		expect(statuses(cells)).toMatchObject({ "ui-open": "skipped", spec: "skipped", release: "pass" });
+		expect(statuses(cells)).toMatchObject({
+			"ui-open": "skipped",
+			spec: "skipped",
+			"app-dev": "skipped",
+			release: "pass",
+		});
 		expect(f.events).toContain("kill attach");
+	});
+
+	test("the dev client is pushed after everything that drives the app: it replaces it under the same bundle id", async () => {
+		const f = fake();
+		const { cells } = await runMatrix(f.deps, f.config);
+		const ids = cells.map((c) => c.id);
+		for (const earlier of ["app-simulator", "ui-wait", "spec", "view-frame"] as const) {
+			expect(ids.indexOf("app-dev")).toBeGreaterThan(ids.indexOf(earlier));
+		}
+		expect(ids.indexOf("app-dev")).toBeLessThan(ids.indexOf("release"));
+		expect(cells.find((c) => c.id === "app-dev")).toMatchObject({ status: "pass", detail: "fp1:dev" });
+		expect(find(f, "app ensure ios --lease L1 --kind dev").cwd).toBe("/repo/apps/example");
+	});
+
+	test("no cached dev client fails app-dev instead of skipping it, and the run still cleans up", async () => {
+		const miss = "no build for fingerprint fp1:dev: EAS skipped; local build skipped (--no-build)";
+		const f = fake((w) => (w.includes("--kind dev") ? bad(miss) : undefined));
+		const { cells, exitCode } = await runMatrix(f.deps, f.config);
+		expect(exitCode).toBe(1);
+		expect(failed(cells)).toEqual(["app-dev"]);
+		expect(cells.find((c) => c.id === "app-dev")?.detail).toContain(miss);
+		expect(statuses(cells)).toMatchObject({ release: "pass", "attach-stop": "pass" });
+	});
+
+	test("app-dev fails when what was pushed is not a dev build", async () => {
+		const f = fake((w) => (w.includes("--kind dev") ? ok({ hash: "fp1:base" }) : undefined));
+		const { cells } = await runMatrix(f.deps, f.config);
+		expect(failed(cells)).toEqual(["app-dev"]);
 	});
 
 	test("a host that answers no version is asked why: host add drops the served command's error", async () => {
