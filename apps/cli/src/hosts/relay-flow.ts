@@ -25,8 +25,12 @@ export function isBlocked(state: SendState): boolean {
 	return state.alive() && (state.held() || state.backlog() > SEND_BACKLOG_MAX_BYTES);
 }
 
-/** one turn of the event loop, in which what the socket has received is dispatched */
-const takeTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+/**
+ * One timer turn of the event loop, in which what the socket has received is dispatched. A timer, not `setImmediate`:
+ * on a busy machine that left several times more in flight after a `send: false`. It caps a sender at one frame per
+ * timer tick, far above what a network carries.
+ */
+const takeTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 /**
  * Wait until a data frame may be sent; false = never (the socket or channel ended). Takes a turn first: a source that
