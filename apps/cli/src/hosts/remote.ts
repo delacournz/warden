@@ -288,7 +288,13 @@ export async function resolveHost(ctx: CommandContext, name: string): Promise<Re
 }
 
 /** Why `--host auto` found no runner: `HOST_UNKNOWN` (not signed in, runners not listed, as for `--host <name>`), `NO_CAPACITY` (none can take the device), else uncoded. */
-export type AutoHostError = { message: string; code?: "HOST_UNKNOWN" | "NO_CAPACITY" };
+export type AutoHostError = { message: string; code?: "HOST_UNKNOWN" | "NO_CAPACITY"; why: AutoHostWhy };
+
+/**
+ * `unlisted`: not signed in, or the runners could not be read. `no-runners`: the organization has none this member may
+ * use. `none-free`: it has some, none can take the device now. `unusable`: the picked one cannot be recorded or dialled.
+ */
+export type AutoHostWhy = "unlisted" | "no-runners" | "none-free" | "unusable";
 
 /** The runner-side hints (`NO_CAPACITY`'s and `HOST_UNKNOWN`'s own are about one host). */
 const AUTO_HINT: Record<NonNullable<AutoHostError["code"]>, string> = {
@@ -321,20 +327,24 @@ export async function resolveAutoHost(
 	ctx: CommandContext,
 	platform: Platform
 ): Promise<Result<ResolvedHost, AutoHostError>> {
-	const fail = (message: string, code?: AutoHostError["code"]): ErrorResult<AutoHostError> => ({
+	const fail = (why: AutoHostWhy, message: string, code?: AutoHostError["code"]): ErrorResult<AutoHostError> => ({
 		success: false,
-		error: code === undefined ? { message } : { message, code },
+		error: code === undefined ? { message, why } : { message, code, why },
 	});
 	const authed = await signedIn(ctx);
 	if (!authed.success)
-		return fail(`--host ${AUTO_HOST} picks one of your organization's runners: ${authed.error}`, "HOST_UNKNOWN");
+		return fail(
+			"unlisted",
+			`--host ${AUTO_HOST} picks one of your organization's runners: ${authed.error}`,
+			"HOST_UNKNOWN"
+		);
 	const runners = await listRunners(authed.data);
-	if (!runners.success) return fail(runners.error, "HOST_UNKNOWN");
+	if (!runners.success) return fail("unlisted", runners.error, "HOST_UNKNOWN");
 	const picked = pickAutoRunner(runners.data, platform);
 	if (picked.kind === "none") {
-		if (picked.reasons.length === 0) return fail(runnerList([]), "NO_CAPACITY");
+		if (picked.reasons.length === 0) return fail("no-runners", runnerList([]), "NO_CAPACITY");
 		const why = picked.reasons.map((r) => `${r.name}: ${r.why}`).join("; ");
-		return fail(`no runner can take an ${platform} device now: ${why}`, "NO_CAPACITY");
+		return fail("none-free", `no runner can take an ${platform} device now: ${why}`, "NO_CAPACITY");
 	}
 	const runner = picked.host;
 	const store = ctx.store();
@@ -351,9 +361,10 @@ export async function resolveAutoHost(
 	const name = [runner.name, `${runner.name}.relay`, `${runner.name}.${runner.id.slice(0, 8)}`].find(
 		(n) => getHost(store, n) === undefined
 	);
-	if (name === undefined) return fail(`${runner.name}: every local name for this runner is taken; warden host ls`);
+	if (name === undefined)
+		return fail("unusable", `${runner.name}: every local name for this runner is taken; warden host ls`);
 	const recorded = await recordRunner(ctx, name, runner, authed.data);
-	if (!recorded.success) return fail(recorded.error);
+	if (!recorded.success) return fail("unusable", recorded.error);
 	return ok({ host: recorded.data, note: `--host ${AUTO_HOST}: using runner ${name}` });
 }
 

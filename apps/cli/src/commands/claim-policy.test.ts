@@ -19,6 +19,7 @@ const sshCarol: HostOwner = { kind: "host", machineId: "mach-c", user: "user-c" 
 
 function ctx(caller: HostOwner | undefined, policy: object, bobHolds = true): TestContext {
 	const c = testContext(["ios", "--json", "--no-wait"], {
+		os: "darwin",
 		exec: fakeSimctl([wardenSim(1, "Booted"), wardenSim(2, "Booted")]),
 	});
 	ctxs.push(c);
@@ -67,7 +68,10 @@ describe("claim under the runner policy", () => {
 	});
 
 	test("CPU ceiling: a relay caller's boot ends NO_CAPACITY[host-load]", async () => {
-		const c = testContext(["ios", "--json", "--no-wait"], { exec: fakeSimctl([wardenSim(1, "Shutdown")]) });
+		const c = testContext(["ios", "--json", "--no-wait"], {
+			os: "darwin",
+			exec: fakeSimctl([wardenSim(1, "Shutdown")]),
+		});
 		ctxs.push(c);
 		c.env[HOST_OWNER_ENV] = hostOwnerEnv(alice);
 		c.db.setMeta(POLICY_META, JSON.stringify({ maxDevices: null, maxMemPct: null, maxCpuPct: 50, exclusive: false }));
@@ -89,6 +93,7 @@ describe("claim under the runner policy", () => {
 		first.argv.push("--idempotency-key", "k1");
 		expect(await claimCommand.run(first)).toBe(0);
 		const again = testContext(["ios", "--json", "--no-wait", "--idempotency-key", "k1"], {
+			os: "darwin",
 			exec: fakeSimctl([wardenSim(1, "Booted"), wardenSim(2, "Booted")]),
 			store: first.store,
 			now: first.now,

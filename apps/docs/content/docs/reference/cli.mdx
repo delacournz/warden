@@ -72,8 +72,8 @@ Lease iOS sims / Android emulators — reuse, boot or create — booted and read
 | `--adopt` | | allow allocating foreign (non-warden) devices |
 | `--slim` / `--no-slim` | config `slim`, `WARDEN_SLIM=0`, else on | iOS: boot and keep the claimed sims slim (see [`warden sim slim`](#warden-sim-slim-udid)); `--no-slim` leaves every daemon running. Ignored on Android. Also on `run`, `dev`, `batch` and `e2e` |
 | `--headless` / `--no-headless` | `WARDEN_HEADLESS`, else off | iOS: close the claimed sims' Simulator.app windows instead of tiling them; `--no-headless` overrides config and env. See [Headless e2e](/docs/sims/headless) |
-| `--host <name\|auto>` | | claim on another Mac: a host you added (`warden host add`), your organization's runner of that name, or `auto` (the least busy online runner). See [Hosts and runners](/docs/sims/hosts) |
-| `--view` | | with `--host` or `--remote`: open the device in the viewer and stay until it closes; closing releases it. With `--host`: one device, no `--json` |
+| `--host <name\|auto>` | `auto` for `ios` on Linux and WSL2, else this machine | claim on another Mac: a host you added (`warden host add`), your organization's runner of that name, or `auto` (the least busy online runner). See [Hosts and runners](/docs/sims/hosts) |
+| `--view` | | with `--host` or `--remote` (or `ios` off macOS): open the device in the viewer and stay until it closes; closing releases it. With `--host`: one device, no `--json` |
 
 ### `warden capacity` / `warden queue`
 

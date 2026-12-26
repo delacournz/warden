@@ -19,7 +19,8 @@ let ctx: TestContext | undefined;
 afterEach(() => ctx?.cleanup());
 
 function setup(argv: string[], exec = fakeSimctl([wardenSim(1), wardenSim(2, "Booted")])): TestContext {
-	ctx = testContext(argv, { exec });
+	// a Mac on every CI OS: elsewhere `claim ios` goes to a runner (claim-route.test.ts)
+	ctx = testContext(argv, { exec, os: "darwin" });
 	ctx.env = { ...ctx.env, ...OWNER_ENV };
 	return ctx;
 }
@@ -98,14 +99,14 @@ describe("warden claim", () => {
 	});
 
 	test("user owner → 30m ttl, no hint", async () => {
-		ctx = testContext(["ios"], { exec: fakeSimctl([wardenSim(1, "Booted")]) });
+		ctx = testContext(["ios"], { os: "darwin", exec: fakeSimctl([wardenSim(1, "Booted")]) });
 		expect(await claimCommand.run(ctx)).toBe(0);
 		expect(ctx.db.listLeases()[0]?.ttlMs).toBe(30 * 60_000);
 		expect(ctx.stderr.join("\n")).not.toContain("lease expires");
 	});
 
 	test("user owner → lease pid = parent shell", async () => {
-		ctx = testContext(["ios"], { exec: fakeSimctl([wardenSim(1, "Booted")]) });
+		ctx = testContext(["ios"], { os: "darwin", exec: fakeSimctl([wardenSim(1, "Booted")]) });
 		expect(await claimCommand.run(ctx)).toBe(0);
 		expect(ctx.db.listLeases()[0]?.pid).toBe(process.ppid);
 	});
@@ -254,7 +255,7 @@ describe("warden claim → arrange", () => {
 		const { WARDEN_ARRANGE: _, ...env } = c.env;
 		c.env = env;
 		expect(await claimCommand.run(c)).toBe(0);
-		expect(calls.some((cmd) => cmd[0] === "osascript")).toBe(process.platform === "darwin");
+		expect(calls.some((cmd) => cmd[0] === "osascript")).toBe(true);
 	});
 
 	const windowOf = (name: string) =>
@@ -558,6 +559,7 @@ ${WIFI}      device product:husky model:Pixel_8_Pro device:husky transport_id:5
 
 	function twoPhones(argv: string[], ui: ScriptedUi = scriptedUi(), calls: string[][] = []): TestContext {
 		ctx = testContext(argv, {
+			os: "darwin",
 			ui,
 			exec: fakeExec(
 				[

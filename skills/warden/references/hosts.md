@@ -35,6 +35,17 @@ Example GitHub Actions workflow (macOS runner, userspace tailscaled, `TS_AUTHKEY
 
 **`--host auto`** (`warden claim ios --host auto [--view]`): picks one of your organization's runners: `online` only, skipping one whose last stat says the platform is blocked; then most free device slots (the tighter of `policy.maxDevices` − booted and the cpu budget − units in use), then lowest measured RAM %, then name. The device cap counts relay callers' devices only and the stat counts every booted one, so a runner at or over its cap here is ranked after the others (by its cpu budget), never skipped: the runner decides: at its cap it holds the claim in its queue, and when `--wait` runs out the claim ends `NO_CAPACITY[cpu-budget]` (exit 7). Only an `exclusive` runner another user is using refuses at once (exit 2). A runner with no stat yet is usable but ranked last. Recorded under its name (`<name>.relay` when an ssh host holds it). Nothing usable = exit 7, `NO_CAPACITY` (`--json` `error.capacityReason`: `no-runner`) with `no runner can take an <platform> device now: <runner>: offline; <runner>: paused by an organization admin; <runner>: at capacity for ios (<reason>)`. Not signed in, or the runners could not be listed: exit 15, `HOST_UNKNOWN`, as for `--host <name>`.
 
+**Off macOS, `claim ios` needs no flag.** On Linux or WSL2 a `warden claim ios` with none of `--host`, `--remote`, `--physical`, `--udid`, `--serial` is `--host auto` (same pick, same lease JSON, `--view` allowed). Android stays local, a Mac always claims its own sims, and `run` / `batch` / `e2e` / `dev` / `ui --claim` still need `--host`. When something is missing:
+
+| Missing | No terminal, or `--json` | At a terminal |
+|---|---|---|
+| not signed in | exit 15 `HOST_UNKNOWN`; the hint says `warden login` and names hosts already added | offers to sign in, then claims |
+| signed in, in no organization | exit 15 `HOST_UNKNOWN`; the hint says `warden org create <name>` | the same |
+| the organization has no runner you can use | exit 7 `NO_CAPACITY` (`capacityReason` `no-runner`); the hint has the add-runner link, `--host <name>` for each Mac already added over ssh, and, when the organization can rent one, `--remote` with its price | a menu: use a Mac already added over ssh, set up a Mac (opens the page, prints the steps, waits up to 20 min for the runner, then claims) or rent a hosted simulator |
+| runners exist, none can take it | exit 7, why for each runner | the same |
+
+A hosted simulator is never started unless a person picks it. As an agent, pass the hint on and ask; do not add `--remote` yourself.
+
 ### Org runner: enroll a Mac with a one-time code (`host enroll`, no ssh keys)
 
 An org owner or admin makes a code in the web app (Runners → Add runner: `wre_…`, single-use, 15 min). On the runner Mac, as the user who stays logged in:

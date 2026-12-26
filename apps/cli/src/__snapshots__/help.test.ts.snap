@@ -183,12 +183,13 @@ Options:
                            (implies --physical)
   --remote                 lease a hosted device from warden cloud (warden login
                            first)
-  --view                   with --remote or --host: open the device in the
-                           warden viewer and stay until it closes (closing
-                           releases it)
+  --view                   with --remote or --host (or ios off macOS): open the
+                           device in the warden viewer and stay until it closes
+                           (closing releases it)
   --host <name>            claim on a warden host: one you added (warden host
                            add), your organization's runner of that name, or
-                           auto (the least busy online runner)
+                           auto (the least busy online runner; the default for
+                           ios off macOS)
   --idempotency-key <key>  a repeat claim with this key (same owner, leases
                            alive) returns the same leases (env
                            WARDEN_IDEMPOTENCY_KEY)
