@@ -12,7 +12,7 @@ warden ls    # who holds what: resource, state, owner, repo/worktree, age, heart
 
 ## Leases
 
-A lease is an exclusive claim on one **resource**: a device (iOS sim or Android emulator, by udid / serial), a TCP port, or a build lock (one fingerprint being fetched or built; see [App builds](/docs/sims/app-builds)). Every lease has an id, an owner, an optional label, `acquiredAt`, `heartbeatAt`, a TTL and, where known, a pid.
+A lease is an exclusive claim on one **resource**: a device (iOS sim or Android emulator, by udid / serial; or a hosted device from [warden cloud](/docs/sims/remote), or a device on a [host](/docs/sims/hosts), each tracked by a local lease), a TCP port, or a build lock (one fingerprint being fetched or built; see [App builds](/docs/sims/app-builds)). Every lease has an id, an owner, an optional label, `acquiredAt`, `heartbeatAt`, a TTL and, where known, a pid.
 
 All leases live in one sqlite database, `~/.warden/warden.db`, in WAL mode. Every claim runs inside `BEGIN IMMEDIATE`, which is the cross-process mutex: two processes claiming at the same instant are serialised, and the second sees the first's lease.
 
@@ -34,7 +34,7 @@ The repo and worktree are recorded with the lease, so `warden ls` and a blocked 
 
 A lease is alive while **its pid is alive or its heartbeat is within the TTL** (default 30 min; 5 min for a bare `warden claim` by an agent). Stale leases (pid dead *and* heartbeat expired) are reclaimed on every claim and by `warden gc`. Leases held by `warden run` / `dev` / `batch` / `e2e` record their heartbeat period: once that process is gone (killed, crashed), its leases go stale after three missed heartbeats (90 s) instead of the TTL.
 
-A bare agent `warden claim` prints a hint and expires in 5 min; nothing refreshes it automatically. `warden dev`, `run`, `batch` and `e2e` heartbeat every 30 s and hold their devices; otherwise keep a lease alive with `warden heartbeat <leaseId>` (or `--mine`). `warden gc` shuts a stale lease's sim down only 10+ min after the lease went stale, and never while a non-Apple app is running on it. A restart of the machine ends its leases at once, whatever their TTL. A lease on [another host's](/docs/sims/hosts) device or a hosted device is the exception: that device did not restart, so its lease keeps the rules above. When such a lease does expire, warden releases it on the far side too, so the device does not keep running.
+A hosted device's idle timeout follows the lease TTL, and `warden heartbeat` reaches it, so a forgotten lease stops costing credit. A bare agent `warden claim` prints a hint and expires in 5 min; nothing refreshes it automatically. `warden dev`, `run`, `batch` and `e2e` heartbeat every 30 s and hold their devices; otherwise keep a lease alive with `warden heartbeat <leaseId>` (or `--mine`). `warden gc` shuts a stale lease's sim down only 10+ min after the lease went stale, and never while a non-Apple app is running on it. A restart of the machine ends its leases at once, whatever their TTL. A lease on [another host's](/docs/sims/hosts) device or a hosted device is the exception: that device did not restart, so its lease keeps the rules above. When such a lease does expire, warden releases it on the far side too, so the device does not keep running.
 
 ## Which devices warden touches
 

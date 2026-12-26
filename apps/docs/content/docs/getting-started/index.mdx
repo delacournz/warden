@@ -30,6 +30,7 @@ Underneath, every device, port and app build on the Mac is leased machine-wide. 
 ## What it does
 
 - Leases iOS simulators, Android emulators and TCP ports to one owner at a time.
+- Leases hosted simulators and emulators from warden cloud (`warden login`, then `warden claim --remote`), billed per minute from prepaid credit, and devices on another Mac or your organization's runner (`--host`). See [Remote devices](/docs/sims/remote), [Hosts](/docs/sims/hosts) and [Self-hosted runners](/docs/sims/runners).
 - Drives a leased device from the command line with `warden ui`.
 - Runs `*.e2e.ts` specs on the same driver, in parallel, with failure artifacts.
 - Picks the specs a git diff needs with `warden affected`.
@@ -49,7 +50,8 @@ The skill installs into any agent the [`skills`](https://github.com/vercel-labs/
 
 ## Limits
 
-- iOS needs macOS with Xcode. Android needs the Android SDK (`adb`, `emulator`).
+- Local iOS needs macOS with Xcode. Local Android needs the Android SDK (`adb`, `emulator`). Without them, claim a [hosted device](/docs/sims/remote) or a [host's](/docs/sims/hosts). `warden ui`, `e2e` and `dev` can't drive hosted devices yet.
+- Everything local, and a Mac you reach over ssh, works with no account. warden cloud and your organization's [runners](/docs/sims/runners) need `warden login`.
 - A Linux binary exists. Windows has no native build. Use WSL2 with a remote Mac host ([Installation](/docs/getting-started/installation#windows-via-wsl2-and-a-remote-mac)).
 - The accessibility tree exposes only accessible views: mark a view `accessible` and give it a `testID` to make it targetable.
 

@@ -10,7 +10,7 @@ Install `warden` with one command, then let `warden install` wire your coding ag
 npm i -g @delacour/warden && warden install
 ```
 
-macOS and Linux on arm64 and x64 are supported. Windows has no native build, but you can use [WSL2 with a remote Mac](#windows-via-wsl2-and-a-remote-mac). iOS needs macOS with Xcode.
+macOS and Linux on arm64 and x64 are supported. Windows has no native build, but you can use [WSL2 with a remote Mac](#windows-via-wsl2-and-a-remote-mac). iOS simulators need macOS with Xcode; with no Mac, [claim a hosted device](/docs/sims/remote) or a [host's](/docs/sims/hosts).
 
 <Steps>
 <Step>
@@ -62,6 +62,18 @@ warden doctor
 </Step>
 </Steps>
 
+## Hosted devices and the desktop app
+
+Local devices need no account. For hosted devices from warden cloud, log in once and claim with `--remote`:
+
+```bash
+warden login
+warden claim ios --remote --json
+warden desktop --install    # macOS: the Warden app's dashboard, copied to ~/Applications
+```
+
+See [Remote devices](/docs/sims/remote).
+
 ## From source
 
 Only needed to work on warden itself or run an unreleased branch. From a checkout of the warden repo:
@@ -109,7 +121,7 @@ warden view                                 # the Windows viewer, live over WebR
 - The first launch after a download gets 15 s to find a direct path to the Mac, because Windows may scan the new `.exe` or ask about the firewall. After that the limit is 5 s. With no path, you get the screenshot page.
 - WSL on arm64 has no viewer build yet. `warden view --browser` shows the screenshot page.
 
-See [Hosts and runners](/docs/sims/hosts) for the host commands, and for using your organization's runners instead of ssh.
+See [Hosts](/docs/sims/hosts) for the host commands, and [Self-hosted runners](/docs/sims/runners) for using your organization's runners instead of ssh.
 
 ## Agent skill only
 
@@ -123,7 +135,7 @@ warden skill install --from github                 # delacournz/warden, updatabl
 warden skill install --project -a claude-code -y   # into the current project, one agent, no prompts
 ```
 
-The skill is a folder, `skills/warden/` (`SKILL.md` + `references/{ui,specs,suites,troubleshooting}.md`), embedded in the binary. `npx` is used when `bunx` isn't available; `--dry-run` prints the command.
+The skill is a folder, `skills/warden/` (`SKILL.md` + `references/*.md`), embedded in the binary. `npx` is used when `bunx` isn't available; `--dry-run` prints the command.
 
 ## In GitHub Actions
 

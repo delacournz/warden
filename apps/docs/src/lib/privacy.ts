@@ -118,7 +118,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 		id: "the-cli",
 		title: "The command-line tool",
 		body: [
-			"The `warden` CLI has no account and runs on your own Mac or CI runner. It sends anonymous usage data, on by default: the first time it would send anything it prints a notice saying so, and `warden telemetry` shows whether it is on. Turn it off with `warden telemetry disable`, or by setting `DO_NOT_TRACK=1`, `DELACOUR_TELEMETRY_DISABLED=1` or `WARDEN_TELEMETRY_DISABLED=1`; any of the three also overrides a choice to turn it on. [What it collects, field by field,](/docs/reference/cli#telemetry) is in the CLI reference, and `DELACOUR_TELEMETRY_DEBUG=1` prints a request instead of sending it.",
+			"The `warden` CLI needs no account for local use and runs on your own Mac or CI runner. It sends anonymous usage data, on by default: the first time it would send anything it prints a notice saying so, and `warden telemetry` shows whether it is on. Turn it off with `warden telemetry disable`, or by setting `DO_NOT_TRACK=1`, `DELACOUR_TELEMETRY_DISABLED=1` or `WARDEN_TELEMETRY_DISABLED=1`; any of the three also overrides a choice to turn it on. [What it collects, field by field,](/docs/reference/cli#telemetry) is in the CLI reference, and `DELACOUR_TELEMETRY_DEBUG=1` prints a request instead of sending it.",
 			"Besides that, the only requests it makes beyond your machine are the ones below, plus warden cloud's once you log in (next section).",
 		],
 		disclosures: [
@@ -191,9 +191,9 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "To take payment, credit your balance and keep the records tax law requires. We never see or store a card number.",
 			},
 			{
-				what: "A machine identifier: an HMAC-SHA256 of your operating system's machine id, keyed with the string `warden-machine-v1`. The machine id is `IOPlatformUUID` on macOS, `MachineGuid` on Windows and `/etc/machine-id` on Linux. The raw identifier never leaves your machine",
+				what: "A machine identifier: an HMAC-SHA256 of your operating system's machine id, keyed with the string `warden-machine-v1`. The machine id is `IOPlatformUUID` on macOS, `MachineGuid` on Windows and `/etc/machine-id` on Linux. The raw identifier never leaves your machine, and none is read when `CI` is set",
 				to: "Our own server, which hashes it again with a secret pepper before keeping it",
-				why: "Fraud prevention: one trial per person, and no trial on a machine already used for one. Our lawful basis is legitimate interest in preventing abuse. The hash cannot be turned back into the machine id.",
+				why: "Sent when you run `warden login` and with each hosted-device claim. Fraud prevention: one trial per person, and no trial on a machine already used for one. Our lawful basis is legitimate interest in preventing abuse. The hash cannot be turned back into the machine id.",
 			},
 			{
 				what: "Billing emails: your email address and the message, such as a low balance warning, credits exhausted or a receipt",

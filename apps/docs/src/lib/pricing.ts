@@ -57,9 +57,9 @@ export const PRICING_SECTIONS: readonly PricingSection[] = [
 		id: "commands",
 		title: "From the command line",
 		body: [
-			"`warden billing` shows your balance, the rate and roughly how many minutes are left.",
+			"`warden billing` shows your balance, the rate, roughly how many minutes are left, your trial and the newest ledger entries.",
 			"`warden billing --top-up [amount]` opens Stripe Checkout for a top-up.",
-			"`warden whoami` shows who you are logged in as and your organization.",
+			"`warden whoami` shows who you are logged in as, your organization and its balance.",
 		],
 	},
 	{
