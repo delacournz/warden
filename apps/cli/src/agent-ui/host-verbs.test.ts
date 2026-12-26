@@ -169,6 +169,8 @@ describe("warden ui logs on a host's device", () => {
 		expect(query(sent).level).toBeUndefined();
 		// the host's whole time for the read: every command it runs shares it
 		expect(query(sent).timeoutMs).toBe(60_000);
+		// Android crash lines keep to the window too
+		expect(query(sent).crashWindow).toBe(true);
 		const { result, warnings } = out(ctx);
 		expect(result).toMatchObject({ action: "logs", source: "device", app: "com.demo", total: 2 });
 		expect(result.lines).toEqual(["10:00:01.000 default started", "10:00:02.000 error boom"]);
@@ -194,6 +196,82 @@ describe("warden ui logs on a host's device", () => {
 		expect(out(ctx).result).toMatchObject({ total: 1, lines: ["10:00:02.000 error boom"] });
 	});
 
+	/** A host where reading `com.gone`'s log fails; `installed` answers `app.isInstalled` for it. */
+	const withoutApp = (installed: boolean, sent: Sent[]) =>
+		served((op) => {
+			if (op === "app.isInstalled") return { success: true, data: installed };
+			const asked = sent.at(-1)?.args[0] as Record<string, unknown>;
+			const data =
+				asked.app === undefined
+					? { ...reply, problems: [] }
+					: { reports: [], tail: [], problems: ["native log: app container of com.gone: exit 2"] };
+			return { success: true, data };
+		}, sent);
+
+	test("a recorded app that is no longer installed: the whole device's log, saying which app is missing", async () => {
+		const { ctx } = hostContext();
+		updateState(ctx, "U1", (state) => ({ ...state, app: "com.gone" }));
+		const sent: Sent[] = [];
+		expect(await uiLogs(ctx, depsWith(await withoutApp(false, sent)), [], { json: true, record: false })).toBe(0);
+		expect(sent.map((s) => s.op)).toEqual(["nativeLog.window", "app.isInstalled", "nativeLog.window"]);
+		expect(sent[2]?.args[0]).not.toHaveProperty("app");
+		const { result, warnings } = out(ctx);
+		expect(result.total).toBe(2);
+		expect(result.app).toBeUndefined();
+		expect(warnings).toEqual(["com.gone is not installed on this device: showing the whole device's log"]);
+	});
+
+	test("an installed app whose log cannot be read is still the failure", async () => {
+		const { ctx } = hostContext();
+		updateState(ctx, "U1", (state) => ({ ...state, app: "com.gone" }));
+		const sent: Sent[] = [];
+		expect(await uiLogs(ctx, depsWith(await withoutApp(true, sent)), [], { json: true, record: false })).toBe(1);
+		expect(sent.map((s) => s.op)).toEqual(["nativeLog.window", "app.isInstalled"]);
+		expect(out(ctx).error.message).toContain("app container of com.gone");
+	});
+
+	/** A host whose Android device answers the whole log for a package that is gone (`pidof` finds nothing). */
+	const androidWith = (installed: unknown, sent: Sent[]) =>
+		served(
+			(op) =>
+				op === "app.isInstalled"
+					? installed
+					: { success: true, data: { ...reply, log: "1000.000  100  100 I Other: hello\n", problems: [] } },
+			sent
+		);
+
+	test.each([
+		["uninstalled: no app label, and a warning", { success: true, data: false }, undefined, 1],
+		["installed: the label stays", { success: true, data: true }, "com.demo", 0],
+		[
+			"not known to be installed or not: the label stays",
+			{ success: false, error: { code: "E_IO", message: "adb", retryable: false } },
+			"com.demo",
+			0,
+		],
+	])("Android, a recorded app that is %s", async (_name, installed, app, warned) => {
+		const { ctx } = hostContext("android");
+		updateState(ctx, "U1", (state) => ({ ...state, app: "com.demo" }));
+		const sent: Sent[] = [];
+		expect(await uiLogs(ctx, depsWith(await androidWith(installed, sent)), [], { json: true, record: false })).toBe(0);
+		// the reply in hand is already the whole device's: no second read
+		expect(sent.map((s) => s.op)).toEqual(["nativeLog.window", "app.isInstalled"]);
+		const { result, warnings } = out(ctx);
+		expect(result.total).toBe(1);
+		expect(result.app).toBe(app);
+		expect(warnings ?? []).toEqual(
+			warned ? ["com.demo is not installed on this device: showing the whole device's log"] : []
+		);
+	});
+
+	test("iOS with a log asks nothing more", async () => {
+		const { ctx } = hostContext();
+		updateState(ctx, "U1", (state) => ({ ...state, app: "com.demo" }));
+		const sent: Sent[] = [];
+		await uiLogs(ctx, depsWith(await answering(sent)), [], { json: true, record: false });
+		expect(sent.map((s) => s.op)).toEqual(["nativeLog.window"]);
+	});
+
 	test("a window the host cut says so, so an empty match is not read as no such line", async () => {
 		const { ctx } = hostContext();
 		const cut = "--- truncated: 9 bytes cut from the start, cap 2000000 bytes ---\n";
@@ -205,6 +283,28 @@ describe("warden ui logs on a host's device", () => {
 		expect(out(ctx).result.total).toBe(0);
 		expect(out(ctx).warnings).toEqual([expect.stringContaining("older lines were cut")]);
 	});
+
+	const far = `${"x".repeat(600)} NEEDLE ${"y".repeat(600)}`;
+	test.each([
+		["ios", JSON.stringify({ eventType: "logEvent", timestamp: "2026-12-25 10:00:01.000", eventMessage: far })],
+		["android", `1000.000  100  100 I Demo: ${far}`],
+	] as const)(
+		"--grep finds text far into a %s line; --json has it whole, the print shows around it",
+		async (platform, line) => {
+			const { ctx } = hostContext(platform);
+			// each verb closes its driver
+			const driver = () => served(() => ({ success: true, data: { ...reply, log: `${line}\n`, problems: [] } }));
+			await uiLogs(ctx, depsWith(await driver()), [], { json: true, record: false, grep: "needle" });
+			const { total, lines } = out(ctx).result;
+			expect(total).toBe(1);
+			expect(lines[0]).toContain(far);
+			ctx.stdout.length = 0;
+			await uiLogs(ctx, depsWith(await driver()), [], { record: false, grep: "needle" });
+			const printed = ctx.stdout.join("\n");
+			expect(printed).toContain("NEEDLE");
+			expect(printed.length).toBeLessThan(600);
+		}
+	);
 
 	test.each([
 		["start", ["start"], {}],

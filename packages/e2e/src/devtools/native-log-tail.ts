@@ -6,7 +6,19 @@ const COMPOSE_FAILURE = "<compose failure";
 
 type Entry = { sortKey: string; severe: boolean; text: string };
 
-const cut = (message: string): string => (message.length > MAX_MESSAGE ? `${message.slice(0, MAX_MESSAGE)}…` : message);
+/**
+ * `line` as printed: at most {@link MAX_MESSAGE} characters of it. With `match` (lower case) past that, the part around
+ * the match follows the line's start, so a searched line shows what was searched for.
+ */
+export function shortenLine(line: string, match?: string): string {
+	if (line.length <= MAX_MESSAGE) return line;
+	const at = match ? line.toLowerCase().indexOf(match) : -1;
+	if (match === undefined || at + match.length <= MAX_MESSAGE) return `${line.slice(0, MAX_MESSAGE)}…`;
+	const half = MAX_MESSAGE / 2;
+	const from = Math.max(at - half / 2, half);
+	const around = line.slice(from, from + half);
+	return `${line.slice(0, half)}…${around}${from + half < line.length ? "…" : ""}`;
+}
 
 /** Severe entries first (most recent), then the most recent rest up to the cap, in time order. */
 function pick(entries: Entry[]): string[] {
@@ -15,7 +27,7 @@ function pick(entries: Entry[]): string[] {
 	const rest = ordered.filter((e) => !e.severe).slice(-(TAIL_LINES - severe.length));
 	return [...severe, ...rest]
 		.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0))
-		.map((e) => e.text);
+		.map((e) => shortenLine(e.text));
 }
 
 type IosEvent = {
@@ -53,7 +65,7 @@ function iosEntries(ndjson: string): Entry[] {
 		entries.push({
 			sortKey: stamp,
 			severe: level === "error" || level === "fault",
-			text: cut(`${time} ${level} ${where ? `${where} ` : ""}${message}`),
+			text: `${time} ${level} ${where ? `${where} ` : ""}${message}`,
 		});
 	}
 	return entries;
@@ -81,7 +93,7 @@ function androidEntries(logcat: string): Entry[] {
 	for (const line of logcat.split("\n")) {
 		const m = /^(\d+\.\d+)\s+\d+\s+\d+\s+([VDIWEF])\s/.exec(line);
 		if (!m) continue;
-		entries.push({ sortKey: (m[1] ?? "").padStart(20, "0"), severe: "EFW".includes(m[2] ?? ""), text: cut(line) });
+		entries.push({ sortKey: (m[1] ?? "").padStart(20, "0"), severe: "EFW".includes(m[2] ?? ""), text: line });
 	}
 	return entries;
 }
@@ -91,7 +103,7 @@ export function androidTail(logcat: string): string[] {
 	return pick(androidEntries(logcat));
 }
 
-/** Every readable line of a native log, oldest first. */
+/** Every readable line of a native log, whole, oldest first. */
 export function logLines(platform: "ios" | "android", text: string): string[] {
 	const entries = platform === "ios" ? iosEntries(text) : androidEntries(text);
 	return entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey)).map((entry) => entry.text);

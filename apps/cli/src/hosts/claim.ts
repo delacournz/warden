@@ -13,6 +13,7 @@ import {
 	sameOwner,
 } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
+import { updateState } from "../agent-ui/state";
 import type { CommandContext } from "../context";
 import { INTERRUPTED } from "../lease-session";
 import { note } from "../output";
@@ -346,10 +347,32 @@ function recordClaimed(
 		});
 		return { lease: { ...lease, resource }, action: r.action };
 	};
+	let claimed: HostClaimed[];
 	try {
-		return ok(store.transaction(() => remote.map(recordOne)));
+		claimed = store.transaction(() => remote.map(recordOne));
 	} catch (error) {
 		return err(error instanceof Error ? error.message : String(error));
+	}
+	forgetOpenedApps(ctx, claimed);
+	return ok(claimed);
+}
+
+/**
+ * The app `ui open` recorded for a newly claimed device id is the previous holder's: drop it, keep the rest. Best
+ * effort: the leases are recorded by now, and failing the claim over this would strand them.
+ */
+function forgetOpenedApps(ctx: CommandContext, claimed: readonly HostClaimed[]): void {
+	for (const { lease, existing } of claimed) {
+		if (existing) continue;
+		try {
+			updateState(ctx, lease.resource.id, (state) => {
+				if (state.app === undefined) return state;
+				const { app: _app, ...rest } = state;
+				return rest;
+			});
+		} catch {
+			// `ui logs` still falls back to the whole device when the app is gone
+		}
 	}
 }
 

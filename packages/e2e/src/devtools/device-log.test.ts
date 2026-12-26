@@ -178,6 +178,22 @@ describe("device log window service", () => {
 		expect(answered.data.problems).toContain("native log: left out 3 older crash report(s), 10 are sent at most");
 	});
 
+	test.each([
+		["asked to keep to the window", true, "982.600"],
+		["not asked", undefined, "940.000"],
+	])("Android reads the crash buffer from the window's start when %s", async (_name, crashWindow, crash) => {
+		const fake = iosDeps();
+		const android = createDeviceLogService({
+			deps: fake.deps,
+			device: { platform: "android", id: "U-1" },
+			held: () => true,
+			leasedAt: () => NOW - 60_000,
+			now: () => NOW,
+		});
+		await android.window({ device: "U-1", lastMs: 12_400, ...(crashWindow ? { crashWindow } : {}) });
+		expect(fake.calls.find((c) => c.includes(" crash "))).toContain(`-T ${crash}`);
+	});
+
 	test("level error narrows the predicate", async () => {
 		const fake = iosDeps();
 		await service(fake).window({ ...request, level: "error" });
