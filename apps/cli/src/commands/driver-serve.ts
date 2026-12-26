@@ -115,6 +115,13 @@ async function deviceLogService(
 	});
 }
 
+/**
+ * How long a stop waits for the op in flight before it closes the driver. Well under the 5 s after which the uplink
+ * kills a dropped laptop's processes (`hosts/uplink.ts` `KILL_GRACE_MS`): closing (on Android, TalkBack off and the
+ * device's settings restored) needs the rest.
+ */
+const OP_WAIT_MS = 2_000;
+
 async function serve(ctx: CommandContext, deps: DriverServeDeps, opts: { lease?: string }): Promise<number> {
 	if (opts.lease === undefined) {
 		reportError(ctx, SCOPE, "--lease is required");
@@ -137,6 +144,7 @@ async function serve(ctx: CommandContext, deps: DriverServeDeps, opts: { lease?:
 		pathRoots: defaultPathRoots(opened.data.id, ctx.env),
 		input: deps.input?.() ?? Bun.stdin.stream(),
 		write: deps.write ?? stdoutWrite(),
+		stopWaitMs: OP_WAIT_MS,
 		...(device.data.platform === "android" ? { alertIn: "android" as const } : {}),
 		log: (line) => ctx.err(line),
 	});

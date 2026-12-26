@@ -36,10 +36,21 @@ const driver = () =>
 		id: "SIM-1",
 	});
 
-/** A driver that takes {@link STOP_MS} to close and says when it has. */
+/** The clipboard text the fake driver never finishes writing within a test. */
+export const STUCK_TEXT = "stuck";
+
+/** A driver that takes {@link STOP_MS} to close and says when it has; writing {@link STUCK_TEXT} takes 15 s. */
 function servedDriver() {
 	const served = driver();
 	const close = served.close.bind(served);
+	const clipboard = served.clipboard.bind(served);
+	served.clipboard = async (text) => {
+		if (text === STUCK_TEXT) {
+			event("op stuck");
+			await Bun.sleep(15_000);
+		}
+		return clipboard(text);
+	};
 	served.close = async () => {
 		await Bun.sleep(STOP_MS);
 		event("driver closed");

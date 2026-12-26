@@ -10,7 +10,7 @@ import { stdioTransport } from "@delacour/warden-e2e/driver/ios/simd-transport";
 import { connectRemoteDriver } from "@delacour/warden-e2e/driver/remote/remote-client";
 import { type TestContext, testContext } from "../testing";
 import { type FakeRelay, startFakeRelay } from "./relay.testing";
-import { TICK_MS, TICKS } from "./relay-host.testing";
+import { STUCK_TEXT, TICK_MS, TICKS } from "./relay-host.testing";
 import { RELAY_LIMITS } from "./relay-protocol";
 import { laptopMachineId } from "./setup";
 import { relayArgv } from "./ssh";
@@ -268,6 +268,19 @@ describe("relayed host channels (fake relay, real uplink)", () => {
 		kill();
 		await exited;
 		await until("the host process to exit", () => !alive(pid));
+		expect(r.events()).toContain("driver closed");
+	}, 20_000);
+
+	test("a laptop that is killed with an op still running has its driver closed before the runner gives up on it", async () => {
+		const r = await rig();
+		const { client, exited, kill } = await connectDriver(r, hostLease(r));
+		const stuck = client.driver().clipboard(STUCK_TEXT);
+		await until("the op to start", () => r.events().includes("op stuck"));
+		const pid = hostPid(r, "__driver-serve");
+		kill();
+		await exited;
+		expect(await stuck).toMatchObject({ success: false });
+		await until("the host process to exit", () => !alive(pid), 10_000);
 		expect(r.events()).toContain("driver closed");
 	}, 20_000);
 
