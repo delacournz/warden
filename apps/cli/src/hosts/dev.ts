@@ -1,6 +1,7 @@
+import type { AppFramework } from "@delacour/warden-core/builds/native-ids";
 import type { Platform } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
-import { DEV_CLIENT_ARGS, devClientLaunchArgs } from "../metro";
+import { bareIosLaunchArgs, DEV_CLIENT_ARGS, devClientLaunchArgs } from "../metro";
 import type { HostLease } from "./claim";
 import { hostMetroUrl, type Tunnel } from "./tunnel";
 
@@ -31,7 +32,7 @@ export type HostDevDeps = {
 	/** the dev build resolved here, then sent to and installed on the host's device */
 	ensureApp: (lease: HostLease) => Promise<Result<{ source: string; hash: string }>>;
 	openTunnel: (localPort: number) => Promise<Result<Tunnel>>;
-	/** point the dev client on the host's device at `url` */
+	/** point the app on the host's device at `url` */
 	launch: (lease: HostLease, url: string) => Promise<Result<void>>;
 	ready: (info: HostDevReady) => void;
 	/** until Ctrl-C, Metro exits, the tunnel drops or the host lease is lost */
@@ -41,8 +42,25 @@ export type HostDevDeps = {
 
 export type HostDevLaunch = { kind: "launch"; bundleId: string; args: string[] } | { kind: "url"; url: string };
 
-/** How the dev client is pointed at Metro: iOS relaunches with `--initialUrl` (no alert), Android opens the deep link. */
-export function hostDevLaunch(platform: Platform, bundleId: string, scheme: string, metroUrl: string): HostDevLaunch {
+/** The port a bare Android app dials on an emulator (`10.0.2.2:8081`): the forward must listen there on the host. */
+export const BARE_ANDROID_PORT = 8081;
+
+/**
+ * How the app is pointed at Metro. Dev client: iOS relaunches with `--initialUrl` (no alert), Android opens the deep
+ * link. Bare app: iOS relaunches with `-RCT_jsLocation`; Android is only restarted, as it already dials the host's
+ * loopback on {@link BARE_ANDROID_PORT}.
+ */
+export function hostDevLaunch(
+	platform: Platform,
+	framework: AppFramework,
+	bundleId: string,
+	scheme: string,
+	metroUrl: string
+): HostDevLaunch {
+	if (framework === "react-native") {
+		const args = platform === "ios" ? bareIosLaunchArgs(new URL(metroUrl).host) : [];
+		return { kind: "launch", bundleId, args };
+	}
 	if (platform === "ios") return { kind: "launch", bundleId, args: devClientLaunchArgs(metroUrl, DEV_CLIENT_ARGS) };
 	return { kind: "url", url: `${scheme}://expo-development-client/?url=${encodeURIComponent(metroUrl)}` };
 }
@@ -87,7 +105,7 @@ async function bringUp(
 	if (signal.aborted) return err(STOPPED);
 	const url = hostMetroUrl(platform, tunnel.data.remotePort);
 	const launched = await deps.launch(lease.data, url);
-	if (!launched.success) return err(`dev client on ${lease.data.resource.host}: ${launched.error}`);
+	if (!launched.success) return err(`app on ${lease.data.resource.host}: ${launched.error}`);
 	return ok({ lease: lease.data, localPort: port.data.port, remotePort: tunnel.data.remotePort, metroUrl: url });
 }
 

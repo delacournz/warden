@@ -99,8 +99,8 @@ function parseClaimedPort(json: unknown): ClaimedPort | undefined {
 	return typeof id === "string" && typeof port === "number" ? { leaseId: id, port } : undefined;
 }
 
-async function claimHostPort(ctx: CommandContext, host: HostRecord): Promise<Result<ClaimedPort>> {
-	const args = ["port", "claim", "--from", String(HOST_METRO_FROM), "--ttl", remoteTtl(ctx.env), "--json"];
+async function claimHostPort(ctx: CommandContext, host: HostRecord, from: number): Promise<Result<ClaimedPort>> {
+	const args = ["port", "claim", "--from", String(from), "--ttl", remoteTtl(ctx.env), "--json"];
 	const ran = await wardenJson(ctx, host, args);
 	if (!ran.success) return ran;
 	const claimed = parseClaimedPort(ran.data.json);
@@ -130,7 +130,11 @@ async function sshFailure(host: HostRecord, proc: TunnelProc): Promise<string> {
 		: `${host.name}: ${why}`;
 }
 
-export type OpenTunnelDeps = { spawn?: TunnelSpawn };
+export type OpenTunnelDeps = {
+	spawn?: TunnelSpawn;
+	/** the host port the forward has to be on (default: any from {@link HOST_METRO_FROM}) */
+	remotePort?: number;
+};
 
 /** Lease a port on `hostName`, forward it to `localPort` here, and wait until the host sees Metro through it. */
 /** why a relayed host can't take `dev --host` yet: the relay carries commands, not port forwards */
@@ -146,8 +150,15 @@ export async function openTunnel(
 	const host = lookupHost(ctx, hostName);
 	if (!host.success) return host;
 	if (host.data.relay !== undefined) return err(`${hostName} ${RELAY_NO_TUNNEL}`);
-	const claimed = await claimHostPort(ctx, host.data);
+	const claimed = await claimHostPort(ctx, host.data, deps.remotePort ?? HOST_METRO_FROM);
 	if (!claimed.success) return claimed;
+	const release = (leaseId: string) => wardenJson(ctx, host.data, ["port", "release", "--lease", leaseId, "--json"]);
+	if (deps.remotePort !== undefined && claimed.data.port !== deps.remotePort) {
+		await release(claimed.data.leaseId);
+		return err(
+			`port ${deps.remotePort} is in use on ${hostName}: a bare React Native app on an emulator only dials it (10.0.2.2:${deps.remotePort}); stop what holds it there (an earlier dev --host session that lost its connection can hold it until the host's ssh drops that connection)`
+		);
+	}
 	const home = wardenHome(ctx.env);
 	const target = { remotePort: claimed.data.port, localPort, leaseId: claimed.data.leaseId };
 	const proc = (deps.spawn ?? spawnTunnel)(tunnelArgv(host.data, home, target));
@@ -155,7 +166,7 @@ export async function openTunnel(
 	if (!answer.ready) {
 		proc.end();
 		const message = answer.message !== undefined ? `${hostName}: ${answer.message}` : await sshFailure(host.data, proc);
-		await wardenJson(ctx, host.data, ["port", "release", "--lease", target.leaseId, "--json"]);
+		await release(target.leaseId);
 		return err(message);
 	}
 	const close = async () => {

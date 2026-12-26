@@ -2,13 +2,13 @@ import { join } from "node:path";
 import { bundleIdFor } from "@delacour/warden-core/builds/config";
 import type { ProjectContext } from "@delacour/warden-core/builds/ensure";
 import type { EnsureResult } from "@delacour/warden-core/builds/resolve";
-
 import { parseDuration } from "@delacour/warden-core/duration";
 import { readGitFactsSync } from "@delacour/warden-core/git-facts";
 import { processAlive } from "@delacour/warden-core/liveness";
 import { claimPorts, parsePortSpec } from "@delacour/warden-core/ports";
 import { wardenHome } from "@delacour/warden-core/store";
 import type { Owner, Platform } from "@delacour/warden-core/types";
+import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { removeDevSession, writeDevSession } from "../dev-session";
@@ -85,20 +85,35 @@ function endCode(end: HostDevEnd): number {
 	return 1;
 }
 
-async function launchOnHost(
+/** The part of the host's driver `dev --host` launches the app with. */
+type LaunchDriver = {
+	app: Pick<Driver["app"], "launch" | "openUrl">;
+	close: () => Promise<void>;
+};
+
+export type ConnectLaunchDriver = (
+	ctx: CommandContext,
+	lease: HostLease,
+	opts: { requestTimeoutMs: number }
+) => Promise<Result<LaunchDriver, { message: string }>>;
+
+export async function launchOnHost(
 	ctx: CommandContext,
 	lease: HostLease,
 	req: HostDevRequest,
 	bundleId: string,
-	url: string
+	url: string,
+	connect?: ConnectLaunchDriver
 ): Promise<Result<void>> {
 	if (!req.flags.open) return ok(undefined);
 	const { hostDevLaunch } = await import("../hosts/dev");
-	const scheme = req.platform === "android" ? await req.scheme() : ok("");
+	const { framework } = req.project.project;
+	// only the dev client's Android deep link names a scheme
+	const scheme = req.platform === "android" && framework !== "react-native" ? await req.scheme() : ok("");
 	if (!scheme.success) return scheme;
-	const how = hostDevLaunch(req.platform, bundleId, scheme.data, url);
-	const { connectHostDriver } = await import("../hosts/driver");
-	const driver = await connectHostDriver(ctx, lease, { requestTimeoutMs: 60_000 });
+	const how = hostDevLaunch(req.platform, framework, bundleId, scheme.data, url);
+	const open = connect ?? (await import("../hosts/driver")).connectHostDriver;
+	const driver = await open(ctx, lease, { requestTimeoutMs: 60_000 });
 	if (!driver.success) return err(driver.error.message);
 	try {
 		const r =
@@ -183,7 +198,12 @@ function hostDevRecord(ctx: CommandContext, req: HostDevRequest, pid: number) {
 }
 
 /** The orchestrator's effects for this run: real leases, Metro, ssh and the host's driver. */
-function hostDevDeps(ctx: CommandContext, deps: DevDeps, req: HostDevRequest, bundleId: string): Result<HostDevDeps> {
+export function hostDevDeps(
+	ctx: CommandContext,
+	deps: DevDeps,
+	req: HostDevRequest,
+	bundleId: string
+): Result<HostDevDeps> {
 	const ttl = req.flags.ttl === undefined ? ok(undefined) : parseDuration(req.flags.ttl);
 	if (!ttl.success) return err(`--ttl: ${ttl.error}`);
 	const range = parsePortSpec(req.flags.port);
@@ -237,6 +257,7 @@ function hostDevDeps(ctx: CommandContext, deps: DevDeps, req: HostDevRequest, bu
 					sleep: deps.sleep,
 					spawn: (cmd, env, cwd) => deps.spawn(cmd, env, cwd, record.output),
 					...(deps.expoBin ? { expoBin: deps.expoBin } : {}),
+					...(deps.reactNativeBin ? { reactNativeBin: deps.reactNativeBin } : {}),
 					git: (dir) => readGitFactsSync(dir, { cache: ctx.git }),
 				},
 				{
@@ -245,12 +266,20 @@ function hostDevDeps(ctx: CommandContext, deps: DevDeps, req: HostDevRequest, bu
 					env: { ...ctx.env },
 					args: splitCommand(ctx.argv).cmd,
 					readyTimeoutMs: req.timeoutMs,
+					...(req.project.project.framework === "react-native" ? { framework: "react-native" as const } : {}),
 				}
 			);
 			return r.success ? ok({ url: r.data.url, exited: r.data.proc.exited, stop: r.data.stop }) : r;
 		},
 		ensureApp: (lease) => ensureDevAppOnHost(ctx, req, lease),
-		openTunnel: async (port) => (await import("../hosts/tunnel")).openTunnel(ctx, req.host, port),
+		openTunnel: async (port) => {
+			const [{ openTunnel }, { BARE_ANDROID_PORT }] = await Promise.all([
+				import("../hosts/tunnel"),
+				import("../hosts/dev"),
+			]);
+			const bareAndroid = req.platform === "android" && req.project.project.framework === "react-native";
+			return openTunnel(ctx, req.host, port, bareAndroid ? { remotePort: BARE_ANDROID_PORT } : {});
+		},
 		launch: (lease, url) => launchOnHost(ctx, lease, req, bundleId, url),
 		ready: (info) => {
 			const { lease } = info;
@@ -294,7 +323,7 @@ function hostDevDeps(ctx: CommandContext, deps: DevDeps, req: HostDevRequest, bu
 	});
 }
 
-/** `warden dev --host <name>`: plain output only (no dashboard), one device, Expo dev clients. */
+/** `warden dev --host <name>`: plain output only (no dashboard), one device; a dev client or a bare app. */
 export async function devOnHost(
 	ctx: CommandContext,
 	deps: DevDeps,
@@ -303,10 +332,6 @@ export async function devOnHost(
 	overrides: Partial<HostDevDeps> = {}
 ): Promise<number> {
 	const { project } = req.project;
-	if (project.framework === "react-native") {
-		reportError(ctx, "dev", "--host runs Expo dev clients only; a bare React Native app is not supported there yet");
-		return 1;
-	}
 	const [{ getHost }, { RELAY_NO_TUNNEL }] = await Promise.all([
 		import("@delacour/warden-core/hosts/registry"),
 		import("../hosts/tunnel"),

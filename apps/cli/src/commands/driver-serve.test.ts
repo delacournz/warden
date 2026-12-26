@@ -296,6 +296,14 @@ describe("warden __driver-serve", () => {
 			await end();
 		});
 
+		// a newer laptop's field: an older host must answer as before, not refuse
+		test("ignores a request field it does not know", async () => {
+			const { client, end } = await serving();
+			const params = { device: "SIM-1", app: "com.demo", lastMs: 1000, fromALaterWarden: true };
+			expect(await client.request("nativeLog.window", params)).toMatchObject({ success: true });
+			await end();
+		});
+
 		test("refuses a device that is not the session's lease", async () => {
 			const { client, end } = await serving();
 			const params = { device: "SIM-2", app: "com.demo", lastMs: 1000 };

@@ -184,7 +184,7 @@ describe("runHostDev", () => {
 
 describe("hostDevLaunch", () => {
 	test("iOS relaunches the dev client with --initialUrl; Android opens the dev-client deep link", () => {
-		expect(hostDevLaunch("ios", "com.x", "exp+x", "http://127.0.0.1:8093")).toEqual({
+		expect(hostDevLaunch("ios", "expo", "com.x", "exp+x", "http://127.0.0.1:8093")).toEqual({
 			kind: "launch",
 			bundleId: "com.x",
 			args: [
@@ -196,9 +196,24 @@ describe("hostDevLaunch", () => {
 				"NO",
 			],
 		});
-		expect(hostDevLaunch("android", "com.x", "exp+x", "http://10.0.2.2:8093")).toEqual({
+		expect(hostDevLaunch("android", "expo", "com.x", "exp+x", "http://10.0.2.2:8093")).toEqual({
 			kind: "url",
 			url: "exp+x://expo-development-client/?url=http%3A%2F%2F10.0.2.2%3A8093",
+		});
+	});
+});
+
+describe("hostDevLaunch: a bare React Native app", () => {
+	test("iOS relaunches it with the Metro location; Android restarts it with nothing to pass", () => {
+		expect(hostDevLaunch("ios", "react-native", "com.x", "", "http://127.0.0.1:8093")).toEqual({
+			kind: "launch",
+			bundleId: "com.x",
+			args: ["-RCT_jsLocation", "127.0.0.1:8093"],
+		});
+		expect(hostDevLaunch("android", "react-native", "com.x", "", "http://10.0.2.2:8081")).toEqual({
+			kind: "launch",
+			bundleId: "com.x",
+			args: [],
 		});
 	});
 });
