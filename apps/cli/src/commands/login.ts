@@ -151,7 +151,7 @@ function saveProfiles(
  * when there are several, else the session's active org or the first) and every other org is saved as a profile:
  * an account named by the org slug sharing the same session. The code and link go to stderr so `--json` stays data.
  */
-async function login(ctx: CommandContext, opts: LoginOpts): Promise<number> {
+export async function login(ctx: CommandContext, opts: LoginOpts): Promise<number> {
 	const account = opts.account ?? DEFAULT_ACCOUNT;
 	if (!isAccountName(account)) {
 		reportError(ctx, "login", `invalid account name ${account}: lowercase letters, digits and -, up to 32`);
