@@ -84,3 +84,12 @@ describe("staleSkillFiles", () => {
 		expect(staleSkillFiles(dir)).toEqual({ missing: [], outdated: ["references/ui.md"] });
 	});
 });
+
+describe("hosts reference: what a grant can do", () => {
+	const hosts = SKILL_FILES["references/hosts.md"];
+
+	test("says an installed app runs as the host's user, and to use a dedicated account", () => {
+		expect(hosts).toContain("runs as the host's macOS user");
+		expect(hosts).toContain("dedicated macOS account");
+	});
+});
