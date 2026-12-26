@@ -728,6 +728,24 @@ describe("output and the relay's flow control", () => {
 		h.relayClose(1000);
 	});
 
+	// no frame is left to release, so no `send: true` can ever find the channel
+	test("told to wait after its last output, a command that exited leaves no timer running", async () => {
+		let polled = 0;
+		const poll = (ms: number) => {
+			polled++;
+			return Bun.sleep(Math.min(ms, 1));
+		};
+		const { h, first } = await twoChannels({ drainGraceMs: 10, poll });
+		flow(h, 1, false);
+		first.exit(0);
+		await settle();
+		expect(h.controls()).toContainEqual({ t: "exit", ch: 1, code: 0 });
+		const after = polled;
+		await settle();
+		expect(polled).toBe(after);
+		h.relayClose(1000);
+	});
+
 	test("the relay ending a held channel ends the wait and frees the channel", async () => {
 		const { h, first } = await twoChannels({ drainGraceMs: 10 });
 		flow(h, 1, false);

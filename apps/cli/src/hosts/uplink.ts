@@ -214,11 +214,11 @@ export const DRAIN_GRACE_MS = 2_000;
 const GRACE_STEP_MS = 50;
 
 /** Resolves once `ms` of drain grace passed after `exited`; time the output could not be sent does not count. */
-async function drainGrace(exited: Promise<unknown>, ms: number, blocked: () => boolean): Promise<void> {
+async function drainGrace(exited: Promise<unknown>, ms: number, blocked: () => boolean, sleep: Sleep): Promise<void> {
 	await exited;
 	for (let left = ms; left > 0; ) {
 		const step = Math.min(left, GRACE_STEP_MS);
-		await Bun.sleep(step);
+		await sleep(step);
 		if (!blocked()) left -= step;
 	}
 }
@@ -332,10 +332,11 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 			held: () => channel.held,
 			backlog: () => socket.bufferedAmount(),
 		};
-		const grace = drainGrace(exited, o.drainGraceMs ?? DRAIN_GRACE_MS, () => isBlocked(sending));
+		const sleep = o.poll ?? Bun.sleep;
+		const grace = drainGrace(exited, o.drainGraceMs ?? DRAIN_GRACE_MS, () => isBlocked(sending), sleep);
 		const forward = (stream: Stream) => async (chunk: Uint8Array) => {
 			for (const frame of dataFrames(stream, ch, chunk)) {
-				if (!(await clearToSend(sending, o.poll ?? Bun.sleep))) return false;
+				if (!(await clearToSend(sending, sleep))) return false;
 				send(frame);
 			}
 			return true;
@@ -343,6 +344,8 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		const out = pump(proc.stdout, forward(STREAM.stdout), grace);
 		const err = pump(proc.stderr, forward(STREAM.stderr), grace);
 		void Promise.all([exited, out, err]).then(([code]) => {
+			// nothing is left to send: a channel told to wait after its last frame would never hear `send: true`
+			channel.ended = true;
 			if (channels.get(ch) === channel) channels.delete(ch);
 			control({ t: "exit", ch, code });
 		});
