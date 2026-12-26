@@ -47,6 +47,7 @@ function context(
 		ui: scriptedUi({ interactive: o.interactive ?? false }),
 		exec: o.exec ?? fakeExec([["launchctl", {}]]),
 		os: "darwin",
+		sleep: async () => {},
 	});
 	ctxs.push(ctx);
 	return ctx;
