@@ -278,6 +278,8 @@ jobs:
         working-directory: apps/example
         env:
           ANDROID_HOME: ${{ steps.avd.outputs.sdk }}
+          # this checkout's CLI must not open (and migrate) the store of the machine's installed warden
+          WARDEN_HOME: ${{ runner.temp }}/warden-build-home
         run: |
           set -euo pipefail
           case "$(uname -m)" in arm64) abi=arm64-v8a ;; *) abi=x86_64 ;; esac
@@ -290,7 +292,7 @@ jobs:
         timeout-minutes: 30
         run: |
           bun scripts/host-matrix/run.ts --work "$HM_WORK" --platform android \
-            --seed-builds "$HOME/.warden/builds" --deadline-min 25
+            --seed-builds "$RUNNER_TEMP/warden-build-home/builds" --deadline-min 25
 
       - name: Check nothing was left running
         if: always()

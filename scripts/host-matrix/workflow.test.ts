@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /** `.github/workflows/host-matrix.yml`: its jobs can run on a Mac of our own, which outlives them. */
-type Step = { name?: string; uses?: string; run?: string; with?: Record<string, unknown> };
+type Step = {
+	name?: string;
+	uses?: string;
+	run?: string;
+	with?: Record<string, unknown>;
+	env?: Record<string, string>;
+};
 type Job = { steps?: Step[] };
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -61,4 +67,13 @@ describe("warden from this checkout", () => {
 			expect(build.with?.["compiler-cache"]).toBe("${{ runner.environment == 'github-hosted' }}");
 		}
 	});
+});
+
+// a checkout's CLI opens (and may migrate) the store it is pointed at: not the one the installed warden reads
+test("the Android leg builds the APK in a warden home of its own, and seeds the matrix from it", () => {
+	const build = stepsOf("android").find((s) => s.name === "Build the example APK");
+	const matrix = stepsOf("android").find((s) => s.name === "Run the host matrix");
+
+	expect(build?.env?.["WARDEN_HOME"]).toBe("${{ runner.temp }}/warden-build-home");
+	expect(matrix?.run).toContain('--seed-builds "$RUNNER_TEMP/warden-build-home/builds"');
 });
