@@ -701,7 +701,7 @@ describe("output and the relay's flow control", () => {
 
 	test("it waits while the uplink's own socket has more than 4 MiB unsent", async () => {
 		const { h, first } = await twoChannels();
-		h.unsent.bytes = 4 * 1024 * 1024 + 1;
+		h.unsent.bytes = 1024 * 1024 + 1;
 		first.stdoutWrite("later");
 		await settle();
 		expect(h.stdoutOn(1)).toBe("");

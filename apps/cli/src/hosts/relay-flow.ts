@@ -3,8 +3,8 @@
  * and the sender waits; a sender also keeps its own unsent bytes low, so little is in flight when that frame arrives.
  */
 
-/** a sender waits while its own socket has more than this unsent */
-export const SEND_BACKLOG_MAX_BYTES = 4 * 1024 * 1024;
+/** a sender waits while its own socket has more than this unsent: one frame is at most this big */
+export const SEND_BACKLOG_MAX_BYTES = 1024 * 1024;
 
 /** neither the relay's release nor Bun's client socket has a callback to wait on */
 const POLL_MS = 10;

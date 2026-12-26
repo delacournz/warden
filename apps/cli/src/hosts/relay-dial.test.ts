@@ -397,15 +397,15 @@ describe("an upload and the relay's flow control", () => {
 		expect(await dial.done).toBe(0);
 	});
 
-	test("it waits while its own socket has more than 4 MiB unsent", async () => {
+	test("it waits while its own socket has more than 1 MiB unsent", async () => {
 		const socket = new FakeSocket();
-		socket.bufferedAmount = 4 * MIB + 1;
+		socket.bufferedAmount = MIB + 1;
 		const clock = polls();
 		const dial = dialWith(socket, undefined, threeChunks(), clock.sleep);
 		socket.open();
 		await Bun.sleep(5);
 		expect(socket.binarySent).toBe(0);
-		socket.bufferedAmount = 4 * MIB;
+		socket.bufferedAmount = MIB;
 		await clock.tick();
 		expect(socket.binarySent).toBe(3);
 		socket.onmessage?.(exit);
