@@ -1,5 +1,6 @@
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { validateRelayUrl } from "./enroll-store";
+import { clearToSend, pacer, type Sleep } from "./relay-flow";
 import { dataFrames, decodeControl, decodeData, type RelayControl, STREAM } from "./relay-protocol";
 
 /**
@@ -32,6 +33,8 @@ export type DialOptions = {
 	err: (chunk: Uint8Array) => void;
 	/** test seam */
 	connect?: (url: string, headers: Record<string, string>) => WebSocket;
+	/** test seam: the poll while an upload waits (default `Bun.sleep`) */
+	sleep?: Sleep;
 	/** test seam: the wait before the one retry after a relay restart (default `RESTART_RETRY_MS`) */
 	restartRetryMs?: number;
 };
@@ -194,19 +197,26 @@ class StdinFeed {
 		if (this.reader === undefined) this.ended = true;
 	}
 
-	async pump(ws: WebSocket): Promise<void> {
+	/** `clear` waits for leave to send one frame. A chunk stays pending until its first frame goes, so a retry has it. */
+	async pump(ws: WebSocket, clear: (bytes: number) => Promise<boolean>): Promise<void> {
 		while (!this.ended && this.reader !== undefined) {
 			this.pending ??= this.reader.read();
 			const r = await this.pending;
 			if (ws.readyState !== WebSocket.OPEN) return;
-			this.pending = undefined;
 			if (r.done) this.ended = true;
-			else {
-				for (const frame of dataFrames(STREAM.stdin, 0, r.value)) ws.send(frame);
-				this.sent = true;
-			}
+			else if (!(await this.send(ws, r.value, clear))) return;
+			this.pending = undefined;
 		}
 		if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "eof" }));
+	}
+
+	private async send(ws: WebSocket, chunk: Uint8Array, clear: (bytes: number) => Promise<boolean>): Promise<boolean> {
+		for (const frame of dataFrames(STREAM.stdin, 0, chunk)) {
+			if (!(await clear(frame.byteLength))) return false;
+			ws.send(frame);
+			this.sent = true;
+		}
+		return true;
 	}
 }
 
@@ -276,15 +286,29 @@ function dialOnce(o: DialOptions, headers: Record<string, string>, stdin: StdinF
 		};
 		const ws = (o.connect ?? defaultConnect)(o.url, headers);
 		ws.binaryType = "arraybuffer";
+		let onHold = false;
+		const sending = {
+			alive: () => !settled && ws.readyState === WebSocket.OPEN,
+			held: () => onHold,
+			backlog: () => ws.bufferedAmount,
+		};
 		ws.onopen = () => {
 			opened = true;
 			ws.send(JSON.stringify({ t: "open", cmd: o.cmd }));
-			void stdin.pump(ws);
+			const pace = pacer();
+			void stdin.pump(ws, async (bytes) => {
+				await pace(bytes);
+				return clearToSend(sending, o.sleep ?? Bun.sleep);
+			});
 		};
 		ws.onmessage = (event: MessageEvent) => {
 			if (typeof event.data !== "string") return onData(out, event.data);
 			const control = decodeControl(event.data);
 			if (control?.t === "exit") return finish({ kind: "done", code: control.code });
+			if (control?.t === "flow") {
+				onHold = !control.send;
+				return;
+			}
 			const failure = relayFailureOfFrame(event.data);
 			if (failure !== undefined) refused(failure);
 		};

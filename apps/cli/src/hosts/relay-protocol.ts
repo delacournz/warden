@@ -148,6 +148,12 @@ export type RelayControl =
 	| { t: "exit"; ch?: number; code: number }
 	/** relay → laptop: the channel could not run */
 	| { t: "error"; code: RelayErrorCode; message: string }
+	/**
+	 * relay → laptop (no `ch`) or relay → host: `send: false` = stop sending data frames on that channel, the peer is
+	 * behind; `send: true` = carry on. Added within proto 2: an end that does not know it ignores it, and the relay still
+	 * ends a channel whose receiver falls too far behind.
+	 */
+	| { t: "flow"; ch?: number; send: boolean }
 	/** host → relay, first frame (proto 2) */
 	| RelayHello
 	/** host → relay, every `STAT_INTERVAL_MS` (proto 2) */
@@ -439,6 +445,8 @@ export function decodeControl(text: string): RelayControl | undefined {
 	const ch = channel(o);
 	if (ch === undefined) return undefined;
 	if (t === "eof") return { t, ...ch };
+	const send = bool(o, "send");
+	if (t === "flow" && send !== undefined) return { t, ...ch, send };
 	const code = field(o, "code");
 	if (t === "exit" && typeof code === "number" && Number.isInteger(code)) return { t, ...ch, code };
 	return undefined;
@@ -460,6 +468,8 @@ function wireShape(frame: RelayControl): RelayControl {
 		}
 		case "eof":
 			return { t: "eof", ...withCh(frame.ch) };
+		case "flow":
+			return { t: "flow", ...withCh(frame.ch), send: frame.send };
 		case "exit":
 			return { t: "exit", ...withCh(frame.ch), code: frame.code };
 		case "error":

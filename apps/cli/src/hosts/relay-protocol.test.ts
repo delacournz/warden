@@ -137,7 +137,7 @@ describe("golden frames (copied verbatim by the server)", () => {
 	test("is proto 2 and covers every control frame type", () => {
 		expect(golden.proto).toBe(RELAY_PROTO);
 		const types = new Set(golden.control.map((c) => c.json.t));
-		expect([...types].sort()).toEqual(["eof", "error", "exit", "hello", "open", "policy", "stat"]);
+		expect([...types].sort()).toEqual(["eof", "error", "exit", "flow", "hello", "open", "policy", "stat"]);
 		expect(golden.data.length).toBeGreaterThanOrEqual(3);
 		expect(golden.invalid.length).toBeGreaterThanOrEqual(10);
 	});
