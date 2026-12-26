@@ -1,7 +1,7 @@
 import { shellCommand } from "@delacour/warden-core/shell-words";
 import type { DriverResult, Logger, Orientation, ScreenInfo } from "../driver.types";
 import { driverErr } from "../errors";
-import type { AdbSession } from "./adb-session";
+import { type AdbSession, commandLabel } from "./adb-session";
 import { getpropArgv, type RotationValue, WM_DENSITY_ARGV, WM_SIZE_ARGV } from "./android-argv";
 import { PHONE_PROBE_TAIL, type PhoneFacts, parsePhoneFacts } from "./android-phone";
 
@@ -171,7 +171,10 @@ export async function runChecked(
 	const res = await session.run(cmd, timeoutMs === undefined ? undefined : { timeoutMs });
 	if (!res.success) return res;
 	if (res.data.exitCode !== 0) {
-		return driverErr(failure, `\`${cmd}\` exited ${res.data.exitCode}: ${res.data.stdout.trim().slice(0, 200)}`);
+		return driverErr(
+			failure,
+			`\`${commandLabel(cmd)}\` exited ${res.data.exitCode}: ${res.data.stdout.trim().slice(0, 200)}`
+		);
 	}
 	return { success: true, data: res.data.stdout };
 }

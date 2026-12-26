@@ -9,6 +9,7 @@ import {
 	readScreen,
 	rotatedScreen,
 	rotationToOrientation,
+	runChecked,
 	screenFromProbe,
 	sdkFromProbe,
 	waitForBoot,
@@ -153,5 +154,16 @@ describe("device reads", () => {
 		const res = await readScreen(session, "s");
 		expect(!res.success && res.error.code).toBe("E_INTERNAL");
 		await session.close();
+	});
+});
+
+describe("runChecked", () => {
+	test("a command that exits non-zero is named without its arguments", async () => {
+		const session = {
+			run: async () => ({ success: true as const, data: { stdout: "Error: no focus\n", exitCode: 1 } }),
+			close: async () => undefined,
+		};
+		const res = await runChecked(session, "input text 'MARKER-hunter2'");
+		expect(!res.success && res.error.message).toBe("`input text <16 chars>` exited 1: Error: no focus");
 	});
 });

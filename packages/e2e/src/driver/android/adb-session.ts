@@ -21,6 +21,27 @@ import { addSpanDetail } from "../span-detail";
  * the budget.
  */
 
+/** A word of a device command that names what runs (`input`, `text`, `am`, `start`, `dumpsys`), never an argument's value. */
+const COMMAND_WORD = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
+
+/**
+ * A device command as logs and errors name it: its first two words when they are plain command words, then how long
+ * the rest is (`input text <9 chars>`). A command's arguments carry what a test typed and the links it opened, so they
+ * are counted and never written.
+ */
+export function commandLabel(cmd: string): string {
+	let rest = cmd.trim();
+	const shown: string[] = [];
+	while (shown.length < 2) {
+		const word = /^\S+/.exec(rest)?.[0];
+		if (word === undefined || !COMMAND_WORD.test(word)) break;
+		shown.push(word);
+		rest = rest.slice(word.length).trimStart();
+	}
+	if (rest.length > 0) shown.push(`<${rest.length} chars>`);
+	return shown.join(" ");
+}
+
 /** The slice of a child process the session needs (real: `spawnAdb`; tests may inject their own). */
 export type AdbProcess = {
 	/** write text to the shell's stdin; throws when the pipe is closed */
@@ -191,17 +212,17 @@ export function openAdbSession(options: AdbSessionOptions): AdbSession {
 		addSpanDetail("adbCalls", 1);
 		if (outcome.kind === "done") {
 			crashes = 0;
-			log?.(`adb[${serial}] ${cmd} -> ${outcome.result.exitCode} in ${Date.now() - t0}ms`);
+			log?.(`adb[${serial}] ${commandLabel(cmd)} -> ${outcome.result.exitCode} in ${Date.now() - t0}ms`);
 			return { success: true, data: outcome.result };
 		}
 		if (outcome.kind === "timeout") {
-			log?.(`adb[${serial}] ${cmd} timed out after ${timeoutMs}ms; restarting shell`);
+			log?.(`adb[${serial}] ${commandLabel(cmd)} timed out after ${timeoutMs}ms; restarting shell`);
 			l.dead = true;
 			if (live === l) live = undefined;
 			l.proc.kill();
-			return driverErr("E_TIMEOUT", `\`${cmd}\` did not finish within ${timeoutMs}ms on ${serial}`);
+			return driverErr("E_TIMEOUT", `\`${commandLabel(cmd)}\` did not finish within ${timeoutMs}ms on ${serial}`);
 		}
-		return driverErr("E_HELPER_CRASHED", `adb shell for ${serial} died while running \`${cmd}\``, {
+		return driverErr("E_HELPER_CRASHED", `adb shell for ${serial} died while running \`${commandLabel(cmd)}\``, {
 			detail: { tail: outcome.tail },
 		});
 	}
