@@ -3,8 +3,6 @@
  * deadline or when it fails, kill the whole group. A CI step's `timeout-minutes` stops the step's shell only: an
  * `xcodebuild` under `warden app ensure` kept running and starved the runner for the rest of the job.
  */
-import { spawn } from "node:child_process";
-
 export type DeadlineOutcome = { kind: "exited"; code: number } | { kind: "deadline" };
 
 export type DeadlineOptions = { ms: number; graceMs?: number };
@@ -28,23 +26,32 @@ async function killGroup(leader: number, graceMs: number): Promise<void> {
 	signalGroup(leader, "SIGKILL");
 }
 
+/**
+ * Start `argv` as the leader of its own process group; `undefined` when it cannot start. `Bun.spawn`, not
+ * `node:child_process`: under load Bun 1.4.5 sometimes never emits the `exit` event of a command that ends at once,
+ * and a finished command was then reported as past its deadline.
+ */
+function start(argv: readonly string[]): { pid: number; exited: Promise<number> } | undefined {
+	try {
+		const child = Bun.spawn([...argv], { detached: true, stdio: ["inherit", "inherit", "inherit"] });
+		return { pid: child.pid, exited: child.exited.then((code) => (child.signalCode === null ? code : 1)) };
+	} catch {
+		return undefined;
+	}
+}
+
 export async function runWithDeadline(argv: readonly string[], o: DeadlineOptions): Promise<DeadlineOutcome> {
-	const [command = "", ...args] = argv;
 	const graceMs = o.graceMs ?? 10_000;
-	const child = spawn(command, args, { detached: true, stdio: "inherit" });
+	const child = start(argv);
+	if (child === undefined) return { kind: "exited", code: 127 };
 	const leader = child.pid;
-	const exited = new Promise<number>((resolve) => {
-		child.on("error", () => resolve(127));
-		child.on("exit", (code) => resolve(code ?? 1));
-	});
-	if (leader === undefined) return { kind: "exited", code: await exited };
 	const cancel = () => signalGroup(leader, "SIGTERM");
 	for (const signal of CANCEL_SIGNALS) process.on(signal, cancel);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<"deadline">((resolve) => {
 		timer = setTimeout(() => resolve("deadline"), o.ms);
 	});
-	const first = await Promise.race([exited, deadline]);
+	const first = await Promise.race([child.exited, deadline]);
 	clearTimeout(timer);
 	for (const signal of CANCEL_SIGNALS) process.off(signal, cancel);
 	if (first !== 0) await killGroup(leader, graceMs);
