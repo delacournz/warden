@@ -9,9 +9,10 @@ import { note, reportError } from "../output";
 import { currentBuild } from "../update/build-info";
 import { readEnrollment, validateRelayUrl } from "./enroll-store";
 import { createMeasurer } from "./measure";
-import { saveMeasured, savePolicy, saveStatSent } from "./policy";
+import { saveDirectState, saveMeasured, savePolicy, saveStatSent } from "./policy";
 import type { RelayStat } from "./relay-protocol";
 import { buildStat, readStatInput } from "./stat";
+import { DIRECT_PORT, DIRECT_PORT_ENV, directPort, STREAM_TAILNET_ENV, tailnetIp } from "./tailscale";
 import { runUplink, type UplinkOptions } from "./uplink";
 
 export type UplinkFlags = { tokenFile?: string };
@@ -76,7 +77,12 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	const onSignal = () => stop.abort();
 	process.on("SIGINT", onSignal);
 	process.on("SIGTERM", onSignal);
-	const { WARDEN_HOST_TOKEN: _, ...env } = ctx.env;
+	// only a direct channel may carry the tailnet address, and the uplink sets it there itself
+	const { WARDEN_HOST_TOKEN: _, [STREAM_TAILNET_ENV]: __, ...env } = ctx.env;
+	const port = directPort(ctx.env);
+	if (port === undefined) {
+		note(ctx, `${SCOPE}: ${DIRECT_PORT_ENV} is not a port from 1024 to 65535: using ${DIRECT_PORT}`);
+	}
 	const options: UplinkOptions = {
 		...target.data,
 		env,
@@ -84,6 +90,11 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 		stat: statSource(ctx),
 		onStatSent: () => saveStatSent(ctx.store(), ctx.now()),
 		onPolicy: (policy) => savePolicy(ctx.store(), policy),
+		direct: {
+			port: port ?? DIRECT_PORT,
+			lookup: () => tailnetIp(ctx.exec),
+			onState: (state) => saveDirectState(ctx.store(), state),
+		},
 		signal: stop.signal,
 		log: (line) => note(ctx, `${SCOPE}: ${line}`),
 	};

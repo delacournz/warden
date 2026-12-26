@@ -1,6 +1,7 @@
 import type { AdmissionVerdict, AdmissionView } from "@delacour/warden-core/claim";
 import { isLeaseAlive, type PidAlive } from "@delacour/warden-core/liveness";
 import type { HostOwner, Lease, Owner, QueueEntry } from "@delacour/warden-core/types";
+import type { DirectState } from "./direct-listen";
 import type { Measured } from "./measure";
 import { decodeControl, type RelayPolicy } from "./relay-protocol";
 
@@ -16,6 +17,7 @@ import { decodeControl, type RelayPolicy } from "./relay-protocol";
 export const POLICY_META = "host_policy";
 export const MEASURED_META = "host_measured";
 export const STAT_SENT_META = "host_stat_sent";
+export const DIRECT_META = "host_direct";
 
 /** an average older than this (4 missed beats) is no reading: a stopped uplink never holds boots forever */
 export const MEASURED_MAX_AGE_MS = 60_000;
@@ -80,6 +82,18 @@ export function readStatSent(store: Pick<MetaStore, "getMeta">): number | undefi
 	const raw = store.getMeta(STAT_SENT_META);
 	const n = raw === undefined ? Number.NaN : Number(raw);
 	return Number.isFinite(n) ? n : undefined;
+}
+
+/** Whether the uplink listens on the tailnet, for `host doctor`. */
+export function saveDirectState(store: MetaStore, state: DirectState): void {
+	store.setMeta(DIRECT_META, JSON.stringify(state));
+}
+
+export function readDirectState(store: Pick<MetaStore, "getMeta">): DirectState | undefined {
+	const raw = parseJson(store.getMeta(DIRECT_META));
+	if (!isRecord(raw) || typeof raw.listening !== "boolean" || typeof raw.port !== "number") return undefined;
+	const problem = raw.problem === "tailscale-down" || raw.problem === "cannot-listen" ? raw.problem : null;
+	return { listening: raw.listening, port: raw.port, problem };
 }
 
 /** true when the policy sets any limit (a cap, a ceiling or exclusive use): what `golden ensure` refuses relay callers under */

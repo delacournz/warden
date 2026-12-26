@@ -10,6 +10,7 @@ import type { ConditionsDeps } from "../agent-ui/conditions-types";
 import type { UiDevice } from "../agent-ui/device";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
+import { isTailnetIp, STREAM_TAILNET_ENV } from "../hosts/tailscale";
 import { type IceMode, type ResolvedIce, resolveIce, type StreamIceMode } from "../stream/ice";
 import {
 	locateStreamPublisher,
@@ -195,13 +196,22 @@ function checkLine(write: (bytes: Uint8Array) => void, located: PublisherLocatio
 	return 0;
 }
 
-/** The ICE policy, the lease and the frame rate, or the USAGE message. */
-async function parseArgs(
+/**
+ * The caller's ICE policy. On a direct channel of a Tailscale-only runner (`tailnet`) nothing the caller, the env or the
+ * config says about ICE counts: no STUN, no TURN, media on the tailnet address only.
+ */
+async function icePolicy(
 	ctx: CommandContext,
 	deps: DeviceStreamDeps,
 	opts: Opts,
 	stdinServers: string | undefined
-): Promise<Result<{ ice: ResolvedIce; lease: string; fps: number }, string>> {
+): Promise<Result<ResolvedIce, string>> {
+	const tailnet = ctx.env[STREAM_TAILNET_ENV];
+	if (tailnet !== undefined) {
+		return isTailnetIp(tailnet)
+			? ok({ mode: "lan", servers: [] })
+			: { success: false, error: `${STREAM_TAILNET_ENV} is not a tailnet address` };
+	}
 	const config = await (deps.config ?? defaultConfig)(ctx).catch(() => undefined);
 	const ice = resolveIce({
 		...(opts.ice !== undefined ? { flag: opts.ice } : {}),
@@ -213,7 +223,18 @@ async function parseArgs(
 		env: ctx.env,
 		...(config !== undefined ? { config } : {}),
 	});
-	if (!ice.success) return { success: false, error: ice.error.message };
+	return ice.success ? ice : { success: false, error: ice.error.message };
+}
+
+/** The ICE policy, the lease and the frame rate, or the USAGE message. */
+async function parseArgs(
+	ctx: CommandContext,
+	deps: DeviceStreamDeps,
+	opts: Opts,
+	stdinServers: string | undefined
+): Promise<Result<{ ice: ResolvedIce; lease: string; fps: number }, string>> {
+	const ice = await icePolicy(ctx, deps, opts, stdinServers);
+	if (!ice.success) return ice;
 	if (opts.lease === undefined) return { success: false, error: "--lease <id> is required" };
 	const fps = parseFps(opts.fps);
 	if (fps === undefined) return { success: false, error: `--fps must be an integer 1-60, got ${opts.fps}` };
@@ -380,6 +401,7 @@ async function relay(
 	const { canLiveTouch } = await import("@delacour/warden-e2e/driver/live-touch");
 	const { liveInput, touchScreenOf } = await import("../stream/input");
 	const { relayStream } = await import("../stream/relay");
+	const { tailnetOnly } = await import("../stream/tailnet-only");
 	const health = await run.driver.health();
 	const screen = health.success
 		? touchScreenOf(run.device.platform, health.data.screen)
@@ -410,7 +432,8 @@ async function relay(
 		return 0;
 	}
 	const spawn = deps.spawnPublisher ?? defaultSpawnPublisher;
-	const argv = publisherArgv(run.publisher, stream.data.auSocket, run.mode);
+	const tailnet = ctx.env[STREAM_TAILNET_ENV];
+	const argv = publisherArgv(run.publisher, stream.data.auSocket, run.mode, tailnet);
 	let publisher: PublisherProcess;
 	try {
 		publisher = spawn(argv, publisherEnv(ctx.env, run.servers));
@@ -425,6 +448,7 @@ async function relay(
 	return await relayStream({
 		input: run.input,
 		write: run.write,
+		...(tailnet !== undefined ? { filter: tailnetOnly } : {}),
 		publisher,
 		stream: stream.data,
 		onInput: (data) => input.apply(data),

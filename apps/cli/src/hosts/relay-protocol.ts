@@ -31,7 +31,7 @@ export type HostCap = (typeof HOST_CAPS)[number];
 
 /**
  * A host that can serve laptops straight over its tailnet lists this in `hello.caps`. The relay sends `direct-*`
- * frames and `policy.network` only to such a host. Not in {@link HOST_CAPS} until the runner serves it.
+ * frames and `policy.network` only to such a host. Not in {@link HOST_CAPS}: only an uplink that can listen lists it.
  */
 export const DIRECT_CAP = "direct";
 
