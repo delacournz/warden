@@ -337,18 +337,21 @@ function unreserve(home: string, path: string): void {
 
 const sumBytes = (shares: readonly Share[]): number => shares.reduce((sum, s) => sum + s.bytes, 0);
 
+/** why there is no room: `busy` = only because of receives in progress, so waiting for them can help */
+type NoRoom = { busy: boolean; message: string };
+
 /**
  * Make sure both budgets have room for one more upload of `want` bytes from `owner`, counting every copy held and
  * the room `reserved` for receives in progress. While one has less, the least recently used upload holding a copy it
  * counts (the caller's own for theirs, anyone's for the host's) is removed, unless it was used within
- * {@link UPLOAD_IN_USE_MS}. A budget still short after that is the error.
+ * {@link UPLOAD_IN_USE_MS}. A budget still short after that is the error ({@link NoRoom}).
  */
 function makeRoom(
 	home: string,
 	ask: { owner: string; want: number; reserved: readonly Share[] },
 	budget: UploadBudget,
 	now: number
-): Result<void> {
+): Result<void, NoRoom> {
 	const { owner, want, reserved } = ask;
 	let held = heldUploads(home);
 	const scopes = [
@@ -360,7 +363,12 @@ function makeRoom(
 		while (limit - used() < want) {
 			const oldest = held.find((h) => h.copies.some(counts) && now - h.usedMs > UPLOAD_IN_USE_MS);
 			if (oldest === undefined) {
-				return err(`${what} are at their limit (${limit} bytes): one unused for an hour makes room for the next`);
+				// short only for the room receives in progress hold: it comes back when they end
+				const busy = limit - sumBytes(held.flatMap((h) => h.copies).filter(counts)) >= want;
+				const message = busy
+					? `${what} are at their limit (${limit} bytes): uploads in progress hold the rest`
+					: `${what} are at their limit (${limit} bytes): one unused for an hour makes room for the next`;
+				return { success: false, error: { busy, message } };
 			}
 			removeUpload(home, oldest.hash);
 			held = held.filter((h) => h !== oldest);
@@ -395,7 +403,48 @@ export type ReceiveOptions = {
 	exclusive?: <T>(fn: () => T) => T;
 	/** whether the process that holds a reservation still runs */
 	pidAlive?: PidAlive;
+	/** the pause between two looks at a budget that receives in progress hold */
+	sleep?: (ms: number) => Promise<void>;
 };
+
+/**
+ * How long a receive waits for room that other receives in progress hold (each holds a full-size build until it
+ * ends, however small its own), asking again every {@link UPLOAD_WAIT_STEP_MS}, before it is refused.
+ */
+export const UPLOAD_WAIT_MS = 5 * 60_000;
+const UPLOAD_WAIT_STEP_MS = 500;
+
+type Reserving = Omit<ReceiveOptions, "owner" | "budget" | "now"> & {
+	owner: string;
+	want: number;
+	budget: UploadBudget;
+	now: number;
+};
+
+/**
+ * Take room for one receive: checked and reserved in one exclusive step, so receives running at once never hold more
+ * than the budgets between them. Room that only receives in progress hold is waited for, up to {@link UPLOAD_WAIT_MS}.
+ */
+async function reserveRoom(home: string, r: Reserving): Promise<Result<string>> {
+	const exclusive = r.exclusive ?? (<T>(fn: () => T): T => fn());
+	const sleep = r.sleep ?? ((ms: number) => Bun.sleep(ms));
+	for (let waited = 0; ; waited += UPLOAD_WAIT_STEP_MS) {
+		const at = r.now + waited;
+		const got = exclusive((): Result<string, NoRoom> => {
+			const reserved = liveReservations(home, at, r.pidAlive ?? processAlive);
+			const room = makeRoom(home, { owner: r.owner, want: r.want, reserved }, r.budget, at);
+			if (!room.success) return room;
+			const path = reserve(home, { owner: r.owner, bytes: r.want }, at);
+			return path.success ? path : { success: false, error: { busy: false, message: path.error } };
+		});
+		if (got.success) return got;
+		if (!got.error.busy) return err(got.error.message);
+		if (waited >= UPLOAD_WAIT_MS) {
+			return err(`${got.error.message}, and none ended within ${UPLOAD_WAIT_MS / 60_000} minutes: send it again`);
+		}
+		await sleep(UPLOAD_WAIT_STEP_MS);
+	}
+}
 
 /**
  * On the host: unpack the tar on `input` through {@link safeUnpack} (plain files and directories under `name`
@@ -412,13 +461,9 @@ export async function receiveUpload(
 ): Promise<Result<string>> {
 	const { hash, name } = target;
 	if (!isUploadHash(hash) || !isUploadName(name)) return err(`bad upload ${hash}/${name}`);
-	const { owner = "", budget = UPLOAD_BUDGET, now = Date.now(), pidAlive = processAlive } = options;
+	const { owner = "", budget = UPLOAD_BUDGET, now = Date.now() } = options;
 	const exclusive = options.exclusive ?? (<T>(fn: () => T): T => fn());
-	const want = limits.maxBytes;
-	const reserved = exclusive((): Result<string> => {
-		const room = makeRoom(home, { owner, want, reserved: liveReservations(home, now, pidAlive) }, budget, now);
-		return room.success ? reserve(home, { owner, bytes: want }, now) : room;
-	});
+	const reserved = await reserveRoom(home, { ...options, owner, budget, now, want: limits.maxBytes });
 	if (!reserved.success) return reserved;
 	let got: Result<string> | undefined;
 	try {

@@ -36,6 +36,7 @@ import {
 	UPLOAD_OWNER_BYTES,
 	UPLOAD_RESERVE_MS,
 	UPLOAD_TOTAL_BYTES,
+	UPLOAD_WAIT_MS,
 	type UploadBudget,
 	uploadToHost,
 } from "./upload";
@@ -284,26 +285,62 @@ describe("receiveUpload", () => {
 			expect(held(home)).toHaveLength(2);
 		});
 
+		test("more small uploads at once than the budget has full-size room for all land, taking turns", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const builds = await Promise.all(["a", "b", "c", "d", "e", "f"].map((c) => build(c.repeat(1000))));
+			// room for four full-size builds: the fifth and sixth wait for one of them to end
+			const budget: UploadBudget = { ownerBytes: 4 * LIMITS.maxBytes, totalBytes: 1 << 30 };
+			let most = 0;
+			let waits = 0;
+			const sleep = async () => {
+				waits++;
+				most = Math.max(most, readdirSync(join(home, "uploads", ".reserved")).length);
+				await Bun.sleep(1);
+			};
+			const results = await Promise.all(
+				builds.map((b) =>
+					receiveUpload(home, { hash: b.hash, name: "Example.app" }, Bun.file(b.tar).stream(), LIMITS, {
+						owner: "ann",
+						budget,
+						now,
+						sleep,
+					})
+				)
+			);
+			expect(results.map((r) => r.success)).toEqual([true, true, true, true, true, true]);
+			expect(waits).toBeGreaterThan(0);
+			expect(most).toBeLessThanOrEqual(4);
+			expect(held(home)).toHaveLength(6);
+		});
+
 		describe("room held for a receive in progress", () => {
 			const reserve = (home: string, r: { owner: string; bytes: number; pid: number; atMs: number }) => {
 				mkdirSync(join(home, "uploads", ".reserved"), { recursive: true });
 				writeFileSync(join(home, "uploads", ".reserved", "left.json"), JSON.stringify(r));
 			};
 			const budget: UploadBudget = { ownerBytes: 400_000, totalBytes: 1 << 30 };
+			const slept = { ms: 0 };
 			const sendWith = (home: string, b: { hash: string; tar: string }, now: number, alive: boolean) =>
 				receiveUpload(home, { hash: b.hash, name: "Example.app" }, Bun.file(b.tar).stream(), LIMITS, {
 					owner: "ann",
 					budget,
 					now,
 					pidAlive: () => alive,
+					sleep: async (ms) => {
+						slept.ms += ms;
+					},
 				});
 
-			test("counts while its process lives", async () => {
+			test("counts while its process lives: the next upload waits UPLOAD_WAIT_MS for it, then is refused", async () => {
 				const home = tmp();
 				const now = Date.now();
+				slept.ms = 0;
 				reserve(home, { owner: "ann", bytes: 210_000, pid: 4242, atMs: now - 60_000 });
 				const r = await sendWith(home, await build("a".repeat(200_000)), now, true);
 				expect(!r.success && r.error).toContain("this caller's uploads on the host are at their limit");
+				expect(!r.success && r.error).toContain("uploads in progress");
+				expect(slept.ms).toBe(UPLOAD_WAIT_MS);
 				expect(existsSync(join(home, "uploads", ".reserved", "left.json"))).toBe(true);
 			});
 
