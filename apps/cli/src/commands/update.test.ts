@@ -61,7 +61,7 @@ function fakeHandlers(opts: FakeOpts): Handler[] {
 			},
 		},
 		{
-			match: (bin, args) => bin === "bun" && args[0]?.endsWith("ios-runner-blob.ts") === true,
+			match: (bin, args) => bin === "bun" && args[0]?.endsWith("-blob.ts") === true,
 			run: (args) => {
 				writeFileSync(args[2] ?? "", "{}");
 				return "";
