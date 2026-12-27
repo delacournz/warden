@@ -1,12 +1,21 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { deleteHost, type HostRecord, listGrants, listHosts, putHost } from "@delacour/warden-core/hosts/registry";
+import {
+	deleteHost,
+	getHost,
+	type HostRecord,
+	listGrants,
+	listHosts,
+	putHost,
+} from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import type { AttachFlags } from "../hosts/attach-run";
 import { AUTO_HOST, type RelayPin } from "../hosts/cloud";
+import { directTarget } from "../hosts/direct-dial";
+import { dropTicket, lastDirectUrl } from "../hosts/direct-tickets";
 import type { EnrollDeps, EnrollFlags, ServiceAction } from "../hosts/enroll";
 import type { FetchSpawn } from "../hosts/evidence";
 import { grantKey, revokeKey } from "../hosts/grant";
@@ -26,6 +35,7 @@ import {
 } from "../hosts/remote";
 import { ensureLaptopKey, laptopKeyPath, setupHost, type UploadFile } from "../hosts/setup";
 import { formatSshTarget, hostKnownHosts, parseSshTarget } from "../hosts/ssh";
+import { tailnetPath } from "../hosts/tailscale";
 import { emit, note, reportError, success, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import type { AuthPin } from "../remote/context";
@@ -185,10 +195,13 @@ async function add(ctx: CommandContext, name: string, opts: AddOpts): Promise<nu
 	return 0;
 }
 
+/** How a runner is reached, as `host ls` says it. */
+const viaOf = (network: "tailnet" | undefined): string => (network === "tailnet" ? "tailscale" : "relayed");
+
 function hostRows(hosts: readonly HostRecord[]): string[][] {
 	return hosts.map((h) => [
 		h.name,
-		h.relay !== undefined ? "relayed" : formatSshTarget(h.ssh),
+		h.relay !== undefined ? viaOf(h.relay.network) : formatSshTarget(h.ssh),
 		h.version ?? "-",
 		h.wardenPath !== undefined ? "yes" : "no",
 		[h.jump !== undefined ? `jump ${h.jump}` : "", h.proxyCommand !== undefined ? "proxy" : ""]
@@ -197,8 +210,11 @@ function hostRows(hosts: readonly HostRecord[]): string[][] {
 	]);
 }
 
-/** A runner in `host ls --json`: no relay address, no credential; `local` = the local host record that dials it. */
-type RunnerRow = { id: string; name: string; status: string; relayed: true; version: string | null; local?: string };
+/**
+ * A runner in `host ls --json`: no address, no credential; `local` = the local host record that dials it. `relayed`
+ * false = over Tailscale only.
+ */
+type RunnerRow = { id: string; name: string; status: string; relayed: boolean; version: string | null; local?: string };
 
 const RUNNERS_TIMEOUT_MS = 5000;
 
@@ -226,7 +242,7 @@ async function orgRunners(
 			id: r.id,
 			name: r.name,
 			status: r.status,
-			relayed: true,
+			relayed: r.network !== "tailnet",
 			version: r.version ?? null,
 			...(local !== undefined ? { local } : {}),
 		};
@@ -248,7 +264,13 @@ async function ls(ctx: CommandContext, opts: { json?: true }): Promise<number> {
 			: `\n${table(
 					ctx,
 					["RUNNER", "VIA", "STATUS", "WARDEN", "HERE AS"],
-					runners.map((r) => [r.name, "relayed", r.status, r.version ?? "-", r.local ?? "-"])
+					runners.map((r) => [
+						r.name,
+						viaOf(r.relayed ? undefined : "tailnet"),
+						r.status,
+						r.version ?? "-",
+						r.local ?? "-",
+					])
 				)}`;
 	// a signed-in member (WARDEN_TOKEN or warden login) is told why the runners are missing; logged out, ls stays local
 	if (unavailable !== undefined && !opts.json && signedIn) note(ctx, unavailable);
@@ -275,8 +297,10 @@ function rm(ctx: CommandContext, name: string, opts: { json?: true }): number {
 		);
 		return 1;
 	}
+	const hostId = getHost(ctx.store(), name)?.relay?.hostId;
 	if (!deleteHost(ctx.store(), name)) return reportClaimFailure(ctx, SCOPE, `HOST_UNKNOWN: no host named ${name}`);
 	rmSync(hostKnownHosts(wardenHome(ctx.env), name), { force: true });
+	if (hostId !== undefined) dropTicket(ctx.env, hostId);
 	emit(ctx, opts.json === true, { removed: name }, `removed ${name}`);
 	return 0;
 }
@@ -401,6 +425,19 @@ async function streamCheck(ctx: CommandContext, host: HostRecord): Promise<Check
 	);
 }
 
+/** A Tailscale-only runner: whether the two machines talk straight or through a DERP relay. Never fails the doctor. */
+async function pathCheck(ctx: CommandContext, hostId: string): Promise<Check> {
+	const url = lastDirectUrl(ctx.env, hostId);
+	const target = url === undefined ? undefined : directTarget(url);
+	const path = target === undefined ? undefined : await tailnetPath(ctx.exec, new URL(target.url).hostname);
+	if (path?.kind === "direct") return { name: "path", ok: true, detail: "Tailscale, direct" };
+	const detail =
+		path?.kind === "derp"
+			? `Tailscale, through its DERP relay ${path.region}: encrypted end to end, but slower. A firewall or NAT blocks the direct path`
+			: "Tailscale; could not read the path from tailscale ping";
+	return { name: "path", ok: true, warning: true, detail };
+}
+
 /**
  * Reach, auth and version (`version --json`), then the host's own lease drift report (`doctor --leases --json`), its
  * iOS and Android tools (`doctor --json`) and its live-view publisher (`__device-stream --check`).
@@ -414,7 +451,10 @@ async function doctor(ctx: CommandContext, name: string, opts: { json?: true }):
 	checks.push({ name: "warden", ok: version.success, detail: version.success ? version.data : version.error });
 	let leases: unknown;
 	if (version.success) {
-		putHost(ctx.store(), { ...host.data, version: version.data });
+		// read again: the dial may have learned that the runner is now reached another way
+		const now = getHost(ctx.store(), host.data.name) ?? host.data;
+		putHost(ctx.store(), { ...now, version: version.data });
+		if (now.relay?.network === "tailnet") checks.push(await pathCheck(ctx, now.relay.hostId));
 		const ran = await wardenJson(ctx, host.data, ["doctor", "--leases", "--json"]);
 		leases = ran.success ? ran.data.json : undefined;
 		checks.push(leasesCheck(ran));

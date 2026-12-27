@@ -89,7 +89,8 @@ describe("warden batch --host", () => {
 			expect(env.WARDEN_LEASE_IDS?.split(",")).toHaveLength(2);
 		}
 		expect(jobs.map((j) => j.opts.env.WARDEN_UDID).sort()).toEqual(["HOST-UDID-1", "HOST-UDID-2"]);
-		expect(releases(host)).toEqual([["release", "R1", "R2", "--json"]]);
+		// every job passed: the devices are shut down there
+		expect(releases(host)).toEqual([["release", "R1", "R2", "--json", "--shutdown"]]);
 		expect(ctx.db.listLeases()).toEqual([]);
 		expect(host.local).toEqual([]);
 		expect(h.shots).toEqual([]);
@@ -172,6 +173,16 @@ describe("warden batch --host", () => {
 		expect(await run(hostHarness())).toBe(1);
 		expect(said()).toContain("needs Metro");
 		expect(host.remote).toEqual([]);
+	});
+
+	test.each([
+		["--no-shutdown", ["--no-shutdown"], undefined],
+		["CI", [], "true"],
+	])("%s leaves the devices up after a pass", async (_what, flags, ci) => {
+		const host = setup([...BASE, ...flags, ...CMD]);
+		ctx.env = { ...ctx.env, CI: ci };
+		expect(await run(hostHarness())).toBe(0);
+		expect(releases(host)).toEqual([["release", "R1", "R2", "--json"]]);
 	});
 
 	test("a failing job still releases", async () => {

@@ -10,6 +10,7 @@ export type CellId =
 	| "host-doctor"
 	| "claim"
 	| "app-simulator"
+	| "app-install"
 	| "ui-open"
 	| "ui-snapshot"
 	| "ui-press"
@@ -21,6 +22,7 @@ export type CellId =
 	| "release"
 	| "device-isolation"
 	| "device-gone"
+	| "relay-bytes"
 	| "attach-stop";
 
 export type CellDef<Id extends string = CellId> = {

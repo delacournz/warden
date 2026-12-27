@@ -32,6 +32,10 @@ describe("runWithDeadline", () => {
 		expect(await runWithDeadline(["sh", "-c", "exit 3"], { ms: 10_000 })).toEqual({ kind: "exited", code: 3 });
 	});
 
+	test("a command ended by a signal exits 1", async () => {
+		expect(await runWithDeadline(["sh", "-c", "kill -KILL $$"], { ms: 10_000 })).toEqual({ kind: "exited", code: 1 });
+	});
+
 	test("past the deadline, kills the grandchildren too", async () => {
 		const file = pidFile();
 		const outcome = await runWithDeadline(withGrandchild(file, "wait"), { ms: 500, graceMs: 200 });

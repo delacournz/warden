@@ -171,6 +171,7 @@ export function relayArgv(host: HostRecord, cmd: readonly string[], dialer: read
 		"--host-id",
 		r.hostId,
 		...(r.relayUrl !== undefined ? ["--relay-url", r.relayUrl] : []),
+		...(r.network !== undefined ? ["--network", r.network] : []),
 		...(r.account !== undefined ? ["--account", r.account] : []),
 		...(r.organization !== undefined ? ["--organization", r.organization] : []),
 		"--",

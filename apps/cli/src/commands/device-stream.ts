@@ -10,6 +10,7 @@ import type { ConditionsDeps } from "../agent-ui/conditions-types";
 import type { UiDevice } from "../agent-ui/device";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
+import { isTailnetIp, STREAM_TAILNET_ENV } from "../hosts/tailscale";
 import { type IceMode, type ResolvedIce, resolveIce, type StreamIceMode } from "../stream/ice";
 import {
 	locateStreamPublisher,
@@ -195,13 +196,22 @@ function checkLine(write: (bytes: Uint8Array) => void, located: PublisherLocatio
 	return 0;
 }
 
-/** The ICE policy, the lease and the frame rate, or the USAGE message. */
-async function parseArgs(
+/**
+ * The caller's ICE policy. On a direct channel of a Tailscale-only runner (`tailnet`) nothing the caller, the env or the
+ * config says about ICE counts: no STUN, no TURN, media on the tailnet address only.
+ */
+async function icePolicy(
 	ctx: CommandContext,
 	deps: DeviceStreamDeps,
 	opts: Opts,
 	stdinServers: string | undefined
-): Promise<Result<{ ice: ResolvedIce; lease: string; fps: number }, string>> {
+): Promise<Result<ResolvedIce, string>> {
+	const tailnet = ctx.env[STREAM_TAILNET_ENV];
+	if (tailnet !== undefined) {
+		return isTailnetIp(tailnet)
+			? ok({ mode: "lan", servers: [] })
+			: { success: false, error: `${STREAM_TAILNET_ENV} is not a tailnet address` };
+	}
 	const config = await (deps.config ?? defaultConfig)(ctx).catch(() => undefined);
 	const ice = resolveIce({
 		...(opts.ice !== undefined ? { flag: opts.ice } : {}),
@@ -213,7 +223,18 @@ async function parseArgs(
 		env: ctx.env,
 		...(config !== undefined ? { config } : {}),
 	});
-	if (!ice.success) return { success: false, error: ice.error.message };
+	return ice.success ? ice : { success: false, error: ice.error.message };
+}
+
+/** The ICE policy, the lease and the frame rate, or the USAGE message. */
+async function parseArgs(
+	ctx: CommandContext,
+	deps: DeviceStreamDeps,
+	opts: Opts,
+	stdinServers: string | undefined
+): Promise<Result<{ ice: ResolvedIce; lease: string; fps: number }, string>> {
+	const ice = await icePolicy(ctx, deps, opts, stdinServers);
+	if (!ice.success) return ice;
 	if (opts.lease === undefined) return { success: false, error: "--lease <id> is required" };
 	const fps = parseFps(opts.fps);
 	if (fps === undefined) return { success: false, error: `--fps must be an integer 1-60, got ${opts.fps}` };
@@ -229,6 +250,22 @@ async function readSignalling(
 	const split = await splitFirstLine(input);
 	const servers = configServers(split.first);
 	return servers.success ? ok({ input: split.rest, stdinServers: servers.data }) : servers;
+}
+
+/**
+ * Run `use` with a signal that aborts on any of {@link STOP_SIGNALS}, then close the driver. `on`, not `once`, and until
+ * the driver closed: a second signal (the uplink sends two when a laptop drops) must not kill this mid-cleanup.
+ */
+async function withStopSignals(driver: Driver, use: (signal: AbortSignal) => Promise<number>): Promise<number> {
+	const abort = new AbortController();
+	const stop = () => abort.abort();
+	for (const signal of STOP_SIGNALS) process.on(signal, stop);
+	try {
+		return await use(abort.signal);
+	} finally {
+		await driver.close().catch(() => undefined);
+		for (const signal of STOP_SIGNALS) process.off(signal, stop);
+	}
 }
 
 async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: Opts): Promise<number> {
@@ -266,8 +303,8 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 
 	const driver = await (deps.openDriver ?? defaultOpenDriver)(ctx, device.data);
 	if (!driver.success) return fail("SOURCE", `cannot open ${device.data.udid}: ${driver.error}`, EXIT_ENGINE);
-	try {
-		return await withStream(ctx, deps, {
+	return withStopSignals(driver.data, (signal) =>
+		withStream(ctx, deps, {
 			device: device.data,
 			driver: driver.data,
 			publisher: publisher.data.path,
@@ -278,10 +315,9 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 			fail,
 			input,
 			watch: opts.watch === true,
-		});
-	} finally {
-		await driver.data.close().catch(() => undefined);
-	}
+			signal,
+		})
+	);
 }
 
 /** The device's screenshot at native resolution as PNG bytes: the driver's own bytes, or the file it wrote. */
@@ -349,6 +385,8 @@ async function relay(
 		fail: (code: ErrorCode, message: string, exit: number) => number;
 		input: ReadableStream<Uint8Array>;
 		watch: boolean;
+		/** aborted by a {@link STOP_SIGNALS} signal */
+		signal: AbortSignal;
 	}
 ): Promise<number> {
 	const line = (message: object) => run.write(new TextEncoder().encode(`${JSON.stringify(message)}\n`));
@@ -363,6 +401,7 @@ async function relay(
 	const { canLiveTouch } = await import("@delacour/warden-e2e/driver/live-touch");
 	const { liveInput, touchScreenOf } = await import("../stream/input");
 	const { relayStream } = await import("../stream/relay");
+	const { tailnetOnly } = await import("../stream/tailnet-only");
 	const health = await run.driver.health();
 	const screen = health.success
 		? touchScreenOf(run.device.platform, health.data.screen)
@@ -387,8 +426,14 @@ async function relay(
 		reply: line,
 		watch: run.watch,
 	});
+	// stopped while the stream was being set up: nobody is left to watch it
+	if (run.signal.aborted) {
+		await stream.data.stop();
+		return 0;
+	}
 	const spawn = deps.spawnPublisher ?? defaultSpawnPublisher;
-	const argv = publisherArgv(run.publisher, stream.data.auSocket, run.mode);
+	const tailnet = ctx.env[STREAM_TAILNET_ENV];
+	const argv = publisherArgv(run.publisher, stream.data.auSocket, run.mode, tailnet);
 	let publisher: PublisherProcess;
 	try {
 		publisher = spawn(argv, publisherEnv(ctx.env, run.servers));
@@ -400,23 +445,17 @@ async function relay(
 			EXIT_FAILED
 		);
 	}
-	const abort = new AbortController();
-	const stop = () => abort.abort();
-	for (const signal of STOP_SIGNALS) process.once(signal, stop);
-	try {
-		return await relayStream({
-			input: run.input,
-			write: run.write,
-			publisher,
-			stream: stream.data,
-			onInput: (data) => input.apply(data),
-			onEnd: () => input.end(),
-			log,
-			signal: abort.signal,
-		});
-	} finally {
-		for (const signal of STOP_SIGNALS) process.off(signal, stop);
-	}
+	return await relayStream({
+		input: run.input,
+		write: run.write,
+		...(tailnet !== undefined ? { filter: tailnetOnly } : {}),
+		publisher,
+		stream: stream.data,
+		onInput: (data) => input.apply(data),
+		onEnd: () => input.end(),
+		log,
+		signal: run.signal,
+	});
 }
 
 /**

@@ -22,7 +22,9 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import type { ClaimJson } from "../contracts/claim.schema";
 import { SCHEMA_VERSIONS } from "../contracts/versions";
+import type { Route } from "../hosts/auto-route";
 import type { HostClaimDeps, HostLease } from "../hosts/claim";
+import { AUTO_HOST } from "../hosts/cloud";
 import type { RelayAdmission } from "../hosts/policy-claim";
 import type { ForwardedSignal } from "../lease-session";
 import { emit, emitLine, heading, note, reportError, table, warn } from "../output";
@@ -66,13 +68,10 @@ function idempotencyKeyOf(ctx: CommandContext, opts: ClaimOpts): string | undefi
 	return key === "" ? undefined : key;
 }
 
-/** Flags that can't go together: `--host` is its own kind of claim; `--view` needs a hosted or a host's device. */
+/** Flags that can't go together: `--host` is its own kind of claim, and its `--view` stays in the viewer. */
 function conflictingFlags(opts: ClaimOpts): string | undefined {
 	if (opts.host !== undefined && (opts.remote || opts.physical || opts.serial || opts.udid)) {
 		return "--host claims on a warden host; it can't be combined with --remote, --physical, --serial or --udid";
-	}
-	if (opts.view && !opts.remote && opts.host === undefined) {
-		return "--view needs --remote or --host (a hosted device or a host's device)";
 	}
 	if (opts.view && opts.host !== undefined) {
 		if (opts.json)
@@ -80,6 +79,41 @@ function conflictingFlags(opts: ClaimOpts): string | undefined {
 		if (opts.count !== undefined && opts.count !== "1") return "--host … --view shows one device: drop --count";
 	}
 	return undefined;
+}
+
+/**
+ * An iOS simulator claim that names no place to run, on a machine that cannot run one (Linux, WSL2, Windows): it goes
+ * to an organization runner. A claim another machine sent here is never sent on.
+ */
+export function routesToRunner(ctx: CommandContext, platform: Platform, owner: Owner, opts: ClaimOpts): boolean {
+	if (platform !== "ios" || (ctx.os ?? process.platform) === "darwin" || owner.kind === "host") return false;
+	return opts.host === undefined && !opts.remote && !opts.physical && !opts.serial && !opts.udid;
+}
+
+/** `--view` is for a device somewhere else (one on this machine has its own window); a routed claim keeps `--host`'s rules. */
+function viewConflict(opts: ClaimOpts, routed: boolean): string | undefined {
+	if (routed) return conflictingFlags({ ...opts, host: AUTO_HOST });
+	if (!opts.view || opts.remote || opts.host !== undefined) return undefined;
+	return "--view needs --remote or --host (a hosted device or a host's device)";
+}
+
+/** Where the claim runs: as the flags say, else a runner when this machine cannot run the device (`hosts/auto-route.ts`), else here. */
+async function placeOf(
+	ctx: CommandContext,
+	opts: ClaimOpts,
+	routed: boolean,
+	owner: Owner,
+	count: number
+): Promise<Route | { kind: "local" }> {
+	if (opts.remote) return { kind: "remote" };
+	const key = idempotencyKeyOf(ctx, opts);
+	if (key !== undefined && (routed || opts.host === AUTO_HOST)) {
+		const name = (await import("../hosts/claim")).hostOfKey(ctx, owner, key);
+		if (name !== undefined) return { kind: "host", name };
+	}
+	if (opts.host !== undefined) return { kind: "host", name: opts.host };
+	if (!routed) return { kind: "local" };
+	return (await import("../hosts/auto-route")).routeIosClaim(ctx, { json: opts.json, count });
 }
 
 /**
@@ -126,14 +160,22 @@ async function claim(
 		return 1;
 	}
 	const owner = resolveOwner(ctx);
+	const routed = routesToRunner(ctx, platform.data, owner, opts);
+	const badView = viewConflict(opts, routed);
+	if (badView !== undefined) {
+		reportError(ctx, "claim", badView);
+		return 1;
+	}
 	const shortLived = owner.kind === "agent" && opts.ttl === undefined;
 	const flags = claimFlagsFor(ctx, platform.data, opts, shortLived);
 	if (!flags.success) {
 		reportError(ctx, "claim", flags.error);
 		return 1;
 	}
-	if (opts.remote) return claimRemoteCommand(ctx, platform.data, flags.data, owner, opts, shortLived);
-	if (opts.host !== undefined) return claimHostCommand(ctx, opts.host, platform.data, flags.data, owner, opts, deps);
+	const place = await placeOf(ctx, opts, routed, owner, flags.data.request.count);
+	if (place.kind === "failed") return place.code;
+	if (place.kind === "remote") return claimRemoteCommand(ctx, platform.data, flags.data, owner, opts, shortLived);
+	if (place.kind === "host") return claimHostCommand(ctx, place.name, platform.data, flags.data, owner, opts, deps);
 	// before the spinner and any lease: several usable phones are asked about, or refused (ambiguous_device, exit 2)
 	const picked = await pickPhysical(ctx, owner, [flags.data], { prompt: canPrompt(ctx, { json: opts.json }) });
 	if (picked.kind !== "ok") return reportPick(ctx, "claim", picked);
@@ -304,29 +346,35 @@ export type ClaimDeps = {
 	view?: ViewDeps;
 	/** `--host`: Ctrl-C / SIGTERM while the host claims and the device is waited for (default: on `process`) */
 	onSignal?: (signal: ForwardedSignal, handler: () => void) => () => void;
+	/** `--host`: a second Ctrl-C ends the command at once (default: `process.exit`) */
+	exit?: (code: number) => void;
 	/** `--host`: wait until the claimed iOS devices answer (default: `awaitHostDevices`) */
 	hostReady?: HostClaimDeps["ready"];
 };
 
 /**
- * End a `claim --host` that Ctrl-C / SIGTERM stopped: what the host had already leased is released there and here
+ * End a `claim --host` that Ctrl-C / SIGTERM stopped: what the host had already leased is released here and there
  * (the device stays up for the next claim), and the command exits 130.
  */
 async function abandonHostClaim(ctx: CommandContext, host: string, leases: readonly HostLease[]): Promise<number> {
+	let released = false;
 	if (leases.length > 0) {
 		const [{ releaseHostLeases }, { releaseDevices }] = await Promise.all([
 			import("../hosts/claim"),
 			import("../device-lease"),
 		]);
-		const there = await releaseHostLeases(ctx, leases, {});
-		for (const line of there.notes) note(ctx, line);
+		// here first: the keepalive renews the host's lease for as long as the local one lives
 		await releaseDevices(
 			ctx,
 			leases.map((l) => l.id),
 			{ touch: false }
 		);
+		note(ctx, `releasing on ${host}; Ctrl-C again to stop waiting`);
+		const there = await releaseHostLeases(ctx, leases, {});
+		for (const line of there.notes) note(ctx, line);
+		released = there.failed.length === 0;
 	}
-	reportError(ctx, "claim", leases.length > 0 ? `interrupted: released on ${host}` : "interrupted");
+	reportError(ctx, "claim", released ? `interrupted: released on ${host}` : "interrupted");
 	return 130;
 }
 
@@ -356,7 +404,22 @@ async function claimHostCommand(
 	// the wait for the device can take minutes: Ctrl-C then must not leave a lease the caller was never told about
 	const stop = new AbortController();
 	const onSignal = deps.onSignal ?? (await import("../lease-session")).processOnSignal;
-	const offs = [onSignal("SIGINT", () => stop.abort()), onSignal("SIGTERM", () => stop.abort())];
+	const exit = deps.exit ?? ((code: number) => process.exit(code));
+	// giving a lease back to a host that is gone can take a minute: a second Ctrl-C does not wait for it. The listener
+	// stays until the spinner is done: ora's cursor cleanup re-raises a signal nobody else listens for.
+	// It still drops the leases recorded here, or the detached keepalive would go on renewing the host's.
+	const { releaseDevices } = await import("../device-lease");
+	let recorded: string[] = [];
+	const interrupt = () => {
+		if (!stop.signal.aborted) return stop.abort();
+		const ids = recorded;
+		// a third press does not wait for this either
+		recorded = [];
+		if (ids.length === 0) return exit(130);
+		const end = () => exit(130);
+		void releaseDevices(ctx, ids, { touch: false }).then(end, end);
+	};
+	const offs = [onSignal("SIGINT", interrupt), onSignal("SIGTERM", interrupt)];
 	const outcome = await withSpinner(ctx, `claiming on ${hostName}…`, async (sctx, spinner) => {
 		const result = await claimOnHost(
 			sctx,
@@ -368,6 +431,9 @@ async function claimHostCommand(
 				remoteArgs: hostClaimArgs(opts),
 				onWait: (line) => sctx.err(color.dim(`${hostName}: ${line}`)),
 				signal: stop.signal,
+				onRecorded: (claimed) => {
+					recorded = claimed.filter((c) => !c.existing).map((c) => c.lease.id);
+				},
 				...(flags.label !== undefined ? { label: flags.label } : {}),
 				...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
 				...(pid !== undefined ? { pid } : {}),
@@ -433,11 +499,11 @@ export function createClaimCommand(deps: ClaimDeps = {}) {
 				.option("--remote", "lease a hosted device from warden cloud (warden login first)")
 				.option(
 					"--view",
-					"with --remote or --host: open the device in the warden viewer and stay until it closes (closing releases it)"
+					"with --remote or --host (or ios off macOS): open the device in the warden viewer and stay until it closes (closing releases it)"
 				)
 				.option(
 					"--host <name>",
-					"claim on a warden host: one you added (warden host add), your organization's runner of that name, or auto (the least busy online runner)"
+					"claim on a warden host: one you added (warden host add), your organization's runner of that name, or auto (the least busy online runner; the default for ios off macOS)"
 				)
 				.option(
 					"--idempotency-key <key>",

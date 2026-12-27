@@ -124,7 +124,8 @@
 			"outputs": []
 		},
 
-		// host-matrix/run.ts imports apps/cli/src/hosts (ssh argv, the frame check) and spawns apps/cli/src/cli.ts.
+		// host-matrix/run.ts imports apps/cli/src/hosts (ssh argv, the frame check) and spawns apps/cli/src/cli.ts;
+		// workflow.test.ts reads and runs the steps of host-matrix.yml.
 		"@delacour/warden-host-matrix#typecheck": {
 			"dependsOn": ["transit", "@delacour/warden#transit"],
 			"cache": true,
@@ -133,7 +134,8 @@
 		"@delacour/warden-host-matrix#test": {
 			"dependsOn": ["transit", "@delacour/warden#transit"],
 			"cache": true,
-			"outputs": []
+			"outputs": [],
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.github/workflows/host-matrix.yml"]
 		},
 
 		// changeset-config.test imports apps/cli/scripts/release and reads every workspace

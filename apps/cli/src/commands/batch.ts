@@ -88,6 +88,7 @@ import {
 	claimAll,
 	exitCodeOf,
 	type ForwardedSignal,
+	HOST_NO_SHUTDOWN_HELP,
 	HOST_OPTION_HELP,
 	holdLeases,
 	INTERRUPTED,
@@ -203,6 +204,8 @@ export type BatchDeps = LeaseSessionDeps & {
 export type BatchOpts = ClaimFlagValues &
 	AppFlagValues &
 	PhysicalOptionValues & {
+		/** false = `--no-shutdown`: a `--host` run whose jobs all passed leaves its devices running */
+		shutdown?: boolean;
 		json?: true;
 		port: string[];
 		jobs?: string;
@@ -2376,17 +2379,19 @@ export function clampToJobs(args: BatchArgs, jobCount: number): BatchArgs {
 	return unchanged ? args : { ...args, flags, ...(legs ? { legs } : {}) };
 }
 
-/** `--host`: the jobs run here against devices claimed (and released) on the host. */
+/** `--host`: the jobs run here against devices claimed (and released) on the host; once all pass, also shut down there (`shutsHostDown`). */
 async function batchOnHost(
 	ctx: CommandContext,
 	deps: BatchDeps,
 	input: Omit<HostSideInput, "name" | "app">,
 	args: BatchArgs,
-	cmd: string[]
+	cmd: string[],
+	shutdown: boolean | undefined
 ): Promise<number> {
-	const [{ hostSide }, { hostRunDeps }] = await Promise.all([
+	const [{ hostSide }, { hostRunDeps }, { shutsHostDown }] = await Promise.all([
 		import("../hosts/run-target"),
 		import("../hosts/session"),
+		import("../hosts/run-flags"),
 	]);
 	const there = await hostSide(ctx, { ...input, name: "batch", app: args.app }, hostRunDeps(deps));
 	if (!there.ok) return there.exit;
@@ -2395,7 +2400,11 @@ async function batchOnHost(
 		reportError(ctx, "batch", jobs.error);
 		return 1;
 	}
-	return (await runSession(ctx, deps, args, jobs.data, cmd, { remote: there.remote })).code;
+	const hooks: SessionHooks = {
+		remote: there.remote,
+		...(shutsHostDown(ctx.env, shutdown) ? { shutdownIf: (summary) => summary.ok } : {}),
+	};
+	return (await runSession(ctx, deps, args, jobs.data, cmd, hooks)).code;
 }
 
 /** The run's args: the preset-merged options with the run's resolved headless. */
@@ -2453,7 +2462,7 @@ async function batch(
 	if (!args.success) return fail(args.error);
 	if (opts.host !== undefined) {
 		const input = { host: opts.host, platform, opts: merged.opts, passed, preset };
-		return batchOnHost(ctx, deps, input, args.data, cmd);
+		return batchOnHost(ctx, deps, input, args.data, cmd, opts.shutdown);
 	}
 	const jobs = await loadJobs(ctx, deps, args.data);
 	if (!jobs.success) return fail(jobs.error);
@@ -2775,6 +2784,7 @@ export function createBatchCommand(deps: BatchDeps): Command {
 				)
 				.option("--no-keychain-acl", "WARDEN_KEYCHAIN_ACL=0 for every job, even when the preset sets keychainAcl")
 				.option("--host <name|auto>", HOST_OPTION_HELP)
+				.option("--no-shutdown", HOST_NO_SHUTDOWN_HELP)
 				.addHelpText(
 					"after",
 					"\nExamples:\n  warden batch ios --count 3 --jobs a,b,c,d -- bun e2e --spec {job} --device {udid}\n  warden batch e2e --count 2    # batches.e2e from warden.config.ts, --count overridden"

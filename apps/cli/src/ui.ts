@@ -104,6 +104,9 @@ export function terminalUi(env: Record<string, string | undefined>): Ui {
 				text,
 				color: "cyan",
 				stream: process.stderr,
+				// ora's default puts the terminal in raw mode, where Ctrl-C is a byte ora must read and turn into a SIGINT
+				// itself. It never reads a stdin nobody has touched yet, so Ctrl-C did nothing for as long as the spinner ran.
+				discardStdin: false,
 				isEnabled: process.stderr.isTTY === true && !env.CI,
 			}).start();
 			return {

@@ -186,7 +186,7 @@ export function uiTools(run: UiRun): ToolDef[] {
 		tool({
 			name: "ui_close",
 			description:
-				"Stop the device's helper; release: true also frees the lease (do this when done with a device you claimed).",
+				"Stop the device's helper; release: true also frees the lease (do this when done with a device you claimed; a host's device is shut down there too).",
 			input: {
 				release: z.boolean().optional(),
 				app: z.boolean().optional().describe("quit the app `ui_open` launched first"),

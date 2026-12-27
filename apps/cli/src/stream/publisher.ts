@@ -41,9 +41,10 @@ export function locateStreamPublisher(input: {
 	return fail(`no ${STREAM_BINARY} (and no warden-simd to find it beside); ${FIX}`);
 }
 
-/** `warden-stream`'s argv. ICE servers never go here (argv is visible to `ps`): see `publisherEnv`. */
-export function publisherArgv(binary: string, auSocket: string, mode: StreamIceMode): string[] {
-	return [binary, "--au-socket", auSocket, "--ice", mode];
+/** `warden-stream`'s argv; `udpIp` = the one address its media may use. ICE servers never go here (argv is visible to `ps`): see `publisherEnv`. */
+export function publisherArgv(binary: string, auSocket: string, mode: StreamIceMode, udpIp?: string): string[] {
+	const bind = udpIp === undefined ? [] : ["--udp-addr", `${udpIp}:0`];
+	return [binary, "--au-socket", auSocket, "--ice", mode, ...bind];
 }
 
 /** The publisher's environment: ours, with `WARDEN_STREAM_ICE_SERVERS` set to exactly the resolved servers (or removed). */

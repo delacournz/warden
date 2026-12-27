@@ -16,14 +16,16 @@ Once a device is claimed, both work the same way: [claim](#claim-a-device-on-a-h
 
 An organization owner or admin does this once per Mac.
 
-1. In the web app, open **Runners → Add runner** (or the **Your own Mac** card under Integrations in settings), and give the runner a name. The web app shows the install line and, separately, a one-time code that starts with `wre_`. The code works once and expires 15 minutes after it is made.
-2. On the Mac, logged in as the macOS user the runner will run as, install warden and enroll:
+1. In the web app, open **Runners → Add runner** (or the **Your own Mac** card under Integrations in settings), and give the runner a name. The web app shows one command that installs warden and enrolls the Mac, with a one-time code that starts with `wre_` already in it. The code works once and expires 15 minutes after it is made. Until the Mac enrolls, you can cancel the code or replace it with a new one there.
+2. On the Mac, logged in as the macOS user the runner will run as, paste the command and run it. It looks like this:
 
 ```bash
-npm i -g @delacour/warden && warden host enroll
+npm i -g @delacour/warden && echo wre_… | warden host enroll
 ```
 
-`warden host enroll` asks for the code at a hidden prompt. It also reads it from a file (`--token-file <file>`) or from stdin, but never as an argument: an argument shows in `ps` and your shell history, so warden refuses it. It sends the code, the warden version, the operating system, the processor type and the Mac's memory and core counts. It sends no name: the runner is named in the web app, and renamed there.
+The command, code included, stays in your shell history, where the code is worthless once it is used, cancelled or expired. To keep it out of there, run `warden host enroll` on its own and paste the code at its hidden prompt, or pass a file with `--token-file <file>`. warden refuses the code as an argument, because an argument also shows in `ps`.
+
+`warden host enroll` sends the code, the warden version, the operating system, the processor type and the Mac's memory and core counts. It sends no name: the runner is named in the web app, and renamed there.
 
 A code works only on the warden that made it. `warden host enroll` prints the API it will ask before it reads the code: `--api <url>`, else `$WARDEN_API_URL`, else the one your `warden login` account uses, else `https://api.warden.co.nz`. Copy the install line from the web app as it is: outside production it carries the right `--api`.
 
@@ -31,6 +33,8 @@ warden then keeps two things on the Mac:
 
 - A **host credential**, in `~/.warden/hosts/uplink.token` (under `$WARDEN_HOME` when that is set), mode 0600, readable by that user only. It is never printed, logged or put in `--json` output.
 - A small **enrollment record** in warden's store: which runner and organization this Mac is, the API it enrolled with and the relay it connects to.
+
+It then connects to the relay once to check that the credential is accepted. If the relay refuses it, warden deletes both and exits 1. If the relay cannot be asked (no network, a restart), warden keeps them, warns you and carries on: the code is already spent, and the service keeps trying.
 
 Last, it installs and starts a **background service**: a LaunchAgent, `~/Library/LaunchAgents/nz.co.warden.host-uplink.plist`, that runs `warden host uplink`. It is a LaunchAgent rather than a system daemon because Simulator needs a logged-in session. It starts again at login and after a crash, and writes its log to `~/.warden/logs/host-uplink.log` and `host-uplink.err.log`. On a machine without launchd, pass `--no-service` and run `warden host uplink` yourself.
 
@@ -67,27 +71,70 @@ warden host ls                        # your hosts, then your organization's run
 
 `--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, or whose last report says the platform cannot take another device. Of the rest it prefers runners below their device cap, with the most free device slots first, then the lowest measured RAM use, then by name. A runner whose booted devices already reach its cap is not skipped, because the cap counts only members' devices and the report counts every booted one: it comes after every runner below its cap (ranked by its free CPU budget, then RAM, then name), and the runner itself decides, holding the claim at its cap as [below](#limits-the-owner-sets). A runner that has not reported yet is usable but tried last. With none usable it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
 
+On Linux and in WSL2, `warden claim ios` does this without `--host`, because iOS simulators only run on a Mac. If you are not signed in, a terminal offers to sign you in and then finishes the claim. If your organization has no runner yet, it offers these ways on:
+
+- **Use a Mac you added over ssh**, one entry for each.
+- **Set up a Mac as a runner.** warden opens the page that makes the enrollment code, prints the steps for the Mac and waits up to 20 minutes for the runner to come online, then claims on it. Only an owner or admin can make the code.
+- **Rent a hosted simulator now**, when your organization can start one. The price is shown first, and nothing is rented unless you pick it.
+
+With `--json` or without a terminal it never asks: it exits 15 (not signed in) or 7 (no runner), and the hint says what to do. `run`, `batch`, `e2e` and `dev` still need `--host`.
+
 `--view` claims one device and opens it straight away, the same as [`warden view`](#drive-and-view-the-device). Closing the window or Ctrl-C releases the lease, here and on the runner. It takes one device only and no `--json`; for an agent, claim with `--json` and run `warden view <leaseId>` when a person wants to watch.
 
-`warden host ls` lists your local hosts, then a second table of your organization's runners with the columns `RUNNER`, `VIA` (always `relayed`), `STATUS`, `WARDEN` (its version) and `HERE AS`. A status is `pending` (enrolled, never connected), `online`, `offline` or `paused`. `HERE AS` is the local name this laptop recorded it under. `--json` gives `{ hosts, runners: [{ id, name, status, relayed, version, local? }] }`, never a relay address or a token. Logged out or with the API down, it lists local hosts only and still exits 0.
+`warden host ls` lists your local hosts, then a second table of your organization's runners with the columns `RUNNER`, `VIA` (`relayed`, or `tailscale` for a runner set to Tailscale only), `STATUS`, `WARDEN` (its version) and `HERE AS`. A status is `pending` (enrolled, never connected), `online`, `offline` or `paused`. `HERE AS` is the local name this laptop recorded it under. `--json` gives `{ hosts, runners: [{ id, name, status, relayed, version, local? }] }`, never a relay address or a token. Logged out or with the API down, it lists local hosts only and still exits 0.
 
 `warden dev --host` does not work through a runner yet: Metro needs a port forward, which only ssh carries. For a dev client, [add the Mac over ssh](#add-a-host-over-ssh).
 
 ## Limits the owner sets
 
-On the runner's page in the web app, an owner or admin sets limits for that runner. Each one applies to claims that come through the relay, by members. Someone sitting at the Mac, or a laptop reaching it over ssh, is never held back by them. Changes reach the runner within a minute.
+On the runner's page in the web app, an owner or admin sets limits for that runner. Each one applies to members' claims, whether they come through the relay or [straight over your tailnet](#keep-a-runner-on-your-tailnet). Someone sitting at the Mac, or a laptop reaching it over ssh, is never held back by them. Changes reach the runner within a minute.
 
 | Limit | What a member sees |
 |---|---|
-| **Max devices** | A hard cap on the sims and emulators that members hold on the runner, checked in the same step that takes the lease, so two claims racing for the last place never both get it. At the cap a claim waits out its `--wait`, then exits 7 with `NO_CAPACITY[cpu-budget]` and `this runner's device cap (2) is reached`. A cap of 0 lets nobody in. |
+| **Max devices** | A hard cap on the sims and emulators that members hold on the runner, checked in the same step that takes the lease, so two claims racing for the last place never both get it. At the cap a claim waits out its `--wait`, then exits 7 with `NO_CAPACITY[cpu-budget]` and `this runner's device cap (2) is reached`. The smallest cap is 1; to let nobody in, pause the runner. |
 | **RAM ceiling** / **CPU ceiling** | While the runner's measured use, averaged over its last three readings, is over the ceiling, claims that would boot a new device wait; a claim that reuses a booted device still goes through. After `--wait` it exits 7 with `NO_CAPACITY[memory-pressure]` (`this runner's memory ceiling (80%) is reached`) or `NO_CAPACITY[host-load]` (`this runner's CPU ceiling (70%) is reached`). A runner with no reading yet holds nothing. |
 | **Exclusive** | One person at a time. A claim is refused at once, exit 2, with `this runner is exclusive and another user is using it now: try again later` while someone else holds a device on the runner (including a person at the Mac itself) or has a claim queued ahead. Your own other laptops do not count. No names are shown. |
 | **Pause** | The relay refuses new commands and ends running ones; the runner stays connected. Members see `the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls` (exit 12). |
 | **Restrict to members** | Only the members chosen can use the runner. Everyone else, and anyone removed while connected, sees `no such runner, or you do not have access` (exit 15); a removed member's running commands end. |
 
-While a device cap, a RAM or CPU ceiling, or exclusive use is set, `golden ensure` sent through the relay is refused (exit 2, `this runner has runner limits set, so golden images are built on it by its owner only: claim a device instead`), since building a golden image boots a device outside any lease. A member's claim on such a runner also starts no background `gc`.
+While a device cap, a RAM or CPU ceiling, or exclusive use is set, a member's `golden ensure` is refused (exit 2, `this runner has runner limits set, so golden images are built on it by its owner only: claim a device instead`), since building a golden image boots a device outside any lease. A member's claim on such a runner also starts no background `gc`.
 
-Commands that come through the relay also always run with the runner's [capacity budget](/docs/sims/capacity) enforced, whatever the Mac's own setting is. So even with no limits set, a member's claim can queue when the Mac's memory or cores are fully booked.
+Members' commands also always run with the runner's [capacity budget](/docs/sims/capacity) enforced, whatever the Mac's own setting is. So even with no limits set, a member's claim can queue when the Mac's memory or cores are fully booked.
+
+## Keep a runner on your tailnet
+
+By default a member's commands reach the runner through warden's relay. If the Mac and your laptops are on the same [Tailscale](https://tailscale.com) network, you can make the runner **Tailscale only**: commands, app builds and live video then go straight from the laptop to the Mac, and none of them pass through warden's relay.
+
+The relay still decides who may connect, and the runner still reports its status to it, so the Mac needs its connection to the relay too. While that is down, nobody can use the runner.
+
+1. On the Mac, update `warden` and connect Tailscale. `warden host doctor` shows whether Tailscale is up.
+2. Let your laptops reach it in your tailnet's access rules (below).
+3. On the runner's page in the web app, an owner or admin turns on **Tailscale only**. Commands running at that moment end.
+4. On each laptop, update `warden` and connect Tailscale. Nothing else changes: `--host <name>` finds the way by itself.
+
+`warden host doctor <name>` on a laptop then checks the path. `warden host ls` shows `tailscale` for the runner.
+
+If your tailnet limits who can reach what, add a grant for the runner. This one lets every member of the tailnet reach the Macs tagged `warden-runner`:
+
+```json
+{
+  "tagOwners": { "tag:warden-runner": ["autogroup:admin"] },
+  "grants": [
+    {
+      "src": ["autogroup:member"],
+      "dst": ["tag:warden-runner"],
+      "ip": ["tcp:47600", "udp:49152-65535"]
+    }
+  ]
+}
+```
+
+- **TCP 47600** carries commands and app builds. If you set `WARDEN_DIRECT_PORT` on the Mac, use that port.
+- **UDP 49152-65535** carries live video. macOS picks a free port in that range for each stream. Without it commands work, but `warden view` falls back to screenshots.
+
+Reaching the port is not enough to run anything: each connection also needs a ticket that the runner checks with the relay.
+
+When two machines cannot connect directly, Tailscale passes the traffic through one of its own DERP relays. It stays end-to-end encrypted but is slower, and it is Tailscale's relay, not warden's. `warden host doctor <name>` says which path you have.
 
 ## What the runner reports
 
@@ -121,11 +168,19 @@ What a member sees on the laptop, and what an owner finds on the Mac. A member g
 | `your session has expired: run warden login` (exit 13) | Your `warden login` session ended | `warden login` |
 | `the relay is restarting (1012): try again in a moment (retryable)` (exit 12) | warden's relay restarted. warden already dialled once more after 3 seconds, unless the command had printed output or been sent input. You also see this when the runner had not reconnected by that second try | Run it again |
 | `cannot reach the relay (…): check the network and try again (retryable)` (exit 12) | This laptop could not connect to the relay. A claim tries three times | Check the network |
-| `the relay: the connection to the runner is too slow for this transfer` (exit 12) | The relay ended a transfer because one side stopped reading, for example a big app build over a slow link | Run it again on a better connection |
+| `the relay: the connection to the runner is too slow for this transfer` (exit 12) | The relay ended a transfer because the receiver was too far behind, for example a big app build over a slow link | Update `warden` on this Mac and on the runner: the CLI waits when the relay asks (it needs a relay that asks). Still failing: push one large build at a time, or reach the runner over ssh |
+| `Tailscale is not connected on this computer, …` (exit 12) | The runner is set to Tailscale only and this laptop is not on a tailnet | Open Tailscale, or run `tailscale up` |
+| `the runner only accepts connections over Tailscale and is not connected to it: …` (exit 12) | Tailscale is off or signed out on the runner | On the Mac: connect Tailscale, then `warden host doctor` |
+| `cannot reach the runner over Tailscale: …` (exit 12) | Nothing answered at the runner's tailnet address: it is on another tailnet, or access rules block the port | Allow your laptops the port in the message in your [tailnet's access rules](#keep-a-runner-on-your-tailnet) |
+| `the runner: it stopped answering before the command ended: try again` (exit 12) | The runner is set to Tailscale only and vanished while a command ran: the Mac went to sleep or lost its network. The laptop gives up after about two minutes without an answer. The command may have run | Check the Mac is awake and online, then run it again |
+| `the relay: this runner only accepts connections over Tailscale: update warden and join its tailnet` (exit 12) | The runner is set to Tailscale only and this laptop's warden is too old to dial it there | Update `warden` on this laptop, and connect Tailscale |
+| `warden view` shows screenshots on a Tailscale only runner while its commands work | Your tailnet's access rules let laptops reach the command port, but not the UDP ports live video uses | Allow [UDP too](#keep-a-runner-on-your-tailnet) |
 | `the relay: …` (exit 12) | Any other refusal from the relay, in its own words, such as too many commands open at once | Do what it says; wait for your other commands on that runner to finish |
 | `warden host uplink: refused: …` (exit 2) | The runner itself refused the command: you are signed in to another organization, the command is too long, or the runner or you have too many channels open (32 per runner, 8 per person) | Switch organization with `warden login`, or wait for your other commands to finish |
 | On the Mac: `another uplink for this runner took over (is it enrolled on another Mac too?)` | The same credential connected from somewhere else; the newest connection wins and this one stops | Keep one: `warden host service stop` on the other Mac, or enroll each Mac as its own runner |
 | On the Mac: `warden-api at … refused the enrollment code (HTTP 401: …)` | The code was used, is older than 15 minutes, or was made on another warden than the one named | Pass `--api <url>` for the warden that made the code, or ask for a new code |
+| On the Mac: `the relay refused the new credential (…), so this Mac is not enrolled: …` | `warden host enroll` got a credential the relay does not accept. Nothing is kept on the Mac | Remove the runner in the web app, then enroll with a new code (the name stays taken until you remove it) |
+| On the Mac: `could not confirm that the relay accepts this runner's credential (…)` | The relay did not answer during enrollment. The Mac is enrolled and the service keeps trying | `warden host doctor`, and check the network if the runner stays offline |
 | On the Mac: `this runner's credential was revoked: warden host unenroll, then warden host enroll with a new code from the web app` | An owner or admin removed the runner in the web app. The service stops and stays stopped; the credential file is left for you to remove | `warden host unenroll`, then `warden host enroll` with a new code |
 | On the Mac: `the relay refused this runner's credential: warden host unenroll, then warden host enroll with a new code from the web app` | The relay does not accept the credential | `warden host unenroll`, then `warden host enroll` with a new code |
 | On the Mac: `not starting: this Mac is not enrolled as a runner: run warden host enroll first` | The service started with no enrollment on this Mac | `warden host enroll` with a code from the web app |
@@ -136,12 +191,13 @@ The service stops for good after any message on the Mac above (so launchd does n
 ## Runner security
 
 - **The Mac dials out.** The runner opens one outbound connection to the relay. No inbound port, no Remote Login, no ssh key exchange; `warden host doctor` suggests turning Remote Login off.
+- **Tailscale only is the one exception.** A runner an admin sets to Tailscale only also listens on its own tailnet address, port 47600 (`WARDEN_DIRECT_PORT`), and nowhere else. Your tailnet's access rules must [let laptops in](#keep-a-runner-on-your-tailnet). Each connection carries a short-lived ticket that the runner checks with the relay before it runs anything. Commands and video then go over your tailnet, not through warden's relay. `warden host doctor` on the Mac says when it cannot be reached. Your laptop needs Tailscale connected too; `--host` works as before and never falls back to the relay. `warden host doctor <name>` says whether the path is direct or goes through one of Tailscale's own DERP relays, which is still encrypted but slower.
 - **The relay checks who you are.** A member's command reaches the runner only with a valid `warden login` session, in the runner's organization, with access to that runner. The runner checks again that the organization matches the one it enrolled in.
 - **Commands are limited to an allow-list.** A member can claim, heartbeat, release and list their own leases, drive and stream the devices they hold, send an app build, and run the `warden host run` commands below. Each command takes only the flags on its list; anything else exits 2 with `refused: …`. Nothing is run through a shell.
 - **Each member's leases are theirs.** On the runner, an owner is the member, on their laptop, in their organization. Nobody can release, drive or read another member's device or perf session, and messages show other people as a short hash, never by name.
 - **Uploads are checked and capped.** An app build is accepted only as a plain archive of files and directories (no links), up to 4 GiB and 100,000 entries, and kept only if its contents match the hash the laptop sent.
 - **The credential is the Mac's only secret.** It lives in a 0600 file, is never printed, and an owner or admin can revoke it from the web app at any time, which stops the runner.
-- **Activity is recorded.** An owner or admin sees the runner's activity in the web app: enrollments, limit and access changes, pauses, and each command a member ran through the relay (its name, how long it took and the bytes each way; not its arguments).
+- **Activity is recorded.** An owner or admin sees the runner's activity in the web app: enrollments, limit and access changes, pauses, and each command a member ran (its name, how long it took and the bytes each way; not its arguments).
 
 ## Cost and license
 
@@ -190,7 +246,7 @@ warden host attach --grant "ssh-ed25519 AAAA… warden:…" --advertise 100.64.0
 warden claim ios --host mac --json
 ```
 
-The host's warden does the claim: its own boot queue, capacity and golden images. The laptop records one lease per device it got, and `warden ls` shows them with a `HOST` column (`warden ls --hosts` for just those). `warden heartbeat` and `warden release` (with `--shutdown`) are passed on to the host.
+The host's warden does the claim: its own boot queue, capacity and golden images. The laptop records one lease per device it got, and `warden ls` shows them with a `HOST` column (`warden ls --hosts` for just those). `warden heartbeat` and `warden release` are passed on to the host. Releasing also shuts the device down there if warden created it or your claim booted it. An iOS simulator warden created is then deleted, along with the apps and logins on it, and the next claim starts from a fresh one. `--no-shutdown` leaves the device running with its state for a quick re-claim. `warden ui close --release` does the same and takes the same flag.
 
 The host's lease is short (90 s by default; set `WARDEN_REMOTE_TTL` on the laptop to change it, and the host keeps it between 60 s and its own `WARDEN_REMOTE_TTL_MAX`, 10 minutes by default) and a background keepalive renews it every 30 s while your local lease lives. If the laptop sleeps, crashes or loses the network, the host frees the device within that TTL.
 
@@ -228,7 +284,7 @@ warden view --browser  # the screenshot page in a browser tab instead
 
 The host streams the device over WebRTC at about 60 fps, straight to the viewer window; only the connection setup goes over ssh or the relay. Click to tap, drag to swipe, type on the keyboard; the bar under the screen has open URL, screenshot, home, shake, rotate, location and the watch/drive toggle, while the device name, status and window controls stay at the top. Hover the status in the title bar to see the frame rate, round trip and the path the video takes (`P2P lan`, `P2P tailnet`, `P2P srflx` or `TURN`); nothing covers the picture. Screenshot saves the device's screen at full resolution, named after the device and the time, and the picture keeps the device's shape at any window size. It works the same for a device on your own Mac. Ctrl-C or closing the window stops viewing and releases your host lease, on the Mac and on the laptop, and shuts the device down on the Mac, just as `warden release --shutdown` does: only a device warden created or that your claim booted, never one someone else booted. Pass `--no-shutdown` to release the lease but leave the device running, warm for the next claim. If the shutdown fails, the view says so, and the lease is still released. Pass `--keep` to keep both the lease and the device, for example when an agent opens the view for you and will keep using the device after you close it. If the Mac can't be reached at that moment, the lease is released on the laptop and ends on the Mac within its remote TTL (90 s without a heartbeat). Only closing the window yourself (or Ctrl-C) releases it. A viewer that crashes keeps the lease, and so does a view closed because another `warden view` opened the same device. Another terminal's lease viewed by id is kept. A lease on your own Mac is kept too, unless you pass `--release`: then closing the window releases it and leaves the device running (what the [Warden dashboard](/docs/reference/cli#warden-desktop) does for sessions it starts).
 
-`--ice auto` (the default) also asks Cloudflare's public STUN server for your public address, so two machines on different networks can find each other, and while you are signed in it adds warden cloud's TURN servers as a fallback path; `--ice lan` makes no outside request. You can also bring your own TURN server with `WARDEN_STREAM_ICE_SERVERS`.
+`--ice auto` (the default) also asks Cloudflare's public STUN server for your public address, so two machines on different networks can find each other, and while you are signed in it adds warden cloud's TURN servers as a fallback path; `--ice lan` makes no outside request. A runner set to Tailscale only always streams over your tailnet, with no outside request, and refuses `--ice turn`. You can also bring your own TURN server with `WARDEN_STREAM_ICE_SERVERS`.
 
 If no direct path connects within 5 seconds (15 seconds on a viewer's first launch after its download), or there is no viewer for your OS, `warden view` says why and opens the screenshot page instead: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
 
@@ -250,7 +306,7 @@ warden run ios --host mac --count 2 -- ./script.sh
 warden batch ios --host mac --count 2 --jobs a,b -- ./job.sh {job} {udid}
 ```
 
-The devices are claimed with the host's warden and your command runs on your machine. Each `batch` job gets its own device as `WARDEN_UDID` (also `{udid}`), with `WARDEN_HOST` and `WARDEN_HOST_DRIVER`; `run` gets the first device there, and device `<i>` as `WARDEN_UDID_<i>` and `WARDEN_HOST_DRIVER_<i>`. Both sides are released when the command ends, fails or you press Ctrl-C.
+The devices are claimed with the host's warden and your command runs on your machine. Each `batch` job gets its own device as `WARDEN_UDID` (also `{udid}`), with `WARDEN_HOST` and `WARDEN_HOST_DRIVER`; `run` gets the first device there, and device `<i>` as `WARDEN_UDID_<i>` and `WARDEN_HOST_DRIVER_<i>`. Both sides are released when the command ends, fails or you press Ctrl-C. A command that succeeds (for `batch`, every job) also shuts the devices down on the host; after a failure or Ctrl-C they stay up for a look. An iOS simulator warden created is deleted once shut down, so an app or login one run leaves is gone for the next. Keep the devices and their state for the next run with `--no-shutdown`; under CI they stay up anyway.
 
 A job drives its device with the usual commands:
 

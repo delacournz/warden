@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { relayFailureOfFrame } from "./relay-dial";
 import golden from "./relay-frames.golden.json";
 import {
+	DIRECT_CAP,
 	decodeControl,
 	decodeData,
 	encodeControl,
 	encodeData,
 	HOST_CAPS,
+	isTailnetAddr,
 	RELAY_CLOSE,
 	RELAY_ERROR_CODES,
 	RELAY_LIMITS,
@@ -118,7 +121,7 @@ describe("relay protocol v2 frames", () => {
 });
 
 describe("golden frames (copied verbatim by the server)", () => {
-	test("every error code has a relay->laptop example; proto stays 2 (the two newer codes are additive)", () => {
+	test("every error code has a relay->laptop example; proto stays 2 (the newer codes are additive)", () => {
 		expect([...RELAY_ERROR_CODES]).toEqual([
 			"HOST_OFFLINE",
 			"HOST_PAUSED",
@@ -126,18 +129,39 @@ describe("golden frames (copied verbatim by the server)", () => {
 			"HOST_UNKNOWN",
 			"HOST_AUTH",
 			"HOST_ACCESS_REMOVED",
+			"HOST_DIRECT_ONLY",
 			"RELAY",
 		]);
 		const errors = golden.control.filter((c) => c.json.t === "error");
 		expect(errors.every((c) => c.direction === "relay->laptop")).toBe(true);
-		expect(errors.map((c) => c.name)).toEqual(["error.dial", "error.paused", "error.access-removed"]);
+		expect(errors.map((c) => c.name)).toEqual([
+			"error.dial",
+			"error.paused",
+			"error.access-removed",
+			"error.direct-only",
+		]);
 		expect(RELAY_PROTO).toBe(2);
 	});
 
 	test("is proto 2 and covers every control frame type", () => {
 		expect(golden.proto).toBe(RELAY_PROTO);
 		const types = new Set(golden.control.map((c) => c.json.t));
-		expect([...types].sort()).toEqual(["eof", "error", "exit", "hello", "open", "policy", "stat"]);
+		expect([...types].sort()).toEqual([
+			"direct-check",
+			"direct-closed",
+			"direct-deny",
+			"direct-end",
+			"direct-grant",
+			"direct-ready",
+			"eof",
+			"error",
+			"exit",
+			"flow",
+			"hello",
+			"open",
+			"policy",
+			"stat",
+		]);
 		expect(golden.data.length).toBeGreaterThanOrEqual(3);
 		expect(golden.invalid.length).toBeGreaterThanOrEqual(10);
 	});
@@ -170,6 +194,31 @@ describe("golden frames (copied verbatim by the server)", () => {
 	}
 });
 
+describe("tailnet-only runners", () => {
+	test("a policy with no network leaves the key out: the runner takes relayed commands", () => {
+		const policy: RelayControl = { t: "policy", maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false };
+		expect(encodeControl(policy)).not.toContain("network");
+		expect(decodeControl(encodeControl(policy))).toStrictEqual(policy);
+	});
+
+	test("only an address in Tailscale's range with a port is a runner's direct address", () => {
+		for (const good of ["100.64.0.0:1", "100.127.255.255:65535"]) expect(isTailnetAddr(good)).toBe(true);
+		for (const bad of ["100.64.0.256:1", "100.64.0:1", "[fd7a:115c:a1e0::9]:1", " 100.64.0.9:1", "100.64.0.9:01"]) {
+			expect(isTailnetAddr(bad)).toBe(false);
+		}
+	});
+
+	test("a relayed dial to one is told apart, so it can be made over the tailnet instead", () => {
+		const refused = golden.control.find((c) => c.name === "error.direct-only");
+		expect(relayFailureOfFrame(JSON.stringify(refused?.json))).toEqual({ kind: "direct-only" });
+	});
+
+	test("extra keys on a direct frame never reach the wire", () => {
+		const wide = { t: "direct-ready" as const, addr: null, hostname: "a-mac" };
+		expect(encodeControl(wide)).toBe('{"t":"direct-ready","addr":null}');
+	});
+});
+
 describe("relay constants", () => {
 	test("limits, stat timing and known caps", () => {
 		expect(RELAY_PROTO).toBe(2);
@@ -183,7 +232,9 @@ describe("relay constants", () => {
 		expect(STAT_INTERVAL_MS).toBe(15_000);
 		expect(STAT_JITTER).toBe(0.2);
 		expect(STAT_MISSED_OFFLINE).toBe(4);
+		// `direct` is not advertised until the runner can serve it
 		expect(HOST_CAPS).toEqual(["stat", "policy"]);
+		expect(DIRECT_CAP).toBe("direct");
 	});
 
 	test("close codes keep the meanings the uplink already gives them", () => {

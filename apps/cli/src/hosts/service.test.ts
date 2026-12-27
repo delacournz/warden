@@ -124,7 +124,15 @@ describe("service lifecycle", () => {
 
 	test("start bootstraps the plist into the GUI domain; already loaded = kickstart", async () => {
 		const calls: string[][] = [];
-		const s = env(fakeExec([["launchctl bootstrap", {}]], calls));
+		const s = env(
+			fakeExec(
+				[
+					["launchctl bootstrap", {}],
+					["launchctl print", { stdout: "\tstate = running\n\tpid = 9\n" }],
+				],
+				calls
+			)
+		);
 		installService(s, SELF);
 		const started = await startService(s);
 		expect(started.success).toBe(true);
@@ -146,6 +154,29 @@ describe("service lifecycle", () => {
 		expect((await startService(loaded)).success).toBe(true);
 		expect(again.map((c) => c[1])).toEqual(["bootstrap", "print", "kickstart", "print"]);
 		expect(again[2]).toEqual(["launchctl", "kickstart", "-k", `gui/501/${SERVICE_LABEL}`]);
+	});
+
+	test("start waits for the process to come up before saying how it is", async () => {
+		const starting = "\tstate = spawn scheduled\n\tlast exit code = 0\n";
+		const started = async (upAfter: number) => {
+			const s = env();
+			installService(s, ["/x"]);
+			let waits = 0;
+			const exec: ServiceEnv["exec"] = async (cmd) => ({
+				exitCode: 0,
+				stdout: cmd[1] === "print" ? (waits >= upAfter ? "\tstate = running\n\tpid = 9\n" : starting) : "",
+				stderr: "",
+			});
+			const sleep = async () => {
+				waits++;
+			};
+			return { result: await startService({ ...s, exec, sleep }), waits };
+		};
+		expect(await started(0)).toEqual({ result: { success: true, data: { kind: "running", pid: 9 } }, waits: 0 });
+		expect(await started(3)).toEqual({ result: { success: true, data: { kind: "running", pid: 9 } }, waits: 3 });
+		const never = await started(Number.POSITIVE_INFINITY);
+		expect(never.result).toEqual({ success: true, data: { kind: "stopped", lastExit: 0 } });
+		expect(never.waits).toBeLessThan(30);
 	});
 
 	test("start without a plist fails with what to run", async () => {

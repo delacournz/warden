@@ -5,6 +5,7 @@ import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { TOOL_ENV } from "../viewer/desktop-record";
 import { uplinkTokenPath } from "./enroll-store";
+import { DIRECT_PORT_ENV } from "./tailscale";
 
 /**
  * The uplink as a per-user LaunchAgent (`~/Library/LaunchAgents/nz.co.warden.host-uplink.plist`), not a
@@ -23,6 +24,8 @@ export type ServiceEnv = {
 	exec: Exec;
 	/** the GUI session's user id (`process.getuid()`) */
 	uid: number;
+	/** wait between looks at a starting service (default `Bun.sleep`) */
+	sleep?: (ms: number) => Promise<void>;
 };
 
 export type ServicePaths = {
@@ -56,7 +59,7 @@ export function servicePaths(env: Record<string, string | undefined>): ServicePa
  * The environment the agent gets. launchd starts agents with a bare `PATH`, so the enrolling shell's `PATH` (xcrun,
  * adb, the Android SDK) and the few settings that locate tools or warden's own home are copied. Never a token.
  */
-const SERVICE_ENV_KEYS = [...TOOL_ENV, "WARDEN_HOME"] as const;
+const SERVICE_ENV_KEYS = [...TOOL_ENV, "WARDEN_HOME", DIRECT_PORT_ENV] as const;
 
 function serviceEnvironment(env: Record<string, string | undefined>): Array<[string, string]> {
 	const picked: Array<[string, string]> = [];
@@ -153,6 +156,20 @@ function launchctlError(verb: string, r: { exitCode: number; stdout: string; std
 	return `launchctl ${verb} failed (exit ${r.exitCode})${why ? `: ${why}` : ""}`;
 }
 
+const START_POLL_MS = 200;
+const START_POLLS = 15;
+
+/** launchctl returns before the process is up, so a service just started reads as stopped (3 s at most to come up). */
+async function startedStatus(s: ServiceEnv): Promise<ServiceState> {
+	const sleep = s.sleep ?? ((ms: number) => Bun.sleep(ms));
+	let state = await serviceStatus(s);
+	for (let i = 0; i < START_POLLS && state.kind !== "running"; i++) {
+		await sleep(START_POLL_MS);
+		state = await serviceStatus(s);
+	}
+	return state;
+}
+
 /** Load the agent into the GUI session (it starts at once: `RunAtLoad`); already loaded = restart it. */
 export async function startService(s: ServiceEnv): Promise<Result<ServiceState>> {
 	const { plist } = servicePaths(s.env);
@@ -164,7 +181,7 @@ export async function startService(s: ServiceEnv): Promise<Result<ServiceState>>
 		const kick = await s.exec(["launchctl", "kickstart", "-k", target(s.uid)]);
 		if (kick.exitCode !== 0) return err(launchctlError("kickstart", kick));
 	}
-	return ok(await serviceStatus(s));
+	return ok(await startedStatus(s));
 }
 
 /** Boot the agent out of the GUI session. It comes back at the next login while the plist stays installed. */
