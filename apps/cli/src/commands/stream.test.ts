@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import type { Owner } from "@delacour/warden-core/types";
+import { resolveOwner } from "../claim-flags";
 import { deltaUnit, fakeDevice, keyUnit, leaseFor, OTHER } from "../embed/sessions.testing";
+import { envForOwner, requestOwner } from "../mcp/request-owner";
 import { type TestContext, testContext } from "../testing";
 import { createStreamCommand, type StreamDeps } from "./stream";
 
@@ -11,7 +14,7 @@ afterEach(() => {
 const enc = new TextEncoder();
 const TAP = ["down", "up"].map((phase) => ({ t: "input", frame: { type: "touch", phase, x: 5, y: 6 } }));
 
-function setup(opts: { argv?: string[]; owner?: typeof OTHER; encoder?: "device" | "own" } = {}) {
+function setup(opts: { argv?: string[]; owner?: Owner; encoder?: "device" | "own" } = {}) {
 	const ctx = testContext([]);
 	ctx.env.WARDEN_SESSION_ID = "me";
 	ctxs.push(ctx);
@@ -191,6 +194,50 @@ describe("warden stream", () => {
 		s.breakOutput();
 		expect(await run).toBe(0);
 		expect(s.device.count("stop")).toBe(1);
+	});
+});
+
+describe("warden stream opens the leases a claim from the same session made", () => {
+	const agent = (sessionId: string): Owner => ({ kind: "agent", sessionId, cwd: "/elsewhere" });
+	const CODEX_SHELL = { CODEX_SESSION_ID: "root", CODEX_THREAD_ID: "thread" };
+
+	const streamAs = async (env: Record<string, string | undefined>, owner: Owner) => {
+		const s = setup({ owner });
+		s.ctx.env = { ...s.ctx.env, WARDEN_SESSION_ID: undefined, ...env };
+		s.eof();
+		const code = await s.run();
+		return { code, first: s.lines[0], claimedAs: resolveOwner(s.ctx) };
+	};
+
+	test.each([
+		["WARDEN_SESSION_ID before Codex's", { WARDEN_SESSION_ID: "mine", ...CODEX_SHELL }, "mine"],
+		["Codex's root session before its thread", CODEX_SHELL, "root"],
+		["a Codex thread alone", { CODEX_THREAD_ID: "thread" }, "thread"],
+		["Codex's before an inherited Claude Code id", { ...CODEX_SHELL, CLAUDE_CODE_SESSION_ID: "outer" }, "root"],
+		["Claude Code's", { CLAUDE_CODE_SESSION_ID: "claude" }, "claude"],
+	])("%s", async (_name, env, sessionId) => {
+		const { code, first, claimedAs } = await streamAs(env, agent(sessionId));
+		expect(first).toMatchObject({ t: "hello" });
+		expect(code).toBe(0);
+		expect(claimedAs).toMatchObject({ kind: "agent", sessionId });
+		expect(requestOwner(env, {})).toEqual({ kind: "session", sessionId });
+	});
+
+	test("a device claimed over MCP by a Codex call opens from that session's shell, and the other way round", async () => {
+		const mcpEnv = envForOwner(
+			{ CLAUDE_CODE_SESSION_ID: "stale" },
+			requestOwner({ CLAUDE_CODE_SESSION_ID: "stale" }, { sessionId: "root", threadId: "thread" })
+		);
+		const overMcp = await streamAs(mcpEnv, agent("root"));
+		expect(overMcp.first).toMatchObject({ t: "hello" });
+		const inShell = await streamAs(CODEX_SHELL, overMcp.claimedAs);
+		expect(inShell.first).toMatchObject({ t: "hello" });
+	});
+
+	test("a lease held under the thread id is not the root session's", async () => {
+		const { code, first } = await streamAs(CODEX_SHELL, agent("thread"));
+		expect(first).toMatchObject({ t: "error", code: "NOT_OWNER" });
+		expect(code).toBe(2);
 	});
 });
 
