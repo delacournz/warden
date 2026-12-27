@@ -343,8 +343,9 @@ type NoRoom = { busy: boolean; message: string };
 /**
  * Make sure both budgets have room for one more upload of `want` bytes from `owner`, counting every copy held and
  * the room `reserved` for receives in progress. While one has less, the least recently used upload holding a copy it
- * counts (the caller's own for theirs, anyone's for the host's) is removed, unless it was used within
- * {@link UPLOAD_IN_USE_MS}. A budget still short after that is the error ({@link NoRoom}).
+ * counts (the caller's own for theirs, anyone's for the host's) is chosen to go, unless it was used within
+ * {@link UPLOAD_IN_USE_MS}. Uploads are removed only once both budgets have room that way: a budget still short is
+ * the error ({@link NoRoom}) and removes nothing, so a receive that is refused, or waits, costs no stored build.
  */
 function makeRoom(
 	home: string,
@@ -354,26 +355,28 @@ function makeRoom(
 ): Result<void, NoRoom> {
 	const { owner, want, reserved } = ask;
 	let held = heldUploads(home);
+	const going: Held[] = [];
 	const scopes = [
 		{ limit: budget.ownerBytes, counts: (s: Share) => s.owner === owner, what: "this caller's uploads on the host" },
 		{ limit: budget.totalBytes, counts: () => true, what: "the host's uploads" },
 	];
 	for (const { limit, counts, what } of scopes) {
-		const used = (): number => sumBytes([...held.flatMap((h) => h.copies), ...reserved].filter(counts));
-		while (limit - used() < want) {
+		const stored = (): number => sumBytes(held.flatMap((h) => h.copies).filter(counts));
+		while (limit - stored() - sumBytes(reserved.filter(counts)) < want) {
 			const oldest = held.find((h) => h.copies.some(counts) && now - h.usedMs > UPLOAD_IN_USE_MS);
 			if (oldest === undefined) {
 				// short only for the room receives in progress hold: it comes back when they end
-				const busy = limit - sumBytes(held.flatMap((h) => h.copies).filter(counts)) >= want;
+				const busy = limit - stored() >= want;
 				const message = busy
 					? `${what} are at their limit (${limit} bytes): uploads in progress hold the rest`
 					: `${what} are at their limit (${limit} bytes): one unused for an hour makes room for the next`;
 				return { success: false, error: { busy, message } };
 			}
-			removeUpload(home, oldest.hash);
+			going.push(oldest);
 			held = held.filter((h) => h !== oldest);
 		}
 	}
+	for (const upload of going) removeUpload(home, upload.hash);
 	return ok(undefined);
 }
 

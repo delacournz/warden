@@ -314,6 +314,50 @@ describe("receiveUpload", () => {
 			expect(held(home)).toHaveLength(6);
 		});
 
+		test("an upload that has to wait for uploads in progress removes no stored build", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const idle = await build("i".repeat(1000));
+			// room for the idle build and four full-size ones: the fifth receive waits, and removing the idle build
+			// would not let it start
+			const budget: UploadBudget = { ownerBytes: 4 * LIMITS.maxBytes + 5_000, totalBytes: 1 << 30 };
+			expect((await send(home, idle, "ann", budget, now)).success).toBe(true);
+			age(home, idle.hash, now - 2 * HOUR);
+			const builds = await Promise.all(["a", "b", "c", "d", "e"].map((c) => build(c.repeat(1000))));
+			let waits = 0;
+			const results = await Promise.all(
+				builds.map((b) =>
+					receiveUpload(home, { hash: b.hash, name: "Example.app" }, Bun.file(b.tar).stream(), LIMITS, {
+						owner: "ann",
+						budget,
+						now,
+						sleep: async () => {
+							waits++;
+							await Bun.sleep(1);
+						},
+					})
+				)
+			);
+			expect(results.map((r) => r.success)).toEqual([true, true, true, true, true]);
+			expect(waits).toBeGreaterThan(0);
+			expect(existsSync(join(home, "uploads", idle.hash, "Example.app"))).toBe(true);
+		});
+
+		test("an upload refused for the host's budget removes none of the caller's stored builds", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const [a, b, c] = await Promise.all(["a".repeat(200_000), "b".repeat(200_000), "c".repeat(200_000)].map(build));
+			if (!(a && b && c)) throw new Error("no builds");
+			const roomy: UploadBudget = { ownerBytes: 1 << 30, totalBytes: 1 << 30 };
+			expect((await send(home, a, "ann", roomy, now)).success).toBe(true);
+			expect((await send(home, b, "bob", roomy, now)).success).toBe(true);
+			age(home, a.hash, now - 2 * HOUR);
+			// ann's budget has room once her idle build goes, the host's has none either way
+			const r = await send(home, c, "ann", { ownerBytes: 400_000, totalBytes: 200_000 }, now);
+			expect(!r.success && r.error).toContain("the host's uploads are at their limit");
+			expect(existsSync(join(home, "uploads", a.hash))).toBe(true);
+		});
+
 		describe("room held for a receive in progress", () => {
 			const reserve = (home: string, r: { owner: string; bytes: number; pid: number; atMs: number }) => {
 				mkdirSync(join(home, "uploads", ".reserved"), { recursive: true });
