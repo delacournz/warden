@@ -262,4 +262,17 @@ describe("sshArgv on a relayed host", () => {
 			"a b",
 		]);
 	});
+
+	test("a Tailscale-only runner says so, and the argv holds no address or ticket", () => {
+		const host = {
+			name: "mini",
+			ssh: { hostname: "relay" },
+			relay: { apiUrl: "https://api.test", hostId: "h1", network: "tailnet" as const },
+			addedAt: 1,
+		};
+		expect(sshArgv(host, ["warden", "ls"], { home: "/h", dialer: ["/w"] })).toEqual([
+			...["/w", "__relay-dial", "--api", "https://api.test", "--host-id", "h1", "--network", "tailnet"],
+			...["--", "warden", "ls"],
+		]);
+	});
 });

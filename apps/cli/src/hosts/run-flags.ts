@@ -1,5 +1,6 @@
 import type { BatchPreset } from "@delacour/warden-core/batch/preset";
 import { DEFAULT_E2E_KIND } from "@delacour/warden-core/builds/kinds";
+import { isCi } from "@delacour/warden-core/owner";
 import type { Platform } from "@delacour/warden-core/types";
 import type { ClaimFlagValues, PhysicalOptionValues } from "../claim-flags";
 import type { AppFlagValues, LeaseArgs } from "../lease-session";
@@ -76,6 +77,14 @@ export function hostFlagRefusal(input: HostFlagInput): string | undefined {
 	if (wantsDevBuild(input)) return HOST_NO_DEV;
 	const found = REFUSALS.find((r) => r.on(input));
 	return found ? `--host does not support ${found.what}` : undefined;
+}
+
+/**
+ * Does a host run that succeeded shut its devices down there? As `e2e --host`: yes, so none is left running where
+ * nobody sees it, but not with `--no-shutdown` or under CI (the next job re-claims them warm).
+ */
+export function shutsHostDown(env: Record<string, string | undefined>, shutdown: boolean | undefined): boolean {
+	return shutdown !== false && !isCi(env);
 }
 
 export const HOST_NO_PORT =

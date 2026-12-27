@@ -157,7 +157,7 @@ export const SERVED_FLAGS = {
 	release: {
 		json: "required",
 		flags: { "--json": SWITCH, "--shutdown": SWITCH },
-		refused: ["--udid", "--mine", "--label", "--session", "--bad"],
+		refused: ["--udid", "--mine", "--label", "--session", "--bad", "--no-shutdown"],
 		positionals: LEASE_IDS,
 	},
 	ls: { json: "required", flags: { "--json": SWITCH }, refused: ["--hosts"], positionals: NONE },

@@ -7,9 +7,18 @@
  *
  * `--route relay` reaches the host through the relay instead of ssh: the fake relay of the CLI's tests in this process,
  * a real `warden host uplink` on the host side and `host add --cloud` on the laptop. Same cells, plus `dev --host`,
- * which is refused on a relayed host.
+ * which is refused on a relayed host. `relay-bytes` checks that the relay carried the run.
  *
- * `bun scripts/host-matrix/run.ts --work <dir> [--route ssh|relay] [--seed-builds <dir>] [--deadline-min <n>]`
+ * `--route direct` is the same with a runner set to Tailscale only, dialled on this machine's own tailnet address:
+ * `relay-bytes` then checks that not one byte of the run went through the relay. It needs a Tailscale with a network
+ * interface (a userspace tailscaled gives a program no address to listen on), so off a tailnet every cell is skipped.
+ *
+ * `--platform android` claims an emulator, pushes the cached release APK and snapshots it (no `ssh` cell changes);
+ * with no SDK or no AVD here every cell is skipped. `--host-add "<line>"` runs against a host on another machine, as
+ * printed by `host attach` there, reached through `--proxy-command`: no sshd is started and nothing local is checked.
+ *
+ * `bun scripts/host-matrix/run.ts --work <dir> [--platform ios|android] [--route ssh|relay|direct]
+ *   [--host-add <line> [--proxy-command <cmd>]] [--seed-builds <dir>] [--deadline-min <n>]`
  */
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -22,8 +31,11 @@ import { saveEnrollment, uplinkTokenPath, writeCredential } from "../../apps/cli
 import { startFakeRelay } from "../../apps/cli/src/hosts/relay.testing";
 import { wardenArgv } from "../../apps/cli/src/hosts/remote";
 import { sshArgv } from "../../apps/cli/src/hosts/ssh";
+import { DIRECT_PORT_ENV, tailnetIp } from "../../apps/cli/src/hosts/tailscale";
 import { RELAY_NO_TUNNEL } from "../../apps/cli/src/hosts/tunnel";
 import { pngSize } from "../../apps/cli/src/hosts/view-page";
+import { androidSdk, avdNames, SDK_VARIABLES } from "./android";
+import { type HostAdd, parseHostAdd } from "./host-add";
 import { HOST_ENV_FILE, HOST_ENV_MARKER, hostEnvFile } from "./host-env";
 import {
 	type CellDef,
@@ -59,9 +71,6 @@ export type MatrixFs = {
 	chmod(path: string, mode: number): void;
 };
 
-/** How the laptop reaches the host: a user-level sshd, or the relay. */
-export type Route = "ssh" | "relay";
-
 export type Relay = {
 	/** also the `WARDEN_API_URL` that lists the host */
 	url: string;
@@ -69,10 +78,12 @@ export type Relay = {
 	hostId: string;
 	/** the host's uplink has said hello */
 	connected(): boolean;
+	/** command bytes it carried, both ways */
+	carriedBytes(): number;
 	stop(): void;
 };
 
-export type RelayIdentity = { name: string; hostToken: string; userToken: string };
+export type RelayIdentity = { name: string; hostToken: string; userToken: string; network?: "tailnet" };
 
 export type Enrollment = { hostId: string; organizationId: string; apiUrl: string; relayUrl: string };
 
@@ -90,12 +101,23 @@ export type Deps = {
 	log(line: string): void;
 };
 
-export type MatrixConfig = {
+export type Platform = "ios" | "android";
+
+/** Where the host is and how to reach it. */
+export type Reach =
+	| { route: "ssh" }
+	| { route: "relay" }
+	/** a runner that is Tailscale only: the relay knows it, and carries nothing */
+	| { route: "direct" }
+	/** another machine, already attached: what it printed, and how this one gets to it */
+	| { route: "host-add"; hostAdd: HostAdd; proxyCommand?: string };
+
+export type MatrixConfig = Reach & {
 	root: string;
 	workDir: string;
 	bun: string;
 	env: Record<string, string | undefined>;
-	route: Route;
+	platform: Platform;
 	/** a `$WARDEN_HOME/builds` whose cached app builds the laptop side starts with */
 	seedBuilds?: string;
 	/** aborting skips to cleanup */
@@ -106,6 +128,8 @@ const HOST = "loop";
 const BUNDLE_ID = "nz.co.delacour.warden.example";
 const SPEC = "./e2e/app/onboarding.e2e.ts";
 const MINUTE = 60_000;
+/** not the default: a real Tailscale-only runner on this machine holds that one */
+const DIRECT_PORT = "47610";
 /** the fake relay stamps every dial with it, and the uplink refuses any other */
 const ORGANIZATION = "org-1";
 
@@ -131,11 +155,48 @@ const CELLS: readonly CellDef[] = [
 	{ id: "attach-stop", needs: [], cleanup: true },
 ];
 
-/** The ssh cells; over the relay also `dev --host`, before the cleanup cells. */
-export function cellsFor(route: Route): readonly CellDef[] {
+const ANDROID_CELLS: readonly CellDef[] = [
+	{ id: "host-key", needs: [] },
+	{ id: "attach", needs: ["host-key"] },
+	{ id: "host-add", needs: ["attach"] },
+	{ id: "host-doctor", needs: ["host-add"] },
+	{ id: "claim", needs: ["host-doctor"] },
+	{ id: "app-install", needs: ["claim"] },
+	{ id: "ui-open", needs: ["app-install"] },
+	{ id: "ui-snapshot", needs: ["ui-open"] },
+	{ id: "release", needs: [], cleanup: true },
+	{ id: "device-isolation", needs: [], cleanup: true },
+	{ id: "device-gone", needs: [], cleanup: true },
+	{ id: "attach-stop", needs: [], cleanup: true },
+];
+
+/** A host elsewhere starts its own sshd, and its devices are not this machine's to list. */
+const NOT_ON_A_REMOTE_HOST: ReadonlySet<CellId> = new Set(["attach", "attach-stop", "device-gone", "app-dev"]);
+
+export function cellsFor(route: Reach["route"], platform: Platform): readonly CellDef[] {
+	if (platform === "android") return ANDROID_CELLS;
 	if (route === "ssh") return CELLS;
+	if (route === "host-add") {
+		return CELLS.filter((c) => !NOT_ON_A_REMOTE_HOST.has(c.id)).map((c) =>
+			c.id === "host-add" ? { ...c, needs: ["host-key"] } : c
+		);
+	}
+	// with a relay also `dev --host`, before the cleanup cells, and what the relay carried once all of them have run
 	const at = CELLS.findIndex((c) => c.cleanup);
-	return [...CELLS.slice(0, at), { id: "dev-refused", needs: ["claim"] }, ...CELLS.slice(at)];
+	const stop = CELLS.findIndex((c) => c.id === "attach-stop");
+	return [
+		...CELLS.slice(0, at),
+		{ id: "dev-refused", needs: ["claim"] },
+		...CELLS.slice(at, stop),
+		{ id: "relay-bytes", needs: [], cleanup: true },
+		...CELLS.slice(stop),
+	];
+}
+
+/** The `android` row of `host doctor`, when the host says it lacks a tool. */
+function androidWarning(doctor: unknown): string | undefined {
+	const row = list(field(doctor, "checks")).find((c) => text(c, "name") === "android");
+	return field(row, "warning") === true ? (text(row, "detail") ?? "android tools missing") : undefined;
 }
 
 /** The JSON document a `--json` command printed, or undefined (none, or not all of it yet). */
@@ -206,9 +267,21 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 		DO_NOT_TRACK: "1",
 	};
 	const realPath = config.env.PATH ?? "/usr/bin:/bin";
-	const relayed = config.route === "relay";
+	const direct = config.route === "direct";
+	const relayed = config.route === "relay" || direct;
+	const android = config.platform === "android";
+	const hostName = config.route === "host-add" ? config.hostAdd.name : HOST;
+	const adb = androidSdk(config.env)?.adb;
 	const laptopEnv: Record<string, string> = { ...common, WARDEN_HOME: paths.laptop, PATH: `${paths.shim}:${realPath}` };
-	const hostEnv = { ...common, WARDEN_HOME: paths.host, PATH: realPath, [HOST_ENV_MARKER]: "1" };
+	const hostEnv = {
+		...common,
+		WARDEN_HOME: paths.host,
+		PATH: realPath,
+		[HOST_ENV_MARKER]: "1",
+		...(direct ? { [DIRECT_PORT_ENV]: DIRECT_PORT } : {}),
+	};
+	// with no SDK variable `adb` comes from PATH: the shim, which logs what the laptop does to a device
+	if (android) for (const key of SDK_VARIABLES) delete laptopEnv[key];
 	const state: State = { claimTried: false };
 	let cell: CellId = "host-key";
 	const logs = new Map<CellId, string>();
@@ -269,7 +342,12 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 	/** The relay's stand-in for a laptop key and grant: a session for the laptop, a credential for the host. */
 	function enrollOnRelay(): Outcome {
 		const [hostToken, userToken] = [randomBytes(16).toString("hex"), randomBytes(16).toString("hex")];
-		const relay = deps.relay.start({ name: HOST, hostToken, userToken });
+		const relay = deps.relay.start({
+			name: HOST,
+			hostToken,
+			userToken,
+			...(direct ? { network: "tailnet" as const } : {}),
+		});
 		state.relay = relay;
 		const { hostId, url: apiUrl, relayUrl } = relay;
 		deps.enroll(paths.host, { hostId, organizationId: ORGANIZATION, apiUrl, relayUrl }, hostToken);
@@ -287,13 +365,29 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 	}
 
 	async function addHost(args: readonly string[]): Promise<Outcome> {
-		const added = await warden(["host", "add", HOST, ...args]);
+		const added = await warden(["host", "add", hostName, ...args]);
 		if (added.code !== 0) return fail(errorOf(added));
 		const version = text(parseJson(added.stdout), "warden");
 		if (version) return pass(`warden ${version}`);
 		// `add` exits 0 and drops why the served `warden version` failed; `doctor` says it
-		const why = await warden(["host", "doctor", HOST]);
+		const why = await warden(["host", "doctor", hostName]);
 		return fail(`the host answered no warden version; host doctor ${errorOf(why)}`);
+	}
+
+	/** `host add` against the loopback sshd `attach` started. */
+	async function addLoopback(): Promise<Outcome> {
+		const who = await exec(["id", "-un"]);
+		const user = who.stdout.trim();
+		if (who.code !== 0 || user === "") return fail(errorOf(who));
+		const target = `${user}@127.0.0.1:${state.port}`;
+		return addHost(["--ssh", target, "--host-key", state.hostKey ?? "", "--granted"]);
+	}
+
+	function addByRoute(): Promise<Outcome> {
+		if (relayed) return addHost(["--cloud", "--host-id", state.relay?.hostId ?? ""]);
+		if (config.route === "ssh") return addLoopback();
+		const proxy = config.proxyCommand;
+		return addHost([...config.hostAdd.args, ...(proxy ? ["--proxy-command", proxy] : [])]);
 	}
 
 	async function stop(child: Child): Promise<boolean> {
@@ -309,7 +403,7 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 		deps.fs.write(paths.udid, "");
 		const tools: [ShimTool, string | undefined][] = [
 			["xcrun", "/usr/bin/xcrun"],
-			["adb", config.env.ANDROID_HOME ? join(config.env.ANDROID_HOME, "platform-tools", "adb") : undefined],
+			["adb", adb],
 		];
 		for (const [tool, real] of tools) {
 			const path = join(paths.shim, tool);
@@ -350,21 +444,20 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			state.hostKey = up.data.hostKey;
 			return pass(`port ${up.data.port}`);
 		},
-		"host-add": async () => {
-			if (relayed) return addHost(["--cloud", "--host-id", state.relay?.hostId ?? ""]);
-			const who = await exec(["id", "-un"]);
-			const user = who.stdout.trim();
-			if (who.code !== 0 || user === "") return fail(errorOf(who));
-			const target = `${user}@127.0.0.1:${state.port}`;
-			return addHost(["--ssh", target, "--host-key", state.hostKey ?? "", "--granted"]);
+		"host-add": addByRoute,
+		"host-doctor": async () => {
+			const result = await warden(["host", "doctor", hostName]);
+			const missing = android ? androidWarning(parseJson(result.stdout)) : undefined;
+			return missing === undefined ? passIf(result) : fail(missing);
 		},
-		"host-doctor": async () => passIf(await warden(["host", "doctor", HOST])),
 		claim: async () => {
 			state.claimTried = true;
 			// --ttl past the run's deadline: nothing beats the local lease during a long push or spec, and a CI owner
 			// has no pid, so a stale lease would have the keepalive release the device mid-run
-			const args = ["claim", "ios", "--host", HOST, "--wait", "10m", "--ttl", "60m"];
-			const result = await warden(args, { minutes: 15 });
+			// a fresh machine of its own may still have its golden image to build
+			const remote = config.route === "host-add";
+			const args = ["claim", config.platform, "--host", hostName, "--wait", remote ? "20m" : "10m", "--ttl", "60m"];
+			const result = await warden(args, { minutes: remote ? 25 : 15 });
 			const [lease] = list(field(parseJson(result.stdout), "leases"));
 			const id = text(lease, "leaseId");
 			const remoteId = text(lease, "remoteLeaseId");
@@ -376,6 +469,11 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 		},
 		"app-simulator": async () =>
 			passIf(await warden(["app", "ensure", "ios", "--lease", leaseId(), "--kind", "simulator"], { minutes: 20 })),
+		"app-install": async () => {
+			// the cache only: the workflow builds the APK for the host's ABI, and the laptop side has no SDK variables
+			const args = ["app", "ensure", "android", "--lease", leaseId(), "--kind", "release", "--no-build", "--no-eas"];
+			return passIf(await warden(args, { minutes: 10 }));
+		},
 		"ui-open": async () => passIf(await open()),
 		"ui-snapshot": async () => {
 			// the first look after a fresh boot can be degraded: relaunch and look again
@@ -405,7 +503,7 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			const lease = state.lease;
 			const listed = await warden(["host", "ls"]);
 			const hosts = list(field(parseJson(listed.stdout), "hosts")).filter(isHostRecord);
-			const host = hosts.find((h) => h.name === HOST);
+			const host = hosts.find((h) => h.name === hostName);
 			if (!lease || !host) return fail(`no host record: ${errorOf(listed)}`);
 			// the host-side lease id: `__driver-serve` runs there
 			const driver = sshArgv(host, wardenArgv(host, ["__driver-serve", "--lease", lease.remoteId]), {
@@ -424,7 +522,7 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 						WARDEN_DEVICE_NAME: lease.name,
 						WARDEN_PLATFORM: "ios",
 						WARDEN_BUNDLE_ID: BUNDLE_ID,
-						WARDEN_HOST: HOST,
+						WARDEN_HOST: hostName,
 						WARDEN_HOST_DRIVER: JSON.stringify(driver),
 						WARDEN_E2E_OUT: paths.spec,
 					},
@@ -464,7 +562,7 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 		},
 		"dev-refused": async () => {
 			// refused before it claims or starts Metro; anything else means this cell must now expect a bundle
-			const result = await warden(["dev", "ios", "--host", HOST]);
+			const result = await warden(["dev", "ios", "--host", hostName]);
 			const refused = result.code !== 0 && `${result.stdout}${result.stderr}`.includes(RELAY_NO_TUNNEL);
 			return refused ? pass("refused") : fail(`dev --host was not refused as relayed: ${errorOf(result)}`);
 		},
@@ -492,12 +590,26 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 		},
 		"device-gone": async () => {
 			if (!state.lease) return skip("nothing was claimed");
-			const result = await exec(["/usr/bin/xcrun", "simctl", "list", "devices", "booted", "-j"], {
+			const listBooted = android
+				? [adb ?? "adb", "devices"]
+				: ["/usr/bin/xcrun", "simctl", "list", "devices", "booted", "-j"];
+			const result = await exec(listBooted, {
 				env: hostEnv,
 				cleanup: true,
 			});
 			if (result.code !== 0) return fail(errorOf(result));
-			return result.stdout.includes(state.lease.udid) ? fail(`${state.lease.udid} is still booted`) : pass();
+			if (result.stdout.includes(state.lease.udid)) return fail(`${state.lease.udid} is still booted`);
+			// no longer this run's device: the workflow's leftover check must not shut down a later one under the same id
+			deps.fs.write(paths.udid, "");
+			return pass();
+		},
+		"relay-bytes": async () => {
+			if (!state.lease || !state.relay) return skip("nothing was claimed");
+			const bytes = state.relay.carriedBytes();
+			if (direct === (bytes === 0)) return pass(`${bytes} bytes through the relay`);
+			return fail(
+				direct ? `${bytes} bytes went through the relay` : "the relay carried nothing: what ran the commands?"
+			);
 		},
 		"attach-stop": async () => {
 			const outcome = await stopHost();
@@ -539,37 +651,71 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 	};
 }
 
+/** Why the Android leg cannot run on this machine, or undefined. */
+async function androidMissing(deps: Deps, config: MatrixConfig): Promise<string | undefined> {
+	const sdk = androidSdk(config.env);
+	if (!sdk || !deps.fs.exists(sdk.emulator)) return "no Android SDK with an emulator on this runner";
+	const env = cleanEnv(config.env);
+	const listed = await deps.run([sdk.emulator, "-list-avds"], { env, cwd: config.root, timeoutMs: MINUTE });
+	return listed.code === 0 && avdNames(listed.stdout).length > 0 ? undefined : "no AVD on this runner";
+}
+
+/** Why the direct route cannot run on this machine, or undefined. */
+async function tailnetMissing(deps: Deps, config: MatrixConfig): Promise<string | undefined> {
+	const found = await tailnetIp(async (argv, opts) => {
+		const env = cleanEnv({ ...config.env, ...opts?.env });
+		const { code, ...output } = await deps.run(argv, { env, cwd: config.root, timeoutMs: MINUTE });
+		return { ...output, exitCode: code };
+	});
+	return found.kind === "up" ? undefined : `this machine is not on a tailnet (${found.kind})`;
+}
+
+function missingHere(deps: Deps, config: MatrixConfig): Promise<string | undefined> {
+	if (config.platform === "android") return androidMissing(deps, config);
+	return config.route === "direct" ? tailnetMissing(deps, config) : Promise.resolve(undefined);
+}
+
 export async function runMatrix(deps: Deps, config: MatrixConfig): Promise<{ cells: CellResult[]; exitCode: 0 | 1 }> {
-	const steps = createSteps(deps, config);
 	const aborted = (): boolean => config.signal?.aborted === true;
 	const done: CellResult[] = [];
 	const write = () =>
 		deps.fs.write(join(config.workDir, "host-matrix.json"), `${JSON.stringify(report(done, aborted()), null, 2)}\n`);
+	const onResult = (cell: CellResult) => {
+		done.push(cell);
+		// after every cell: a run killed outright still says how far it got
+		write();
+		deps.log(`${cell.status.padEnd(7)} ${cell.id} (${cell.ms} ms)${cell.detail ? `: ${cell.detail}` : ""}`);
+		if (cell.status === "fail") deps.log(errorAnnotation(cell.id, cell.detail ?? "failed"));
+	};
+	const defs = cellsFor(config.route, config.platform);
+	deps.fs.mkdir(config.workDir);
+	const missing = await missingHere(deps, config);
+	if (missing !== undefined) {
+		for (const { id } of defs) onResult({ id, status: "skipped", ms: 0, detail: missing });
+		return { cells: done, exitCode: 0 };
+	}
+	const steps = createSteps(deps, config);
 	steps.prepare();
 	write();
 	await steps.seed();
-	const cells = await runCells(cellsFor(config.route), (id) => steps.run(id), {
-		now: deps.now,
-		aborted,
-		onResult: (cell) => {
-			done.push(cell);
-			// after every cell: a run killed outright still says how far it got
-			write();
-			deps.log(`${cell.status.padEnd(7)} ${cell.id} (${cell.ms} ms)${cell.detail ? `: ${cell.detail}` : ""}`);
-			if (cell.status === "fail") deps.log(errorAnnotation(cell.id, cell.detail ?? "failed"));
-		},
-	});
+	const cells = await runCells(defs, (id) => steps.run(id), { now: deps.now, aborted, onResult });
 	return { cells, exitCode: exitCodeOf(cells, aborted()) };
 }
 
-export type Args = { workDir: string; route: Route; seedBuilds?: string; deadlineMin: number };
+export type Args = Reach & { workDir: string; platform: Platform; seedBuilds?: string; deadlineMin: number };
 
-const FLAGS = ["--work", "--route", "--seed-builds", "--deadline-min"] as const;
+const FLAGS = [
+	"--work",
+	"--route",
+	"--platform",
+	"--host-add",
+	"--proxy-command",
+	"--seed-builds",
+	"--deadline-min",
+] as const;
 type Flag = (typeof FLAGS)[number];
 
 const isFlag = (word: string | undefined): word is Flag => FLAGS.some((flag) => flag === word);
-const isRoute = (word: string): word is Route => word === "ssh" || word === "relay";
-
 function flagValues(argv: readonly string[]): Result<Partial<Record<Flag, string>>> {
 	const values: Partial<Record<Flag, string>> = {};
 	for (let i = 0; i < argv.length; i += 2) {
@@ -581,20 +727,36 @@ function flagValues(argv: readonly string[]): Result<Partial<Record<Flag, string
 	return ok(values);
 }
 
+function parseReach(values: Partial<Record<Flag, string>>): Result<Reach> {
+	const { "--route": route, "--host-add": line, "--proxy-command": proxyCommand } = values;
+	if (line !== undefined) {
+		if (route !== undefined) return err("--host-add is its own route: drop --route");
+		const hostAdd = parseHostAdd(line);
+		if (!hostAdd.success) return hostAdd;
+		return ok({ route: "host-add", hostAdd: hostAdd.data, ...(proxyCommand ? { proxyCommand } : {}) });
+	}
+	if (proxyCommand !== undefined) return err("--proxy-command goes with --host-add");
+	if (route === undefined || route === "ssh") return ok({ route: "ssh" });
+	return route === "relay" || route === "direct" ? ok({ route }) : err("--route: ssh, relay or direct");
+}
+
 export function parseArgs(argv: readonly string[]): Result<Args> {
 	const values = flagValues(argv);
 	if (!values.success) return values;
 	const {
 		"--work": workDir,
-		"--route": route = "ssh",
+		"--platform": platform = "ios",
 		"--seed-builds": seed,
 		"--deadline-min": min = "35",
 	} = values.data;
 	if (workDir === undefined) return err("--work <dir> is required");
-	if (!isRoute(route)) return err("--route: ssh or relay");
+	if (platform !== "ios" && platform !== "android") return err("--platform: ios or android");
+	const reach = parseReach(values.data);
+	if (!reach.success) return reach;
+	if (platform === "android" && reach.data.route !== "ssh") return err("--platform android runs over ssh only");
 	const deadlineMin = Number(min);
 	if (!Number.isFinite(deadlineMin) || deadlineMin <= 0) return err("--deadline-min: a number of minutes");
-	return ok({ workDir, route, deadlineMin, ...(seed !== undefined ? { seedBuilds: seed } : {}) });
+	return ok({ ...reach.data, workDir, platform, deadlineMin, ...(seed !== undefined ? { seedBuilds: seed } : {}) });
 }
 
 /** Collect a stream as it arrives, so a child's output can be read while it runs. */
@@ -608,13 +770,14 @@ function collect(stream: ReadableStream<Uint8Array>): { text: () => string; done
 }
 
 /** The relay of the CLI's own tests, as this process's server. */
-function startRelay({ name, hostToken, userToken }: RelayIdentity): Relay {
-	const relay = startFakeRelay({ name, hostToken, userToken, org: ORGANIZATION });
+function startRelay(identity: RelayIdentity): Relay {
+	const relay = startFakeRelay({ ...identity, org: ORGANIZATION });
 	return {
 		url: relay.url,
 		relayUrl: relay.relayUrl,
 		hostId: relay.hostId,
 		connected: () => relay.hostFrames.some((f) => f.t === "hello"),
+		carriedBytes: () => relay.dataFrames.reduce((sum, frame) => sum + frame.bytes, 0),
 		stop: relay.stop,
 	};
 }
@@ -715,18 +878,19 @@ async function main(argv: readonly string[]): Promise<number> {
 	process.on("SIGTERM", stop);
 	const deadline = setTimeout(stop, args.data.deadlineMin * MINUTE);
 	const deps = realDeps();
+	const { deadlineMin: _, workDir, ...rest } = args.data;
 	const { cells, exitCode } = await runMatrix(deps, {
+		...rest,
 		root: resolve(import.meta.dir, "..", ".."),
-		workDir: resolve(args.data.workDir),
-		route: args.data.route,
+		workDir: resolve(workDir),
 		bun: process.execPath,
 		env: process.env,
 		signal: abort.signal,
-		...(args.data.seedBuilds !== undefined ? { seedBuilds: args.data.seedBuilds } : {}),
 	});
 	clearTimeout(deadline);
 	const summary = process.env.GITHUB_STEP_SUMMARY;
-	if (summary) appendFileSync(summary, `## host matrix (${args.data.route})\n\n${summaryMarkdown(cells)}`);
+	if (summary)
+		appendFileSync(summary, `## host matrix (${args.data.platform}, ${args.data.route})\n\n${summaryMarkdown(cells)}`);
 	return exitCode;
 }
 

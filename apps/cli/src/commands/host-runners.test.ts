@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { getHost, putHost } from "@delacour/warden-core/hosts/registry";
 import { type FakeServer, fakeServer } from "../remote/api.testing";
 import { type TestContext, testContext } from "../testing";
+import { currentBuild } from "../update/build-info";
 import { hostCommand } from "./host";
 
 /** `warden host ls` with the organization's runners, and the name `auto`. */
+
+const VERSION = currentBuild().version;
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -108,6 +113,65 @@ describe("warden host ls", () => {
 		const { ctx } = setup(["ls"], false);
 		expect(await hostCommand.run(ctx)).toBe(0);
 		expect(ctx.stderr.join("\n")).not.toContain("your organization's runners");
+	});
+});
+
+describe("a Tailscale-only runner", () => {
+	const TICKET = `wdt_${"s".repeat(43)}`;
+	const relay = { apiUrl: "https://api.warden.test", hostId: "h-mini", network: "tailnet" as const };
+	const ticketFile = (ctx: TestContext) => join(String(ctx.env.WARDEN_HOME), "hosts", "tickets", "h-mini.json");
+	const saved = (ctx: TestContext) => {
+		mkdirSync(join(ticketFile(ctx), ".."), { recursive: true });
+		const directUrl = "ws://100.64.0.7:47600";
+		writeFileSync(ticketFile(ctx), JSON.stringify({ ticket: TICKET, expiresAt: 1, directUrl, holder: "x" }));
+	};
+
+	test("host ls says tailscale, and --json relayed: false; never its address", async () => {
+		for (const argv of [["ls"], ["ls", "--json"]]) {
+			const { ctx, server } = setup(argv);
+			server.hosts = [{ ...RUNNERS[0], network: "tailnet" }];
+			putHost(ctx.db, { name: "mini", ssh: { hostname: "relay" }, relay, addedAt: 2 });
+			saved(ctx);
+			expect(await hostCommand.run(ctx)).toBe(0);
+			const text = ctx.stdout.join("\n");
+			if (argv.length === 1) expect(text.match(/mini\s+tailscale/g)).toHaveLength(2);
+			else expect(JSON.parse(text).runners[0]).toMatchObject({ name: "mini", relayed: false, local: "mini" });
+			expect(text).not.toContain("100.64.");
+			expect(text).not.toContain("wdt_");
+		}
+	});
+
+	test("host rm forgets its ticket", async () => {
+		const { ctx } = setup(["rm", "mini"]);
+		putHost(ctx.db, { name: "mini", ssh: { hostname: "relay" }, relay, addedAt: 2 });
+		saved(ctx);
+		expect(await hostCommand.run(ctx)).toBe(0);
+		expect(existsSync(ticketFile(ctx))).toBe(false);
+	});
+
+	test.each([
+		["via DERP(syd) in 40ms", "warn path: Tailscale, through its DERP relay syd"],
+		["via 192.168.1.4:41641 in 3ms", "ok   path: Tailscale, direct"],
+	])("doctor reports the path: %s", async (pong, line) => {
+		const { ctx } = setup(["doctor", "mini"]);
+		// what the dial learned while the doctor ran must survive the doctor saving the version
+		putHost(ctx.db, { name: "mini", ssh: { hostname: "relay" }, relay: { ...relay, network: undefined }, addedAt: 2 });
+		saved(ctx);
+		const pinged: string[] = [];
+		ctx.exec = async (cmd) => {
+			if (cmd.includes("ping")) {
+				pinged.push(String(cmd.at(-1)));
+				return { exitCode: 1, stdout: `pong from mini (100.64.0.7) ${pong}\n`, stderr: "" };
+			}
+			if (cmd.includes("version")) putHost(ctx.db, { name: "mini", ssh: { hostname: "relay" }, relay, addedAt: 2 });
+			return { exitCode: 0, stdout: `{"version":"${VERSION}","ok":true,"findings":[]}`, stderr: "" };
+		};
+		expect(await hostCommand.run(ctx)).toBe(0);
+		const text = [...ctx.stdout, ...ctx.stderr].join("\n");
+		expect(text).toContain(line);
+		expect(text).not.toContain("100.64.");
+		expect(pinged).toEqual(["100.64.0.7"]);
+		expect(getHost(ctx.db, "mini")).toMatchObject({ version: VERSION, relay: { network: "tailnet" } });
 	});
 });
 

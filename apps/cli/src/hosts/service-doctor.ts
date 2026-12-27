@@ -2,11 +2,13 @@ import { existsSync, statSync } from "node:fs";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import type { CommandContext } from "../context";
 import { emit } from "../output";
+import type { DirectState } from "./direct-listen";
 import type { EnrollDeps } from "./enroll";
 import { readEnrollment } from "./enroll-store";
-import { readStatSent } from "./policy";
+import { readDirectState, readPolicy, readStatSent } from "./policy";
 import { STAT_INTERVAL_MS, STAT_MISSED_OFFLINE } from "./relay-protocol";
 import { describeService, type ServiceState, serviceStatus } from "./service";
+import { type TailnetLookup, tailnetIp } from "./tailscale";
 
 /**
  * `warden host doctor` with no name, on an enrolled runner: the enrollment, the uplink (its last stat) and, on macOS,
@@ -83,6 +85,27 @@ export function uplinkCheck(sentAt: number | undefined, now: number): DoctorChec
 	};
 }
 
+/** The tailnet: a problem only for a runner an admin set to Tailscale only, which nothing else can reach. */
+export function tailnetCheck(only: boolean, found: TailnetLookup, state: DirectState | undefined): DoctorCheck {
+	const name = "tailnet";
+	if (!only) {
+		if (found.kind === "up") return { name, ok: true, detail: `Tailscale up (${found.ip}); laptops use the relay` };
+		return { name, ok: true, detail: "Tailscale not connected; not needed, laptops use the relay" };
+	}
+	const failed = (detail: string): DoctorCheck => ({ name, ok: false, detail: `Tailscale only, but ${detail}` });
+	if (found.kind === "not-installed")
+		return failed("the tailscale command was not found: install Tailscale and log in");
+	if (found.kind === "down") return failed("Tailscale is not connected: open Tailscale (or tailscale up)");
+	if (state?.problem === "cannot-listen") {
+		return failed(
+			`port ${state.port} cannot be used: free it, or set WARDEN_DIRECT_PORT to another and run warden host service start`
+		);
+	}
+	if (state?.listening !== true) return failed("the uplink is not listening: warden host service start");
+	if (found.kind === "unknown") return warning(name, "Tailscale only; tailscale ip did not answer in time");
+	return { name, ok: true, detail: `Tailscale only, listening on ${found.ip}:${state.port}` };
+}
+
 /** The LaunchAgent. Not installed is a supported setup (`enroll --no-service`, the uplink run by hand): a warning. */
 function serviceCheck(state: ServiceState): DoctorCheck {
 	if (state.kind === "running") return { name: "service", ok: true, detail: describeService(state) };
@@ -120,7 +143,13 @@ export async function hostLocalDoctor(
 					}
 		);
 	}
-	if (enrollment !== undefined) checks.push(uplinkCheck(readStatSent(ctx.store()), ctx.now()));
+	if (enrollment !== undefined) {
+		const store = ctx.store();
+		checks.push(uplinkCheck(readStatSent(store), ctx.now()));
+		checks.push(
+			tailnetCheck(readPolicy(store).network === "tailnet", await tailnetIp(ctx.exec), readDirectState(store))
+		);
+	}
 	if ((ctx.os ?? process.platform) === "darwin") {
 		if (enrollment !== undefined) {
 			const state = await serviceStatus({ env: ctx.env, exec: ctx.exec, uid: deps.uid ?? process.getuid?.() ?? 0 });

@@ -227,6 +227,154 @@
 				"code": "HOST_ACCESS_REMOVED",
 				"message": "your access to this host was removed"
 			}
+		},
+		{
+			"name": "flow.hold.dial",
+			"direction": "relay->laptop",
+			"json": {
+				"t": "flow",
+				"send": false
+			}
+		},
+		{
+			"name": "flow.release.dial",
+			"direction": "relay->laptop",
+			"json": {
+				"t": "flow",
+				"send": true
+			}
+		},
+		{
+			"name": "flow.hold.uplink",
+			"direction": "relay->host",
+			"json": {
+				"t": "flow",
+				"ch": 3,
+				"send": false
+			}
+		},
+		{
+			"name": "flow.release.uplink",
+			"direction": "relay->host",
+			"json": {
+				"t": "flow",
+				"ch": 3,
+				"send": true
+			}
+		},
+		{
+			"name": "hello.direct-cap",
+			"direction": "host->relay",
+			"json": {
+				"t": "hello",
+				"proto": 2,
+				"version": "0.0.0-example",
+				"os": "darwin",
+				"arch": "arm64",
+				"caps": ["stat", "policy", "direct"]
+			}
+		},
+		{
+			"name": "policy.tailnet",
+			"direction": "relay->host",
+			"json": {
+				"t": "policy",
+				"maxDevices": 4,
+				"maxMemPct": 80,
+				"maxCpuPct": 75,
+				"exclusive": false,
+				"network": "tailnet"
+			}
+		},
+		{
+			"name": "direct-ready",
+			"direction": "host->relay",
+			"json": {
+				"t": "direct-ready",
+				"addr": "100.64.0.9:47600"
+			}
+		},
+		{
+			"name": "direct-ready.down",
+			"direction": "host->relay",
+			"json": {
+				"t": "direct-ready",
+				"addr": null
+			}
+		},
+		{
+			"name": "direct-check",
+			"direction": "host->relay",
+			"json": {
+				"t": "direct-check",
+				"id": 7,
+				"ticket": "wdt_EXAMPLE000000000000000000000000000000000000",
+				"word": "claim"
+			}
+		},
+		{
+			"name": "direct-grant",
+			"direction": "relay->host",
+			"json": {
+				"t": "direct-grant",
+				"id": 7,
+				"owner": {
+					"machineId": "0f1e2d3c4b5a6978",
+					"user": "user_example01",
+					"org": "org_example01"
+				}
+			}
+		},
+		{
+			"name": "direct-deny",
+			"direction": "relay->host",
+			"json": {
+				"t": "direct-deny",
+				"id": 7,
+				"code": "HOST_AUTH"
+			}
+		},
+		{
+			"name": "direct-end",
+			"direction": "relay->host",
+			"json": {
+				"t": "direct-end",
+				"id": 7,
+				"code": "HOST_ACCESS_REMOVED"
+			}
+		},
+		{
+			"name": "direct-closed",
+			"direction": "host->relay",
+			"json": {
+				"t": "direct-closed",
+				"id": 7,
+				"durationMs": 1200,
+				"bytesToHost": 10,
+				"bytesToLaptop": 2048,
+				"exitCode": 0
+			}
+		},
+		{
+			"name": "direct-closed.ended",
+			"direction": "host->relay",
+			"json": {
+				"t": "direct-closed",
+				"id": 7,
+				"durationMs": 1200,
+				"bytesToHost": 10,
+				"bytesToLaptop": 2048,
+				"exitCode": null
+			}
+		},
+		{
+			"name": "error.direct-only",
+			"direction": "relay->laptop",
+			"json": {
+				"t": "error",
+				"code": "HOST_DIRECT_ONLY",
+				"message": "this runner only accepts connections over Tailscale: update warden and join its tailnet"
+			}
 		}
 	],
 	"data": [
@@ -377,6 +525,138 @@
 		{
 			"name": "exit.fractional-code",
 			"text": "{\"t\":\"exit\",\"ch\":3,\"code\":1.5}"
+		},
+		{
+			"name": "flow.missing-send",
+			"text": "{\"t\":\"flow\",\"ch\":3}"
+		},
+		{
+			"name": "flow.send-not-boolean",
+			"text": "{\"t\":\"flow\",\"ch\":3,\"send\":0}"
+		},
+		{
+			"name": "flow.send-string",
+			"text": "{\"t\":\"flow\",\"send\":\"false\"}"
+		},
+		{
+			"name": "flow.send-null",
+			"text": "{\"t\":\"flow\",\"send\":null}"
+		},
+		{
+			"name": "flow.negative-ch",
+			"text": "{\"t\":\"flow\",\"ch\":-1,\"send\":false}"
+		},
+		{
+			"name": "flow.fractional-ch",
+			"text": "{\"t\":\"flow\",\"ch\":1.5,\"send\":true}"
+		},
+		{
+			"name": "flow.ch-not-number",
+			"text": "{\"t\":\"flow\",\"ch\":\"3\",\"send\":true}"
+		},
+		{
+			"name": "policy.unknown-network",
+			"text": "{\"t\":\"policy\",\"maxDevices\":4,\"maxMemPct\":80,\"maxCpuPct\":75,\"exclusive\":false,\"network\":\"lan\"}"
+		},
+		{
+			"name": "policy.network-null",
+			"text": "{\"t\":\"policy\",\"maxDevices\":4,\"maxMemPct\":80,\"maxCpuPct\":75,\"exclusive\":false,\"network\":null}"
+		},
+		{
+			"name": "direct-ready.missing-addr",
+			"text": "{\"t\":\"direct-ready\"}"
+		},
+		{
+			"name": "direct-ready.public-ip",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"203.0.113.9:47600\"}"
+		},
+		{
+			"name": "direct-ready.lan-ip",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"192.168.1.9:47600\"}"
+		},
+		{
+			"name": "direct-ready.loopback",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"127.0.0.1:47600\"}"
+		},
+		{
+			"name": "direct-ready.below-range",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"100.63.255.255:47600\"}"
+		},
+		{
+			"name": "direct-ready.above-range",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"100.128.0.0:47600\"}"
+		},
+		{
+			"name": "direct-ready.hostname",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"mini.example.ts.net:47600\"}"
+		},
+		{
+			"name": "direct-ready.leading-zero",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"100.064.0.9:47600\"}"
+		},
+		{
+			"name": "direct-ready.no-port",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"100.64.0.9\"}"
+		},
+		{
+			"name": "direct-ready.port-zero",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"100.64.0.9:0\"}"
+		},
+		{
+			"name": "direct-ready.port-over-65535",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"100.64.0.9:65536\"}"
+		},
+		{
+			"name": "direct-ready.url",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"ws://100.64.0.9:47600\"}"
+		},
+		{
+			"name": "direct-ready.trailing-newline",
+			"text": "{\"t\":\"direct-ready\",\"addr\":\"100.64.0.9:47600\\n\"}"
+		},
+		{
+			"name": "direct-check.missing-id",
+			"text": "{\"t\":\"direct-check\",\"ticket\":\"wdt_EXAMPLE000000000000000000000000000000000000\",\"word\":\"claim\"}"
+		},
+		{
+			"name": "direct-check.host-credential",
+			"text": "{\"t\":\"direct-check\",\"id\":7,\"ticket\":\"whc_EXAMPLE000000000000000000000000000000000000\",\"word\":\"claim\"}"
+		},
+		{
+			"name": "direct-check.short-ticket",
+			"text": "{\"t\":\"direct-check\",\"id\":7,\"ticket\":\"wdt_EXAMPLE\",\"word\":\"claim\"}"
+		},
+		{
+			"name": "direct-check.whole-command",
+			"text": "{\"t\":\"direct-check\",\"id\":7,\"ticket\":\"wdt_EXAMPLE000000000000000000000000000000000000\",\"word\":\"claim ios --json\"}"
+		},
+		{
+			"name": "direct-check.empty-word",
+			"text": "{\"t\":\"direct-check\",\"id\":7,\"ticket\":\"wdt_EXAMPLE000000000000000000000000000000000000\",\"word\":\"\"}"
+		},
+		{
+			"name": "direct-grant.no-owner",
+			"text": "{\"t\":\"direct-grant\",\"id\":7}"
+		},
+		{
+			"name": "direct-grant.no-org",
+			"text": "{\"t\":\"direct-grant\",\"id\":7,\"owner\":{\"machineId\":\"0f1e2d3c4b5a6978\",\"user\":\"user_example01\"}}"
+		},
+		{
+			"name": "direct-deny.unknown-code",
+			"text": "{\"t\":\"direct-deny\",\"id\":7,\"code\":\"NOPE\"}"
+		},
+		{
+			"name": "direct-end.missing-id",
+			"text": "{\"t\":\"direct-end\",\"code\":\"HOST_PAUSED\"}"
+		},
+		{
+			"name": "direct-closed.negative-bytes",
+			"text": "{\"t\":\"direct-closed\",\"id\":7,\"durationMs\":1200,\"bytesToHost\":-1,\"bytesToLaptop\":2048,\"exitCode\":0}"
+		},
+		{
+			"name": "direct-closed.missing-exit-code",
+			"text": "{\"t\":\"direct-closed\",\"id\":7,\"durationMs\":1200,\"bytesToHost\":10,\"bytesToLaptop\":2048}"
 		}
 	]
 }

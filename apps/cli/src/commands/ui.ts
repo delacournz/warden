@@ -41,7 +41,8 @@ export function createUiCommand(deps: UiDeps): Command {
 						"stop this device's helper (the lease stays); --app also quits the app, --release frees the lease"
 					)
 					.option("--app [bundleId]", "terminate the app first (default: the one `open` launched)")
-					.option("--release", "release the lease too (stops the helper)")
+					.option("--release", "release the lease too (stops the helper; shuts a host's device down there)")
+					.option("--no-shutdown", "with --release: leave a host's device running for a quick re-claim")
 			).action(async (opts: CloseOptionValues) => {
 				const { uiClose } = await import("../agent-ui/close");
 				done(await uiClose(ctx, deps, opts));

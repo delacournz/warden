@@ -41,6 +41,7 @@ export function cloudRecord(name: string, host: RelayHost, pin: RelayPin, now: n
 			apiUrl: pin.apiUrl,
 			hostId: host.id,
 			...(host.relayUrl !== undefined ? { relayUrl: host.relayUrl } : {}),
+			...(host.network !== undefined ? { network: host.network } : {}),
 			...(pin.account !== undefined ? { account: pin.account } : {}),
 			...(pin.organization !== undefined ? { organization: pin.organization } : {}),
 		},

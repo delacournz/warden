@@ -278,6 +278,48 @@ describe("warden __device-stream --check", () => {
 	});
 });
 
+describe("warden __device-stream on a direct channel (WARDEN_STREAM_TAILNET)", () => {
+	const direct = (ip: string, ...argv: string[]) => {
+		const ctx = context();
+		ctx.env.WARDEN_STREAM_TAILNET = ip;
+		ctx.env.WARDEN_STREAM_ICE_SERVERS = SECRET;
+		ctx.argv = ["--lease", leaseFor(ctx).id, ...argv];
+		return ctx;
+	};
+
+	test.each([
+		[["--ice", "turn", "--ice-servers", SECRET], ""],
+		[["--ice", "auto", "--ice-servers-stdin"], `{"t":"config","iceServers":${SECRET}}\n`],
+		[[], ""],
+	])("whatever ICE %j asks for: no servers, the tailnet address only", async (argv, first) => {
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const deps = { ...w.deps, config: async () => "auto" as const };
+		const run = createDeviceStreamCommand(deps).run(direct("100.101.102.103", ...argv));
+		const candidate = (ip: string) => `{"t":"candidate","candidate":"candidate:1 1 udp 1 ${ip} 5000 typ host"}\n`;
+		w.stdin.push(first + candidate("203.0.113.9") + candidate("100.70.0.1"));
+		await Bun.sleep(20);
+		w.stdin.end();
+		expect(await run).toBe(0);
+		expect(w.spawned[0]?.argv).toEqual([
+			"/bin/warden-stream",
+			"--au-socket",
+			"/tmp/au.sock",
+			"--ice",
+			"lan",
+			"--udp-addr",
+			"100.101.102.103:0",
+		]);
+		expect(w.spawned[0]?.env.WARDEN_STREAM_ICE_SERVERS).toBeUndefined();
+		expect(w.spawned[0]?.stdin).toEqual([candidate("100.70.0.1")]);
+	});
+
+	test.each(["", "192.168.1.4", "0.0.0.0"])("an address off the tailnet (%j) is refused", async (ip) => {
+		const w = wire();
+		expect(await createDeviceStreamCommand(w.deps).run(direct(ip))).toBe(2);
+		expect(w.spawned).toEqual([]);
+	});
+});
+
 describe("warden __device-stream: the relay", () => {
 	test("starts the stream, relays the publisher, takes input and keyframes, stops on stdin EOF", async () => {
 		const ctx = context();
@@ -349,7 +391,7 @@ describe("warden __device-stream: the relay", () => {
 		ctx.argv = ["--lease", leaseFor(ctx).id];
 		const w = wire(['{"t":"offer","sdp":"v=0"}']);
 		const run = createDeviceStreamCommand(w.deps).run(ctx);
-		for (let i = 0; i < 200 && process.listenerCount("SIGINT") === 0; i++) await Bun.sleep(5);
+		for (let i = 0; i < 200 && w.spawned.length === 0; i++) await Bun.sleep(5);
 		process.emit("SIGINT");
 		const code = await Promise.race([run, Bun.sleep(1000).then(() => "hung")]);
 		expect(code).not.toBe("hung");
@@ -357,6 +399,38 @@ describe("warden __device-stream: the relay", () => {
 		expect(w.ops.at(-1)).toBe("close-client");
 		expect(process.listenerCount("SIGINT")).toBe(0);
 		w.stdin.end();
+	});
+
+	test("a signal while the stream is being set up stops it again and starts no publisher", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire();
+		const health = w.driver.health.bind(w.driver);
+		w.driver.health = () => {
+			process.emit("SIGTERM");
+			return health();
+		};
+		const code = await Promise.race([createDeviceStreamCommand(w.deps).run(ctx), Bun.sleep(1000).then(() => "hung")]);
+		w.stdin.end();
+		expect(code).toBe(0);
+		expect(w.spawned).toEqual([]);
+		expect(w.ops.slice(1)).toEqual(["stop", "close-client"]);
+	});
+
+	test("the signals stay handled until the driver has closed", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire();
+		const handled: number[] = [];
+		const close = w.driver.close.bind(w.driver);
+		w.driver.close = async () => {
+			handled.push(...(["SIGTERM", "SIGHUP", "SIGINT"] as const).map((s) => process.listenerCount(s)));
+			await close();
+		};
+		w.stdin.end();
+		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(0);
+		expect(handled).toEqual([1, 1, 1]);
+		expect(process.listenerCount("SIGTERM")).toBe(0);
 	});
 
 	test("--ice lan reaches the publisher; WARDEN_STREAM_ICE and the config are read in order", async () => {

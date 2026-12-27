@@ -183,12 +183,13 @@ Options:
                            (implies --physical)
   --remote                 lease a hosted device from warden cloud (warden login
                            first)
-  --view                   with --remote or --host: open the device in the
-                           warden viewer and stay until it closes (closing
-                           releases it)
+  --view                   with --remote or --host (or ios off macOS): open the
+                           device in the warden viewer and stay until it closes
+                           (closing releases it)
   --host <name>            claim on a warden host: one you added (warden host
                            add), your organization's runner of that name, or
-                           auto (the least busy online runner)
+                           auto (the least busy online runner; the default for
+                           ios off macOS)
   --idempotency-key <key>  a repeat claim with this key (same owner, leases
                            alive) returns the same leases (env
                            WARDEN_IDEMPOTENCY_KEY)
@@ -210,7 +211,8 @@ Options:
   --label <label>   with --mine: only leases whose label equals this
   --session <id>    select every lease held by this agent session
   --shutdown        also shut down devices warden created (or the lease owner
-                    booted)
+                    booted); the default for a host's device
+  --no-shutdown     leave a host's device running for a quick re-claim
   --bad [reason]    also quarantine the released devices (warden devices only)
                     so claims skip them
   --json            machine-readable output
@@ -286,6 +288,9 @@ Options:
   --host <name|auto>     claim the devices on a warden host (warden host add), a
                          runner of your organization, or auto; the command runs
                          here
+  --no-shutdown          with --host: leave the devices running there after a
+                         success (default: shut down the ones warden created,
+                         kept under CI)
   -h, --help             display help for command
 
 Example:
@@ -568,6 +573,9 @@ Options:
   --host <name|auto>          claim the devices on a warden host (warden host
                               add), a runner of your organization, or auto; the
                               command runs here
+  --no-shutdown               with --host: leave the devices running there after
+                              a success (default: shut down the ones warden
+                              created, kept under CI)
   -h, --help                  display help for command
 
 Examples:
@@ -2639,7 +2647,10 @@ frees the lease
 Options:
   --app [bundleId]       terminate the app first (default: the one \`open\`
                          launched)
-  --release              release the lease too (stops the helper)
+  --release              release the lease too (stops the helper; shuts a host's
+                         device down there)
+  --no-shutdown          with --release: leave a host's device running for a
+                         quick re-claim
   --udid <udid>          device udid (iOS) / serial (Android)
   --serial <serial>      Android serial
   --lease <id>           use the device behind this lease id
@@ -4957,7 +4968,8 @@ Usage: warden ui passkey remove [options] <credentialId>
 remove one credential
 
 Arguments:
-  credentialId           credential id (base64url)
+  credentialId           credential id (base64url); put a short one that starts
+                         with - after --
 
 Options:
   --udid <udid>          device udid (iOS) / serial (Android)
@@ -5163,6 +5175,7 @@ Options:
   --api <url>
   --host-id <id>
   --relay-url <url>
+  --network <network>
   --account <name>
   --organization <id>
   -h, --help           display help for command"

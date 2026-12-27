@@ -89,6 +89,26 @@ describe("warden claim --host", () => {
 	});
 });
 
+describe("warden release of a host lease", () => {
+	const releasedWith = async (...flags: string[]): Promise<string[] | undefined> => {
+		const remotes: string[][] = [];
+		const ctx = context(["ios", "--host", "mac", "--json"], remotes);
+		await claimCommand.run(ctx);
+		const id = ctx.db.listLeases()[0]?.id ?? "";
+		expect(await releaseCommand.run(again(ctx, [id, ...flags, "--json"]))).toBe(0);
+		expect(ctx.db.listLeases()).toHaveLength(0);
+		return remotes.at(-1);
+	};
+
+	test("shuts the device down on the host by default", async () => {
+		expect(await releasedWith()).toEqual(["release", "R1", "--json", "--shutdown"]);
+	});
+
+	test("--no-shutdown leaves it running, and is not itself sent (the host's allowlist refuses it)", async () => {
+		expect(await releasedWith("--no-shutdown")).toEqual(["release", "R1", "--json"]);
+	});
+});
+
 /** A claim command whose signals and device wait the test holds. */
 function interruptible(wait: (signal: () => void) => void = () => {}) {
 	const handlers = new Map<string, () => void>();

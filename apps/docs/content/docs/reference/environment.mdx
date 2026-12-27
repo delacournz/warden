@@ -25,6 +25,7 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 | `WARDEN_EMULATOR_GPU=<mode>` | Android: launch emulators with `-gpu <mode>` (e.g. `host`). Unset, a headless emulator renders in software (~15-20 fps on a busy Mac); `host` reaches ~60. Part of the golden snapshot key, so changing it builds a new snapshot |
 | `WARDEN_ARRANGE=0` | don't tile Simulator.app windows after iOS claims |
 | `WARDEN_HOST_WARM=0` | `claim --host`, `dev --host`, `e2e --host`, `run --host`, `batch --host`: return an iOS device without waiting (up to 4 min) for the host's simulator to answer its first read ([Hosts](/docs/sims/hosts#claim-a-device-on-a-host)) |
+| `WARDEN_DIRECT_PORT` | on a runner set to Tailscale only: the port it takes laptops on (default `47600`, 1024 to 65535). Run `warden host service start` after changing it, so the service gets it ([Runner security](/docs/sims/hosts#runner-security)) |
 | `WARDEN_HEADLESS=1` (or `true`) | `claim`, `run`, `batch`, `e2e`: close the claimed sims' Simulator.app windows when no flag or config `headless` decides ([Headless e2e](/docs/sims/headless)); `warden dev` ignores it |
 | `WARDEN_PRIORITY` | boot queue priority (`interactive\|high\|normal\|low\|N`) when no `--priority` is given ([Capacity & queue](/docs/sims/capacity)) |
 | `WARDEN_CAPACITY=on` | opt in to the host capacity budget and boot queue (default off: no spec-based limits; `1` / `true` / `yes` also work) |

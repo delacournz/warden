@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { putHost } from "@delacour/warden-core/hosts/registry";
 import type { Owner, Platform } from "@delacour/warden-core/types";
 import type { DeviceLogReply } from "@delacour/warden-e2e/devtools/device-log";
 import { fakeDriver, snapshotOf } from "@delacour/warden-e2e/driver/driver.testing";
@@ -11,6 +12,7 @@ import { SCREENSHOT_MAX_BYTES } from "@delacour/warden-e2e/driver/remote/remote-
 import { ok } from "@delacour/warden-types/result";
 import { OWNER_ENV } from "../simctl.testing";
 import { type TestContext, testContext } from "../testing";
+import { type CloseOptionValues, uiClose } from "./close";
 import { uiHardware, uiScreenshot } from "./controls";
 import { uiEval, uiLogs } from "./devtools-cli";
 import { defaultUiDeps, type UiDeps } from "./driver";
@@ -121,6 +123,41 @@ const answering = (sent: Sent[] = []) => served(() => ({ success: true, data: re
 const out = (ctx: TestContext) => JSON.parse(ctx.stdout.join("\n"));
 
 const query = (sent: Sent[]) => sent[0]?.args[0] as Record<string, unknown>;
+
+describe("warden ui close --release on a host's device", () => {
+	const closeWith = async (opts: Omit<CloseOptionValues, "record">) => {
+		const { ctx } = hostContext();
+		putHost(ctx.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
+		const remotes: string[][] = [];
+		ctx.exec = async (cmd) => {
+			remotes.push(cmd.slice(cmd.indexOf("--") + 2));
+			const stdout = '{"released":["R1"],"shutdown":[],"notes":["left it running: already running when leased"]}';
+			return { exitCode: 0, stdout, stderr: "" };
+		};
+		const driver = fakeDriver({ screens: [snapshotOf([], { platform: "ios" })], id: "U1" });
+		expect(await uiClose(ctx, depsWith(driver), { ...opts, json: true, record: false })).toBe(0);
+		return { remotes, doc: out(ctx), leases: ctx.db.listLeases().length };
+	};
+
+	test("shuts the device down there by default, and passes on why the host left one running", async () => {
+		const { remotes, doc, leases } = await closeWith({ release: true });
+		expect(remotes).toEqual([["release", "R1", "--json", "--shutdown"]]);
+		expect(doc.result.released).toBe(true);
+		expect(doc.warnings).toEqual(["on the host: left it running: already running when leased"]);
+		expect(leases).toBe(0);
+	});
+
+	test("--no-shutdown leaves it running", async () => {
+		const { remotes } = await closeWith({ release: true, shutdown: false });
+		expect(remotes).toEqual([["release", "R1", "--json"]]);
+	});
+
+	test("without --release the host is asked nothing and the lease stays", async () => {
+		const { remotes, leases } = await closeWith({});
+		expect(remotes).toEqual([]);
+		expect(leases).toBe(1);
+	});
+});
 
 describe("warden ui home and screen screenshot on a host's device", () => {
 	test("home presses the button through the host's driver, with no command here", async () => {
