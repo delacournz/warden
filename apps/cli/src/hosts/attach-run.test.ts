@@ -27,6 +27,7 @@ describe("attachOptions", () => {
 			data: { advertise: "100.64.0.9", port: 2222 },
 		});
 		expect(await attachOptions(ctx, { ...base, tailscale: true })).toMatchObject({ data: { listen: "100.64.0.9" } });
+		expect(await attachOptions(ctx, { ...base, bareAndroid: true })).toMatchObject({ data: { bareAndroid: true } });
 		expect(await attachOptions(ctx, { ...base, jump: "ci@bastion", jumpPort: "2201" })).toMatchObject({
 			data: { jump: { target: "ci@bastion", remotePort: 2201 } },
 		});

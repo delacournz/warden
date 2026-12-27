@@ -706,6 +706,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.option("--jump-port <port>", "the bastion's loopback port that reaches this sshd")
 				.option("--jump-identity <file>", "ssh key for the bastion")
 				.option("--for <duration>", "stop after this long (default: until Ctrl-C / SIGTERM)")
+				.option("--bare-android", "also let the key forward port 8081 (dev --host, bare Android)")
 				.option("--json", "machine-readable output")
 				.action(async (opts) => done(await attach(ctx, opts)));
 			cmd

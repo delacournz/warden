@@ -1,11 +1,20 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bunExec } from "@delacour/warden-core/exec";
 import { getHost } from "@delacour/warden-core/hosts/registry";
 import { createHostCommand } from "../commands/host";
 import { type TestContext, testContext } from "../testing";
-import { type Attached, attachAddLine, attachWrapper, dialArgv, loginUser, sshdConfig, startAttach } from "./attach";
+import {
+	type Attached,
+	attachAddLine,
+	attachWrapper,
+	dialArgv,
+	grantAttachKey,
+	loginUser,
+	sshdConfig,
+	startAttach,
+} from "./attach";
 import { ensureLaptopKey } from "./setup";
 import { sshdSkipReason } from "./sshd.testing";
 
@@ -173,6 +182,34 @@ describe.skipIf(sshdSkipReason(process.env) !== undefined)("host attach over a r
 			expect.objectContaining({ name: "warden", ok: true })
 		);
 	}, 60_000);
+});
+
+describe("grantAttachKey", () => {
+	const PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAh3L5LzY7nqH3e7x5e0RgK4mTj9cH0zU0bAx5Xh7m1y warden:m1:chris";
+	const granted = (bareAndroid: boolean) => {
+		const ctx = testContext([]);
+		ctxs.push(ctx);
+		const authorizedKeys = join(ctx.env.WARDEN_HOME ?? "", "attach-keys");
+		writeFileSync(authorizedKeys, "ssh-ed25519 AAAAstale someone-else\n");
+		const r = grantAttachKey(
+			ctx,
+			{ grant: PUB, ...(bareAndroid ? { bareAndroid: true } : {}) },
+			{ authorizedKeys, warden: "/attach/warden" }
+		);
+		if (!r.success) throw new Error(r.error);
+		return readFileSync(authorizedKeys, "utf8");
+	};
+
+	test("the laptop's key is the only one, and forwards only the dev --host ports", () => {
+		const file = granted(false);
+		expect(file.trim().split("\n")).toHaveLength(1);
+		expect(file).toContain('permitlisten="127.0.0.1:8091"');
+		expect(file).not.toContain('permitlisten="127.0.0.1:8081"');
+	});
+
+	test("--bare-android: the key may forward port 8081 too", () => {
+		expect(granted(true)).toContain('permitlisten="127.0.0.1:8081"');
+	});
 });
 
 describe("loginUser", () => {
