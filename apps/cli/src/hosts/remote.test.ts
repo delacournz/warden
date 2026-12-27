@@ -216,7 +216,7 @@ describe("relay failures from a relayed host", () => {
 		[{ kind: "tailnet-down" }, "Tailscale is not connected on this computer", 12, false],
 		[
 			{ kind: "tailnet-off" },
-			"the runner only accepts connections over Tailscale and has reported no Tailscale address: check that Tailscale is connected on that Mac and that its warden is up to date",
+			"the runner only accepts connections over Tailscale and has reported no Tailscale address: check that Tailscale is connected on that Mac and that it runs the latest warden",
 			12,
 			false,
 		],

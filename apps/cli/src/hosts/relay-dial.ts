@@ -171,7 +171,7 @@ export function relayFailureCopy(f: RelayFailure): string {
 		case "tailnet-down":
 			return "Tailscale is not connected on this computer, and the runner only accepts connections over it: open Tailscale (or run tailscale up), then try again";
 		case "tailnet-off":
-			return "the runner only accepts connections over Tailscale and has reported no Tailscale address: check that Tailscale is connected on that Mac and that its warden is up to date (warden host doctor there)";
+			return "the runner only accepts connections over Tailscale and has reported no Tailscale address: check that Tailscale is connected on that Mac and that it runs the latest warden (warden host doctor there)";
 		case "tailnet-unreachable":
 			return `cannot reach the runner over Tailscale: check it is on your tailnet and its access rules allow port ${f.port}`;
 		case "bad-direct-url":
