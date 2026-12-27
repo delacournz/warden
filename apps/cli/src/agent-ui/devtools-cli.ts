@@ -16,7 +16,7 @@ import { formatTree } from "@delacour/warden-e2e/devtools/tree";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { selfCommand } from "../autogc";
 import type { CommandContext } from "../context";
-import { sanitizeEntry, sanitizeField } from "../dev-tui/ansi";
+import { sanitizeEntry, sanitizeField, sanitizeLines } from "../dev-tui/ansi";
 import { metroOwner } from "../metro";
 import {
 	type BrokerClientDeps,
@@ -212,10 +212,10 @@ async function tryBroker<T>(
 	return !done.success && brokerGone(done.error) ? undefined : done;
 }
 
+/** A value from the app as plain output: its text through the terminal sanitiser, line breaks kept (`--json` keeps it whole). */
 function renderValue(value: unknown): string {
 	if (value === undefined) return "undefined";
-	if (typeof value === "string") return value;
-	return JSON.stringify(value, null, 2) ?? String(value);
+	return sanitizeLines(typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value)));
 }
 
 type EvalOptionValues = DevtoolsOptionValues & { await?: true };

@@ -71,6 +71,8 @@ const SCRIPTED_VALUES: Record<string, FakeReply> = {
 	"typeof __warden_cb": { result: { result: { type: "string", value: "undefined" } } },
 	"1 + 1": { result: { result: { type: "number", value: 2 } } },
 	"({ a: 1 })": { result: { result: { type: "object", value: { a: 1 } } } },
+	"title()": { result: { result: { type: "string", value: "a\u001b]0;owned\u0007b\n\u001b[2Jc\td" } } },
+	"bidi()": { result: { result: { type: "object", value: { a: "x\u202ey\u009b1A" } } } },
 };
 
 /** A leased device, a fake Metro with scripted evaluate answers (the reload probe answers `expo` and clears the JS context like a real reload), and a fake collector spawner. */
@@ -170,6 +172,18 @@ describe("warden ui eval", () => {
 		expect(h.c.stdout).toEqual(["2"]);
 		expect(await h.run("eval", "({ a: 1 })", "--metro", h.fake.url, "--json")).toBe(0);
 		expect(result(h.json())).toEqual({ value: { a: 1 } });
+	});
+
+	test("a printed value has no control characters but its line breaks; --json keeps it whole", async () => {
+		const h = harness();
+		expect(await h.run("eval", "title()", "--metro", h.fake.url)).toBe(0);
+		expect(h.c.stdout).toEqual(["ab\nc  d"]);
+		h.c.stdout.length = 0;
+		expect(await h.run("eval", "bidi()", "--metro", h.fake.url)).toBe(0);
+		expect(h.c.stdout).toEqual(['{\n  "a": "xy1A"\n}']);
+		h.c.stdout.length = 0;
+		expect(await h.run("eval", "title()", "--metro", h.fake.url, "--json")).toBe(0);
+		expect(result(h.json())).toEqual({ value: "a\u001b]0;owned\u0007b\n\u001b[2Jc\td" });
 	});
 
 	test("a thrown error is a failure with the exception", async () => {

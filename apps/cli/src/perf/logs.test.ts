@@ -65,6 +65,27 @@ describe("perf logs one-shot", () => {
 		expect(calls.find((a) => a.includes("logcat"))).toContain("10000");
 	});
 
+	test("text output drops the app's escape sequences; --json keeps the message", async () => {
+		const line = "10-24 10:00:03.000  4321  4321 E ReactNativeJS: a\u001b]0;owned\u0007b\u001b[2J\u009b1Ac";
+		const handlers = (): Handlers => [
+			[`adb -s ${EMU} shell pidof com.acme.shop`, { stdout: "4321\n" }],
+			[`adb -s ${EMU} shell date`, { stdout: "2026-10-24 10:00:05\n" }],
+			[`adb -s ${EMU} logcat -d`, { stdout: `${line}\n` }],
+		];
+		const text = setup("android", handlers());
+		expect(await perfLogs(text.c, text.deps, { app: "com.acme.shop" })).toBe(0);
+		expect(text.c.stdout.join("\n")).toBe("10-24 10:00:03.000  4321 E ReactNativeJS: ab1Ac");
+		text.c.cleanup();
+		const json = setup("android", handlers());
+		expect(await perfLogs(json.c, json.deps, { json: true, app: "com.acme.shop" })).toBe(0);
+		expect(JSON.parse(json.c.stdout.join("\n")).result.entries[0].msg).toBe("a\u001b]0;owned\u0007b\u001b[2J\u009b1Ac");
+		json.c.cleanup();
+		const follow = setup("android", handlers());
+		const { deps: logDeps } = fakeLogDeps([line]);
+		expect(await perfLogs(follow.c, follow.deps, { follow: true, app: "com.acme.shop" }, logDeps)).toBe(130);
+		expect(follow.c.stdout).toEqual(["10-24 10:00:03.000  4321 E ReactNativeJS: ab1Ac"]);
+	});
+
 	test("android: --since is relative to the device clock", async () => {
 		const { c, deps } = setup("android", androidHandlers());
 		await perfLogs(c, deps, { json: true, app: "com.acme.shop", since: "2s" });

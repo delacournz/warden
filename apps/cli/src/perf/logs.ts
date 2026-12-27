@@ -13,12 +13,16 @@ import { ok, type Result } from "@delacour/warden-types/result";
 import { reportError, UI_EXIT, type UiError, uiError } from "../agent-ui/output";
 import { LEASE_CHECK_MS, servedLeaseWatch } from "../commands/driver-serve";
 import type { CommandContext } from "../context";
+import { sanitizeEntry } from "../dev-tui/ansi";
 import { errorMessage } from "../hooks/json";
 import { resolveApp } from "./app";
 import { appPid, iosAppBundle } from "./app-process";
 import { resolvePerfDevice } from "./device";
 import { withPerfOptions } from "./options";
 import { type PerfDeps, type PerfOptionValues, runPerf } from "./run";
+
+/** One entry of plain output: the app's text through the terminal sanitiser (`--json` keeps it whole). */
+const plainEntry = (entry: LogEntry): string => sanitizeEntry(formatEntry(entry));
 
 /** Lines `warden perf logs` prints when `--lines` is not given. */
 export const DEFAULT_LOG_LINES = 200;
@@ -310,7 +314,7 @@ export async function perfLogs(
 		const { entries, truncated } = read.data;
 		const info = { udid: target.udid, platform: target.platform, name: target.name };
 		const text =
-			entries.length === 0 ? ctx.ui.color.dim(`no log lines from ${app.data.id}`) : entries.map(formatEntry).join("\n");
+			entries.length === 0 ? ctx.ui.color.dim(`no log lines from ${app.data.id}`) : entries.map(plainEntry).join("\n");
 		return ok({
 			device: info,
 			result: { app: app.data.id, count: entries.length, truncated, entries },
@@ -366,7 +370,7 @@ async function followLogs(
 						if (!stillHeld()) return;
 						const entry = parseLogLine(target.data.platform, raw, year);
 						if (entry === undefined || !matchesFilter(entry, filter)) return;
-						ctx.out(json ? JSON.stringify(entry) : formatEntry(entry));
+						ctx.out(json ? JSON.stringify(entry) : plainEntry(entry));
 					},
 				},
 				logDeps
