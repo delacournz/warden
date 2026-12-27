@@ -2242,6 +2242,8 @@ Options:
   --jump-port <port>      the bastion's loopback port that reaches this sshd
   --jump-identity <file>  ssh key for the bastion
   --for <duration>        stop after this long (default: until Ctrl-C / SIGTERM)
+  --bare-android          also let the key forward port 8081 (dev --host, bare
+                          Android)
   --json                  machine-readable output
   -h, --help              display help for command
 
