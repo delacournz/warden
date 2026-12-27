@@ -376,6 +376,37 @@ describe("warden view: warden cloud TURN", () => {
 		expect(h.runs[0]?.firstLine.iceServers).toEqual([{ urls: ["stun:stun.cloudflare.com:3478"] }]);
 	});
 
+	function tailscaleOnly(argv: string[], live: "connect" | "fallback" = "connect") {
+		const h = loggedIn(argv, live);
+		putHost(h.ctx.db, {
+			name: "mac",
+			ssh: { hostname: "relay" },
+			relay: { apiUrl: "https://api.test", hostId: "h1", network: "tailnet" },
+			addedAt: 1,
+		});
+		return h;
+	}
+
+	test("a Tailscale-only runner streams with no ICE servers and no warden cloud call, whatever the env asks", async () => {
+		const h = tailscaleOnly([], "fallback");
+		h.ctx.env.WARDEN_STREAM_ICE = "turn";
+		h.ctx.env.WARDEN_STREAM_ICE_SERVERS = '[{"urls":"turn:turn.test","username":"u","credential":"c"}]';
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.runs[0]?.streamArgv.slice(-5)).toEqual(["__device-stream", "--lease", "R1", "--ice", "lan"]);
+		expect(h.runs[0]?.configLine).toBeUndefined();
+		expect(h.runs[0]?.firstLine.iceServers ?? []).toEqual([]);
+		expect(h.server.calls.filter((c) => c.path === "/v1/rtc/ice")).toEqual([]);
+		expect(h.ctx.stderr.join("\n")).toContain("tried: your tailnet only");
+	});
+
+	test("--ice turn on a Tailscale-only runner is refused before anything streams", async () => {
+		const h = tailscaleOnly(["--ice", "turn"]);
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		expect(h.ctx.stderr.join("\n")).toContain("only streams over your tailnet");
+		expect(h.runs).toEqual([]);
+		expect(h.server.calls).toEqual([]);
+	});
+
 	test("--ice lan logged in makes no warden cloud call", async () => {
 		const h = loggedIn(["--ice", "lan"]);
 		expect(await h.cmd.run(h.ctx)).toBe(0);

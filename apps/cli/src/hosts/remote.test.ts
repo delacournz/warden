@@ -53,6 +53,19 @@ describe("resolveHost: a name with no local record", () => {
 		expect(hostCalls(server)).toBe(1);
 	});
 
+	test("a Tailscale-only runner is recorded as one, and --host auto keeps that up to date both ways", async () => {
+		const { ctx, server } = setup([{ ...RUNNER, network: "tailnet" }]);
+		const network = () => getHost(ctx.store(), "mini")?.relay?.network;
+		expect((await resolveHost(ctx, "mini")).success).toBe(true);
+		expect(network()).toBe("tailnet");
+		server.hosts = [{ ...RUNNER, network: "any" }];
+		expect((await resolveAutoHost(ctx, "ios")).success).toBe(true);
+		expect(network()).toBeUndefined();
+		server.hosts = [{ ...RUNNER, network: "tailnet" }];
+		const auto = await resolveAutoHost(ctx, "ios");
+		expect(auto.success && auto.data.host.relay?.network).toBe("tailnet");
+	});
+
 	test("a local ssh host of the same name wins, signed in, with no API call (host ls shows both)", async () => {
 		const { ctx, server } = setup();
 		putHost(ctx.store(), sshHost("mini"));
@@ -199,6 +212,13 @@ describe("relay failures from a relayed host", () => {
 		],
 		[{ kind: "unreachable", where: "relay.warden.test" }, "cannot reach the relay", 12, true],
 		[{ kind: "closed", code: 1006 }, "the relay closed the connection before the command ended", 12, false],
+		[{ kind: "direct-only" }, "the runner now only accepts connections over Tailscale", 12, false],
+		[{ kind: "tailnet-down" }, "Tailscale is not connected on this computer", 12, false],
+		[{ kind: "tailnet-off" }, "the runner only accepts connections over Tailscale and is not connected", 12, false],
+		[{ kind: "tailnet-unreachable", port: 47_600 }, "cannot reach the runner over Tailscale", 12, false],
+		[{ kind: "bad-direct-url" }, "the runner's Tailscale address is not usable", 12, false],
+		[{ kind: "ticket", why: "rate limited" }, "warden's API gave no ticket for the runner (rate limited)", 12, true],
+		[{ kind: "runner", message: "this runner is busy" }, "the runner: this runner is busy", 12, false],
 	];
 	for (const [failure, copy, exit, retry] of cases) {
 		test(`${failure.kind}: fixed copy, exit ${exit}, ${retry ? "" : "not "}retried`, async () => {

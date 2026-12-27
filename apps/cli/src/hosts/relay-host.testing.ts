@@ -18,6 +18,12 @@ import type { PublisherProcess } from "../stream/relay";
 export const TICKS = 100;
 export const TICK_MS = 20;
 
+/**
+ * How long the fake publisher takes to exit, and the fake driver to close, once asked, as the real ones do. A dropped laptop gets the host's process
+ * group two SIGTERMs in a row (the drop, then `__host-serve` having exited); the second lands inside this.
+ */
+const STOP_MS = 300;
+
 const event = (line: string) => {
 	const file = process.env.WARDEN_TEST_EVENTS;
 	if (file !== undefined) appendFileSync(file, `${line}\n`);
@@ -29,6 +35,29 @@ const driver = () =>
 		platform: "ios",
 		id: "SIM-1",
 	});
+
+/** The clipboard text the fake driver never finishes writing within a test. */
+export const STUCK_TEXT = "stuck";
+
+/** A driver that takes {@link STOP_MS} to close and says when it has; writing {@link STUCK_TEXT} takes 15 s. */
+function servedDriver() {
+	const served = driver();
+	const close = served.close.bind(served);
+	const clipboard = served.clipboard.bind(served);
+	served.clipboard = async (text) => {
+		if (text === STUCK_TEXT) {
+			event("op stuck");
+			await Bun.sleep(15_000);
+		}
+		return clipboard(text);
+	};
+	served.close = async () => {
+		await Bun.sleep(STOP_MS);
+		event("driver closed");
+		await close();
+	};
+	return served;
+}
 
 /** Bytes the fake device's log and its one crash report hold: each over the cap, so the reply is as large as it gets. */
 export const HOST_LOG_BYTES = 3_000_000;
@@ -79,8 +108,10 @@ function fakePublisher(): PublisherProcess {
 		if (ended) return;
 		ended = true;
 		clearInterval(timer);
-		controller.close();
-		resolve(code);
+		setTimeout(() => {
+			controller.close();
+			resolve(code);
+		}, STOP_MS);
 	};
 	return {
 		stdin: {
@@ -99,7 +130,8 @@ function fakePublisher(): PublisherProcess {
 const fakes: Record<string, () => Promise<(typeof COMMANDS)[number]["load"]>> = {
 	"__driver-serve": async () => {
 		const { createDriverServeCommand } = await import("../commands/driver-serve");
-		return async () => createDriverServeCommand({ openDriver: async () => ok(driver()), nativeLog: fakeNativeLog() });
+		return async () =>
+			createDriverServeCommand({ openDriver: async () => ok(servedDriver()), nativeLog: fakeNativeLog() });
 	},
 	"__device-stream": async () => {
 		const { createDeviceStreamCommand } = await import("../commands/device-stream");

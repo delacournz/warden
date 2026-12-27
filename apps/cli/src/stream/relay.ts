@@ -13,6 +13,8 @@ export type RelayDeps = {
 	input: ReadableStream<Uint8Array>;
 	/** our stdout; takes each line whole */
 	write: (bytes: Uint8Array) => void;
+	/** what the publisher gets of one of the caller's lines (default: the line as it came); undefined = nothing */
+	filter?: (line: Uint8Array) => Uint8Array | undefined;
 	publisher: PublisherProcess;
 	stream: { keyframe(): DriverResult<unknown>; stop(): Promise<void> };
 	/** one data channel text message (`input.data`), called in order, one at a time */
@@ -49,7 +51,7 @@ export async function* lines(stream: ReadableStream<Uint8Array>): AsyncGenerator
 const decoder = new TextDecoder();
 
 /** The `t` of a protocol line and the line as an object, or undefined for anything that is not one. */
-function tagged(line: Uint8Array): { t: string; message: Record<string, unknown> } | undefined {
+export function tagged(line: Uint8Array): { t: string; message: Record<string, unknown> } | undefined {
 	try {
 		const parsed: unknown = JSON.parse(decoder.decode(line));
 		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
@@ -63,7 +65,7 @@ function tagged(line: Uint8Array): { t: string; message: Record<string, unknown>
 /**
  * Relay `warden-stream`'s stdio protocol between the caller and the publisher: its stdout lines go out byte for byte,
  * except `input` (a data channel message: handed to `onInput`, in order, never passed on); a `keyframe-request` also
- * asks the device's encoder for an IDR (`stream.keyframe`). The caller's lines go to its stdin verbatim; stdin EOF,
+ * asks the device's encoder for an IDR (`stream.keyframe`). The caller's lines go to its stdin verbatim (or through `filter`); stdin EOF,
  * `close` or `signal` end the publisher's stdin, and one that has not exited `killAfterMs` later is killed. Always
  * ends with `onEnd` and `stream.stop()`. Resolves 0 when the publisher exited 0, else 1.
  */
@@ -115,7 +117,8 @@ export async function relayStream(deps: RelayDeps): Promise<number> {
 		try {
 			for await (const line of lines(deps.input)) {
 				if (stdinEnded) break;
-				publisher.stdin.write(line);
+				const passed = deps.filter ? deps.filter(line) : line;
+				if (passed !== undefined) publisher.stdin.write(passed);
 				if (tagged(line)?.t === "close") break;
 			}
 		} catch (error) {

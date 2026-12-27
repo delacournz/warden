@@ -16,8 +16,8 @@ export const CLOUDFLARE_STUN: IceServer = { urls: ["stun:stun.cloudflare.com:347
 
 export type IceError = { code: "USAGE"; message: string };
 
-/** `cloudTurn`: `servers` holds warden cloud's TURN servers (`remote/ice.ts` `withCloudIce`). */
-export type ResolvedIce = { mode: StreamIceMode; servers: IceServer[]; cloudTurn?: true };
+/** `cloudTurn`: `servers` holds warden cloud's TURN servers (`remote/ice.ts` `withCloudIce`). `tailnetOnly`: the runner takes no other path. */
+export type ResolvedIce = { mode: StreamIceMode; servers: IceServer[]; cloudTurn?: true; tailnetOnly?: true };
 
 const TURN_NEEDS_CLOUD =
 	"--ice turn needs warden login (warden cloud); use --ice auto or lan, or bring your own TURN servers with --ice-servers / WARDEN_STREAM_ICE_SERVERS";

@@ -67,12 +67,13 @@ Suite settings are defaults. A flag passed on the command line wins.
 |---|---|
 | Env | `WARDEN_HOST`, `WARDEN_HOST_DRIVER` (JSON argv of the ssh command serving that device's driver), `WARDEN_UDID` (the host's device id; `{udid}` in `batch`), `WARDEN_UDIDS`, `WARDEN_LEASE_IDS` (the lease ids here, in `WARDEN_UDIDS` order), with `--app` `WARDEN_APP_PATH` (on the host) and `WARDEN_APP_HASH`. `batch`: per job, its own device. `run`: `WARDEN_UDID` / `WARDEN_HOST_DRIVER` are the first device's, device `<i>` is `WARDEN_UDID_<i>` + `WARDEN_HOST_DRIVER_<i>` |
 | No `WARDEN_LEASE_ID` | a condition recorded on it would be undone with this machine's tools: name the device by `--udid "$WARDEN_UDID"` |
-| Takes | `--count`, `--profile`, `--runtime`, `--max`, `--wait` / `--no-wait`, `--priority`, `--ttl`, `--label`, `--app` with `--project` / `--variant` / `--kind` / `--bundle-id` / `--no-eas` / `--no-build`; `batch`: `--jobs` / `--jobs-from`, `--retry`, `--passes`, `--job-timeout`, `--logs`, `--no-tui`, `--json`, presets |
+| Takes | `--count`, `--profile`, `--runtime`, `--max`, `--wait` / `--no-wait`, `--priority`, `--ttl`, `--label`, `--app` with `--project` / `--variant` / `--kind` / `--bundle-id` / `--no-eas` / `--no-build`, `--no-shutdown`; `batch`: `--jobs` / `--jobs-from`, `--retry`, `--passes`, `--job-timeout`, `--logs`, `--no-tui`, `--json`, presets |
 | Refused (exit 1, before any claim) | `--port`, `--serve` / `--serve-ready`, `--record`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--physical` / `--serial` / `--udid`, `--keychain-acl`, `--install-mode` / `--reset-keychain` / `--clean`; a preset with `ports`, `serve`, `record`, `biometrics`, `keychainAcl` (iOS), `reclaim` other than `none`, `app.installMode` / `app.resetKeychain` |
 | `--port` | the host's device can't reach a port here (only `dev --host` forwards one, for Metro); a relayed host says the `dev --host` tunnel line |
 | Skipped | a preset's `slim` / `headless` (a note each), driver warm-up, failure screenshots, elastic workers |
 | Queue priority | on the host as here: `--priority`, else `WARDEN_PRIORITY`, else `run` `normal` / `batch` and `e2e` `low`; a number is sent as the named level at or below it |
 | Relayed host | `--count` 6 at most |
+| End | the command exiting 0 (`batch`: every job passing) shuts the devices down on the host (ones warden created or the claim booted), and an iOS sim warden created is then deleted (ephemeral), its apps and logins with it; `--no-shutdown` and CI keep them up, state kept. A failure or Ctrl-C releases them and leaves them booted. Without `--host`, `run` / `batch` never shut devices down |
 | `--app` | with no `--kind` / `--variant` (or preset `app.kind`), the `simulator` build, as `e2e --host`; `release` and a `--variant` also work. `--kind dev`, `--variant dev` and a preset asking for either are refused (no Metro there) |
 
 A job drives its own device:

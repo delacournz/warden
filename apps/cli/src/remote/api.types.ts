@@ -124,6 +124,9 @@ export type ApiError =
 	| { kind: "http"; status: number; code?: string; message: string }
 	| { kind: "invalid_response"; message: string };
 
+/** Lets this machine dial one Tailscale-only runner until `expiresAt` (epoch ms). `ticket` is a secret. */
+export type DirectTicket = { ticket: string; expiresAt: number; directUrl: string };
+
 /** `pending` = enrolled, never connected; `paused` = an organization admin paused it (the relay refuses dials). */
 export type RelayHostStatus = "pending" | "online" | "offline" | "paused";
 
@@ -145,6 +148,8 @@ export type RelayHost = {
 	relayUrl?: string;
 	capacity?: RelayHostCapacity;
 	policy?: RelayHostPolicy;
+	/** laptops reach it over Tailscale only, never the relay; left out = through the relay */
+	network?: "tailnet";
 	/** the warden version the runner last reported */
 	version?: string;
 	expiresAt?: number;

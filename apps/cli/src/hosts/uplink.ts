@@ -1,16 +1,15 @@
-import { hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
-import { hostOwnerFromRelay, sameRelayOwner } from "@delacour/warden-core/types";
-import { relayChannelEnv } from "../commands/host-serve";
 import { selfCommand } from "../self-command";
+import { type Channel, type ChannelSpawn, createChannelTable } from "./channels";
+import { createDirect, type DirectOptions } from "./direct-listen";
+import { pacer, type Sleep } from "./relay-flow";
 import {
-	dataFrames,
+	DIRECT_CAP,
 	decodeControl,
 	decodeData,
 	encodeControl,
 	encodeData,
 	HOST_CAPS,
 	RELAY_CLOSE,
-	RELAY_LIMITS,
 	RELAY_PROTO,
 	type RelayCloseCode,
 	type RelayControl,
@@ -19,7 +18,6 @@ import {
 	type RelayStat,
 	STREAM,
 } from "./relay-protocol";
-import { shellQuote } from "./ssh";
 import { nextStatDelayMs } from "./stat";
 
 /**
@@ -35,68 +33,20 @@ import { nextStatDelayMs } from "./stat";
  * (their host leases lapse on TTL).
  */
 
-export type ChannelProc = {
-	/** stdin bytes; dropped (never thrown) once stdin is closed or the process is gone */
-	write: (chunk: Uint8Array) => void;
-	/** close stdin; a second call is a no-op */
-	end: () => void;
-	/** kill the channel's whole process group */
-	kill: () => void;
-	stdout: ReadableStream<Uint8Array>;
-	stderr: ReadableStream<Uint8Array>;
-	exited: Promise<number>;
-};
-
-export type ChannelSpawn = (argv: readonly string[], env: Record<string, string | undefined>) => ChannelProc;
-
-/** after SIGTERM, a group still alive this long gets SIGKILL */
-const KILL_GRACE_MS = 5_000;
-
-function signalGroup(pid: number, signal: NodeJS.Signals): boolean {
-	try {
-		process.kill(-pid, signal);
-		return true;
-	} catch {
-		// ESRCH: the group is gone already
-		return false;
-	}
-}
-
-/** A real channel: its own process group (`detached`), so a kill reaches every process the command started. */
-export const bunChannel: ChannelSpawn = (argv, env) => {
-	const proc = Bun.spawn([...argv], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env, detached: true });
-	let stdinOpen = true;
-	return {
-		write: (chunk) => {
-			if (!stdinOpen) return;
-			try {
-				void Promise.resolve(proc.stdin.write(chunk)).catch(() => undefined);
-			} catch {
-				stdinOpen = false;
-			}
-		},
-		end: () => {
-			if (!stdinOpen) return;
-			stdinOpen = false;
-			try {
-				void Promise.resolve(proc.stdin.end()).catch(() => undefined);
-			} catch {
-				// already closed
-			}
-		},
-		kill: () => {
-			if (!signalGroup(proc.pid, "SIGTERM")) return;
-			setTimeout(() => signalGroup(proc.pid, "SIGKILL"), KILL_GRACE_MS).unref();
-		},
-		stdout: proc.stdout,
-		stderr: proc.stderr,
-		exited: proc.exited,
-	};
-};
+export {
+	bunChannel,
+	type ChannelProc,
+	type ChannelSpawn,
+	channelCommand,
+	DRAIN_GRACE_MS,
+	openProblem,
+} from "./channels";
 
 /** The transport the uplink needs from a WebSocket: send (dropped once closed), close, and three events. */
 export type UplinkSocket = {
 	send: (frame: string | Uint8Array) => void;
+	/** bytes `send` has taken that are not on the wire yet */
+	bufferedAmount: () => number;
 	close: (code: number, reason: string) => void;
 	on: (handlers: {
 		open: () => void;
@@ -115,6 +65,7 @@ export const webSocketConnect: Connect = (url, headers) => {
 		send: (frame) => {
 			if (ws.readyState === WebSocket.OPEN) ws.send(frame);
 		},
+		bufferedAmount: () => ws.bufferedAmount,
 		close: (code, reason) => ws.close(code, reason),
 		on: (h) => {
 			ws.onopen = () => h.open();
@@ -159,6 +110,10 @@ export type UplinkOptions = {
 	log?: (line: string) => void;
 	/** after a channel's leader exits, how long its output may drain (default {@link DRAIN_GRACE_MS}) */
 	drainGraceMs?: number;
+	/** the poll while a channel's output waits for leave to be sent (default `Bun.sleep`) */
+	poll?: Sleep;
+	/** serve laptops over the tailnet when the policy says so (left out: this uplink never does, nor says it can) */
+	direct?: DirectOptions;
 	/** aborting closes the uplink (1000) and ends its channels */
 	signal?: AbortSignal;
 };
@@ -167,67 +122,8 @@ export function uplinkUrl(relayUrl: string): string {
 	return `${relayUrl.replace(/\/+$/, "")}/v1/hosts/uplink`;
 }
 
-/**
- * The channel's argv and env: the relay's owner as a flag (`hostOwnerEnv`, org kept), its command line where sshd
- * would put it, and the relay channel env ({@link relayChannelEnv}: capacity on) laid over last so nothing in the
- * uplink's own env can turn it off.
- */
-export function channelCommand(
-	self: readonly string[],
-	env: Record<string, string | undefined>,
-	owner: RelayOwner,
-	cmd: readonly string[]
-): { argv: string[]; env: Record<string, string | undefined> } {
-	return {
-		argv: [...self, "__host-serve", "--relay-owner", hostOwnerEnv(hostOwnerFromRelay(owner))],
-		env: relayChannelEnv({ ...env, SSH_ORIGINAL_COMMAND: cmd.map(shellQuote).join(" ") }),
-	};
-}
-
-/** Why an `open` is refused, in words about the caller's own request only (no other owner, path or count). */
-export function openProblem(
-	cmd: readonly string[],
-	owner: RelayOwner | undefined,
-	organizationId: string
-): string | undefined {
-	if (owner === undefined || !sameRelayOwner(hostOwnerFromRelay({ ...owner, org: organizationId }), owner)) {
-		return "refused: your organization does not match this runner's";
-	}
-	const bytes = cmd.reduce((sum, word) => sum + Buffer.byteLength(word, "utf8"), 0);
-	if (cmd.length > RELAY_LIMITS.maxCmdWords || bytes > RELAY_LIMITS.maxCmdBytes) {
-		return `refused: command too long (at most ${RELAY_LIMITS.maxCmdWords} words, ${RELAY_LIMITS.maxCmdBytes} bytes)`;
-	}
-	return undefined;
-}
-
-/** after a channel's leader exits, how long its output may still drain before the readers are cut */
-export const DRAIN_GRACE_MS = 2_000;
-
-/** Forward a stream until it ends or `stop` settles (then the reader is cancelled, whatever still holds the pipe). */
-async function pump(
-	stream: ReadableStream<Uint8Array>,
-	send: (chunk: Uint8Array) => void,
-	stop: Promise<void>
-): Promise<void> {
-	const reader = stream.getReader();
-	const stopped = stop.then(() => ({ done: true as const, value: undefined }));
-	try {
-		for (;;) {
-			const next = await Promise.race([reader.read(), stopped]);
-			if (next.done) break;
-			send(next.value);
-		}
-	} catch {
-		// the stream broke with its process: nothing more to forward
-	} finally {
-		reader.cancel().catch(() => undefined);
-	}
-}
-
 /** How one connection ended: the relay's close code, or a relay too old to talk to. */
 export type UplinkEnd = { kind: "closed"; code: number } | { kind: "old-relay"; proto: number };
-
-type Channel = { proc: ChannelProc; user: string; stdinOpen: boolean };
 
 /** a relay `hello` whose proto the codec refused because it is below ours */
 function oldRelayProto(text: string): number | undefined {
@@ -245,7 +141,16 @@ function oldRelayProto(text: string): number | undefined {
 /** One uplink connection: hello, stats, policy and channels until it closes. */
 export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 	const channels = new Map<number, Channel>();
-	const self = o.self ?? selfCommand();
+	/** one for the socket, which every channel shares */
+	const pace = pacer();
+	const table = createChannelTable({
+		self: o.self ?? selfCommand(),
+		env: o.env,
+		organizationId: o.organizationId,
+		...(o.spawn ? { spawn: o.spawn } : {}),
+		...(o.drainGraceMs !== undefined ? { drainGraceMs: o.drainGraceMs } : {}),
+		...(o.poll ? { poll: o.poll } : {}),
+	});
 	const schedule = o.schedule ?? realSchedule;
 	const random = o.random ?? Math.random;
 	const socket = (o.connect ?? webSocketConnect)(uplinkUrl(o.relayUrl), { Authorization: `Bearer ${o.hostToken}` });
@@ -260,6 +165,10 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		send(encodeData(STREAM.stderr, ch, new TextEncoder().encode(`warden host uplink: ${reason}\n`)));
 		control({ t: "exit", ch, code: 2 });
 	};
+
+	const direct = o.direct
+		? createDirect({ ...o.direct, table, control, schedule, ...(o.log ? { log: o.log } : {}) })
+		: undefined;
 
 	const beat = async () => {
 		cancelStat = undefined;
@@ -277,45 +186,22 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		if (open) cancelStat = schedule(() => void beat(), nextStatDelayMs(random));
 	};
 
-	const userChannels = (user: string) => [...channels.values()].filter((c) => c.user === user).length;
-
 	const start = (ch: number, owner: RelayOwner, cmd: readonly string[]) => {
-		const run = channelCommand(self, o.env, owner, cmd);
-		let proc: ChannelProc;
 		try {
-			proc = (o.spawn ?? bunChannel)(run.argv, run.env);
+			const channel = table.start({
+				owner,
+				cmd,
+				link: { ch, send, open: () => open, backlog: () => socket.bufferedAmount(), pace },
+				onExit: (code) => {
+					if (channels.get(ch) === channel) channels.delete(ch);
+					control({ t: "exit", ch, code });
+				},
+			});
+			channels.set(ch, channel);
 		} catch (e) {
-			channels.delete(ch);
 			o.log?.(`channel ${ch} did not start: ${e instanceof Error ? e.message : String(e)}`);
 			control({ t: "exit", ch, code: 255 });
-			return;
 		}
-		const channel: Channel = { proc, user: owner.user, stdinOpen: true };
-		channels.set(ch, channel);
-		const exited = proc.exited.then((code) => {
-			// a process the command left behind (a served driver) must not hold the channel open
-			proc.kill();
-			return code;
-		});
-		const grace = exited.then(() => new Promise<void>((r) => setTimeout(r, o.drainGraceMs ?? DRAIN_GRACE_MS)));
-		const out = pump(
-			proc.stdout,
-			(c) => {
-				for (const frame of dataFrames(STREAM.stdout, ch, c)) send(frame);
-			},
-			grace
-		);
-		const err = pump(
-			proc.stderr,
-			(c) => {
-				for (const frame of dataFrames(STREAM.stderr, ch, c)) send(frame);
-			},
-			grace
-		);
-		void Promise.all([exited, out, err]).then(([code]) => {
-			if (channels.get(ch) === channel) channels.delete(ch);
-			control({ t: "exit", ch, code });
-		});
 	};
 
 	const onOpen = (ch: number | undefined, owner: RelayOwner | undefined, cmd: readonly string[]) => {
@@ -324,52 +210,27 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 			o.log?.(`open on live channel ${ch} dropped`);
 			return;
 		}
-		const problem = openProblem(cmd, owner, o.organizationId);
+		const problem = table.refusal(owner, cmd);
 		if (problem !== undefined || owner === undefined) {
 			refuse(ch, problem ?? "refused");
-			return;
-		}
-		if (channels.size >= RELAY_LIMITS.maxChannelsPerHost) {
-			refuse(ch, "refused: this runner has no free channel now, try again shortly");
-			return;
-		}
-		if (userChannels(owner.user) >= RELAY_LIMITS.maxChannelsPerUser) {
-			refuse(ch, `refused: you have ${RELAY_LIMITS.maxChannelsPerUser} channels open on this runner already`);
 			return;
 		}
 		start(ch, owner, cmd);
 	};
 
-	const kill = (channel: Channel) => {
-		try {
-			channel.proc.kill();
-		} catch {
-			// gone already
-		}
-	};
-
-	const endStdin = (ch: number | undefined) => {
-		const channel = ch === undefined ? undefined : channels.get(ch);
-		if (channel === undefined || !channel.stdinOpen) return;
-		channel.stdinOpen = false;
-		try {
-			channel.proc.end();
-		} catch {
-			// stdin already gone
-		}
-	};
-
-	/** the relay ended this channel (caller gone, runner paused): its whole group goes */
-	const endChannel = (ch: number | undefined) => {
-		const channel = ch === undefined ? undefined : channels.get(ch);
-		if (channel !== undefined) kill(channel);
-	};
+	const channelOf = (ch: number | undefined) => (ch === undefined ? undefined : channels.get(ch));
 
 	const onControl = (frame: RelayControl) => {
 		if (frame.t === "open") onOpen(frame.ch, frame.owner, frame.cmd);
-		else if (frame.t === "eof") endStdin(frame.ch);
-		else if (frame.t === "exit") endChannel(frame.ch);
-		else if (frame.t === "policy") o.onPolicy?.(frame);
+		else if (frame.t === "eof") channelOf(frame.ch)?.eof();
+		// the relay ended this channel (caller gone, runner paused)
+		else if (frame.t === "exit") channelOf(frame.ch)?.end();
+		else if (frame.t === "flow") channelOf(frame.ch)?.hold(!frame.send);
+		else if (frame.t === "policy") {
+			o.onPolicy?.(frame);
+			direct?.policy(frame);
+		} else if (frame.t === "direct-grant" || frame.t === "direct-deny" || frame.t === "direct-end")
+			direct?.frame(frame);
 		else if (frame.t === "hello") o.log?.(`relay speaks protocol ${frame.proto}`);
 	};
 
@@ -389,13 +250,7 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 	const onBinary = (bytes: Uint8Array) => {
 		const data = decodeData(bytes);
 		if (data?.stream !== STREAM.stdin) return;
-		const channel = channels.get(data.ch);
-		if (channel === undefined || !channel.stdinOpen) return;
-		try {
-			channel.proc.write(data.payload);
-		} catch {
-			channel.stdinOpen = false;
-		}
+		void channels.get(data.ch)?.write(data.payload);
 	};
 
 	const onAbort = () => socket.close(1000, "stopped");
@@ -405,7 +260,13 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 			open: () => {
 				open = true;
 				o.log?.(`uplink to ${new URL(o.relayUrl).host} open`);
-				control({ t: "hello", proto: RELAY_PROTO, ...o.hello, caps: [...HOST_CAPS] });
+				control({
+					t: "hello",
+					proto: RELAY_PROTO,
+					...o.hello,
+					caps: direct ? [...HOST_CAPS, DIRECT_CAP] : [...HOST_CAPS],
+				});
+				direct?.start();
 				void beat();
 			},
 			message: (data) => {
@@ -417,7 +278,8 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 				cancelStat?.();
 				cancelStat = undefined;
 				o.signal?.removeEventListener("abort", onAbort);
-				for (const channel of channels.values()) kill(channel);
+				direct?.close();
+				table.endAll();
 				channels.clear();
 				resolve(ending ?? { kind: "closed", code });
 			},

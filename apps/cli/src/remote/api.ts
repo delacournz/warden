@@ -7,6 +7,7 @@ import type {
 	DeviceBilling,
 	DeviceCode,
 	DeviceTokenPoll,
+	DirectTicket,
 	LedgerEntry,
 	LedgerKind,
 	LedgerPage,
@@ -68,6 +69,8 @@ export type WardenApi = {
 	createTopup: (amountUsd: number) => AsyncResult<Topup, ApiError>;
 	/** Macs reachable through the relay: self-hosted ones on `warden host serve --uplink`, and hosted ones */
 	listHosts: () => AsyncResult<RelayHost[], ApiError>;
+	/** `machine` as on a relayed dial, so leases keep their owner whichever way the runner is reached */
+	createDirectTicket: (hostId: string, machine: string) => AsyncResult<DirectTicket, ApiError>;
 };
 
 /** `organization` (id or slug) is sent as `X-Warden-Organization` with a token: the org this call acts for. */
@@ -345,9 +348,18 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 		...(relayUrl !== undefined ? { relayUrl } : {}),
 		...(capacity !== undefined ? { capacity } : {}),
 		...(policy !== undefined ? { policy } : {}),
+		...(value.network === "tailnet" ? { network: value.network } : {}),
 		...(version !== undefined ? { version } : {}),
 		...(typeof expiresAt === "number" ? { expiresAt } : {}),
 	};
+}
+
+function parseDirectTicket(value: unknown): DirectTicket | undefined {
+	if (!isRecord(value)) return undefined;
+	const { ticket, directUrl } = value;
+	const expiresAt = Date.parse(str(value.expiresAt) ?? "");
+	if (typeof ticket !== "string" || typeof directUrl !== "string" || Number.isNaN(expiresAt)) return undefined;
+	return { ticket, expiresAt, directUrl };
 }
 
 export function createWardenApi(options: WardenApiOptions): WardenApi {
@@ -457,6 +469,10 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 				if (!Array.isArray(b)) return undefined;
 				// a runner this build cannot read (a status it does not know) is left out, not the whole list
 				return b.map(parseRelayHost).filter((h) => h !== undefined);
+			}),
+		createDirectTicket: (hostId, machine) =>
+			call("POST", `/v1/hosts/${encodeURIComponent(hostId)}/direct-tickets`, parseDirectTicket, undefined, {
+				"x-warden-machine": machine,
 			}),
 		listDevices: () =>
 			call("GET", "/v1/devices", (b) => {

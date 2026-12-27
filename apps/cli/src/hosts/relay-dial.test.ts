@@ -9,6 +9,7 @@ import {
 	relayFailureFromError,
 	relayFailureLine,
 	relayFailureOfFrame,
+	relayKindOfCopy,
 } from "./relay-dial";
 import { RELAY_LIMITS } from "./relay-protocol";
 
@@ -20,6 +21,7 @@ class FakeSocket {
 	sent: string[] = [];
 	binarySent = 0;
 	binarySizes: number[] = [];
+	bufferedAmount = 0;
 	onopen: (() => void) | null = null;
 	onmessage: ((e: { data: unknown }) => void) | null = null;
 	onerror: (() => void) | null = null;
@@ -43,7 +45,8 @@ class FakeSocket {
 function dialWith(
 	socket: FakeSocket | FakeSocket[],
 	url = "wss://relay.test/v1/hosts/h1/dial",
-	stdin?: ReadableStream<Uint8Array>
+	stdin?: ReadableStream<Uint8Array>,
+	sleep?: (ms: number) => Promise<void>
 ) {
 	const sockets = Array.isArray(socket) ? [...socket] : [socket];
 	const err: string[] = [];
@@ -58,6 +61,7 @@ function dialWith(
 		out: () => {},
 		err: (c) => err.push(decoder.decode(c)),
 		restartRetryMs: 1,
+		...(sleep !== undefined ? { sleep } : {}),
 		connect: (u) => {
 			connects.push(u);
 			return sockets.shift() as unknown as WebSocket;
@@ -113,6 +117,7 @@ describe("relay failures", () => {
 			[{ code: "HOST_OFFLINE", message: "the host is paused by an organization admin" }, "offline"],
 			[{ code: "HOST_PAUSED", message: "anything" }, "paused"],
 			[{ code: "HOST_EXPIRED", message: "session over" }, "expired"],
+			[{ code: "HOST_DIRECT_ONLY", message: "anything" }, "direct-only"],
 			[{ code: "RELAY", message: "you have 8 channels open on this host" }, "relay"],
 			[{ code: "RELAY", message: "the relay is restarting; try again" }, "relay"],
 		];
@@ -160,6 +165,36 @@ describe("relay failures", () => {
 		expect(line.endsWith("\n")).toBe(true);
 		expect(parseRelayFailureLine(`some noise\n${line}`)).toEqual({ kind: "paused", message: copy({ kind: "paused" }) });
 		expect(parseRelayFailureLine("ssh: connect to host x port 22: Connection refused")).toBeUndefined();
+	});
+
+	test("every failure round-trips: its line and its bare copy both read back as its kind", () => {
+		const all: { [K in RelayFailure["kind"]]: Extract<RelayFailure, { kind: K }> } = {
+			offline: { kind: "offline" },
+			paused: { kind: "paused" },
+			"no-access": { kind: "no-access" },
+			session: { kind: "session" },
+			expired: { kind: "expired" },
+			unreachable: { kind: "unreachable", where: "relay.test" },
+			closed: { kind: "closed", code: 1006 },
+			"bad-relay-url": {
+				kind: "bad-relay-url",
+				why: "the runner's relay address is not usable (x); nothing was dialled",
+			},
+			"direct-only": { kind: "direct-only" },
+			"tailnet-down": { kind: "tailnet-down" },
+			"tailnet-off": { kind: "tailnet-off" },
+			"tailnet-unreachable": { kind: "tailnet-unreachable", port: 47_600 },
+			"bad-direct-url": { kind: "bad-direct-url" },
+			ticket: { kind: "ticket", why: "rate limited" },
+			runner: { kind: "runner", message: "this runner is busy" },
+			relay: { kind: "relay", message: "busy" },
+		};
+		for (const failure of Object.values(all)) {
+			const message = relayFailureCopy(failure);
+			expect(message).not.toContain("\n");
+			expect(parseRelayFailureLine(relayFailureLine(failure))).toEqual({ kind: failure.kind, message });
+			expect(relayKindOfCopy(message)).toBe(failure.kind);
+		}
 	});
 });
 
@@ -335,5 +370,126 @@ describe("dialRelay", () => {
 		c.onmessage?.({ data: offline });
 		expect(await first.done).toBe(RELAY_FAILED);
 		expect(first.err.join("")).toContain("relay[offline]: the runner is offline");
+	});
+});
+
+const MIB = 1024 * 1024;
+
+/** A sleep that resolves only when the test says so, so a waiting sender is stepped one poll at a time. */
+function polls() {
+	const waiting: (() => void)[] = [];
+	let count = 0;
+	return {
+		sleep: () => {
+			count++;
+			return new Promise<void>((resolve) => waiting.push(resolve));
+		},
+		count: () => count,
+		tick: async () => {
+			for (const wake of waiting.splice(0)) wake();
+			await Bun.sleep(2);
+		},
+	};
+}
+
+const threeChunks = (bytes = 10) =>
+	new ReadableStream<Uint8Array>({
+		start: (c) => {
+			for (let i = 0; i < 3; i++) c.enqueue(new Uint8Array(bytes));
+			c.close();
+		},
+	});
+
+const flow = (send: boolean) => ({ data: JSON.stringify({ t: "flow", send }) });
+const exit = { data: JSON.stringify({ t: "exit", code: 0 }) };
+const eofSent = (socket: FakeSocket) => socket.sent.some((f) => f.includes('"eof"'));
+
+/** An upload that the relay has told to wait before its first chunk. */
+async function heldUpload(sockets: FakeSocket | FakeSocket[] = new FakeSocket()) {
+	const socket = Array.isArray(sockets) ? (sockets[0] as FakeSocket) : sockets;
+	const clock = polls();
+	const dial = dialWith(sockets, undefined, threeChunks(), clock.sleep);
+	socket.open();
+	socket.onmessage?.(flow(false));
+	await Bun.sleep(5);
+	return { socket, clock, dial };
+}
+
+describe("an upload and the relay's flow control", () => {
+	test("nothing is sent while the relay holds the channel; it carries on when released", async () => {
+		const { socket, clock, dial } = await heldUpload();
+		await clock.tick();
+		expect(socket.binarySent).toBe(0);
+		expect(eofSent(socket)).toBe(false);
+		socket.onmessage?.(flow(true));
+		await clock.tick();
+		expect(socket.binarySent).toBe(3);
+		expect(eofSent(socket)).toBe(true);
+		socket.onmessage?.(exit);
+		expect(await dial.done).toBe(0);
+	});
+
+	test("it waits while its own socket has more than 1 MiB unsent", async () => {
+		const socket = new FakeSocket();
+		socket.bufferedAmount = MIB + 1;
+		const clock = polls();
+		const dial = dialWith(socket, undefined, threeChunks(), clock.sleep);
+		socket.open();
+		await Bun.sleep(5);
+		expect(socket.binarySent).toBe(0);
+		socket.bufferedAmount = MIB;
+		await clock.tick();
+		expect(socket.binarySent).toBe(3);
+		socket.onmessage?.(exit);
+		expect(await dial.done).toBe(0);
+	});
+
+	// an in-memory or cached stdin resolves in microtasks, which run ahead of anything the socket has received
+	test("a frame the socket already has is read before the next data frame goes", async () => {
+		const socket = new FakeSocket();
+		const clock = polls();
+		const send = socket.send.bind(socket);
+		socket.send = (data) => {
+			send(data);
+			if (typeof data !== "string" && socket.binarySent === 1) setImmediate(() => socket.onmessage?.(flow(false)));
+		};
+		const dial = dialWith(socket, undefined, threeChunks(600 * 1024), clock.sleep);
+		socket.open();
+		await Bun.sleep(5);
+		expect(socket.binarySent).toBe(1);
+		socket.onmessage?.(flow(true));
+		await clock.tick();
+		await Bun.sleep(5);
+		expect(socket.binarySent).toBe(3);
+		socket.onmessage?.(exit);
+		expect(await dial.done).toBe(0);
+	});
+
+	test("an exit or a close while held ends the wait", async () => {
+		for (const end of ["exit", "close"] as const) {
+			const { socket, clock, dial } = await heldUpload();
+			if (end === "exit") socket.onmessage?.(exit);
+			else socket.onclose?.({ code: 1006 });
+			expect(await dial.done).toBe(end === "exit" ? 0 : RELAY_FAILED);
+			await clock.tick();
+			const polled = clock.count();
+			await clock.tick();
+			expect(clock.count()).toBe(polled);
+			expect(socket.binarySent).toBe(0);
+		}
+	});
+
+	test("a relay restart while still held retries with every byte", async () => {
+		const second = new FakeSocket();
+		const { socket, clock, dial } = await heldUpload([new FakeSocket(), second]);
+		socket.onclose?.({ code: 1012 });
+		for (let i = 0; i < 50 && second.onopen === null; i++) await Bun.sleep(2);
+		second.open();
+		await clock.tick();
+		await Bun.sleep(5);
+		expect(second.binarySizes).toEqual([15, 15, 15]);
+		expect(socket.binarySent).toBe(0);
+		second.onmessage?.(exit);
+		expect(await dial.done).toBe(0);
 	});
 });

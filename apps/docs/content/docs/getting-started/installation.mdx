@@ -80,7 +80,19 @@ While working on warden itself, `bun run cli:link` points `~/.local/bin/warden` 
 
 ## Windows via WSL2 and a remote Mac
 
-warden has no native Windows build. From a Windows PC, you run the Linux build inside WSL2 and lease iOS simulators on a Mac you reach over ssh (same LAN or tailnet), and `warden view` opens the Windows desktop viewer.
+warden has no native Windows build. From a Windows PC, you run the Linux build inside WSL2 and lease iOS simulators on a Mac somewhere else, and `warden view` opens the Windows desktop viewer.
+
+If your organization has a [runner](/docs/sims/hosts), signing in is the only setup:
+
+```bash
+# in WSL2 (Ubuntu), x64
+npm i -g @delacour/warden && warden install
+warden login
+warden claim ios                            # on your organization's least busy runner
+warden view                                 # the Windows viewer, live over WebRTC
+```
+
+With no runner yet, `warden claim ios` walks you through adding one. To use a Mac you reach over ssh (same LAN or tailnet) instead:
 
 ```bash
 # in WSL2 (Ubuntu), x64

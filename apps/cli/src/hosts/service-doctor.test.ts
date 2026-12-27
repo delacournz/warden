@@ -4,7 +4,7 @@ import { fakeExec, type TestContext, testContext } from "../testing";
 import { saveEnrollment, writeCredential } from "./enroll-store";
 import { saveStatSent } from "./policy";
 import { installService } from "./service";
-import { autoLoginCheck, remoteLoginCheck, sleepCheck } from "./service-doctor";
+import { autoLoginCheck, remoteLoginCheck, sleepCheck, tailnetCheck } from "./service-doctor";
 
 const PMSET_SLEEPS = `System-wide power settings:
 Currently in use:
@@ -68,6 +68,35 @@ describe("checks from fixtures", () => {
 			ok: true,
 			detail: "off",
 		});
+	});
+});
+
+describe("the tailnet check", () => {
+	const up = { kind: "up", ip: "100.101.102.103" } as const;
+	const on = { listening: true, port: 47_600, problem: null } as const;
+
+	test("not Tailscale only: never a failure or a warning", () => {
+		for (const found of [up, { kind: "down" }, { kind: "not-installed" }, { kind: "unknown" }] as const) {
+			const check = tailnetCheck(false, found, undefined);
+			expect(check.ok).toBe(true);
+			expect(check.warning).toBeUndefined();
+		}
+	});
+
+	test("Tailscale only: says what keeps laptops out", () => {
+		expect(tailnetCheck(true, up, on)).toEqual({
+			name: "tailnet",
+			ok: true,
+			detail: "Tailscale only, listening on 100.101.102.103:47600",
+		});
+		expect(tailnetCheck(true, { kind: "down" }, on)).toMatchObject({ ok: false });
+		expect(tailnetCheck(true, { kind: "not-installed" }, on)).toMatchObject({ ok: false });
+		expect(tailnetCheck(true, { kind: "unknown" }, on)).toMatchObject({ ok: true, warning: true });
+		expect(tailnetCheck(true, up, { ...on, listening: false, problem: "cannot-listen" })).toMatchObject({
+			ok: false,
+			detail: expect.stringContaining("WARDEN_DIRECT_PORT"),
+		});
+		expect(tailnetCheck(true, up, undefined)).toMatchObject({ ok: false });
 	});
 });
 
@@ -192,7 +221,7 @@ describe("warden host doctor (no name)", () => {
 		saveStatSent(ctx.store(), ctx.now() - 1_000);
 		expect(await createHostCommand(deps).run(ctx)).toBe(0);
 		const doc = JSON.parse(ctx.stdout.join(""));
-		expect(doc.checks.map((c: { name: string }) => c.name)).toEqual(["enrollment", "uplink"]);
+		expect(doc.checks.map((c: { name: string }) => c.name)).toEqual(["enrollment", "uplink", "tailnet"]);
 	});
 
 	test("service not running fails the doctor", async () => {

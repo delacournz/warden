@@ -11,6 +11,7 @@ import type { RelayHost } from "../remote/api.types";
 import { currentBuild } from "../update/build-info";
 import { AUTO_HOST, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
 import { dialUrl, parseRelayFailureLine, RELAY_FAILED, type RelayFailureKind, relayKindOfCopy } from "./relay-dial";
+import { learnNetwork } from "./runner-network";
 import { classifySshFailure, sshArgv } from "./ssh";
 
 /**
@@ -28,7 +29,7 @@ export type RunOnHostOptions = {
 	signal?: AbortSignal;
 };
 
-/** The claim code (so the exit code) each relay failure carries. Only `unreachable` is retried. */
+/** The claim code (so the exit code) each relay failure carries. Only `unreachable` and `ticket` are retried. */
 type RelayClaimCode = "HOST_AUTH" | "HOST_UNKNOWN" | "HOST_UNREACHABLE";
 const RELAY_CLAIM_CODES: readonly RelayClaimCode[] = ["HOST_AUTH", "HOST_UNKNOWN", "HOST_UNREACHABLE"];
 const RELAY_FAILURE_CODE: Record<RelayFailureKind, RelayClaimCode> = {
@@ -40,6 +41,13 @@ const RELAY_FAILURE_CODE: Record<RelayFailureKind, RelayClaimCode> = {
 	unreachable: "HOST_UNREACHABLE",
 	closed: "HOST_UNREACHABLE",
 	"bad-relay-url": "HOST_UNREACHABLE",
+	"direct-only": "HOST_UNREACHABLE",
+	"tailnet-down": "HOST_UNREACHABLE",
+	"tailnet-off": "HOST_UNREACHABLE",
+	"tailnet-unreachable": "HOST_UNREACHABLE",
+	"bad-direct-url": "HOST_UNREACHABLE",
+	ticket: "HOST_UNREACHABLE",
+	runner: "HOST_UNREACHABLE",
 	relay: "HOST_UNREACHABLE",
 };
 
@@ -71,7 +79,7 @@ export function hostRefused(text: string): string {
 export function isRetryableHostFailure(error: string): boolean {
 	if (!error.startsWith("HOST_UNREACHABLE:")) return false;
 	const relayed = relayFailureOf(error);
-	return relayed === undefined || relayed.kind === "unreachable";
+	return relayed === undefined || relayed.kind === "unreachable" || relayed.kind === "ticket";
 }
 
 /**
@@ -236,9 +244,11 @@ async function signedIn(ctx: CommandContext): Promise<Result<Authed>> {
 	return authedApi(ctx);
 }
 
+const unlistedMessage = (why: string): string => `your organization's runners: ${why}`;
+
 async function listRunners(authed: Authed): Promise<Result<RelayHost[]>> {
 	const listed = await authed.api.listHosts();
-	return listed.success ? ok(listed.data) : err(`your organization's runners: ${listed.error.message}`);
+	return listed.success ? ok(listed.data) : err(unlistedMessage(listed.error.message));
 }
 
 /** Record `runner` as `name` (relay URL checked first: a bad one is refused, nothing written). */
@@ -288,7 +298,13 @@ export async function resolveHost(ctx: CommandContext, name: string): Promise<Re
 }
 
 /** Why `--host auto` found no runner: `HOST_UNKNOWN` (not signed in, runners not listed, as for `--host <name>`), `NO_CAPACITY` (none can take the device), else uncoded. */
-export type AutoHostError = { message: string; code?: "HOST_UNKNOWN" | "NO_CAPACITY" };
+export type AutoHostError = { message: string; code?: "HOST_UNKNOWN" | "NO_CAPACITY"; why: AutoHostWhy };
+
+/**
+ * `session`: the login has expired. `unlisted`: not signed in, or the runners could not be read. `no-runners`: the organization has none this member may
+ * use. `none-free`: it has some, none can take the device now. `unusable`: the picked one cannot be recorded or dialled.
+ */
+export type AutoHostWhy = "session" | "unlisted" | "no-runners" | "none-free" | "unusable";
 
 /** The runner-side hints (`NO_CAPACITY`'s and `HOST_UNKNOWN`'s own are about one host). */
 const AUTO_HINT: Record<NonNullable<AutoHostError["code"]>, string> = {
@@ -321,20 +337,27 @@ export async function resolveAutoHost(
 	ctx: CommandContext,
 	platform: Platform
 ): Promise<Result<ResolvedHost, AutoHostError>> {
-	const fail = (message: string, code?: AutoHostError["code"]): ErrorResult<AutoHostError> => ({
+	const fail = (why: AutoHostWhy, message: string, code?: AutoHostError["code"]): ErrorResult<AutoHostError> => ({
 		success: false,
-		error: code === undefined ? { message } : { message, code },
+		error: code === undefined ? { message, why } : { message, code, why },
 	});
 	const authed = await signedIn(ctx);
 	if (!authed.success)
-		return fail(`--host ${AUTO_HOST} picks one of your organization's runners: ${authed.error}`, "HOST_UNKNOWN");
-	const runners = await listRunners(authed.data);
-	if (!runners.success) return fail(runners.error, "HOST_UNKNOWN");
+		return fail(
+			"unlisted",
+			`--host ${AUTO_HOST} picks one of your organization's runners: ${authed.error}`,
+			"HOST_UNKNOWN"
+		);
+	const runners = await authed.data.api.listHosts();
+	if (!runners.success) {
+		const why = runners.error.kind === "unauthorized" ? "session" : "unlisted";
+		return fail(why, unlistedMessage(runners.error.message), "HOST_UNKNOWN");
+	}
 	const picked = pickAutoRunner(runners.data, platform);
 	if (picked.kind === "none") {
-		if (picked.reasons.length === 0) return fail(runnerList([]), "NO_CAPACITY");
+		if (picked.reasons.length === 0) return fail("no-runners", runnerList([]), "NO_CAPACITY");
 		const why = picked.reasons.map((r) => `${r.name}: ${r.why}`).join("; ");
-		return fail(`no runner can take an ${platform} device now: ${why}`, "NO_CAPACITY");
+		return fail("none-free", `no runner can take an ${platform} device now: ${why}`, "NO_CAPACITY");
 	}
 	const runner = picked.host;
 	const store = ctx.store();
@@ -344,6 +367,7 @@ export async function resolveAutoHost(
 		if (pinned.relay.relayUrl === undefined && runner.relayUrl !== undefined) {
 			putHost(store, { ...pinned, relay: { ...pinned.relay, relayUrl: runner.relayUrl } });
 		}
+		learnNetwork(store, { apiUrl: authed.data.apiUrl, hostId: runner.id }, runner.network);
 		const host = getHost(store, pinned.name) ?? pinned;
 		return ok({ host, note: `--host ${AUTO_HOST}: using runner ${runner.name} (here ${host.name})` });
 	}
@@ -351,9 +375,10 @@ export async function resolveAutoHost(
 	const name = [runner.name, `${runner.name}.relay`, `${runner.name}.${runner.id.slice(0, 8)}`].find(
 		(n) => getHost(store, n) === undefined
 	);
-	if (name === undefined) return fail(`${runner.name}: every local name for this runner is taken; warden host ls`);
+	if (name === undefined)
+		return fail("unusable", `${runner.name}: every local name for this runner is taken; warden host ls`);
 	const recorded = await recordRunner(ctx, name, runner, authed.data);
-	if (!recorded.success) return fail(recorded.error);
+	if (!recorded.success) return fail("unusable", recorded.error);
 	return ok({ host: recorded.data, note: `--host ${AUTO_HOST}: using runner ${name}` });
 }
 

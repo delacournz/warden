@@ -36,7 +36,9 @@ function fakeSocket() {
 	const sent: (string | Uint8Array)[] = [];
 	let handlers: Parameters<UplinkSocket["on"]>[0] | undefined;
 	let closed: { code: number; reason: string } | undefined;
+	const unsent = { bytes: 0 };
 	const socket: UplinkSocket = {
+		bufferedAmount: () => unsent.bytes,
 		send: (frame) => {
 			if (closed === undefined) sent.push(frame);
 		},
@@ -52,6 +54,14 @@ function fakeSocket() {
 	return {
 		socket,
 		sent,
+		unsent,
+		stdoutOn: (ch: number) =>
+			sent
+				.filter((f): f is Uint8Array => typeof f !== "string")
+				.map((f) => decodeData(f))
+				.filter((d) => d?.ch === ch && d.stream === STREAM.stdout)
+				.map((d) => new TextDecoder().decode(d?.payload))
+				.join(""),
 		closedBy: () => closed,
 		open: () => handlers?.open(),
 		control: (frame: RelayControl | object) => handlers?.message(JSON.stringify(frame)),
@@ -369,7 +379,8 @@ describe("open", () => {
 		const text = Array.from({ length: 300_000 }, (_, i) => `${i}\n`).join("") + "x".repeat(RELAY_LIMITS.maxFrameBytes);
 		h.stub.procs[0]?.stdoutWrite(text);
 		h.stub.procs[0]?.exit(0);
-		await flush();
+		// each MiB after the first takes a timer turn
+		for (let i = 0; i < 50 && !h.controls().some((c) => c?.t === "exit"); i++) await Bun.sleep(2);
 		const frames = h.sent.filter((f): f is Uint8Array => typeof f !== "string");
 		expect(frames.length).toBeGreaterThan(1);
 		expect(Math.max(...frames.map((f) => f.byteLength))).toBeLessThanOrEqual(RELAY_LIMITS.maxFrameBytes);
@@ -658,4 +669,93 @@ describe("runUplink", () => {
 
 test("encodeControl round trip of what the uplink sends (sanity)", () => {
 	expect(decodeControl(encodeControl({ t: "exit", ch: 3, code: 2 }))).toEqual({ t: "exit", ch: 3, code: 2 });
+});
+
+describe("output and the relay's flow control", () => {
+	/** long enough for a waiting pump to poll a few times */
+	const settle = () => Bun.sleep(40);
+	const flow = (h: Harness, ch: number, send: boolean) => h.control({ t: "flow", ch, send });
+
+	async function twoChannels(over: Partial<UplinkOptions> = {}) {
+		const h = harness(over);
+		h.open();
+		open(h, 1);
+		open(h, 2);
+		await flush();
+		const [first, second] = h.stub.procs;
+		if (!first || !second) throw new Error("no channels");
+		return { h, first, second };
+	}
+
+	test("a held channel sends nothing until released; the others are not held", async () => {
+		const { h, first, second } = await twoChannels();
+		flow(h, 1, false);
+		first.stdoutWrite("held");
+		second.stdoutWrite("free");
+		await settle();
+		expect([h.stdoutOn(1), h.stdoutOn(2)]).toEqual(["", "free"]);
+		flow(h, 1, true);
+		await settle();
+		expect(h.stdoutOn(1)).toBe("held");
+		h.relayClose(1000);
+	});
+
+	test("it waits while the uplink's own socket has more than 1 MiB unsent", async () => {
+		const { h, first } = await twoChannels();
+		h.unsent.bytes = 1024 * 1024 + 1;
+		first.stdoutWrite("later");
+		await settle();
+		expect(h.stdoutOn(1)).toBe("");
+		h.unsent.bytes = 0;
+		await settle();
+		expect(h.stdoutOn(1)).toBe("later");
+		h.relayClose(1000);
+	});
+
+	test("a command that ended while held keeps its output past the drain grace, and exits after it", async () => {
+		const { h, first } = await twoChannels({ drainGraceMs: 10 });
+		flow(h, 1, false);
+		first.stdoutWrite("one");
+		first.stdoutWrite("two");
+		first.exit(0);
+		await Bun.sleep(100);
+		expect(h.controls().filter((c) => c?.t === "exit")).toEqual([]);
+		flow(h, 1, true);
+		await settle();
+		expect(h.stdoutOn(1)).toBe("onetwo");
+		expect(h.sent.at(-1)).toBe(JSON.stringify({ t: "exit", ch: 1, code: 0 }));
+		h.relayClose(1000);
+	});
+
+	// no frame is left to release, so no `send: true` can ever find the channel
+	test("told to wait after its last output, a command that exited leaves no timer running", async () => {
+		let polled = 0;
+		const poll = (ms: number) => {
+			polled++;
+			return Bun.sleep(Math.min(ms, 1));
+		};
+		const { h, first } = await twoChannels({ drainGraceMs: 10, poll });
+		flow(h, 1, false);
+		first.exit(0);
+		await settle();
+		expect(h.controls()).toContainEqual({ t: "exit", ch: 1, code: 0 });
+		const after = polled;
+		await settle();
+		expect(polled).toBe(after);
+		h.relayClose(1000);
+	});
+
+	test("the relay ending a held channel ends the wait and frees the channel", async () => {
+		const { h, first } = await twoChannels({ drainGraceMs: 10 });
+		flow(h, 1, false);
+		first.stdoutWrite("never");
+		await settle();
+		h.control({ t: "exit", ch: 1, code: 255 });
+		await settle();
+		expect(h.stdoutOn(1)).toBe("");
+		open(h, 1);
+		await flush();
+		expect(h.stub.procs).toHaveLength(3);
+		h.relayClose(1000);
+	});
 });

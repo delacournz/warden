@@ -56,8 +56,15 @@ export function setup(argv: string[], calls: string[][] = []): TestContext {
 	return ctx;
 }
 
+const WAIT_FOR_MS = 10_000;
+
+/** Polls until `cond` holds. Throws at the deadline, so a slow machine never lets a test carry on too early. */
 export async function waitFor(cond: () => boolean): Promise<void> {
-	for (let i = 0; i < 500 && !cond(); i++) await Bun.sleep(1);
+	const deadline = performance.now() + WAIT_FOR_MS;
+	while (!cond()) {
+		if (performance.now() > deadline) throw new Error(`waitFor: still false after ${WAIT_FOR_MS} ms: ${cond}`);
+		await Bun.sleep(1);
+	}
 }
 
 export const BUN = "/usr/bin/bun";
