@@ -38,6 +38,23 @@ describe("AuReader", () => {
 	});
 });
 
+describe("AuReader: a length no encoder makes", () => {
+	test("units before it come out, then nothing: the stream lost its framing", () => {
+		const good = frameUnit({ data: new Uint8Array([1]), flags: AuFlag.key, ptsMicros: 1n });
+		const reader = new AuReader(8);
+		const bad = frameUnit({ data: new Uint8Array(9), flags: 0, ptsMicros: 2n });
+		expect(reader.push(new Uint8Array([...good, ...bad]))).toHaveLength(1);
+		expect(reader.oversize).toBe(9);
+		expect(reader.push(good)).toEqual([]);
+	});
+
+	test("a unit of exactly the limit passes", () => {
+		const reader = new AuReader(8);
+		expect(reader.push(frameUnit({ data: new Uint8Array(8), flags: 0, ptsMicros: 2n }))).toHaveLength(1);
+		expect(reader.oversize).toBeUndefined();
+	});
+});
+
 describe("nalTypes", () => {
 	test("3- and 4-byte start codes", () => {
 		expect(nalTypes(new Uint8Array([...SPS, 0, 0, 1, 0x68, 0xce, ...IDR]))).toEqual([7, 8, 5]);
