@@ -75,6 +75,8 @@ export type LineWriter = {
 	write: (line: string) => void;
 	/** resolves once every queued write has flushed, or the reader has gone (`| head`) */
 	drained: () => Promise<void>;
+	/** whether writes are queued behind a slow reader */
+	backlogged: () => boolean;
 };
 
 /**
@@ -88,6 +90,7 @@ export function lineWriter(stream: NodeJS.WritableStream): LineWriter {
 		write: (line) => {
 			if (!stream.write(`${line}\n`)) backlog = true;
 		},
+		backlogged: () => backlog,
 		drained: () => {
 			if (!backlog) return Promise.resolve();
 			return new Promise((done) => {

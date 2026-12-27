@@ -12,6 +12,7 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { isTailnetIp, STREAM_TAILNET_ENV } from "../hosts/tailscale";
 import { type IceMode, type ResolvedIce, resolveIce, type StreamIceMode } from "../stream/ice";
+import { type OpenedStream, openLeasedDriver, openStreamService } from "../stream/open-device";
 import {
 	locateStreamPublisher,
 	type PublisherError,
@@ -23,9 +24,6 @@ import type { PublisherProcess } from "../stream/relay";
 import { currentBuild } from "../update/build-info";
 import { importDirFor } from "./doctor-helper";
 import { leasedDevice, viewPicked } from "./driver-serve";
-
-/** The device's `stream.*` and whatever must be closed after it (the iOS helper client). */
-export type OpenedStream = { service: StreamService; close(): Promise<void> };
 
 /** What `__device-stream` reaches the outside world through; tests inject every one. */
 export type DeviceStreamDeps = {
@@ -105,31 +103,6 @@ function stdoutWrite(): (bytes: Uint8Array) => void {
 	};
 }
 
-async function defaultOpenDriver(ctx: CommandContext, device: UiDevice): Promise<Result<Driver, string>> {
-	const { uiDriver } = await import("../agent-ui/ui-driver");
-	const opened = await uiDriver(ctx, device);
-	return opened.success ? ok(opened.data) : { success: false, error: opened.error.message };
-}
-
-/**
- * iOS: a second client on the device's resident `warden-simd` (the driver open started it), whose `stream.*` belongs
- * to the helper's device session. Android: the in-process stream service `__android-host` also serves.
- */
-async function defaultOpenStream(ctx: CommandContext, device: UiDevice): Promise<Result<OpenedStream, DriverError>> {
-	if (device.platform === "android") {
-		const { defaultOpenStream: androidStream } = await import("./android-host");
-		return ok({ service: androidStream(ctx, device.udid), close: async () => undefined });
-	}
-	const { readState } = await import("../agent-ui/state");
-	const { socketPathFor } = await import("../agent-ui/helper");
-	const { connectSimd } = await import("@delacour/warden-e2e/driver/ios/simd-client");
-	const { iosStreamService } = await import("@delacour/warden-e2e/driver/ios/stream/ios-stream");
-	const socketPath = readState(ctx, device.udid).helper?.socket ?? socketPathFor(ctx, device.udid);
-	const client = await connectSimd({ socketPath });
-	if (!client.success) return client;
-	return ok({ service: iosStreamService(client.data), close: () => client.data.close() });
-}
-
 function defaultLocatePublisher(ctx: CommandContext): Result<PublisherLocation, PublisherError> {
 	return locateStreamPublisher({
 		env: ctx.env,
@@ -176,7 +149,7 @@ type RelayRun = Omit<Parameters<typeof relay>[2], "service">;
 
 /** Open the device's stream service, relay, and close the service's client whatever happens. */
 async function withStream(ctx: CommandContext, deps: DeviceStreamDeps, run: RelayRun): Promise<number> {
-	const opened = await (deps.openStream ?? defaultOpenStream)(ctx, run.device);
+	const opened = await (deps.openStream ?? openStreamService)(ctx, run.device);
 	if (!opened.success) {
 		return opened.error.code === "E_UNSUPPORTED"
 			? run.fail("UNSUPPORTED", opened.error.message, EXIT_REFUSED)
@@ -301,7 +274,7 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 	const publisher = locate();
 	if (!publisher.success) return fail("UNSUPPORTED", publisher.error.message, EXIT_REFUSED);
 
-	const driver = await (deps.openDriver ?? defaultOpenDriver)(ctx, device.data);
+	const driver = await (deps.openDriver ?? openLeasedDriver)(ctx, device.data);
 	if (!driver.success) return fail("SOURCE", `cannot open ${device.data.udid}: ${driver.error}`, EXIT_ENGINE);
 	return withStopSignals(driver.data, (signal) =>
 		withStream(ctx, deps, {

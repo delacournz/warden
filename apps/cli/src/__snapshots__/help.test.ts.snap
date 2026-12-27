@@ -73,6 +73,9 @@ Devices:
                                 device session here, start / view / release them
   view [leaseId|remoteId]       watch and drive a leased device live in the
                                 desktop viewer: local, a host's, or hosted
+  stream <leaseId>              stream your leased device to another app as
+                                H.264 NDJSON on stdout, input on stdin (for host
+                                apps)
 
 Builds:
   app                           fingerprint an Expo app and install the matching
@@ -5716,6 +5719,25 @@ Options:
                         min token; the lease TTL applies)
   --json                machine-readable output
   -h, --help            display help for command"
+`;
+
+exports[`help output warden stream --help (and nested subcommands) 1`] = `
+"$ warden stream --help
+Usage: warden stream [options] <leaseId>
+
+stream your leased device to another app as H.264 NDJSON on stdout, input on
+stdin (for host apps)
+
+Arguments:
+  leaseId              your lease of a simulator / emulator on this machine
+
+Options:
+  --watch              read-only: every input frame comes back as input-error
+  --fps <n>            frame rate cap, 1-60 (default 60)
+  --max-edge <px>      longest side of the picture, 160-8192, 0 = the device's
+                       own (default 1280)
+  --max-bitrate <bps>  encoder bit rate, 100000-20000000 (default 4000000)
+  -h, --help           display help for command"
 `;
 
 exports[`help output warden login --help (and nested subcommands) 1`] = `

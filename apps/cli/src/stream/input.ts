@@ -120,6 +120,8 @@ type InputDeps = {
 	conditions?: ViewerConditions;
 	/** `warden view --watch`: every frame is refused (moves quietly) */
 	watch?: boolean;
+	/** what a watch refusal says (default: names `warden view --watch`) */
+	watchReason?: string;
 };
 
 /** The viewer's keys (`DeviceKey`) as driver keys. */
@@ -179,6 +181,7 @@ function callFor(driver: InputDriver, type: string, frame: unknown): Call {
  */
 export function liveInput(deps: InputDeps): LiveInput {
 	const { live, screen, log } = deps;
+	const watchOnly = deps.watchReason ?? WATCH_ONLY;
 	const refuse = (type: string, message: string) => {
 		log(`input: ${type} not applied: ${message}`);
 		deps.refuse?.(type, message);
@@ -248,7 +251,7 @@ export function liveInput(deps: InputDeps): LiveInput {
 			void applyScreenshot(frame).catch((error: unknown) => log(`input: screenshot threw: ${String(error)}`));
 			return;
 		}
-		if (deps.watch) return refuse(type, WATCH_ONLY);
+		if (deps.watch) return refuse(type, watchOnly);
 		return applyOther(type, frame);
 	};
 	return {
@@ -258,7 +261,7 @@ export function liveInput(deps: InputDeps): LiveInput {
 			if (touch.kind === "invalid") return refuse("invalid", touch.reason);
 			if (touch.kind === "other") return applyFrame(touch.type, frame);
 			if (!deps.watch) return applyTouch(touch.ops);
-			if (!touch.ops.every((op) => op.op === "move")) refuse("touch", WATCH_ONLY);
+			if (!touch.ops.every((op) => op.op === "move")) refuse("touch", watchOnly);
 		},
 		async end() {
 			if (held.size === 0 || live === undefined) return;

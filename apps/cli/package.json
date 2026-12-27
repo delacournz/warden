@@ -29,6 +29,7 @@
 		"@commander-js/extra-typings": "^15.0.0",
 		"@delacour/warden-core": "workspace:*",
 		"@delacour/warden-e2e": "workspace:*",
+		"@delacour/warden-embed": "workspace:*",
 		"@delacour/warden-perf": "workspace:*",
 		"@delacour/warden-types": "workspace:*",
 		"@delacournz/cli-telemetry": "^0.1.0",
