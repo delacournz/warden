@@ -45,7 +45,7 @@ const MAIL = `[${CONTACT}](mailto:${CONTACT})`;
 const HISTORY = `https://github.com/${gitConfig.user}/${gitConfig.repo}/commits/${gitConfig.branch}/apps/docs/src/lib/privacy.ts`;
 
 export const PRIVACY = {
-	updated: "2026-12-20",
+	updated: "2026-12-27",
 	controller: "Delacour Limited",
 	contact: CONTACT,
 	title: "Privacy policy",
@@ -229,6 +229,16 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				what: "When you use your organization's runners from a laptop (`warden host ls`, `warden claim --host`, `warden host run`): your session token, to list the runners you can use, and for each command you run on one, your session token, your organization, a random identifier warden made for this laptop (kept in `~/.warden`, not the machine identifier above), the command with its arguments, and what the command reads and writes, such as an app build you install and the driver calls of `warden ui`",
 				to: "Our own server, for the list, and our relay server, which passes each command to the runner; both hosted by Railway",
 				why: "So the relay can check that you may use the runner and keep your leases apart from other members'. For each command it records who ran it, the command's name, how long it took and the bytes each way, which your organization's owners and admins see on the runner's page. It does not record the arguments or the data passed through.",
+			},
+			{
+				what: "If your organization uses cloud runners: a record of each runner, with which member asked for the runner, its size, when it was requested, ready, last in use and stopped, and why it stopped; the pool settings, and which admin connected the workspace and accepted the Android SDK licenses",
+				to: "Our own server, hosted by Railway",
+				why: "To start and stop the runners, hold your plan's limit and show your organization what ran. A runner's record is kept after the machine is gone.",
+			},
+			{
+				what: "If your organization uses cloud runners: the Namespace token an admin pastes, the region, and what Namespace says about the workspace (its identifier, limits and when the token expires). Requests to Namespace carry the token, the machine wanted and labels made of warden identifiers, never your organization's name",
+				to: "Our own server, hosted by Railway, and Namespace, in your organization's own workspace",
+				why: "The token is stored encrypted and used only to run your organization's machines: to check it, and to start, set up, extend and stop them. It is deleted when you disconnect the workspace. For these machines you engage Namespace yourself and it bills you; we do not engage it for you.",
 			},
 			{
 				what: "Your organization's name and identifier, and the email address of each person who opens Revyl's dashboard: the organization's creator when the organization is set up, and any other member the first time they open it",

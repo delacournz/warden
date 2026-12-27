@@ -6,6 +6,9 @@ import {
 	cpuUsedPct,
 	createCpuSampler,
 	createMeasurer,
+	parseLoadAvg,
+	parseMemInfo,
+	parseProcStat,
 	parseVmStat,
 	readMemUsedPct,
 	rollingAverage,
@@ -115,10 +118,10 @@ describe("readMemUsedPct", () => {
 		expect(calls).toEqual([["vm_stat"]]);
 	});
 
-	test("non-darwin, a failed run or a throwing exec → null, and nothing runs off darwin", async () => {
+	test("another OS, a failed run or a throwing exec → null, and nothing runs off darwin", async () => {
 		const calls: string[][] = [];
 		expect(
-			await readMemUsedPct({ exec: exec(VM_STAT_ARM, 0, calls), platform: "linux", totalMem: ARM_TOTAL })
+			await readMemUsedPct({ exec: exec(VM_STAT_ARM, 0, calls), platform: "win32", totalMem: ARM_TOTAL })
 		).toBeNull();
 		expect(calls).toEqual([]);
 		expect(await readMemUsedPct({ exec: exec(VM_STAT_ARM, 1), platform: "darwin", totalMem: ARM_TOTAL })).toBeNull();
@@ -188,14 +191,14 @@ describe("createCpuSampler", () => {
 		expect(sampler()).toBe(30);
 	});
 
-	test("off darwin it never reads", () => {
+	test("on an OS it cannot measure it never reads", () => {
 		let reads = 0;
 		const sampler = createCpuSampler({
 			cpus: () => {
 				reads++;
 				return [cpu(0, 0, 0)];
 			},
-			platform: "linux",
+			platform: "win32",
 		});
 		expect(sampler()).toBeNull();
 		expect(sampler()).toBeNull();
@@ -259,5 +262,114 @@ describe("createMeasurer", () => {
 		expect(third.latest.cpuUsedPct).toBe(60);
 		expect(third.average.cpuUsedPct).toBe(40);
 		expect(third.average.memUsedPct).toBeCloseTo(INTEL_PCT, 6);
+	});
+});
+
+const MEMINFO = `MemTotal:       16384000 kB
+MemFree:         1024000 kB
+MemAvailable:    4096000 kB
+Buffers:          512000 kB
+Cached:          6144000 kB
+SwapCached:            0 kB
+Shmem:            256000 kB
+SReclaimable:     768000 kB
+`;
+const without = (text: string, label: string) => text.replace(new RegExp(`^${label}:.*\n`, "m"), "");
+
+describe("parseMemInfo", () => {
+	test.each<[string, string, number | null]>([
+		["MemAvailable", MEMINFO, 75],
+		// (16384000 − (1024000 + 512000 + 6144000 + 768000 − 256000)) ÷ 16384000
+		["no MemAvailable: free + buffers + cache − shmem", without(MEMINFO, "MemAvailable"), 50],
+		[
+			"no MemAvailable, no SReclaimable or Shmem",
+			without(without(without(MEMINFO, "MemAvailable"), "SReclaimable"), "Shmem"),
+			53.125,
+		],
+		["no MemAvailable and no Cached", without(without(MEMINFO, "MemAvailable"), "Cached"), null],
+		["no MemTotal", without(MEMINFO, "MemTotal"), null],
+		["zero MemTotal", MEMINFO.replace("16384000 kB", "0 kB"), null],
+		["more available than total clamps to 0", MEMINFO.replace("4096000", "99999999"), 0],
+		["empty", "", null],
+		["garbage", "cat: /proc/meminfo: No such file or directory", null],
+	])("%s", (_name, text, expected) => {
+		expect(parseMemInfo(text)).toBe(expected);
+	});
+});
+
+/** user nice system idle iowait irq softirq steal guest guest_nice */
+const procStat = (user: number, system: number, idle: number, o: { iowait?: number; guest?: number } = {}) =>
+	`cpu  ${user} 0 ${system} ${idle} ${o.iowait ?? 0} 0 0 0 ${o.guest ?? 0} 0
+cpu0 1 0 1 1 0 0 0 0 0 0
+cpu1 1 0 1 1 0 0 0 0 0 0
+intr 12345
+ctxt 999
+`;
+
+describe("parseProcStat", () => {
+	test.each<[string, string, { cores: number; busy: number; total: number } | null]>([
+		["busy and total over the cpu line", procStat(100, 50, 850), { cores: 2, busy: 150, total: 1000 }],
+		["iowait is idle time", procStat(100, 50, 750, { iowait: 100 }), { cores: 2, busy: 150, total: 1000 }],
+		[
+			"guest is inside user, never added twice",
+			procStat(100, 50, 850, { guest: 90 }),
+			{ cores: 2, busy: 150, total: 1000 },
+		],
+		["an old kernel with four fields", "cpu  100 0 50 850\ncpu0 100 0 50 850\n", { cores: 1, busy: 150, total: 1000 }],
+		["no cpuN lines", "cpu  100 0 50 850\n", null],
+		["a short cpu line", "cpu  100 0 50\ncpu0 1 1 1 1\n", null],
+		["not numbers", "cpu  a b c d\ncpu0 1 1 1 1\n", null],
+		["empty", "", null],
+	])("%s", (_name, text, expected) => {
+		expect(parseProcStat(text)).toEqual(expected);
+	});
+});
+
+describe("parseLoadAvg", () => {
+	test.each<[string, number, number | null]>([
+		["2.00 1.00 0.50 3/456 789\n", 4, 50],
+		["9.00 1.00 0.50 3/456 789", 4, 100],
+		["0.00 0.00 0.00 1/1 1", 4, 0],
+		["2.00 1.00 0.50 3/456 789", 0, null],
+		["nope", 4, null],
+		["", 4, null],
+	])("%p over %p cores", (text, cores, expected) => {
+		expect(parseLoadAvg(text, cores)).toBe(expected);
+	});
+});
+
+describe("Linux measurements", () => {
+	const files = (contents: Record<string, string[]>) => (path: string) => contents[path]?.shift() ?? null;
+
+	test("RAM from /proc/meminfo and CPU from /proc/stat deltas, the first beat from the load average", async () => {
+		const measurer = createMeasurer({
+			exec: async () => {
+				throw new Error("nothing runs on Linux");
+			},
+			platform: "linux",
+			totalMem: 1,
+			cpus: () => [],
+			readFile: files({
+				"/proc/meminfo": [MEMINFO, MEMINFO],
+				"/proc/stat": [procStat(100, 0, 900), procStat(400, 0, 1600)],
+				"/proc/loadavg": ["1.00 1.00 1.00 1/1 1"],
+			}),
+		});
+		const first = await measurer.sample();
+		expect(first.latest).toEqual({ memUsedPct: 75, cpuUsedPct: 50 });
+		const second = await measurer.sample();
+		expect(second.latest).toEqual({ memUsedPct: 75, cpuUsedPct: 30 });
+		expect(second.average.cpuUsedPct).toBe(40);
+	});
+
+	test("nothing readable → no reading, never a guess", async () => {
+		const measurer = createMeasurer({
+			exec: async () => ({ exitCode: 1, stdout: "", stderr: "" }),
+			platform: "linux",
+			totalMem: 1,
+			cpus: () => [],
+			readFile: () => null,
+		});
+		expect((await measurer.sample()).latest).toEqual({ memUsedPct: null, cpuUsedPct: null });
 	});
 });

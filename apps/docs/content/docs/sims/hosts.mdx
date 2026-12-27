@@ -5,7 +5,7 @@ description: Use the simulators and emulators of another Mac. Your organization'
 icon: Server
 ---
 
-A **host** is another Mac running its own warden. It keeps its own lease store, sims, golden images and driver helper, so everything warden does locally works there too. There are two ways to reach one:
+A **host** is another Mac running its own warden. It keeps its own lease store, sims, golden images and driver helper, so everything warden does locally works there too. There are two ways to reach a Mac you have (warden can also [start a machine for you](#cloud-runners)):
 
 - **An organization runner.** An owner or admin enrolls a Mac with a one-time code from the web app. The Mac keeps one outbound connection to warden's relay, and every member of the organization reaches it with their `warden login` session. Nobody exchanges ssh keys, types an address or opens an inbound port.
 - **An ssh host.** You add a Mac you can already reach over ssh: a Mac mini on your desk, one on Tailscale, an EC2 Mac, a CI runner. No warden account is needed. See [Add a host over ssh](#add-a-host-over-ssh).
@@ -43,7 +43,7 @@ warden host service start    # rewrites the LaunchAgent from the enrollment and 
 warden host doctor           # no name: this runner
 ```
 
-`warden host doctor` with no name checks the enrollment and the credential file's mode, the uplink (when it last sent a status report: more than 60 seconds ago fails, since the relay then shows the runner offline; none yet is a warning), and on macOS that the LaunchAgent is running. Any of those failing exits 1. A LaunchAgent that is not installed is only a warning, because a runner enrolled with `--no-service` runs `warden host uplink` by hand. It also warns, without failing, about what takes a runner offline unseen: the Mac goes to sleep, automatic login is off (after a restart nobody is logged in, so the service cannot start), and Remote Login is on (an enrolled runner needs no inbound ssh).
+`warden host doctor` with no name checks the enrollment and the credential file's mode, the uplink (when it last sent a status report: more than 60 seconds ago fails, since the relay then shows the runner offline; none yet is a warning), on Linux that `/dev/kvm` is usable, and on macOS that the LaunchAgent is running. Any of those failing exits 1. It also lists what live video would capture with, as information that never fails it. A LaunchAgent that is not installed is only a warning, because a runner enrolled with `--no-service` runs `warden host uplink` by hand. It also warns, without failing, about what takes a runner offline unseen: the Mac goes to sleep, automatic login is off (after a restart nobody is logged in, so the service cannot start), and Remote Login is on (an enrolled runner needs no inbound ssh).
 
 To take the Mac out, run `warden host unenroll` on it. That stops and removes the service and deletes the credential and the enrollment record, **on this Mac only**: the runner stays listed in the web app until an owner or admin removes it there.
 
@@ -75,16 +75,80 @@ warden host ls                        # your hosts, then your organization's run
 
 ## Cloud runners
 
-A cloud runner is a machine warden starts on demand in your organization's own cloud workspace: a Mac for iOS simulators, Linux for Android emulators. It needs a paid plan, and an organization admin connects the workspace and turns a pool on in the web app.
+A cloud runner is a machine warden starts when you ask for one, in your organization's own [Namespace](https://namespace.so) workspace: a Mac for iOS simulators, or a Linux machine for Android emulators. Namespace bills your organization for it. Every member of the organization who can use runners can claim on it, several at a time, and each member's devices stay their own, as on any runner. A cloud runner belongs to one organization from the moment it starts until it is destroyed.
+
+`cloud` means three different things in the CLI:
+
+| You type | What you get |
+|---|---|
+| `warden claim ios --host cloud` | a **cloud runner**: a whole machine in your Namespace workspace (this section) |
+| `warden claim ios --remote` | one **hosted device** from [warden cloud](/docs/sims/remote), paid for with prepaid credit |
+| `warden host add <name> --cloud` | records a runner you **already have** that is reached through warden's relay. It starts nothing |
+
+### Set it up
+
+A cloud runner needs the Pro or Team plan. An organization owner or admin does this once:
+
+1. In the web app's settings, open **Integrations → Namespace**.
+2. Paste a Namespace token and enter the region. warden checks the token before you can go on, and never shows it again. Use a Namespace workspace that holds nothing but warden's work: code on a runner can reach what that workspace can.
+3. Turn on a pool: **iOS** (Mac), **Android** (Linux), or both. For each, choose the size, how many may run at once (up to your plan's limit) and how long it may sit idle before it stops. The Android pool also asks you to accept the Android SDK licenses once.
+
+Turning a pool on starts a short [bake](/docs/sims/golden-images#on-cloud-runners) in your workspace, which Namespace bills too.
+
+| Size | iOS (macOS, arm64) | Android (Linux, x64) |
+|---|---|---|
+| Standard | 6 vCPU, 14 GB | 8 vCPU, 16 GB |
+| Large | 12 vCPU, 28 GB | 16 vCPU, 32 GB |
+
+Disconnecting the workspace stops the running runners first. While any is still stopping, the web app says so: disconnect again once they have stopped, and the stored token is deleted.
+
+### Claim on one
 
 ```bash
+warden login
 warden claim ios --host cloud                  # start or reuse a cloud Mac, then claim on it
 warden claim android --host cloud --wait 10m   # a Linux runner
 ```
 
-The claim prints a line for each step of the start and waits up to 5 minutes (`--wait` changes that). If the runner is not online in time, nothing is leased and the runner keeps starting, so claim again. Only `--host cloud` starts one: `--host auto` uses runners that are already there, your own first. When every cloud runner is full and no more may start, the claim queues on one of them.
+When no runner is up, the first claim waits for one to start and prints a line for each step: `cloud runner: starting (creating)…`. `--wait` bounds that start (5 minutes without it). The same value then bounds the wait in the runner's boot queue. `--no-wait` claims only on a runner that is already online. If the runner is not online in time the claim leases nothing and the runner keeps starting, so claim again. Later claims, yours or another member's, use the running machine.
 
-After that it behaves like any runner: `warden ui`, `view`, `app ensure`, `perf` and `release` work the same. It stops when idle and at its deadline; `warden host ls` shows its state and the time left. If you already have a host named `cloud`, it keeps the name until you `warden host rm cloud`.
+Only `--host cloud` starts a runner. `--host auto` uses runners that are already there, your own first. When every cloud runner is full and no more may start, the claim queues on one of them. If you already have a host named `cloud`, it keeps the name until you `warden host rm cloud`.
+
+After the claim it behaves like any runner: `warden ui`, `view`, `app ensure`, `perf` and `release` work the same. iOS claims only go to Macs, and Android claims on cloud runners only to Linux.
+
+An Android cloud runner is a Linux machine and needs KVM (`/dev/kvm`); `warden host doctor` on the runner checks it. Live video is not available from a Linux runner yet, so `warden view` shows screenshots.
+
+### When it stops
+
+A runner costs money on your Namespace bill for as long as it runs, so warden stops it:
+
+| Stops when | Detail |
+|---|---|
+| It is idle | nobody holds a device on it and nobody is queued for the pool's idle time: 10 minutes unless an admin sets another (1 to 120) |
+| It reaches its deadline | a runner starts with 45 minutes, extended while someone is using it, to at most 5 hours |
+| An owner or admin stops it | **Stop now** on the Runners page |
+| The plan or connection goes | the organization leaves Pro and Team, or disconnects the workspace |
+
+Before a runner you are using reaches its deadline, or when the plan lapses, it stops taking new claims for up to 10 minutes. `warden heartbeat` warns from 10 minutes before the end, and the leases then end as `LEASE_LOST` (`host_expired`). **Stop now** and disconnecting the workspace end it at once, without that warning. Copy off anything you need first: the next runner is a fresh machine, without the devices and apps of the last one. A claim refused because a runner is stopping says so; `warden claim ios --host cloud` starts another.
+
+`warden host ls` shows cloud runners in your organization's runners table with `cloud` under `VIA`, their state under `INSTANCE` (such as `booting`, `online` or `draining`) and the time left, unless extended, under `ENDS IN`.
+
+### What it costs
+
+warden charges nothing per machine. Namespace bills your organization directly for the time each runner and bake runs, and for cache storage, at [its own prices](https://namespace.so/pricing). warden bills what it carries for a cloud runner as it does for your own: live video that goes through warden's TURN relay, per GB from your organization's credit. Cloud runners are part of the [Pro and Team plans](/pricing#cloud-runners): 1 runner at a time on Pro, 3 on Team.
+
+### Errors
+
+Each of these exits 1. With `--json` the code is in `error.code`.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `PLAN_REQUIRED` | the organization's plan has no cloud runners | upgrade at the link in the message (`error.billingUrl`) |
+| `NAMESPACE_NOT_CONNECTED` | no Namespace workspace is connected, or it is still being checked | an owner or admin connects it under Integrations → Namespace |
+| `NAMESPACE_TOKEN_INVALID` | Namespace no longer accepts the stored token: it expired or was revoked | an owner or admin pastes a new one there |
+| `POOL_DISABLED` | the iOS or Android pool is off | an owner or admin turns it on there |
+| `POOL_AT_MAX` | every runner is busy, no more may start and none can queue you | release devices or try again later; an admin can raise the pool's maximum, up to the plan's limit |
+| `CLOUD_RUNNER_TIMEOUT` | not online within `--wait` | claim again, or pass a longer `--wait` |
 
 ## Limits the owner sets
 
@@ -215,7 +279,7 @@ A lease on a host can also end without a release. `warden events` records it as 
 |---|---|
 | `unreachable` | three renewals in a row couldn't reach the host |
 | `remote_gone` | the host no longer holds the lease |
-| `host_expired` | a hosted Mac's session reached its end; `warden heartbeat` warns 10 minutes before |
+| `host_expired` | a hosted Mac's session or a [cloud runner](#cloud-runners) reached its end; `warden heartbeat` warns 10 minutes before |
 
 ## Drive and view the device
 

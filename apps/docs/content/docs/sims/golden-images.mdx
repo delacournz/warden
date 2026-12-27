@@ -69,6 +69,12 @@ The build boots your AVD writable once: warden cold-boots it headless with `-no-
 
 The key covers the system image revision and build fingerprint, the emulator version, the AVD's `hw.*` and guest-shaping settings (data partition, ABI, tag, Play Store, SD card), the headless launch flags and a recipe number, so an emulator or image update builds a new snapshot and `warden golden prune --platform android` (or the next build) deletes the stale one. A snapshot a claim's emulator logs as failing to load is deleted, so the next build replaces it; a launch from the snapshot that fails is retried once as a cold boot. It needs the SDK: `ANDROID_HOME` (or `ANDROID_SDK_ROOT`), else `~/Library/Android/sdk` (macOS) or `~/Android/Sdk` (Linux); warden says so once when it finds neither. Claimed emulators also run `-no-audio -no-metrics` (an emulator that rejects them is relaunched without); `WARDEN_EMULATOR_AUDIO=1` keeps audio. `warden golden ensure|ls|prune --platform android` builds, lists and prunes the snapshots.
 
+## On cloud runners
+
+A [cloud runner](/docs/sims/hosts#cloud-runners) is a new machine each time, so warden prepares images ahead in a **cache volume in your own Namespace workspace**. A short bake, on a small machine that runs no code or data of yours, installs warden there and, for iOS, builds and exports a golden simulator; for Android it installs the Android SDK under the licenses your admin accepted, and makes an emulator. It runs when a pool is turned on and again when the image goes out of date. Namespace bills your organization for the bake time and the cache storage. An iOS runner imports the golden when it starts.
+
+A claim never waits for a bake. An iOS runner that starts with nothing cached is a **cold start**: warden is installed on it first, and the first claim creates a simulator from scratch, which takes minutes rather than seconds (146–239 s for a first boot, measured on a local Mac). That time is on your Namespace bill too.
+
 ## Cloning your own sim
 
 `warden clone <udid|name> [--name x]` duplicates any **shut-down** sim — e.g. one you've set up by hand — into warden's pool. warden refuses a booted source rather than shutting it down.

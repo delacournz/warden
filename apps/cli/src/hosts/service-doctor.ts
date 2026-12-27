@@ -1,19 +1,27 @@
 import { existsSync, statSync } from "node:fs";
 import type { ExecResult } from "@delacour/warden-core/exec";
+import { wardenHome } from "@delacour/warden-core/store";
+import { type HelperDeps, realHelperDeps } from "../commands/doctor-helper";
 import type { CommandContext } from "../context";
 import { emit } from "../output";
+import { streamReport } from "../stream/report";
 import type { EnrollDeps } from "./enroll";
 import { readEnrollment } from "./enroll-store";
+import { type KvmState, kvmReport, kvmState } from "./kvm";
 import { readStatSent } from "./policy";
 import { STAT_INTERVAL_MS, STAT_MISSED_OFFLINE } from "./relay-protocol";
 import { describeService, type ServiceState, serviceStatus } from "./service";
 
 /**
- * `warden host doctor` with no name, on an enrolled runner: the enrollment, the uplink (its last stat) and, on macOS,
+ * `warden host doctor` with no name, on an enrolled runner: the enrollment, the uplink (its last stat), on Linux KVM
+ * (missing = exit 1: no emulator runs without it) and, on macOS,
  * the LaunchAgent (any failing = exit 1; not installed is only a warning: `enroll --no-service`), plus warnings for what takes a runner offline unseen (the Mac sleeps; no auto-login, so a
  * restart leaves no GUI session for the LaunchAgent) and for Remote Login left on (an enrolled runner needs no
- * inbound ssh). Warnings never fail the doctor.
+ * inbound ssh). Warnings never fail the doctor, and neither do the live video rows: screenshots work without video.
  */
+
+/** What the local doctor reaches beyond the service; tests inject the KVM probe and the live video lookup. */
+export type LocalDoctorDeps = EnrollDeps & { kvm?: () => KvmState; stream?: () => HelperDeps };
 
 /** `warning`: passed, but worth a look. */
 export type DoctorCheck = { name: string; ok: boolean; detail: string; warning?: true };
@@ -67,11 +75,12 @@ const STAT_STALE_MS = STAT_MISSED_OFFLINE * STAT_INTERVAL_MS;
  * The uplink, read from when it last sent a `stat` (it stores the time after each one), however it runs: the
  * LaunchAgent, or `warden host uplink` by hand (`enroll --no-service`, any runner off macOS). Stale = fail.
  */
-export function uplinkCheck(sentAt: number | undefined, now: number): DoctorCheck {
+export function uplinkCheck(sentAt: number | undefined, now: number, os: NodeJS.Platform = "darwin"): DoctorCheck {
+	const start = os === "linux" ? "warden host bootstrap" : "warden host service start";
 	if (sentAt === undefined) {
 		return warning(
 			"uplink",
-			"no stat sent yet: warden host service start (or warden host uplink, if this runner was enrolled with --no-service)"
+			`no stat sent yet: ${start} (or warden host uplink, if this runner was enrolled with --no-service)`
 		);
 	}
 	const ago = Math.max(0, Math.round((now - sentAt) / 1000));
@@ -79,7 +88,7 @@ export function uplinkCheck(sentAt: number | undefined, now: number): DoctorChec
 	return {
 		name: "uplink",
 		ok: false,
-		detail: `last stat sent ${ago}s ago, so the runner shows offline: warden host service start (or warden host uplink, if this runner was enrolled with --no-service)`,
+		detail: `last stat sent ${ago}s ago, so the runner shows offline: ${start} (or warden host uplink, if this runner was enrolled with --no-service)`,
 	};
 }
 
@@ -95,18 +104,43 @@ function serviceCheck(state: ServiceState): DoctorCheck {
 	return { name: "service", ok: false, detail: describeService(state) };
 }
 
+/** The LaunchAgent (on an enrolled Mac), then the warnings for what takes a Mac offline unseen. */
+async function macChecks(ctx: CommandContext, deps: EnrollDeps, enrolled: boolean): Promise<DoctorCheck[]> {
+	const checks: DoctorCheck[] = [];
+	if (enrolled) {
+		const state = await serviceStatus({ env: ctx.env, exec: ctx.exec, uid: deps.uid ?? process.getuid?.() ?? 0 });
+		checks.push(serviceCheck(state));
+	}
+	const [pmset, autoLogin, disabled] = await Promise.all([
+		ctx.exec(["pmset", "-g"]),
+		ctx.exec(["defaults", "read", "/Library/Preferences/com.apple.loginwindow", "autoLoginUser"]),
+		ctx.exec(["launchctl", "print-disabled", "system"]),
+	]);
+	return [...checks, sleepCheck(pmset), autoLoginCheck(autoLogin), remoteLoginCheck(disabled)];
+}
+
+/** `warden doctor`'s live video rows (`stream/report.ts`), as information: one worth a look is a warning, never a fail. */
+function streamChecks(ctx: CommandContext, os: NodeJS.Platform, helper: HelperDeps): DoctorCheck[] {
+	const rows = streamReport({ ...helper, platform: os, env: ctx.env, wardenHome: wardenHome(ctx.env) });
+	return rows.map((r) =>
+		r.status === "ok" ? { name: r.name, ok: true, detail: r.detail } : warning(r.name, r.detail)
+	);
+}
+
 export async function hostLocalDoctor(
 	ctx: CommandContext,
 	flags: { json?: true },
-	deps: EnrollDeps = {}
+	deps: LocalDoctorDeps = {}
 ): Promise<number> {
+	const os = ctx.os ?? process.platform;
+	const machine = os === "linux" ? "this machine" : "this Mac";
 	const checks: DoctorCheck[] = [];
 	const enrollment = readEnrollment(ctx);
 	if (enrollment === undefined) {
 		checks.push({
 			name: "enrollment",
 			ok: false,
-			detail: "this Mac is not enrolled: warden host enroll (or warden host doctor <name> for an ssh host)",
+			detail: `${machine} is not enrolled: warden host enroll (or warden host doctor <name> for an ssh host)`,
 		});
 	} else {
 		const problem = tokenFileProblem(enrollment.tokenFile);
@@ -120,19 +154,10 @@ export async function hostLocalDoctor(
 					}
 		);
 	}
-	if (enrollment !== undefined) checks.push(uplinkCheck(readStatSent(ctx.store()), ctx.now()));
-	if ((ctx.os ?? process.platform) === "darwin") {
-		if (enrollment !== undefined) {
-			const state = await serviceStatus({ env: ctx.env, exec: ctx.exec, uid: deps.uid ?? process.getuid?.() ?? 0 });
-			checks.push(serviceCheck(state));
-		}
-		const [pmset, autoLogin, disabled] = await Promise.all([
-			ctx.exec(["pmset", "-g"]),
-			ctx.exec(["defaults", "read", "/Library/Preferences/com.apple.loginwindow", "autoLoginUser"]),
-			ctx.exec(["launchctl", "print-disabled", "system"]),
-		]);
-		checks.push(sleepCheck(pmset), autoLoginCheck(autoLogin), remoteLoginCheck(disabled));
-	}
+	if (enrollment !== undefined) checks.push(uplinkCheck(readStatSent(ctx.store()), ctx.now(), os));
+	if (os === "linux") checks.push({ name: "kvm", ...kvmReport((deps.kvm ?? kvmState)()) });
+	if (os === "darwin") checks.push(...(await macChecks(ctx, deps, enrollment !== undefined)));
+	checks.push(...streamChecks(ctx, os, (deps.stream ?? realHelperDeps)()));
 	const ok = checks.every((c) => c.ok);
 	const label = (c: DoctorCheck) => (!c.ok ? "FAIL" : c.warning ? "warn" : "ok  ");
 	emit(
@@ -140,7 +165,7 @@ export async function hostLocalDoctor(
 		flags.json === true,
 		{ host: enrollment?.hostId ?? null, ok, checks },
 		checks.map((c) => `${label(c)} ${c.name}: ${c.detail}`).join("\n"),
-		{ scope: "host doctor", detail: enrollment?.hostId ?? "this Mac" }
+		{ scope: "host doctor", detail: enrollment?.hostId ?? machine }
 	);
 	return ok ? 0 : 1;
 }

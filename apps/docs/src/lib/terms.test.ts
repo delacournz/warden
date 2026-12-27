@@ -7,7 +7,7 @@ const EVERYTHING = plainText(JSON.stringify({ TERMS, TERMS_SECTIONS }));
 describe("terms", () => {
 	test("names the provider and the date", () => {
 		expect(TERMS.provider).toBe("Delacour Limited");
-		expect(TERMS.updated).toBe("2026-10-31");
+		expect(TERMS.updated).toBe("2026-12-27");
 		expect(Date.parse(TERMS.updated)).toBeLessThanOrEqual(Date.now());
 	});
 
@@ -27,6 +27,11 @@ describe("terms", () => {
 		]) {
 			expect(EVERYTHING).toContain(phrase);
 		}
+	});
+
+	test("says who provides a cloud runner and what the Namespace token is for", () => {
+		expect(EVERYTHING).toContain("You engage Namespace yourself");
+		expect(EVERYTHING).toContain("use it only to run your machines");
 	});
 
 	test("is not framed as legal advice and has no placeholder", () => {

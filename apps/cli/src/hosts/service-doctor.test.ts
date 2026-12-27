@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import type { HelperDeps } from "../commands/doctor-helper";
 import { createHostCommand } from "../commands/host";
+import { LINUX_UNAVAILABLE } from "../stream/publisher";
 import { fakeExec, type TestContext, testContext } from "../testing";
 import { saveEnrollment, writeCredential } from "./enroll-store";
+import type { KvmState } from "./kvm";
 import { saveStatSent } from "./policy";
 import { installService } from "./service";
 import { autoLoginCheck, remoteLoginCheck, sleepCheck } from "./service-doctor";
@@ -75,6 +78,21 @@ const ctxs: TestContext[] = [];
 afterEach(() => {
 	for (const ctx of ctxs.splice(0)) ctx.cleanup();
 });
+
+/** `streamReport`'s view of a Linux x64 machine; `exists` says which files are there. */
+function linuxStream(overrides: Partial<HelperDeps> = {}): HelperDeps {
+	return {
+		platform: "linux",
+		arch: "x64",
+		execPath: "/opt/warden/bin/warden",
+		importDir: "/",
+		version: "1.0.0",
+		exists: () => false,
+		realpath: (path) => path,
+		readFile: () => undefined,
+		...overrides,
+	};
+}
 
 describe("warden host doctor (no name)", () => {
 	function enrolled(exec: ReturnType<typeof fakeExec>): TestContext {
@@ -190,9 +208,16 @@ describe("warden host doctor (no name)", () => {
 			enrolledAt: 1,
 		});
 		saveStatSent(ctx.store(), ctx.now() - 1_000);
-		expect(await createHostCommand(deps).run(ctx)).toBe(0);
+		const enroll = { ...deps.enroll, kvm: () => "ok" as const, stream: () => linuxStream() };
+		expect(await createHostCommand({ enroll }).run(ctx)).toBe(0);
 		const doc = JSON.parse(ctx.stdout.join(""));
-		expect(doc.checks.map((c: { name: string }) => c.name)).toEqual(["enrollment", "uplink"]);
+		expect(doc.checks.map((c: { name: string }) => c.name)).toEqual([
+			"enrollment",
+			"uplink",
+			"kvm",
+			"stream-publisher",
+			"stream-capture",
+		]);
 	});
 
 	test("service not running fails the doctor", async () => {
@@ -215,5 +240,80 @@ describe("warden host doctor (no name)", () => {
 		ctxs.push(ctx);
 		expect(await createHostCommand(deps).run(ctx)).toBe(1);
 		expect([...ctx.stdout, ...ctx.stderr].join("\n")).toContain("warden host enroll");
+	});
+});
+
+describe("warden host doctor on a Linux runner", () => {
+	async function doctor(kvm: KvmState) {
+		const ctx = testContext(["doctor", "--json"], { os: "linux", exec: fakeExec([]), now: () => 100_000 });
+		ctxs.push(ctx);
+		writeCredential(ctx.env, "whc_test");
+		saveEnrollment(ctx, {
+			hostId: "h1",
+			organizationId: "org_1",
+			apiUrl: "https://api.example.test",
+			relayUrl: "wss://relay.example.test",
+			enrolledAt: 1,
+		});
+		saveStatSent(ctx.store(), 90_000);
+		const code = await createHostCommand({ enroll: { kvm: () => kvm, stream: () => linuxStream() } }).run(ctx);
+		const out = JSON.parse(ctx.stdout.join("\n")) as { checks: Array<{ name: string; ok: boolean; detail: string }> };
+		return { code, checks: out.checks };
+	}
+
+	test.each<[KvmState, string]>([
+		["missing", "nested virtualisation"],
+		["denied", "kvm group"],
+	])("KVM %s is a failure that names the fix", async (state, fix) => {
+		const { code, checks } = await doctor(state);
+		expect(code).toBe(1);
+		expect(checks.find((c) => c.name === "kvm")).toMatchObject({ ok: false, detail: expect.stringContaining(fix) });
+	});
+
+	test("usable KVM passes, and no macOS check runs", async () => {
+		const { code, checks } = await doctor("ok");
+		expect(code).toBe(0);
+		expect(checks.map((c) => c.name)).toEqual(["enrollment", "uplink", "kvm", "stream-publisher", "stream-capture"]);
+	});
+});
+
+describe("warden host doctor: live video rows", () => {
+	async function doctor(os: NodeJS.Platform, stream: HelperDeps, env: Record<string, string> = {}) {
+		const ctx = testContext(["doctor", "--json"], { os, exec: fakeExec([["", {}]]) });
+		ctxs.push(ctx);
+		Object.assign(ctx.env, env);
+		writeCredential(ctx.env, "whc_test");
+		saveEnrollment(ctx, {
+			hostId: "h1",
+			organizationId: "org_1",
+			apiUrl: "https://api.example.test",
+			relayUrl: "wss://relay.example.test",
+			enrolledAt: 1,
+		});
+		const code = await createHostCommand({ enroll: { uid: 501, kvm: () => "ok", stream: () => stream } }).run(ctx);
+		const out = JSON.parse(ctx.stdout.join("")) as {
+			checks: Array<{ name: string; ok: boolean; detail: string; warning?: true }>;
+		};
+		return { code, rows: out.checks.filter((c) => c.name.startsWith("stream-")) };
+	}
+
+	test("Linux without the publisher: screenshots, as information", async () => {
+		const { code, rows } = await doctor("linux", linuxStream());
+		expect(code).toBe(0);
+		expect(rows).toEqual([
+			{ name: "stream-publisher", ok: true, detail: `${LINUX_UNAVAILABLE}; screenshots in use` },
+			{ name: "stream-capture", ok: true, detail: "screenshots (live video would capture with adb screenrecord)" },
+		]);
+	});
+
+	test("a WARDEN_STREAM_PATH that names nothing warns and never fails the doctor", async () => {
+		const { code, rows } = await doctor("linux", linuxStream(), { WARDEN_STREAM_PATH: "/nope" });
+		expect(code).toBe(0);
+		expect(rows[0]).toMatchObject({ name: "stream-publisher", ok: true, warning: true });
+	});
+
+	test("a Mac gets the capture row only", async () => {
+		const { rows } = await doctor("darwin", linuxStream({ arch: "arm64" }));
+		expect(rows.map((r) => r.name)).toEqual(["stream-capture"]);
 	});
 });

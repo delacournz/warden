@@ -10,7 +10,7 @@ import type { CommandContext } from "../context";
 import type { AttachFlags } from "../hosts/attach-run";
 import type { BootstrapDeps, BootstrapFlags } from "../hosts/bootstrap";
 import { AUTO_HOST, CLOUD_HOST, isManaged, type RelayPin } from "../hosts/cloud";
-import type { EnrollDeps, EnrollFlags, ServiceAction } from "../hosts/enroll";
+import type { EnrollFlags, ServiceAction } from "../hosts/enroll";
 import type { FetchSpawn } from "../hosts/evidence";
 import { grantKey, revokeKey } from "../hosts/grant";
 import { saveHostEnv } from "../hosts/host-env";
@@ -27,6 +27,7 @@ import {
 	wardenArgv,
 	wardenJson,
 } from "../hosts/remote";
+import type { LocalDoctorDeps } from "../hosts/service-doctor";
 import { ensureLaptopKey, laptopKeyPath, setupHost, type UploadFile } from "../hosts/setup";
 import { formatSshTarget, hostKnownHosts, parseSshTarget } from "../hosts/ssh";
 import { emit, note, reportError, success, table, warn } from "../output";
@@ -40,7 +41,7 @@ export type HostDeps = {
 	passthrough?: PassthroughSpawn;
 	fetch?: FetchSpawn;
 	/** `host enroll` / `unenroll` / `service` / local `doctor`: hidden prompt, uid, the argv the LaunchAgent runs */
-	enroll?: EnrollDeps;
+	enroll?: LocalDoctorDeps;
 	bootstrap?: BootstrapDeps;
 };
 
@@ -388,6 +389,18 @@ function toolRow(json: unknown, name: ToolRow["name"]): ToolRow {
 	return { name, status: Reflect.get(row, "status") === "ok" ? "ok" : "missing" };
 }
 
+/** A Linux host's failing `kvm` row: its emulator cannot boot. Only Linux hosts have the row. */
+function kvmProblem(json: unknown): string | undefined {
+	const rows: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "checks") : undefined;
+	if (!Array.isArray(rows)) return undefined;
+	const row: unknown = rows.find(
+		(r: unknown) => typeof r === "object" && r !== null && Reflect.get(r, "name") === "kvm"
+	);
+	if (typeof row !== "object" || row === null || Reflect.get(row, "status") === "ok") return undefined;
+	const detail: unknown = Reflect.get(row, "detail");
+	return typeof detail === "string" ? detail : "KVM is not usable there";
+}
+
 /** Why the host's tool report cannot be used, when it cannot. */
 function unreadable(ran: Awaited<ReturnType<typeof wardenJson>>): string | undefined {
 	if (!ran.success) return ran.error;
@@ -408,6 +421,10 @@ function toolChecks(ran: Awaited<ReturnType<typeof wardenJson>>): Check[] {
 		if (missing.length > 0) {
 			const detail = `${missing.join(" and ")} not found on the host (${fix}) — ${platform} claims will fail`;
 			return { name, ok: true, warning: true, detail };
+		}
+		const kvm = name === "android" ? kvmProblem(json) : undefined;
+		if (kvm !== undefined) {
+			return { name, ok: true, warning: true, detail: `${kvm} — ${platform} claims will fail` };
 		}
 		if (rows.some((r) => r.status === "unread")) {
 			const reason = why ?? "its doctor --json has no such row";

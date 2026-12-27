@@ -315,6 +315,24 @@ function refusal(name: string, runner: RelayHost, platform: Platform | undefined
 	return `${name}: ${why}${next}`;
 }
 
+/**
+ * Why a recorded relay runner must not take a `platform` claim. Its record holds no OS, so the listing is asked; when
+ * that cannot be read, or no longer has it, nothing is refused here and the dial says what is wrong.
+ */
+async function recordedRefusal(
+	ctx: CommandContext,
+	local: HostRecord,
+	platform: Platform | undefined
+): Promise<string | undefined> {
+	if (platform === undefined || local.relay === undefined) return undefined;
+	const authed = await signedIn(ctx, recordPin(local.relay));
+	if (!authed.success) return undefined;
+	const runners = await listRunners(authed.data);
+	if (!runners.success) return undefined;
+	const runner = runners.data.find((h) => h.id === local.relay?.hostId);
+	return runner === undefined ? undefined : refusal(local.name, runner, platform);
+}
+
 /** A cloud runner's local record only says which one it is: the API is asked for the rest before it is used. */
 async function refreshCloudHost(
 	ctx: CommandContext,
@@ -349,7 +367,8 @@ function runnerList(runners: readonly RelayHost[]): string {
 
 /**
  * The host `--host <name>` means. A local record wins and costs no API call (an ssh host of the same name as a runner
- * is used; `host ls` shows both), except a cloud runner's, which is re-read; with none, a signed-in member's organization runner of exactly that name is recorded (so the next call needs no
+ * is used; `host ls` shows both), except a cloud runner's, which is re-read, and a recorded relay runner asked for a
+ * `platform`, whose OS is checked; with none, a signed-in member's organization runner of exactly that name is recorded (so the next call needs no
  * API) and used. `auto` is `resolveAutoHost`'s.
  */
 export async function resolveHost(
@@ -358,7 +377,11 @@ export async function resolveHost(
 	platform?: Platform
 ): Promise<Result<ResolvedHost>> {
 	const local = getHost(ctx.store(), name);
-	if (local !== undefined) return local.managed ? refreshCloudHost(ctx, local, platform) : ok({ host: local });
+	if (local !== undefined) {
+		if (local.managed) return refreshCloudHost(ctx, local, platform);
+		const refused = await recordedRefusal(ctx, local, platform);
+		return refused === undefined ? ok({ host: local }) : err(refused);
+	}
 	if (name === CLOUD_HOST) {
 		return err(
 			claimError(

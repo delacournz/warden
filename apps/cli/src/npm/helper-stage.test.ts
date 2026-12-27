@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { StreamTarget } from "./helper";
 import { fakeHelperDist } from "./helper.testing";
-import { stageHelper } from "./helper-stage";
+import { stageHelper, stageStreamHelper } from "./helper-stage";
 
 let root: string;
 let dist: string;
@@ -105,6 +106,44 @@ describe("stageHelper", () => {
 		const staged = stageHelper({ distDir: dist, binDir: bin, required: false });
 		expect(staged.success).toBe(false);
 		if (!staged.success) expect(staged.error).toContain(message);
+		expect(existsSync(bin)).toBe(false);
+	});
+});
+
+describe("stageStreamHelper: the publisher per os / arch", () => {
+	const put = (path: string, body: string) => {
+		mkdirSync(join(path, ".."), { recursive: true });
+		writeFileSync(path, body, { mode: 0o644 });
+	};
+	const staged = (platform: string, arch: string) => stageStreamHelper({ distDir: dist, binDir: bin, platform, arch });
+
+	test.each<[string, string, StreamTarget, string]>([
+		["darwin", "arm64", "darwin-arm64", "mac"],
+		["linux", "x64", "linux-x64", "linux"],
+	])("%s-%s gets its own build", (platform, arch, target, body) => {
+		put(join(dist, "warden-stream"), "mac");
+		put(join(dist, "linux-x64", "warden-stream"), "linux");
+		expect(staged(platform, arch)).toEqual({ kind: "staged", target, path: join(bin, "warden-stream") });
+		expect(readFileSync(join(bin, "warden-stream"), "utf8")).toBe(body);
+		expect(statSync(join(bin, "warden-stream")).mode & 0o111).toBe(0o111);
+	});
+
+	test("no Linux build: it says so, and the Mac binary is never staged in its place", () => {
+		put(join(dist, "warden-stream"), "mac");
+		const result = staged("linux", "x64");
+		expect(result.kind).toBe("not-available");
+		expect(result.kind === "not-available" && result.message).toContain("linux-x64");
+		expect(existsSync(join(bin, "warden-stream"))).toBe(false);
+	});
+
+	test.each([
+		["linux", "arm64"],
+		["darwin", "x64"],
+		["win32", "x64"],
+	])("%s-%s has no publisher", (platform, arch) => {
+		put(join(dist, "warden-stream"), "mac");
+		const result = staged(platform, arch);
+		expect(result).toEqual({ kind: "not-available", message: `no warden-stream for ${platform}-${arch}` });
 		expect(existsSync(bin)).toBe(false);
 	});
 });

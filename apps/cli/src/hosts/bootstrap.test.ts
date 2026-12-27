@@ -18,6 +18,7 @@ import {
 import { readEnrollment, saveEnrollment, writeCredential } from "./enroll-store";
 import { RELAY_CLOSE } from "./relay-protocol";
 import { servicePaths, servicePlist } from "./service";
+import { systemdUnitPath } from "./service-linux";
 import type { Connect } from "./uplink";
 import { uplinkHost } from "./uplink-run";
 
@@ -45,22 +46,48 @@ type Harness = {
 	spawned: Array<{ argv: string[]; env: Record<string, string | undefined> }>;
 	imports: string[];
 	/** what `ps` / `launchctl print` report */
-	world: { gui: boolean; agentRunning: boolean; detachedPid?: number };
+	world: { gui: boolean; agentRunning: boolean; detachedPid?: number; systemd: boolean; unitActive: boolean };
 };
 
 type Options = {
 	argv?: string[];
 	gui?: boolean;
+	/** Linux: the user manager answers */
+	systemd?: boolean;
 	os?: NodeJS.Platform;
 	stdin?: string;
 	status?: number;
 	goldens?: BootstrapDeps["importGoldens"];
 };
 
+const LINUX_TOOLS = ["systemctl", "loginctl", "kill", "cat"];
+
+/** `systemctl --user <verb>`: exit code and stdout. */
+function systemctl(world: Harness["world"], verb: string | undefined): [number, string?] {
+	if (!world.systemd) return [1];
+	if (verb === "is-active") return world.unitActive ? [0, "active"] : [3, "inactive"];
+	if (verb === "restart") world.unitActive = true;
+	return [0];
+}
+
+/** `systemctl`, `loginctl`, `kill` and `/proc` over the harness's world. */
+function fakeLinux(world: Harness["world"], cmd: readonly string[]) {
+	const res = (exitCode: number, stdout = "") => ({ exitCode, stdout, stderr: "" });
+	if (cmd[0] === "systemctl") return res(...systemctl(world, cmd[2]));
+	if (cmd[0] === "loginctl") return res(0, "Linger=yes\n");
+	if (cmd[0] === "kill") return res(0);
+	if (cmd[0] === "cat") {
+		if (cmd[1] !== `/proc/${world.detachedPid}/cmdline`) return res(1);
+		return res(0, [SELF[0], "host", "bootstrap", "--supervise"].join("\0"));
+	}
+	return res(1);
+}
+
 /** `launchctl` and `ps` over the harness's world. */
 function fakeMachine(world: Harness["world"], cmd: readonly string[]) {
 	const res = (exitCode: number, stdout = "") => ({ exitCode, stdout, stderr: "" });
 	const line = cmd.join(" ");
+	if (cmd[0] !== undefined && LINUX_TOOLS.includes(cmd[0])) return fakeLinux(world, cmd);
 	if (cmd[0] === "ps") {
 		if (world.detachedPid !== Number(cmd[2])) return res(1);
 		return res(0, `${SELF[0]} host bootstrap --supervise\n`);
@@ -79,7 +106,12 @@ function harness(o: Options = {}): Harness {
 	const bodies: string[] = [];
 	const spawned: Harness["spawned"] = [];
 	const imports: string[] = [];
-	const world: Harness["world"] = { gui: o.gui ?? false, agentRunning: false };
+	const world: Harness["world"] = {
+		gui: o.gui ?? false,
+		agentRunning: false,
+		systemd: o.systemd ?? false,
+		unitActive: false,
+	};
 	const fetch: Fetch = async (_url, init) => {
 		bodies.push(String(init?.body));
 		const status = o.status ?? 200;
@@ -188,6 +220,18 @@ describe("warden host bootstrap", () => {
 		expect(plist).toContain("<key>WARDEN_CAPACITY_HEADROOM_GB</key>\n\t\t<string>4</string>");
 	});
 
+	test("the LaunchAgent carries ANDROID_AVD_HOME only when it is set", async () => {
+		const unset = harness({ gui: true });
+		await run(unset);
+		expect(readFileSync(servicePaths(unset.ctx.env).plist, "utf8")).not.toContain("ANDROID_AVD_HOME");
+		const set = harness({ gui: true });
+		set.ctx.env = { ...set.ctx.env, ANDROID_AVD_HOME: "/cache/avd" };
+		await run(set);
+		expect(readFileSync(servicePaths(set.ctx.env).plist, "utf8")).toContain(
+			"<key>ANDROID_AVD_HOME</key>\n\t\t<string>/cache/avd</string>"
+		);
+	});
+
 	test("the detached supervisor gets the same env, a headroom already set winning", async () => {
 		const h = harness();
 		h.ctx.env = { ...h.ctx.env, WARDEN_CAPACITY: "off", WARDEN_CAPACITY_HEADROOM_GB: "6", WARDEN_HOST_TOKEN: "x" };
@@ -289,10 +333,10 @@ describe("warden host bootstrap", () => {
 		expect(JSON.parse(h.bodies[0] ?? "{}")).not.toHaveProperty("imageKey");
 	});
 
-	test("not macOS: not supported yet, nothing read or changed", async () => {
-		const h = harness({ os: "linux" });
+	test("neither macOS nor Linux: not supported, nothing read or changed", async () => {
+		const h = harness({ os: "win32" });
 		expect(await run(h)).toBe(1);
-		expect(printed(h.ctx)).toContain("not supported yet");
+		expect(printed(h.ctx)).toContain("not supported");
 		expect(h.bodies).toEqual([]);
 		expect(h.exec).toEqual([]);
 	});
@@ -304,10 +348,122 @@ describe("warden host bootstrap", () => {
 	});
 });
 
+describe("warden host bootstrap on Linux", () => {
+	const linux = (o: Options = {}) => harness({ os: "linux", ...o });
+	const unit = (h: Harness) => systemdUnitPath(h.ctx.env);
+	const ran = (h: Harness) => h.exec.map((c) => c.join(" "));
+
+	test("a usable user manager gets a systemd unit, with capacity on and the managed headroom", async () => {
+		const h = linux({ systemd: true });
+		expect(await run(h)).toBe(0);
+		expect(doc(h.ctx)).toMatchObject({ status: "ready", supervisor: "systemd" });
+		const text = readFileSync(unit(h), "utf8");
+		expect(text).toContain('Environment="WARDEN_CAPACITY=on"');
+		expect(text).toContain('Environment="WARDEN_CAPACITY_HEADROOM_GB=4"');
+		expect(h.spawned).toEqual([]);
+		expect(ran(h)).toContain("systemctl --user restart warden-host-uplink.service");
+		expect(h.exec.some((c) => c[0] === "launchctl")).toBe(false);
+	});
+
+	const ANDROID = {
+		ANDROID_HOME: "/opt/android",
+		ANDROID_SDK_ROOT: "/opt/android",
+		ANDROID_AVD_HOME: "/cache/avd",
+		PATH: "/opt/android/platform-tools:/opt/android/emulator:/usr/bin",
+	};
+
+	test("the unit carries the Android SDK variables that are set, and nothing else from the shell", async () => {
+		const h = linux({ systemd: true });
+		h.ctx.env = { ...h.ctx.env, ...ANDROID, ANDROID_SECRET_KEY: "s3cret", WARDEN_HOST_TOKEN: "tok" };
+		expect(await run(h)).toBe(0);
+		const text = readFileSync(unit(h), "utf8");
+		for (const [key, value] of Object.entries(ANDROID)) expect(text).toContain(`Environment="${key}=${value}"`);
+		expect(text).not.toContain("s3cret");
+		expect(text).not.toContain("WARDEN_HOST_TOKEN");
+	});
+
+	test("the unit omits the Android SDK variables that are not set", async () => {
+		const h = linux({ systemd: true });
+		h.ctx.env = { ...h.ctx.env, ANDROID_AVD_HOME: "" };
+		expect(await run(h)).toBe(0);
+		const text = readFileSync(unit(h), "utf8");
+		expect(text).not.toContain("ANDROID_");
+		expect(text).toContain('Environment="PATH=/usr/bin"');
+	});
+
+	test("the detached supervisor gets the Android SDK variables and no host token", async () => {
+		const h = linux();
+		h.ctx.env = { ...h.ctx.env, ...ANDROID, WARDEN_HOST_TOKEN: "tok" };
+		expect(await run(h)).toBe(0);
+		expect(h.spawned[0]?.env).toMatchObject(ANDROID);
+		expect(h.spawned[0]?.env.WARDEN_HOST_TOKEN).toBeUndefined();
+	});
+
+	test("no user manager: the detached supervisor, with no unit and no launchctl", async () => {
+		const h = linux();
+		expect(await run(h)).toBe(0);
+		expect(doc(h.ctx)).toMatchObject({ supervisor: "detached" });
+		expect(h.spawned.map((s) => s.argv)).toEqual([[...SELF, "host", "bootstrap", "--supervise"]]);
+		expect(existsSync(unit(h))).toBe(false);
+		expect(h.exec.some((c) => c[0] === "launchctl")).toBe(false);
+	});
+
+	test.each([false, true])("a re-run with a live uplink (systemd %p) is a no-op", async (systemd) => {
+		const h = linux({ systemd });
+		await run(h);
+		const first = doc(h.ctx);
+		h.ctx.stdout.length = 0;
+		h.exec.length = 0;
+		expect(await run(h)).toBe(0);
+		expect(doc(h.ctx)).toEqual(first);
+		expect(h.bodies).toHaveLength(1);
+		expect(h.spawned.length).toBe(systemd ? 0 : 1);
+		expect(h.exec.some((c) => ["enable", "start", "restart", "daemon-reload"].includes(c[2] ?? ""))).toBe(false);
+	});
+
+	test.each([false, true])("the code is never on argv, in env, the unit or output (systemd %p)", async (systemd) => {
+		const h = linux({ systemd });
+		await run(h);
+		const written = existsSync(unit(h)) ? readFileSync(unit(h), "utf8") : "";
+		const everything = JSON.stringify([h.exec, h.spawned]) + written + printed(h.ctx);
+		expect(everything).not.toContain(CODE);
+		expect(everything).not.toContain(CREDENTIAL);
+	});
+
+	test("iOS goldens are skipped quietly, and no imageKey is claimed", async () => {
+		const h = linux();
+		h.ctx.argv = ["bootstrap", "--cache", cacheDir(h.ctx, "abc123"), "--json"];
+		expect(await run(h)).toBe(0);
+		expect(h.imports).toEqual([]);
+		expect(doc(h.ctx)).toMatchObject({ goldens: { status: "none" } });
+		expect(JSON.parse(h.bodies[0] ?? "{}")).not.toHaveProperty("imageKey");
+		expect(JSON.parse(h.bodies[0] ?? "{}").os).toBe("linux");
+	});
+
+	test("unenroll removes the unit", async () => {
+		const h = linux({ systemd: true });
+		await run(h);
+		h.ctx.argv = ["unenroll"];
+		expect(await run(h)).toBe(0);
+		expect(existsSync(unit(h))).toBe(false);
+		expect(ran(h)).toContain("systemctl --user disable --now warden-host-uplink.service");
+	});
+
+	test("unenroll stops a detached supervisor", async () => {
+		const h = linux();
+		await run(h);
+		h.ctx.argv = ["unenroll"];
+		expect(await run(h)).toBe(0);
+		expect(ran(h)).toContain("kill 4242");
+		expect(existsSync(supervisorPidPath(h.ctx.env))).toBe(false);
+	});
+});
+
 describe("platformSupport", () => {
-	test("macOS only, for now", () => {
+	test("macOS and Linux", () => {
 		expect(platformSupport("darwin").supported).toBe(true);
-		expect(platformSupport("linux").supported).toBe(false);
+		expect(platformSupport("linux").supported).toBe(true);
+		expect(platformSupport("win32").supported).toBe(false);
 	});
 });
 
@@ -317,13 +473,13 @@ describe("chooseSupervisor", () => {
 		live: async () => false,
 		start: async () => ok(undefined),
 	});
-	const both = { launchAgent: fake("launch-agent"), detached: fake("detached") };
+	const both = { system: fake("launch-agent"), detached: fake("detached") };
 
 	test.each([
 		[true, "launch-agent"],
 		[false, "detached"],
 	] as const)("GUI session %p -> %s", async (gui, kind) => {
-		expect((await chooseSupervisor(async () => gui, both)).kind).toBe(kind);
+		expect((await chooseSupervisor({ ...both, usable: async () => gui })).kind).toBe(kind);
 	});
 });
 

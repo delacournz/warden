@@ -33,8 +33,8 @@ export type WardenSessionResult =
 	| { kind: "viewer_failed"; reason: string; phases: Phases }
 	| { kind: "stopped"; phases: Phases }
 	| { kind: "lease_gone"; phases: Phases }
-	/** the stream never connected, or died: show the screenshot page instead, saying `reason` */
-	| { kind: "fallback"; reason: string; phases: Phases };
+	/** the stream never connected, or died: show the screenshot page instead, saying `reason`; `code` is its error line's */
+	| { kind: "fallback"; reason: string; code?: string; phases: Phases };
 
 export type WardenSessionInput = {
 	/** the viewer executable */
@@ -53,6 +53,8 @@ export type WardenSessionInput = {
 	connectTimeoutMs?: number;
 	/** no answer this long after start (viewer download done, ssh, helper start) → fall back */
 	startTimeoutMs?: number;
+	/** connected, but the publisher sent nothing this long → fall back */
+	firstFrameTimeoutMs?: number;
 	/** false once the lease is gone (checked every `tickMs`; a check may also beat it) */
 	leaseAlive: () => boolean;
 	tickMs?: number;
@@ -66,6 +68,10 @@ export const CONNECT_TIMEOUT_MS = 5_000;
 /** The connect budget for a viewer's first launch after its download (`view-live.ts`). */
 export const FIRST_CONNECT_TIMEOUT_MS = 15_000;
 export const START_TIMEOUT_MS = 60_000;
+/** A stalled publisher is waited for as long as a missing path: the same `CONNECT_TIMEOUT_MS`. */
+export const FIRST_FRAME_TIMEOUT_MS = CONNECT_TIMEOUT_MS;
+/** How long an exited stream's last stdout lines are waited for. */
+const STDOUT_DRAIN_MS = 1_000;
 /** A closed stream gets this long to exit before it is killed. */
 const STREAM_GRACE_MS = 3_000;
 
@@ -104,6 +110,12 @@ function tagged(line: string): Record<string, unknown> | undefined {
 	}
 }
 
+const codeOf = (message: Record<string, unknown>) => (typeof message.code === "string" ? message.code : undefined);
+
+/** A publisher `stats` line that counts at least one access unit sent. */
+const sentVideo = (message: Record<string, unknown>) =>
+	message.t === "stats" && typeof message.unitsSent === "number" && message.unitsSent > 0;
+
 /** `Bun.spawn` with piped stdio; stderr is kept (its last lines), not shown: the publisher logs unreachable pairs. */
 export const bunSpawnStream: SpawnStream = (argv, env) => {
 	const proc = Bun.spawn(argv, { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
@@ -119,7 +131,7 @@ export const bunSpawnStream: SpawnStream = (argv, env) => {
 		}
 		if (rest) each(rest);
 	};
-	void read(proc.stdout, (line) => {
+	const drained = read(proc.stdout, (line) => {
 		for (const listener of listeners) listener(line);
 	}).catch(() => undefined);
 	void read(proc.stderr, (line) => {
@@ -144,7 +156,10 @@ export const bunSpawnStream: SpawnStream = (argv, env) => {
 		},
 		onLine: (listener) => void listeners.push(listener),
 		stderrTail: () => tail.join(" | "),
-		exited: proc.exited,
+		exited: proc.exited.then(async (code) => {
+			await Promise.race([drained, Bun.sleep(STDOUT_DRAIN_MS)]);
+			return code;
+		}),
 		kill: () => proc.kill(),
 	};
 };
@@ -165,8 +180,22 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 	});
 	let connected = false;
 	let connectTimer: ReturnType<typeof setTimeout> | undefined;
-	const fallback = (reason: string) => {
-		if (!connected) settle({ kind: "fallback", reason, phases });
+	const fallback = (reason: string, code?: string) => {
+		if (!connected) settle({ kind: "fallback", reason, ...(code !== undefined ? { code } : {}), phases });
+	};
+	let frameTimer: ReturnType<typeof setTimeout> | undefined;
+	let framed = false;
+	const frame = () => {
+		framed = true;
+		clearTimeout(frameTimer);
+	};
+	const awaitFrame = () => {
+		if (framed) return;
+		const ms = input.firstFrameTimeoutMs ?? FIRST_FRAME_TIMEOUT_MS;
+		frameTimer = setTimeout(
+			() => settle({ kind: "fallback", reason: `no video from ${input.where} in ${ms / 1000} s`, phases }),
+			ms
+		);
 	};
 	const startTimer = setTimeout(
 		() =>
@@ -182,7 +211,10 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 		signal: closeViewer.signal,
 		onEvent: (event) => {
 			if (event.event === "ready") mark("ready");
-			if (event.event === "streaming") mark("firstFrame");
+			if (event.event === "streaming") {
+				mark("firstFrame");
+				frame();
+			}
 		},
 		onSignal: (data) => {
 			if (data.t === "answer" && phases.answer === undefined) {
@@ -202,13 +234,15 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 		const message = tagged(line);
 		if (message === undefined) return;
 		if (message.t === "offer") mark("offer");
-		if (message.t === "error" && !connected) fallback(errorOf(message));
+		if (message.t === "error" && !connected) fallback(errorOf(message), codeOf(message));
+		if (sentVideo(message)) frame();
 		if (message.t === "state" && message.state === "connected" && !connected) {
 			connected = true;
 			mark("connected");
 			clearTimeout(connectTimer);
 			clearTimeout(startTimer);
 			input.onConnected?.({ ...phases });
+			awaitFrame();
 		}
 		if (viewer.isOpen()) viewer.writeLine(line);
 	});
@@ -237,6 +271,7 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 	const result = await done;
 	clearTimeout(startTimer);
 	clearTimeout(connectTimer);
+	clearTimeout(frameTimer);
 	clearInterval(poll);
 	stream.writeLine('{"t":"close"}');
 	stream.closeStdin();

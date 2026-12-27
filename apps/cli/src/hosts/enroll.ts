@@ -27,6 +27,7 @@ import {
 	stopService,
 	uninstallService,
 } from "./service";
+import { stopDetached, uninstallSystemdUnit } from "./service-linux";
 
 /**
  * `warden host enroll`: trade a one-time enrollment code (`wre_…`, made in the web app) for a host credential
@@ -335,6 +336,11 @@ export async function unenrollHost(
 	if (isMac(ctx)) {
 		const removed = await uninstallService(serviceEnv(ctx, deps));
 		if (!removed.success) return fail(ctx, scope, removed.error);
+	}
+	if ((ctx.os ?? process.platform) === "linux") {
+		const removed = await uninstallSystemdUnit(serviceEnv(ctx, deps));
+		if (!removed.success) return fail(ctx, scope, removed.error);
+		await stopDetached({ env: ctx.env, exec: ctx.exec, os: "linux" });
 	}
 	forgetEnrollment(ctx);
 	if (pin === undefined) {

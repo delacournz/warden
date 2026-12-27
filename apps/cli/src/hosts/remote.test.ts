@@ -95,6 +95,46 @@ describe("resolveHost: a name with no local record", () => {
 	});
 });
 
+describe("resolveHost: an already recorded self-hosted runner", () => {
+	const tux = { ...RUNNER, id: "h-tux", name: "tux", os: "linux", arch: "x64" };
+	const studio = { ...RUNNER, id: "h-studio", name: "studio", os: "darwin", arch: "arm64" };
+
+	async function recorded(hosts: unknown[], name: string) {
+		const world = setup(hosts);
+		const first = await resolveHost(world.ctx, name);
+		expect(first.success).toBe(true);
+		return world;
+	}
+
+	test("a Linux runner refuses an iOS claim with the same reason as a first use", async () => {
+		const { ctx } = await recorded([tux], "tux");
+		const again = await resolveHost(ctx, "tux", "ios");
+		const fresh = await resolveHost(setup([tux]).ctx, "tux", "ios");
+		expect(again).toEqual(fresh);
+		expect(!again.success && again.error).toBe("tux: runs linux: iOS simulators need a Mac");
+	});
+
+	test("it still serves Android, and a Mac of your own serves Android too", async () => {
+		const linux = await recorded([tux], "tux");
+		expect((await resolveHost(linux.ctx, "tux", "android")).success).toBe(true);
+		const mac = await recorded([studio], "studio");
+		expect((await resolveHost(mac.ctx, "studio", "android")).success).toBe(true);
+		expect((await resolveHost(mac.ctx, "studio", "ios")).success).toBe(true);
+	});
+
+	test("when the listing cannot be read the record is used and the dial reports it", async () => {
+		const { ctx } = await recorded([tux], "tux");
+		delete ctx.env.WARDEN_TOKEN;
+		expect((await resolveHost(ctx, "tux", "ios")).success).toBe(true);
+	});
+
+	test("a runner no longer listed is left to the dial", async () => {
+		const { ctx, server } = await recorded([tux], "tux");
+		server.hosts = [];
+		expect((await resolveHost(ctx, "tux", "ios")).success).toBe(true);
+	});
+});
+
 describe("resolveAutoHost", () => {
 	test("records and returns the best runner", async () => {
 		const { ctx } = setup([

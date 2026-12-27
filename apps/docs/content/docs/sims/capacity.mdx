@@ -63,6 +63,10 @@ Default priorities by caller:
 
 `warden e2e` batch workers are elastic: the suite starts with the devices that fit and adds workers as slots free up, instead of waiting for all of them.
 
+## On cloud runners
+
+A [cloud runner](/docs/sims/hosts#cloud-runners) always runs with the capacity budget enforced. Nothing but warden runs on it, so it holds back 4 GB instead of `max(8 GB, 25%)`: the runner is started with `WARDEN_CAPACITY_HEADROOM_GB=4`. A claim that does not fit queues on the runner like any other.
+
 ## Commands
 
 ```bash

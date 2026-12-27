@@ -302,6 +302,15 @@ describe("the privacy policy page", () => {
 	});
 });
 
+describe("the privacy policy's cloud runner claims", () => {
+	test("says what a runner record holds and what the Namespace token is for", () => {
+		expect(EVERYTHING).toContain("which member asked for the runner");
+		expect(EVERYTHING).toContain("stored encrypted");
+		expect(EVERYTHING).toContain("only to run your organization's machines");
+		expect(EVERYTHING).toContain("you engage Namespace yourself");
+	});
+});
+
 describe("the privacy policy's warden cloud billing claims", () => {
 	const machine = () => readFileSync(join(REPO, "apps/cli/src/remote/machine.ts"), "utf8");
 

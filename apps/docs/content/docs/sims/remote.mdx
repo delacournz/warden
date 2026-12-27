@@ -6,6 +6,16 @@ icon: Cloud
 
 warden cloud runs simulators and emulators for you, so a Linux CI runner or a busy laptop can still claim a device. You log in once, and `warden claim --remote` leases a hosted device the same way `warden claim` leases a local one.
 
+This page is about **hosted devices**: one simulator or emulator per claim, run for you and paid for with prepaid credit. A [cloud runner](/docs/sims/hosts#cloud-runners) (`warden claim ios --host cloud`) is different:
+
+| | Hosted device (`--remote`) | Cloud runner (`--host cloud`) |
+|---|---|---|
+| What you get | one device | a whole Mac or Linux machine, shared by your organization |
+| Where it runs | warden cloud's device provider | your organization's own Namespace workspace |
+| Who bills the machine | warden, per device-minute | Namespace; warden charges nothing per machine |
+| `warden ui`, `app ensure`, `perf` | not yet | yes |
+| Plan | prepaid credit | Pro or Team |
+
 ## Log in
 
 ```bash

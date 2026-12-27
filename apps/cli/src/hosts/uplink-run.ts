@@ -8,7 +8,7 @@ import type { CommandContext } from "../context";
 import { note, reportError } from "../output";
 import { currentBuild } from "../update/build-info";
 import { readEnrollment, validateRelayUrl } from "./enroll-store";
-import { createMeasurer } from "./measure";
+import { createMeasurer, type ReadProcFile } from "./measure";
 import { saveMeasured, savePolicy, saveStatSent } from "./policy";
 import type { RelayStat } from "./relay-protocol";
 import { buildStat, readStatInput } from "./stat";
@@ -48,8 +48,9 @@ export function uplinkTarget(ctx: CommandContext, flags: UplinkFlags): Result<Up
  * One `stat` per call: measure (RAM, CPU), store the 3-sample average for the policy's ceilings, then the
  * `warden capacity` / `warden queue` figures as relay claims see them (capacity on).
  */
-export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
-	const measurer = createMeasurer({ exec: ctx.exec, platform: process.platform, totalMem: totalmem(), cpus });
+export function statSource(ctx: CommandContext, deps: { readFile?: ReadProcFile } = {}): () => Promise<RelayStat> {
+	const platform = ctx.os ?? process.platform;
+	const measurer = createMeasurer({ exec: ctx.exec, platform, totalMem: totalmem(), cpus, ...deps });
 	const owner = resolveOwner(ctx);
 	const relayCtx: CommandContext = { ...ctx, env: relayChannelEnv(ctx.env) };
 	return async () => {

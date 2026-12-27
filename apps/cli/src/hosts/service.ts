@@ -54,12 +54,18 @@ export function servicePaths(env: Record<string, string | undefined>): ServicePa
 
 /**
  * The environment the agent gets. launchd starts agents with a bare `PATH`, so the enrolling shell's `PATH` (xcrun,
- * adb, the Android SDK), the few settings that locate tools or warden's own home, and the capacity settings are
- * copied. Never a token.
+ * adb, the Android SDK), the few settings that locate tools, AVDs or warden's own home, and the capacity settings are
+ * copied. By name only, so never a token.
  */
-const SERVICE_ENV_KEYS = [...TOOL_ENV, "WARDEN_HOME", "WARDEN_CAPACITY", "WARDEN_CAPACITY_HEADROOM_GB"] as const;
+const SERVICE_ENV_KEYS = [
+	...TOOL_ENV,
+	"ANDROID_AVD_HOME",
+	"WARDEN_HOME",
+	"WARDEN_CAPACITY",
+	"WARDEN_CAPACITY_HEADROOM_GB",
+] as const;
 
-function serviceEnvironment(env: Record<string, string | undefined>): Array<[string, string]> {
+export function serviceEnvironment(env: Record<string, string | undefined>): Array<[string, string]> {
 	const picked: Array<[string, string]> = [];
 	for (const key of SERVICE_ENV_KEYS) {
 		const value = key === "WARDEN_HOME" ? wardenHome(env) : env[key];

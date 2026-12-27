@@ -28,7 +28,8 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 | `WARDEN_PRIORITY` | boot queue priority (`interactive\|high\|normal\|low\|N`) when no `--priority` is given ([Capacity & queue](/docs/sims/capacity)) |
 | `WARDEN_CAPACITY=on` | opt in to the host capacity budget and boot queue (default off: no spec-based limits; `1` / `true` / `yes` also work) |
 | `WARDEN_CAPACITY_MAX` | with `WARDEN_CAPACITY=on`, hard cap on weighted cpu units booted machine-wide (1 per iOS sim, 2 per Android emulator) |
-| `WARDEN_CAPACITY_HEADROOM_GB` | RAM held back from the budget when `WARDEN_CAPACITY=on` (default `max(8, 25% of RAM)`, `0` in CI) |
+| `WARDEN_CAPACITY_HEADROOM_GB` | RAM held back from the budget when `WARDEN_CAPACITY=on` (default `max(8, 25% of RAM)`, `0` in CI). A [cloud runner](/docs/sims/hosts#cloud-runners) is started with `4` |
+| `WARDEN_STREAM_PATH` | the live video publisher (`warden-stream`) to use instead of the one found beside the iOS helper (on Linux: beside `warden` or in `$WARDEN_HOME/simd/<version>/`). A path that does not exist is an error, not a fallback |
 | `WARDEN_TUI=0` | `warden dev`: plain output instead of the dashboard, like `--no-tui` ([dashboard](/docs/sims/dev#dashboard)) |
 | `WARDEN_AUTO_GC=0` | turn off background auto-gc |
 | `WARDEN_MAX_CACHE_SIZE` | build cache cap (e.g. `50G`, default `20G`) for `warden gc` (`--max-cache-size`), `warden builds prune` (`--max-size`) and auto-gc, which runs when the cache is over it |

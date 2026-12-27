@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { ImportedGolden } from "@delacour/warden-core/golden/ios-golden-archive";
-import { wardenHome } from "@delacour/warden-core/store";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
@@ -10,11 +9,19 @@ import { selfCommand } from "../self-command";
 import { checkCode, enrollApi, enrollWithCode } from "./enroll";
 import { readEnrollment, uplinkTokenPath } from "./enroll-store";
 import { installService, type ServiceEnv, servicePaths, serviceStatus, startService } from "./service";
+import {
+	detachedRunning,
+	installSystemdUnit,
+	startSystemdUnit,
+	supervisorPidPath,
+	systemdRunning,
+	systemdUsable,
+} from "./service-linux";
 
 /**
  * `warden host bootstrap`: what a backend runs once on a freshly provisioned machine, the single-use enrollment code
- * on stdin. It imports cached goldens, enrolls (no LaunchAgent of `host enroll`'s own) and starts the uplink under
- * supervision with capacity on. Nobody is at this machine: it never prompts, and a re-run while the uplink is live
+ * on stdin. It imports cached goldens (macOS), enrolls (no LaunchAgent of `host enroll`'s own) and starts the uplink
+ * under supervision with capacity on. Nobody is at this machine: it never prompts, and a re-run while the uplink is live
  * changes nothing. The code never reaches argv, env, output or an error.
  */
 
@@ -36,6 +43,8 @@ export type BootstrapDeps = {
 	stdinTty?: boolean;
 	/** is there a logged-in GUI session (default: `launchctl print gui/<uid>` succeeds) */
 	hasGuiSession?: () => Promise<boolean>;
+	/** Linux: can a systemd user unit keep the uplink running (default: `service-linux.ts` `systemdUsable`) */
+	hasUserSystemd?: () => Promise<boolean>;
 	/** start a process that outlives this one; the pid */
 	spawnDetached?: (argv: readonly string[], env: Env, log: { stdout: string; stderr: string }) => Result<number>;
 	/** run one uplink to its end; the exit code */
@@ -44,11 +53,11 @@ export type BootstrapDeps = {
 };
 
 /**
- * How the uplink is kept running. Two ways, because whether a provisioned machine has a logged-in GUI session is not
- * known until one is tried: a LaunchAgent in `gui/<uid>`, or a detached supervisor process.
+ * How the uplink is kept running. The system's own supervisor (a LaunchAgent in `gui/<uid>` on macOS, a systemd user
+ * unit on Linux) when it can be used, which is not known until it is tried, else a detached supervisor process.
  */
 export type UplinkSupervisor = {
-	kind: "launch-agent" | "detached";
+	kind: "launch-agent" | "systemd" | "detached";
 	/** an uplink is running (or being supervised) now */
 	live: () => Promise<boolean>;
 	start: () => Promise<Result<void>>;
@@ -72,8 +81,8 @@ export type PlatformSupport = { supported: true } | { supported: false; message:
 
 /** The one place that says where bootstrap works. */
 export function platformSupport(os: NodeJS.Platform): PlatformSupport {
-	if (os === "darwin") return { supported: true };
-	return { supported: false, message: `host bootstrap is not supported yet on ${os}: macOS only` };
+	if (os === "darwin" || os === "linux") return { supported: true };
+	return { supported: false, message: `host bootstrap is not supported on ${os}: macOS and Linux only` };
 }
 
 const SCOPE = "host bootstrap";
@@ -86,9 +95,7 @@ const IMAGE_KEY = /^[A-Za-z0-9_.:-]{1,128}$/;
 /** `importGoldens`' reason for a golden that needs no import */
 const ALREADY_HERE = "already on this machine";
 
-export function supervisorPidPath(env: Env): string {
-	return join(wardenHome(env), "hosts", "uplink-supervisor.pid");
-}
+export { supervisorPidPath };
 
 /** The uplink's environment: capacity on, the managed headroom unless one is set, no token. */
 function managedEnv(env: Env): Env {
@@ -112,6 +119,17 @@ function launchAgentSupervisor(s: ServiceEnv, self: readonly string[]): UplinkSu
 	};
 }
 
+function systemdSupervisor(s: ServiceEnv, self: readonly string[]): UplinkSupervisor {
+	return {
+		kind: "systemd",
+		live: () => systemdRunning(s),
+		start: async () => {
+			installSystemdUnit(s, self);
+			return startSystemdUnit(s);
+		},
+	};
+}
+
 const spawnDetachedBun: NonNullable<BootstrapDeps["spawnDetached"]> = (argv, env, log) => {
 	try {
 		const proc = Bun.spawn([...argv], {
@@ -128,25 +146,12 @@ const spawnDetachedBun: NonNullable<BootstrapDeps["spawnDetached"]> = (argv, env
 	}
 };
 
-function readPid(env: Env): number | undefined {
-	try {
-		const pid = Number(readFileSync(supervisorPidPath(env), "utf8").trim());
-		return Number.isInteger(pid) && pid > 0 ? pid : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
 /** `<self> host bootstrap --supervise` in its own session, found again by its pid file and command line. */
 function detachedSupervisor(ctx: CommandContext, self: readonly string[], deps: BootstrapDeps): UplinkSupervisor {
 	return {
 		kind: "detached",
-		live: async () => {
-			const pid = readPid(ctx.env);
-			if (pid === undefined) return false;
-			const ps = await ctx.exec(["ps", "-p", String(pid), "-o", "command="]);
-			return ps.exitCode === 0 && ps.stdout.includes("host bootstrap --supervise");
-		},
+		live: async () =>
+			(await detachedRunning({ env: ctx.env, exec: ctx.exec, os: ctx.os ?? process.platform })) !== undefined,
 		start: async () => {
 			const paths = servicePaths(ctx.env);
 			mkdirSync(paths.logDir, { recursive: true, mode: 0o700 });
@@ -163,11 +168,28 @@ function detachedSupervisor(ctx: CommandContext, self: readonly string[], deps: 
 	};
 }
 
-export async function chooseSupervisor(
-	hasGuiSession: () => Promise<boolean>,
-	supervisors: { launchAgent: UplinkSupervisor; detached: UplinkSupervisor }
-): Promise<UplinkSupervisor> {
-	return (await hasGuiSession()) ? supervisors.launchAgent : supervisors.detached;
+/** The system's supervisor and how to tell it can be used here, and the process that stands in when it cannot. */
+export type Supervisors = {
+	system: UplinkSupervisor;
+	usable: () => Promise<boolean>;
+	detached: UplinkSupervisor;
+};
+
+export async function chooseSupervisor({ system, usable, detached }: Supervisors): Promise<UplinkSupervisor> {
+	return (await usable()) ? system : detached;
+}
+
+function platformSupervisors(ctx: CommandContext, deps: BootstrapDeps): Supervisors {
+	const uid = deps.uid ?? process.getuid?.() ?? 0;
+	const self = deps.self ?? selfCommand();
+	const service: ServiceEnv = { env: managedEnv(ctx.env), exec: ctx.exec, uid };
+	const detached = detachedSupervisor(ctx, self, deps);
+	if ((ctx.os ?? process.platform) === "linux") {
+		const usable = deps.hasUserSystemd ?? (() => systemdUsable(service));
+		return { system: systemdSupervisor(service, self), usable, detached };
+	}
+	const hasGui = async () => (await ctx.exec(["launchctl", "print", `gui/${uid}`])).exitCode === 0;
+	return { system: launchAgentSupervisor(service, self), usable: deps.hasGuiSession ?? hasGui, detached };
 }
 
 /** Restart the uplink after a crash. Exit 0 is final (`uplinkHost`: session ended, credential revoked, stopped). */
@@ -228,6 +250,7 @@ async function importCached(
 	deps: BootstrapDeps
 ): Promise<GoldenReport> {
 	if (cache === undefined) return { status: "none", note: "no --cache" };
+	if ((ctx.os ?? process.platform) !== "darwin") return { status: "none", note: "iOS goldens are for macOS" };
 	const dir = join(resolve(ctx.cwd, cache), "goldens");
 	if (!existsSync(dir)) return { status: "none", note: "the cache has no goldens directory" };
 	let result: Result<ImportedGolden[]>;
@@ -339,22 +362,14 @@ export async function bootstrapHost(
 	if (!platform.supported) return fail(ctx, platform.message);
 	if (flags.supervise) return supervise(ctx, deps);
 
-	const uid = deps.uid ?? process.getuid?.() ?? 0;
-	const self = deps.self ?? selfCommand();
-	const supervisors = {
-		launchAgent: launchAgentSupervisor({ env: managedEnv(ctx.env), exec: ctx.exec, uid }, self),
-		detached: detachedSupervisor(ctx, self, deps),
-	};
-
-	const running = await alreadyRunning(ctx, deps, [supervisors.launchAgent, supervisors.detached]);
+	const supervisors = platformSupervisors(ctx, deps);
+	const running = await alreadyRunning(ctx, deps, [supervisors.system, supervisors.detached]);
 	if (running !== undefined) return report(ctx, flags, running);
 
 	const prepared = await prepare(ctx, flags, deps);
 	if (!prepared.success) return fail(ctx, prepared.error);
 	const { identity, goldens } = prepared.data;
-	const hasGuiSession =
-		deps.hasGuiSession ?? (async () => (await ctx.exec(["launchctl", "print", `gui/${uid}`])).exitCode === 0);
-	const supervisor = await chooseSupervisor(hasGuiSession, supervisors);
+	const supervisor = await chooseSupervisor(supervisors);
 	const { imageKey, ...ids } = identity;
 	const doc: BootstrapDoc = {
 		status: "ready",

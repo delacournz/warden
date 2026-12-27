@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type TestContext, testContext } from "../testing";
 import { saveEnrollment, uplinkTokenPath } from "./enroll-store";
-import { hostToken, uplinkHost, uplinkTarget } from "./uplink-run";
+import { hostToken, statSource, uplinkHost, uplinkTarget } from "./uplink-run";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -101,5 +101,19 @@ describe("uplinkHost", () => {
 			// enroll refuses while the old enrollment is here: unenroll first
 			expect(lines[0]).toContain("warden host unenroll, then warden host enroll");
 		}
+	});
+});
+
+describe("statSource", () => {
+	test("a Linux runner reports RAM and CPU from /proc", async () => {
+		const c = testContext([], { os: "linux" });
+		ctxs.push(c);
+		const files: Record<string, string> = {
+			"/proc/meminfo": "MemTotal: 1000 kB\nMemAvailable: 250 kB\n",
+			"/proc/stat": "cpu  1 0 1 8\ncpu0 1 0 1 8\ncpu1 1 0 1 8\n",
+			"/proc/loadavg": "1.00 1.00 1.00 1/1 1\n",
+		};
+		const stat = await statSource(c, { readFile: (path) => files[path] ?? null })();
+		expect(stat.measured).toEqual({ memUsedPct: 75, cpuUsedPct: 50 });
 	});
 });

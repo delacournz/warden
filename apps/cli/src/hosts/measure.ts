@@ -1,10 +1,12 @@
+import { readFileSync } from "node:fs";
 import type { CpuInfo } from "node:os";
 import type { Exec } from "@delacour/warden-core/exec";
 
 /**
- * What this Mac measures in use, for the uplink `stat` (`measured.*`) and the policy's ceilings: RAM from
- * `vm_stat`, CPU from `os.cpus()` time deltas between two beats. darwin only; everything else, and any reading
- * that cannot be parsed, is null ("no reading"), never a guess. Side effects are injected.
+ * What this runner measures in use, for the uplink `stat` (`measured.*`) and the policy's ceilings. macOS: RAM from
+ * `vm_stat`, CPU from `os.cpus()` time deltas between two beats. Linux: RAM from `/proc/meminfo`, CPU from
+ * `/proc/stat` deltas, with `/proc/loadavg` standing in while there is no delta (the first beat). Any other OS, and
+ * any reading that cannot be parsed, is null ("no reading"), never a guess. Side effects are injected.
  */
 
 /** A share 0–100, or null when there is no usable value (null, NaN, ±Infinity). */
@@ -42,10 +44,48 @@ export function parseVmStat(text: string, totalMem: number): number | null {
 	return clampPct(((active + wired + compressed) * pageSize * 100) / totalMem);
 }
 
-export type MemDeps = { exec: Exec; platform: NodeJS.Platform; totalMem: number };
+/** `<label>: <n> kB` from `/proc/meminfo`, or undefined when the line is missing. */
+function kilobytes(text: string, label: string): number | undefined {
+	const raw = new RegExp(`^${label}:\\s+(\\d+) kB$`, "m").exec(text)?.[1];
+	return raw === undefined ? undefined : Number(raw);
+}
 
-/** Run `vm_stat` and parse it; null off darwin, on a failed or throwing run, or on output it cannot read. */
-export async function readMemUsedPct({ exec, platform, totalMem }: MemDeps): Promise<number | null> {
+/** What a kernel older than 3.14 has instead of `MemAvailable`: free memory plus the cache it can drop. */
+function estimatedAvailable(text: string): number | undefined {
+	const free = kilobytes(text, "MemFree");
+	const buffers = kilobytes(text, "Buffers");
+	const cached = kilobytes(text, "Cached");
+	if (free === undefined || buffers === undefined || cached === undefined) return undefined;
+	return free + buffers + cached + (kilobytes(text, "SReclaimable") ?? 0) - (kilobytes(text, "Shmem") ?? 0);
+}
+
+/** RAM in use, % of `MemTotal`, from `/proc/meminfo`: what `MemAvailable` leaves. Null when it cannot be read. */
+export function parseMemInfo(text: string): number | null {
+	const total = kilobytes(text, "MemTotal");
+	const available = kilobytes(text, "MemAvailable") ?? estimatedAvailable(text);
+	if (total === undefined || total <= 0 || available === undefined) return null;
+	return clampPct(((total - available) * 100) / total);
+}
+
+/** Reads a `/proc` file; null when it cannot. */
+export type ReadProcFile = (path: string) => string | null;
+
+const readProc: ReadProcFile = (path) => {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return null;
+	}
+};
+
+export type MemDeps = { exec: Exec; platform: NodeJS.Platform; totalMem: number; readFile?: ReadProcFile };
+
+/**
+ * RAM in use now: `vm_stat` on macOS, `/proc/meminfo` on Linux. Null on another OS, on a failed or throwing run, or
+ * on output it cannot read.
+ */
+export async function readMemUsedPct({ exec, platform, totalMem, readFile }: MemDeps): Promise<number | null> {
+	if (platform === "linux") return parseMemInfo((readFile ?? readProc)("/proc/meminfo") ?? "");
 	if (platform !== "darwin") return null;
 	try {
 		const result = await exec(["vm_stat"]);
@@ -90,10 +130,33 @@ export function cpuUsedPct(before: readonly CpuInfo[], after: readonly CpuInfo[]
 	return cpuPctBetween(cpuTicks(before), cpuTicks(after));
 }
 
-export type CpuDeps = { cpus: () => readonly CpuInfo[]; platform: NodeJS.Platform };
+/**
+ * The `cpu` line of `/proc/stat` over every `cpuN` core. Idle is `idle + iowait`. Only the first eight fields count:
+ * `guest` and `guest_nice` are already inside `user` and `nice`, and an emulator is mostly guest time.
+ */
+export function parseProcStat(text: string): CpuTicks | null {
+	const lines = text.split("\n");
+	const cores = lines.filter((l) => /^cpu\d+ /.test(l)).length;
+	const all = lines.find((l) => l.startsWith("cpu "));
+	const fields = all?.trim().split(/\s+/).slice(1, 9).map(Number) ?? [];
+	if (cores === 0 || fields.length < 4 || !fields.every(Number.isFinite)) return null;
+	const total = fields.reduce((sum, n) => sum + n, 0);
+	const idle = (fields[3] ?? 0) + (fields[4] ?? 0);
+	return { cores, busy: total - idle, total };
+}
+
+/** The 1 minute load average of `/proc/loadavg` as a share of `cores`, %. */
+export function parseLoadAvg(text: string, cores: number): number | null {
+	const load = /^(\d+(?:\.\d+)?) /.exec(text)?.[1];
+	if (load === undefined || cores <= 0) return null;
+	return clampPct((Number(load) * 100) / cores);
+}
+
+export type CpuDeps = { cpus: () => readonly CpuInfo[]; platform: NodeJS.Platform; readFile?: ReadProcFile };
 
 /** A sampler: each call returns the CPU % since the previous call; the first call (no previous) is null. */
-export function createCpuSampler({ cpus, platform }: CpuDeps): () => number | null {
+export function createCpuSampler({ cpus, platform, readFile }: CpuDeps): () => number | null {
+	if (platform === "linux") return createProcCpuSampler(cpus, readFile ?? readProc);
 	let previous: CpuTicks | undefined;
 	return () => {
 		if (platform !== "darwin") return null;
@@ -101,6 +164,16 @@ export function createCpuSampler({ cpus, platform }: CpuDeps): () => number | nu
 		const pct = previous === undefined ? null : cpuPctBetween(previous, now);
 		previous = now;
 		return pct;
+	};
+}
+
+function createProcCpuSampler(cpus: CpuDeps["cpus"], readFile: ReadProcFile): () => number | null {
+	let previous: CpuTicks | null = null;
+	return () => {
+		const now = parseProcStat(readFile("/proc/stat") ?? "");
+		const pct = previous === null || now === null ? null : cpuPctBetween(previous, now);
+		previous = now;
+		return pct ?? parseLoadAvg(readFile("/proc/loadavg") ?? "", now?.cores ?? cpus().length);
 	};
 }
 

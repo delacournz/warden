@@ -15,7 +15,7 @@ export const TERMS = {
 	description: "The terms for warden cloud, the hosted simulators and emulators run by Delacour Limited.",
 	provider: "Delacour Limited",
 	contact: "chris@delacour.co.nz",
-	updated: "2026-10-31",
+	updated: "2026-12-27",
 	lede: "These terms cover warden cloud, the hosted devices you reach with `warden login`. The warden CLI and its local simulators are open source and free; their licence is in the repository.",
 } as const;
 
@@ -50,6 +50,14 @@ export const TERMS_SECTIONS: readonly TermsSection[] = [
 		title: "Free trial",
 		body: [
 			"New organizations get a small trial credit. It is one trial per person, and it is not granted on a machine already used for a trial or to a GitHub account that is too new. Trial credit has no cash value.",
+		],
+	},
+	{
+		id: "cloud-runners",
+		title: "Cloud runners",
+		body: [
+			"Cloud runners are machines that warden starts in your own Namespace workspace when your organization asks. You engage Namespace yourself: its terms apply to those machines and it bills you for them.",
+			"You give us a Namespace token. We store it encrypted and use it only to run your machines.",
 		],
 	},
 	{

@@ -20,6 +20,15 @@ describe("pricing", () => {
 		expect(EVERYTHING).toContain("30 days old");
 	});
 
+	test("says which plans include cloud runners and who bills the machine", () => {
+		expect(PRICING.cloudRunners).toEqual({ free: 0, pro: 1, team: 3 });
+		expect(EVERYTHING).toContain("1 running at a time on Pro and 3 on Team");
+		expect(EVERYTHING).toContain("Free plan has none");
+		expect(EVERYTHING).toContain("warden charges nothing per machine");
+		expect(EVERYTHING).toContain("Namespace bills you directly");
+		expect(PRICING_SECTIONS.map((section) => section.id)).toContain("cloud-runners");
+	});
+
 	test("names the billing commands and links the terms", () => {
 		expect(EVERYTHING).toContain("warden billing --top-up");
 		expect(EVERYTHING).toContain("warden whoami");

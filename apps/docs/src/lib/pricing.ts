@@ -19,6 +19,8 @@ export const PRICING = {
 	trialUsd: 2,
 	topUpsUsd: [10, 20, 50],
 	topUpRangeUsd: { min: 10, max: 500 },
+	/** cloud runners a plan runs at once */
+	cloudRunners: { free: 0, pro: 1, team: 3 },
 } as const;
 
 export const PRICING_SECTIONS: readonly PricingSection[] = [
@@ -44,6 +46,15 @@ export const PRICING_SECTIONS: readonly PricingSection[] = [
 		body: [
 			"Top up with $10, $20 or $50, or a custom amount from $10 to $500, through Stripe Checkout. A $20 top-up adds $20 of credit.",
 			"Credits never expire. When they run out, your devices stop, with a warning about 2 minutes before.",
+		],
+	},
+	{
+		id: "cloud-runners",
+		title: "Cloud runners",
+		body: [
+			`[Cloud runners](/docs/sims/hosts#cloud-runners) are included in the Pro and Team plans: ${PRICING.cloudRunners.pro} running at a time on Pro and ${PRICING.cloudRunners.team} on Team. The Free plan has none.`,
+			"warden charges nothing per machine. A cloud runner runs in your own Namespace workspace, and Namespace bills you directly for it.",
+			"Live video that warden relays for a cloud runner is billed per GB from your organization's credit, as for your own runners.",
 		],
 	},
 	{

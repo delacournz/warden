@@ -11,9 +11,11 @@ import { codexDetected } from "../hooks/agents";
 import { hasWardenHook } from "../hooks/claude-settings";
 import { codexConfigPath, codexHooksPath, codexTomlHasWardenHook } from "../hooks/codex-hooks";
 import { errorMessage } from "../hooks/json";
+import { type KvmState, kvmReport, kvmState } from "../hosts/kvm";
 import { NPM_PACKAGE } from "../npm/platforms";
 import { emit, plural, reportError, warn } from "../output";
 import { RULE_MD, staleSkillFiles } from "../skill";
+import { streamReport } from "../stream/report";
 import { SYMBOLS } from "../ui";
 import { type BuildInfo, currentBuild } from "../update/build-info";
 import { type FetchedHelper, fetchHelper, tarExtractHelper } from "../update/fetch-helper";
@@ -205,7 +207,11 @@ export function ccacheProject(cwd: string): Probe {
 	});
 }
 
-export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHelperDeps()): Promise<DoctorCheck[]> {
+export async function runChecks(
+	ctx: CommandContext,
+	helper: HelperDeps = realHelperDeps(),
+	kvm: () => KvmState = kvmState
+): Promise<DoctorCheck[]> {
 	const home = ctx.env.HOME ?? "";
 	const { adb, emulator } = androidTools(ctx.env);
 	const [simctl, adbProbe, emulatorProbe, ccache, simHelper, xcode, physical] = await Promise.all([
@@ -228,6 +234,7 @@ export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHe
 		...xcode,
 		check("adb", "optional", adbProbe),
 		check("emulator", "optional", emulatorProbe),
+		...(helper.platform === "linux" ? [check("kvm", "optional", kvmReport(kvm()))] : []),
 		check(
 			"install",
 			"optional",
@@ -237,6 +244,7 @@ export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHe
 		check("ccache-project", "optional", ccacheProject(ctx.cwd)),
 		...simHelper,
 		...streamPublisherChecks(ctx, helper),
+		...streamReport({ ...helper, env: ctx.env, wardenHome: wardenHome(ctx.env) }),
 		check("path", "optional", onPath(ctx, home)),
 		check("claude-hook", "optional", claudeHook(home)),
 		check("codex-hook", "optional", codexHook(ctx)),
@@ -266,6 +274,8 @@ export type DoctorDeps = {
 	helper: HelperDeps;
 	/** `--fetch-helper` downloads from GitHub releases (or `WARDEN_HELPER_URL`) */
 	fetch: Fetch;
+	/** Linux `/dev/kvm` (default: the real one) */
+	kvm?: () => KvmState;
 	/** `--leases` inventory / pid / filesystem (default: the real ones) */
 	leases?: LeaseDoctorDeps;
 	/** `--fetch-helper` may take the latest release's helper when this version has no release (builds from a checkout) */
@@ -348,7 +358,7 @@ async function doctor(
 		}
 		fetched = result.data;
 	}
-	const checks = await runChecks(ctx, deps.helper);
+	const checks = await runChecks(ctx, deps.helper, deps.kvm);
 	const ok = checks.every((c) => c.status !== "fail");
 	const width = Math.max(...checks.map((c) => c.name.length));
 	const text = checks
