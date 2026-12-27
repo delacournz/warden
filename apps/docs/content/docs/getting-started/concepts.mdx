@@ -28,6 +28,8 @@ warden works out who is asking:
 
 Checked in that order, except that CI wins over the session env vars: a `CI` run is `ci` even with a session id exported.
 
+An agent started from another agent's shell inherits the outer session's ids. Codex started from Claude Code is told apart; Claude Code started from Codex is not, so its shell would claim for the Codex session. Start it without them: `env -u CODEX_SESSION_ID -u CODEX_THREAD_ID claude`.
+
 Ownership keeps cooperating agents of one OS user apart. It is not a security boundary: a process running as you can set any session id.
 
 The repo and worktree are recorded with the lease, so `warden ls` and a blocked `warden ui` call can tell you *which* worktree holds a device.
