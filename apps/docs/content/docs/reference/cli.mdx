@@ -843,7 +843,11 @@ Every tab asks `warden __complete -- <words…>`, which walks the same command t
 
 ### `warden hook session-end`
 
-The SessionEnd hook entrypoint: shuts down what the session booted and releases its leases. Called by Claude Code / Codex, not by hand. There is no PreToolUse hook any more: `warden install` removes the `PreToolUse` hook an older warden wrote, and a hidden `warden hook pretool` no-op keeps a PreToolUse hook written by an older warden from erroring.
+The SessionEnd hook entrypoint: shuts down what the session booted and releases its leases. Called by Claude Code / Codex, not by hand. `warden install` removes the `PreToolUse` hook an older warden wrote, and a hidden `warden hook pretool` no-op keeps a PreToolUse hook written by an older warden from erroring.
+
+### `warden hook mcp-session`
+
+Called by Claude Code before each tool call of an MCP server named `warden`, not by hand: adds the session's id to the call as the reserved argument `_warden_session`, so `warden mcp` knows which session is calling. It never allows, denies or asks: your permission settings decide, and a permission prompt shows the extra argument. The server removes it before the tool runs.
 
 ### `warden doctor`
 

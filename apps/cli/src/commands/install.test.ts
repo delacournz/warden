@@ -56,6 +56,12 @@ function seedClaude(home: string, settings: unknown = { model: "opus" }) {
 	writeFileSync(claudeFile(home, "settings.json"), `${JSON.stringify(settings, null, 2)}\n`);
 }
 
+/** What `warden install --claude` puts on PreToolUse; Codex gets no such hook. */
+const MCP_GROUP = {
+	matcher: "^mcp__(plugin_.+_)?warden__.*$",
+	hooks: [{ type: "command", command: "$HOME/.local/bin/warden hook mcp-session", timeout: 10 }],
+};
+
 describe("warden install", () => {
 	test("copies the compiled binary to ~/.local/bin/warden (755); no agent detected → no agent files", async () => {
 		const { c, home, deps } = setup([]);
@@ -124,14 +130,14 @@ describe("warden install", () => {
 		expect(installOrigin(c.env, target)).toBeUndefined();
 	});
 
-	test("--claude writes skill and merges the SessionEnd hook after confirming", async () => {
+	test("--claude writes skill and merges the SessionEnd and MCP session hooks after confirming", async () => {
 		const { c, home, deps, questions } = setup(["--claude"]);
 		seedClaude(home);
 		expect(await runInstall(c, deps)).toBe(0);
 		expect(read(claudeFile(home, "skills", "warden", "SKILL.md"))).toStartWith("---\nname: warden\n");
 		const settings = JSON.parse(read(claudeFile(home, "settings.json")));
 		expect(settings.model).toBe("opus");
-		expect(settings.hooks.PreToolUse).toBeUndefined();
+		expect(settings.hooks.PreToolUse).toEqual([MCP_GROUP]);
 		expect(settings.hooks.SessionEnd[0].hooks[0].command).toBe("$HOME/.local/bin/warden hook session-end");
 		expect(questions).toHaveLength(1);
 		const out = c.stdout.join("\n");
@@ -209,7 +215,10 @@ describe("warden install", () => {
 		});
 		expect(await runInstall(c, deps)).toBe(0);
 		const hooks = JSON.parse(read(claudeFile(home, "settings.json"))).hooks;
-		expect(hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: "rtk-rewrite" }] }]);
+		expect(hooks.PreToolUse).toEqual([
+			{ matcher: "Bash", hooks: [{ type: "command", command: "rtk-rewrite" }] },
+			MCP_GROUP,
+		]);
 		expect(hooks.SessionEnd).toHaveLength(1);
 	});
 

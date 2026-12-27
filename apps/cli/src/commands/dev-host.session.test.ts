@@ -138,7 +138,7 @@ describe("warden dev --host: the session", () => {
 		let listed: unknown;
 		await session(ctx, fakeMetro(BUNDLE_OK, []), async () => {
 			const tool = wardenTools().find((t) => t.name === "dev_sessions");
-			listed = await tool?.run(ctx.env, {});
+			listed = await tool?.run(ctx.env, {}, { kind: "unidentified" });
 		});
 		expect(listed).toMatchObject({
 			success: true,

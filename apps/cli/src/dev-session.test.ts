@@ -54,6 +54,21 @@ describe("dev session registry", () => {
 		expect(written.success && written.data).toBe(join(env.WARDEN_HOME ?? "", "dev", "L1", "session.json"));
 	});
 
+	test("`visible` hides a session from the list and from a bare find, and refuses it by name", () => {
+		const env = tempEnv();
+		writeDevSession(env, record());
+		writeDevSession(env, record({ leaseId: "lease-b", deviceId: "UDID-B" }));
+		const mine = { ...alive, visible: (s: DevSessionRecord) => s.leaseId === "lease-a" };
+		expect(listDevSessions(env, mine)).toEqual({ success: true, data: [record()] });
+		expect(findDevSession(env, {}, mine)).toEqual({ success: true, data: record() });
+		for (const udid of ["UDID-B", "lease-b"]) {
+			const refused = findDevSession(env, { udid }, mine);
+			expect(!refused.success && refused.error.code).toBe("device_foreign");
+		}
+		const none = findDevSession(env, {}, { ...alive, visible: () => false });
+		expect(!none.success && none.error.code).toBe("no_dev_session");
+	});
+
 	test("remove deletes the record and tolerates a missing one", () => {
 		const env = tempEnv();
 		writeDevSession(env, record());

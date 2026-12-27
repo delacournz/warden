@@ -16,7 +16,17 @@ export type OwnerContext = {
 	git?: GitInfo;
 };
 
-const SESSION_ENV = ["WARDEN_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"] as const;
+/**
+ * Env vars naming the calling agent session, first one set wins. Codex gives its shell commands `CODEX_SESSION_ID` (the
+ * root session, shared by its subagents) and `CODEX_THREAD_ID`.
+ */
+export const SESSION_ENV = [
+	"WARDEN_SESSION_ID",
+	"CODEX_SESSION_ID",
+	"CODEX_THREAD_ID",
+	"CLAUDE_CODE_SESSION_ID",
+	"CLAUDE_SESSION_ID",
+] as const;
 
 /** `CI` is `true` / `1`, or `GITHUB_ACTIONS=true`. */
 export function isCi(env: OwnerContext["env"]): boolean {
@@ -25,8 +35,7 @@ export function isCi(env: OwnerContext["env"]): boolean {
 }
 
 /**
- * Who is claiming. Order: a host owner `__host-serve` handed down (`WARDEN_HOST_OWNER`) → hook session id → CI → session env (`WARDEN_SESSION_ID`,
- * `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID`) → the user's parent process (the invoking shell; through the npm shim,
+ * Who is claiming. Order: a host owner `__host-serve` handed down (`WARDEN_HOST_OWNER`) → hook session id → CI → session env (`SESSION_ENV`) → the user's parent process (the invoking shell; through the npm shim,
  * the shim's parent: `invokingPid`).
  */
 export function detectOwner(ctx: OwnerContext): Owner {

@@ -1,6 +1,6 @@
 ---
 title: Agent rules
-description: Rules for agents sharing devices, subagent release rules, and the Claude Code and Codex SessionEnd hook that releases what a session leased.
+description: Rules for agents sharing devices, subagent release rules, and the Claude Code and Codex hooks that tie leases to a session.
 icon: Bot
 ---
 
@@ -31,7 +31,7 @@ Xcode 27 ships an MCP server (`xcrun mcpbridge`, headless via `xcrun mcp-server`
 
 ## Claude Code
 
-`warden install --claude` adds the hook, skill and rule below. The hook edit to `~/.claude/settings.json` shows a diff first and applies only after you confirm or pass `--yes` (non-interactive without `--yes` skips it); `--dry-run` writes nothing. It also removes the `PreToolUse` hook (`warden hook pretool`, a device-lease hook for MCP device tools) that older versions installed; `warden hook pretool` stays a no-op so an old config keeps working.
+`warden install --claude` adds the hooks, skill and rule below. The hook edit to `~/.claude/settings.json` shows a diff first and applies only after you confirm or pass `--yes` (non-interactive without `--yes` skips it); `--dry-run` writes nothing. It also removes the `PreToolUse` hook (`warden hook pretool`, a device-lease hook for MCP device tools) that older versions installed; `warden hook pretool` stays a no-op so an old config keeps working.
 
 <Accordions>
 <Accordion id="session-end-hook" title="SessionEnd hook">
@@ -39,6 +39,15 @@ Xcode 27 ships an MCP server (`xcrun mcpbridge`, headless via `xcrun mcp-server`
 **Shuts down the session's sims** and releases its leases, so nothing is left running. Only sims warden created, or that the session booted itself, are shut down; one that was already running (your own Simulator.app) is released but left on.
 
 On `/clear` (reason `clear`) sims keep running: the conversation restarts, the work usually continues, and the new session re-claims the sim with its next `warden claim`. Leases a still-running `warden e2e` / `batch` / `run` / `dev` holds (live pid, fresh heartbeat) are kept too; that run releases them when it ends. A run whose leases are released under it (`warden release`, a SessionEnd) stops with "leases were released by another process".
+
+</Accordion>
+<Accordion id="mcp-session-hook" title="MCP session hook">
+
+Claude Code sends an MCP server no session id, and the one in the server's environment goes stale: after `/clear` the same `warden mcp` process serves a new session. `warden hook mcp-session` runs before each call to a server named `warden` and adds the session's id to it, so MCP calls and the session's shell share leases, and another session's device is refused (`device_foreign`). A dev session another agent session holds is not listed by `dev_sessions` and refused by id; one you started in a terminal stays open to every agent.
+
+The hook never allows or denies a call: your permission settings decide as before. A permission prompt shows the extra `_warden_session` argument. Without the hook, `warden mcp` uses the session id Claude Code started it with.
+
+After `/clear`, a `warden dev` the old session started still belongs to it: restart it to debug it over MCP.
 
 </Accordion>
 <Accordion id="sessions-without-session-end" title="Sessions that die without SessionEnd">
@@ -71,4 +80,4 @@ Codex **skips new or changed hooks until you trust them**: run `/hooks` in Codex
 
 - Codex caps SessionEnd hooks at 3 s and always sends reason `other`, so the `/clear` exception never applies. Anything SessionEnd can't finish in time is picked up by `warden gc` once the leases go stale.
 - For the skill in Codex, use `warden skill install` (pick the agent with `-a`). `warden skill install --from github` installs the updatable copy from the release repo instead of this binary's embedded one.
-- Codex sessions have no session id of their own: set `WARDEN_SESSION_ID`, or leases count as your shell's user leases.
+- Leases belong to the Codex session, subagents included: warden reads its id from the env of shell commands (`CODEX_SESSION_ID`, else `CODEX_THREAD_ID`) and from the metadata of each MCP call. `WARDEN_SESSION_ID` overrides both; set in the MCP server's config it makes every thread one owner.
