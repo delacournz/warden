@@ -138,7 +138,7 @@ describe("--host auto", () => {
 		expect(pickAutoRunner(list.slice(0, 2), "ios")).toEqual({
 			kind: "none",
 			reasons: [
-				{ name: "off-tailnet", why: "not connected to Tailscale" },
+				{ name: "off-tailnet", why: "has reported no Tailscale address (warden host doctor on it says why)" },
 				{ name: "silent", why: "has not reported Tailscale yet (if this lasts, update warden on it)" },
 			],
 		});

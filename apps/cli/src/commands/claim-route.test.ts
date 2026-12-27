@@ -272,7 +272,9 @@ describe("no runner set up", () => {
 		};
 		expect(await claimCommand.run(s.ctx)).toBe(0);
 		expect(polls).toBe(3);
-		expect(s.ui.events.some((e) => e.startsWith("spin:") && e.includes("mini: not connected to Tailscale"))).toBe(true);
+		expect(
+			s.ui.events.some((e) => e.startsWith("spin:") && e.includes("mini: has reported no Tailscale address"))
+		).toBe(true);
 		expect(s.dials()[0]?.join(" ")).toContain("h-mini");
 	});
 

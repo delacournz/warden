@@ -95,7 +95,7 @@ export function runnerFreeSlots(h: RelayHost): number | undefined {
  */
 function unreachableWhy(h: RelayHost): string | undefined {
 	if (h.network !== "tailnet") return undefined;
-	if (h.direct === "no_address") return "not connected to Tailscale";
+	if (h.direct === "no_address") return "has reported no Tailscale address (warden host doctor on it says why)";
 	if (h.direct === "update_required") return "has not reported Tailscale yet (if this lasts, update warden on it)";
 	return undefined;
 }
