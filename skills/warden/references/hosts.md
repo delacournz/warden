@@ -71,7 +71,7 @@ Then `claim --host`, `ui`, `app ensure`, `host run`, `host fetch` and `host doct
 | relay closed mid-command | `the relay closed the connection before the command ended (<code>): try again` | 12 | no |
 | bad relay address | `the runner's relay address is not usable (…); nothing was dialled` | 12 | no |
 | Tailscale only: this computer is not on a tailnet | `Tailscale is not connected on this computer, and the runner only accepts connections over it: open Tailscale (or run tailscale up), then try again` | 12 | no |
-| Tailscale only: the runner has no tailnet address | `the runner only accepts connections over Tailscale and is not connected to it: check Tailscale on that Mac (warden host doctor there)` | 12 | once, after 3 s |
+| Tailscale only: the runner has no tailnet address, or its `warden` is too old to take laptops there | `the runner only accepts connections over Tailscale and has reported no Tailscale address: check that Tailscale is connected on that Mac and that its warden is up to date (warden host doctor there)` | 12 | once, after 3 s |
 | Tailscale only: nothing answers there (10 s) | `cannot reach the runner over Tailscale: check it is on your tailnet and its access rules allow port <port>` | 12 | once if refused, not on a timeout |
 | Tailscale only: the runner turned the dial away | `the runner: <its message>` | 12 | once, only if the command had not started |
 | Tailscale only: the connection dropped | `the runner: the connection ended before the command did (<code>): try again` | 12 | no: the command may have run |

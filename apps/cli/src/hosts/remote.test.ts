@@ -214,7 +214,12 @@ describe("relay failures from a relayed host", () => {
 		[{ kind: "closed", code: 1006 }, "the relay closed the connection before the command ended", 12, false],
 		[{ kind: "direct-only" }, "the runner now only accepts connections over Tailscale", 12, false],
 		[{ kind: "tailnet-down" }, "Tailscale is not connected on this computer", 12, false],
-		[{ kind: "tailnet-off" }, "the runner only accepts connections over Tailscale and is not connected", 12, false],
+		[
+			{ kind: "tailnet-off" },
+			"the runner only accepts connections over Tailscale and has reported no Tailscale address: check that Tailscale is connected on that Mac and that its warden is up to date",
+			12,
+			false,
+		],
 		[{ kind: "tailnet-unreachable", port: 47_600 }, "cannot reach the runner over Tailscale", 12, false],
 		[{ kind: "bad-direct-url" }, "the runner's Tailscale address is not usable", 12, false],
 		[{ kind: "ticket", why: "rate limited" }, "warden's API gave no ticket for the runner (rate limited)", 12, true],
