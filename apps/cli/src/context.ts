@@ -86,9 +86,15 @@ export type LineWriter = {
  */
 export function lineWriter(stream: NodeJS.WritableStream): LineWriter {
 	let backlog = false;
+	// listened for from the full write on: a reader may catch up before anyone calls `drained`, and `drain` comes once
+	const flushed = () => {
+		backlog = false;
+	};
 	return {
 		write: (line) => {
-			if (!stream.write(`${line}\n`)) backlog = true;
+			if (stream.write(`${line}\n`) || backlog) return;
+			backlog = true;
+			stream.once("drain", flushed);
 		},
 		backlogged: () => backlog,
 		drained: () => {
@@ -97,7 +103,8 @@ export function lineWriter(stream: NodeJS.WritableStream): LineWriter {
 				const events = ["drain", "error", "close"] as const;
 				const finish = () => {
 					for (const event of events) stream.off(event, finish);
-					backlog = false;
+					stream.off("drain", flushed);
+					flushed();
 					done();
 				};
 				for (const event of events) stream.once(event, finish);
