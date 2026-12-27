@@ -164,7 +164,6 @@
 				"$TURBO_ROOT$/.github/dependabot.yml",
 				"$TURBO_ROOT$/.github/CODEOWNERS",
 				"$TURBO_ROOT$/SECURITY.md",
-				"$TURBO_ROOT$/apps/desktop/src-tauri/src/dashboard/cli.rs",
 				"$TURBO_ROOT$/apps/docs/Dockerfile",
 				"$TURBO_ROOT$/apps/example/.eas/workflows/**",
 				"$TURBO_ROOT$/packages/e2e-bench/scripts/eas-bench.sh",
@@ -203,6 +202,8 @@
 				"$TURBO_ROOT$/packages/*/tsconfig.json",
 				"$TURBO_ROOT$/apps/*/src/**",
 				"$TURBO_ROOT$/packages/*/src/**",
+				// repo-rules.test.ts checks the dashboard's OWNER_ENV against SESSION_ENV
+				"$TURBO_ROOT$/apps/desktop/src-tauri/src/dashboard/cli.rs",
 				// repo-rules.test.ts's design-system scan also reads these (every tracked .ts/.tsx/.css outside src/)
 				"$TURBO_ROOT$/apps/cli/scripts/**",
 				"$TURBO_ROOT$/apps/example/*.ts",
