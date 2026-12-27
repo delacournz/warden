@@ -4,7 +4,6 @@ import { isPhysicalIosId } from "@delacour/warden-core/types";
 import type { Driver, DriverError, DriverResult } from "@delacour/warden-e2e/driver/driver.types";
 import { driverError } from "@delacour/warden-e2e/driver/errors";
 import { locateHelper } from "@delacour/warden-e2e/driver/ios/locate-helper";
-import type { StreamService } from "@delacour/warden-e2e/driver/remote/remote-server";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { ConditionsDeps } from "../agent-ui/conditions-types";
 import type { UiDevice } from "../agent-ui/device";
@@ -145,7 +144,7 @@ function parseFps(raw: string | undefined): number | undefined {
 	return Number.isInteger(fps) && fps >= 1 && fps <= 60 ? fps : undefined;
 }
 
-type RelayRun = Omit<Parameters<typeof relay>[2], "service">;
+type RelayRun = Omit<Parameters<typeof relay>[2], "opened">;
 
 /** Open the device's stream service, relay, and close the service's client whatever happens. */
 async function withStream(ctx: CommandContext, deps: DeviceStreamDeps, run: RelayRun): Promise<number> {
@@ -156,7 +155,7 @@ async function withStream(ctx: CommandContext, deps: DeviceStreamDeps, run: Rela
 			: run.fail("SOURCE", opened.error.message, EXIT_FAILED);
 	}
 	try {
-		return await relay(ctx, deps, { ...run, service: opened.data.service });
+		return await relay(ctx, deps, { ...run, opened: opened.data });
 	} finally {
 		await opened.data.close().catch(() => undefined);
 	}
@@ -349,7 +348,7 @@ async function relay(
 	run: {
 		device: UiDevice;
 		driver: Driver;
-		service: StreamService;
+		opened: OpenedStream;
 		publisher: string;
 		mode: StreamIceMode;
 		servers: Parameters<typeof publisherEnv>[1];
@@ -365,7 +364,7 @@ async function relay(
 	const line = (message: object) => run.write(new TextEncoder().encode(`${JSON.stringify(message)}\n`));
 	const log = (line: string) => ctx.err(`warden ${SCOPE}: ${line}`);
 	const { openDeviceStream } = await import("@delacour/warden-e2e/driver/device-stream");
-	const stream = await openDeviceStream(run.device.platform, run.service, { fps: run.fps });
+	const stream = await openDeviceStream(run.device.platform, run.opened.service, { fps: run.fps });
 	if (!stream.success) {
 		return stream.error.code === "E_UNSUPPORTED"
 			? run.fail("UNSUPPORTED", stream.error.message, EXIT_REFUSED)
@@ -424,6 +423,7 @@ async function relay(
 		...(tailnet !== undefined ? { filter: tailnetOnly } : {}),
 		publisher,
 		stream: stream.data,
+		...(run.opened.encoder === undefined ? {} : { encoder: run.opened.encoder }),
 		onInput: (data) => input.apply(data),
 		onEnd: () => input.end(),
 		log,
