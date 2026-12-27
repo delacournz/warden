@@ -378,7 +378,8 @@ describe("the table keeps up with the commands' real flags", () => {
 		if (option.variadic) return "variadic";
 		return option.required ? "value" : option.optional ? "optional" : "switch";
 	};
-	const tableArity = (rule: FlagRule): string => (rule.kind === "value" && rule.variadic === true ? "variadic" : rule.kind);
+	const tableArity = (rule: FlagRule): string =>
+		rule.kind === "value" && rule.variadic === true ? "variadic" : rule.kind;
 
 	test("every allowed flag takes a value the way its command reads one", () => {
 		const drift = Object.entries(SERVED_FLAGS).flatMap(([path, rule]: [string, CommandRule]) => {
