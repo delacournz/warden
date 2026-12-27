@@ -325,3 +325,12 @@ test("overlapping checks run one at a time", async () => {
 	await Promise.all([devices.check(), devices.check(), devices.check()]);
 	expect(world.calls.filter((call) => call.startsWith("detach"))).toHaveLength(1);
 });
+
+test("a worker that is stopped detaches what it opened, since nobody would watch the lease", async () => {
+	await open();
+	await devices.letGo();
+	expect(world.attached.size).toBe(0);
+	const next = createDevices(deps);
+	await next.check();
+	expect(await next.snapshot("a")).toMatchObject({ devices: [{ tab: { kind: "closed" } }], ended: [] });
+});

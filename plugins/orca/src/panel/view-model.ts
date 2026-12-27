@@ -30,7 +30,7 @@ export type View = { message?: Message; notice?: string; cards: CardView[]; ende
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DEVICE_HUB =
-	"View only: Xcode's Device Hub is holding this simulator's input, so taps here do nothing. Quit Device Hub, then check again. Quitting it can shut the simulator down while an agent is using it.";
+	"View only: Xcode's Device Hub is holding this simulator's input, so taps in the emulator tab do nothing. Quit Device Hub, then check again. Quitting it can shut the simulator down while an agent is using it.";
 
 export function timeLeft(expiry: Expiry, now: number): CardView["time"] {
 	if (expiry.kind === "held") return { text: "held by a running command", urgent: false };

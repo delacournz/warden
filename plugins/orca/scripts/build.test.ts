@@ -118,7 +118,7 @@ describe("the built plugin", () => {
 	test("lists a leased device, opens it, and detaches it by itself once the lease is gone", async () => {
 		const worker = (await import(join(out, "worker.mjs"))) as {
 			default: (orca: OrcaWorker) => void | Promise<void>;
-			deactivate: () => void;
+			deactivate: () => Promise<void>;
 		};
 		const { orca, request, status, posted } = fakeOrca();
 		await worker.default(orca);
@@ -146,7 +146,7 @@ describe("the built plugin", () => {
 			expect(status.at(-1)).toMatchObject({ visible: false });
 			expect(readFileSync(at("orca.log"), "utf8")).not.toMatch(/--focus|shutdown/);
 		} finally {
-			worker.deactivate();
+			await worker.deactivate();
 		}
 	}, 20_000);
 });

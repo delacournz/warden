@@ -46,7 +46,7 @@ const isFile = (path: string) => attempt(() => statSync(path).isFile()) ?? false
 const realpath = (path: string) => attempt(() => realpathSync(path)) ?? path;
 const readFile = (path: string) => attempt(() => readFileSync(path, "utf8"));
 
-let stop: () => void = () => undefined;
+let stop: () => Promise<void> = async () => undefined;
 
 export default async function activate(orca: OrcaWorker): Promise<void> {
 	const readSettings = async () => settingsSchema.parse(await orca.settings.get());
@@ -163,15 +163,19 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 		);
 	});
 
-	stop = () => {
+	stop = async () => {
 		stopped = true;
 		clearTimeout(timer);
+		await guard(devices.letGo());
 	};
 	// The first turn also ends what a previous worker left attached.
 	void turn();
 }
 
-/** Devices stay attached and saved: the next worker picks them up. */
-export function deactivate(): void {
-	stop();
+/**
+ * Orca stops a worker when the plugin is disabled, reloaded, restarted or removed, and may start no other: a device
+ * left attached would outlive its lease. A crashed worker is started again and picks its devices up from storage.
+ */
+export function deactivate(): Promise<void> {
+	return stop();
 }

@@ -44,6 +44,8 @@ export type Devices = {
 	/** Detaches every open device whose lease is over. Run it often while `watching()`. */
 	check(): Promise<void>;
 	watching(): boolean;
+	/** Detaches everything at once, for a worker that is about to stop. Saves nothing: storage is gone by then. */
+	letGo(): Promise<void>;
 };
 
 /** Failed reads of the lease list before an open device counts as no longer leased. */
@@ -304,5 +306,8 @@ export function createDevices(deps: DevicesDeps): Devices {
 		close: (input) => exclusive(() => close(input)),
 		check: () => exclusive(check),
 		watching: () => state.open.length > 0,
+		letGo: async () => {
+			await Promise.all(state.open.map(detach));
+		},
 	};
 }
