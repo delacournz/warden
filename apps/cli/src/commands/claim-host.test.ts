@@ -110,7 +110,7 @@ describe("warden release of a host lease", () => {
 });
 
 /** A claim command whose signals and device wait the test holds. */
-function interruptible(wait: (signal: () => void) => void = () => {}) {
+function interruptible(wait: (signal: () => void) => void | Promise<void> = () => {}) {
 	const handlers = new Map<string, () => void>();
 	const waited: string[][] = [];
 	const exits: number[] = [];
@@ -123,7 +123,7 @@ function interruptible(wait: (signal: () => void) => void = () => {}) {
 		exit: (code) => void exits.push(code),
 		hostReady: async (_ctx, leases) => {
 			waited.push(leases.map((l) => l.resource.id));
-			wait(signal);
+			await wait(signal);
 			return new Map();
 		},
 	};
@@ -145,9 +145,10 @@ describe("warden claim --host, waiting for the device", () => {
 		const ctx = context(["ios", "--host", "mac", "--json"]);
 		ctx.env.WARDEN_HOST_WARM = undefined;
 		const seen: Array<{ exits: number[]; listening: string[] }> = [];
-		const { command, handlers, exits } = interruptible((signal) => {
+		const { command, handlers, exits } = interruptible(async (signal) => {
 			for (let press = 0; press < 2; press++) {
 				signal();
+				await Bun.sleep(0);
 				seen.push({ exits: [...exits], listening: [...handlers.keys()] });
 			}
 		});
@@ -163,9 +164,10 @@ describe("warden claim --host, waiting for the device", () => {
 		const ctx = context(["ios", "--host", "mac", "--json"]);
 		ctx.env.WARDEN_HOST_WARM = undefined;
 		const heldAfterPress: number[] = [];
-		const { command, exits } = interruptible((signal) => {
+		const { command, exits } = interruptible(async (signal) => {
 			for (let press = 0; press < 2; press++) {
 				signal();
+				await Bun.sleep(0);
 				heldAfterPress.push(ctx.db.listLeases().length);
 			}
 		});
