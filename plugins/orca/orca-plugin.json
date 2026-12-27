@@ -1,0 +1,62 @@
+{
+	"$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+	"manifestVersion": 2,
+	"id": "warden-devices",
+	"name": "Warden devices",
+	"version": "0.1.0",
+	"description": "Lists the simulators and emulators this workspace's agents lease with warden, opens one in Orca's emulator tab, and detaches it when the lease ends.",
+	"author": { "name": "Delacour", "url": "https://warden.co.nz" },
+	"repository": "https://github.com/delacournz/warden",
+	"homepage": "https://warden.co.nz",
+	"license": "MIT",
+	"engines": { "orca": ">=1.4.274" },
+	"execution": "trusted-worker",
+	"pluginApi": 1,
+	"main": "worker.mjs",
+	"contributes": {
+		"panels": [
+			{
+				"id": "devices",
+				"title": "Devices",
+				"icon": {
+					"path": "M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1 -2 2H7a2 2 0 0 1 -2 -2V4a2 2 0 0 1 2 -2z M11 18h2",
+					"mode": "stroke"
+				},
+				"entry": "panel.html"
+			}
+		],
+		"events": [{ "on": "workspace.changed" }],
+		"statusBarItems": [
+			{ "id": "devices", "text": "Devices", "icon": "activity", "tooltip": "Devices leased in this workspace" }
+		],
+		"settings": [
+			{
+				"key": "wardenPath",
+				"title": "warden path",
+				"description": "Full path of the warden CLI. Empty: found on PATH, in your login shell, then in the usual install folders.",
+				"type": "string",
+				"default": ""
+			},
+			{
+				"key": "wardenHome",
+				"title": "WARDEN_HOME",
+				"description": "Lease store to read. Empty: warden's default.",
+				"type": "string",
+				"default": ""
+			},
+			{
+				"key": "orcaPath",
+				"title": "orca path",
+				"description": "Full path of the orca CLI. Empty: the one inside Orca.app, then PATH.",
+				"type": "string",
+				"default": ""
+			}
+		]
+	},
+	"capabilities": [
+		{ "kind": "workspace:read" },
+		{ "kind": "agent:read" },
+		{ "kind": "settings:own" },
+		{ "kind": "storage:own" }
+	]
+}

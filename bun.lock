@@ -241,6 +241,18 @@
         "typescript": "^5.9.3",
       },
     },
+    "plugins/orca": {
+      "name": "@delacour/warden-orca-plugin",
+      "version": "0.1.0",
+      "dependencies": {
+        "@delacour/warden-types": "workspace:*",
+        "zod": "^4.4.3",
+      },
+      "devDependencies": {
+        "@delacour/warden-tsconfig": "workspace:*",
+        "typescript": "^5.9.3",
+      },
+    },
     "scripts/ax-witness": {
       "name": "@delacour/warden-ax-witness",
       "version": "0.1.0",
@@ -562,6 +574,8 @@
     "@delacour/warden-example": ["@delacour/warden-example@workspace:apps/example"],
 
     "@delacour/warden-host-matrix": ["@delacour/warden-host-matrix@workspace:scripts/host-matrix"],
+
+    "@delacour/warden-orca-plugin": ["@delacour/warden-orca-plugin@workspace:plugins/orca"],
 
     "@delacour/warden-perf": ["@delacour/warden-perf@workspace:packages/perf"],
 
@@ -2870,6 +2884,8 @@
     "@delacour/warden-example/react": ["react@19.3.0", "", {}, "sha512-E8LUcbtBWt20bbl2YoHfx4ZDBdxVTfOKtCZn9cDSJ4l6/nuoApcpIBcj47t2wZoVX8g2ZHuMHbiShgCR1T5Sog=="],
 
     "@delacour/warden-example/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@delacour/warden-orca-plugin/zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
     "@delacournz/apogee/cn": ["cn@0.4.0", "", { "bin": { "cn": "bin/cn.mjs" } }, "sha512-qOAeUhPwPzBxx6jaeQdo646XIKliKHc2j1ZF7Ngb1o0pJZKH5gq8FkA0aVdUdPFUDXNXyUCXpCtoJISo6dhizg=="],
 

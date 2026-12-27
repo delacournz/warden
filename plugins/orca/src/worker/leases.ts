@@ -1,0 +1,124 @@
+import { type AsyncResult, ok, type Result } from "@delacour/warden-types/result";
+import { z } from "zod";
+import { type Exec, withDirOf } from "../exec";
+import type { Expiry, Platform } from "../protocol";
+import type { Warden } from "./find-warden";
+
+/** Who holds a lease, reduced to what can tie it to a workspace. */
+export type LeaseOwner =
+	| { kind: "session"; sessionId: string }
+	/** No session id (a shell, or an agent warden does not recognise): only the folder it claimed in. */
+	| { kind: "folder"; cwd: string }
+	| { kind: "other" };
+
+export type AgentLease = {
+	leaseId: string;
+	platform: Platform;
+	/** The simulator's udid or the adb serial: what `orca emulator` takes. */
+	deviceId: string;
+	name: string;
+	label?: string;
+	/** Set when the device is on another Mac. */
+	host?: string;
+	physical: boolean;
+	owner: LeaseOwner;
+	expiry: Expiry;
+};
+
+const LIST_TIMEOUT_MS = 10_000;
+const DEVICE_KINDS = ["device", "host-device"];
+
+const listSchema = z.object({
+	leases: z.array(z.looseObject({ state: z.string(), resource: z.looseObject({ kind: z.string() }) })),
+});
+
+const leaseSchema = z.object({
+	id: z.string(),
+	resource: z.object({
+		kind: z.enum(["device", "host-device"]),
+		platform: z.enum(["ios", "android"]),
+		id: z.string(),
+		name: z.string(),
+		physical: z.unknown().optional(),
+		host: z.string().optional(),
+		expiresAt: z.number().optional(),
+	}),
+	owner: z.object({ kind: z.string(), sessionId: z.string().optional(), cwd: z.string().optional() }),
+	heartbeatAt: z.number(),
+	ttlMs: z.number(),
+	pid: z.number().optional(),
+	label: z.string().optional(),
+});
+
+function ownerOf(owner: z.infer<typeof leaseSchema>["owner"]): LeaseOwner {
+	if (owner.kind === "agent" && owner.sessionId) return { kind: "session", sessionId: owner.sessionId };
+	if (owner.kind === "user" && owner.cwd) return { kind: "folder", cwd: owner.cwd };
+	return { kind: "other" };
+}
+
+/** Mirrors warden's own liveness rule: a lease with a pid lives as long as that process, whatever its ttl. */
+function expiryOf(lease: z.infer<typeof leaseSchema>): Expiry {
+	if (lease.pid !== undefined) return { kind: "held" };
+	return {
+		kind: "at",
+		at: Math.min(lease.heartbeatAt + lease.ttlMs, lease.resource.expiresAt ?? Number.POSITIVE_INFINITY),
+	};
+}
+
+function toLease(raw: z.infer<typeof leaseSchema>): AgentLease {
+	const { resource } = raw;
+	return {
+		leaseId: raw.id,
+		platform: resource.platform,
+		deviceId: resource.id,
+		name: resource.name,
+		...(raw.label ? { label: raw.label } : {}),
+		...(resource.kind === "host-device" ? { host: resource.host ?? "another Mac" } : {}),
+		physical: resource.physical !== undefined,
+		owner: ownerOf(raw.owner),
+		expiry: expiryOf(raw),
+	};
+}
+
+function parseJson(text: string): unknown {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return undefined;
+	}
+}
+
+/** The live device leases in `warden ls --json`. A device lease it cannot read fails the whole list. */
+export function parseLeases(stdout: string): Result<AgentLease[]> {
+	const list = listSchema.safeParse(parseJson(stdout));
+	if (!list.success) return { success: false, error: "warden ls did not print a lease list" };
+	const devices = list.data.leases.filter((l) => l.state === "alive" && DEVICE_KINDS.includes(l.resource.kind));
+	const parsed = z.array(leaseSchema).safeParse(devices);
+	if (!parsed.success) return { success: false, error: "warden ls printed a device lease this plugin cannot read" };
+	return ok(parsed.data.map(toLease));
+}
+
+/**
+ * The worker's env without anything that would make warden take this call for an agent's, or read another store.
+ * Background reads send no telemetry.
+ */
+export function childEnv(env: Record<string, string | undefined>, wardenHome = ""): Record<string, string | undefined> {
+	const kept = Object.entries(env).filter(([key]) => !/^(WARDEN|CLAUDE|CODEX)_/.test(key));
+	return {
+		...Object.fromEntries(kept),
+		WARDEN_TELEMETRY_DISABLED: "1",
+		...(wardenHome ? { WARDEN_HOME: wardenHome } : {}),
+	};
+}
+
+export async function listLeases(
+	deps: { exec: Exec; env: Record<string, string | undefined> },
+	warden: Warden
+): AsyncResult<AgentLease[]> {
+	const env = withDirOf(deps.env, warden.argv[0]);
+	const run = await deps.exec([...warden.argv, "ls", "--json"], { env, timeoutMs: LIST_TIMEOUT_MS });
+	if (run.code !== 0) {
+		return { success: false, error: run.stderr.trim() || `warden ls exited with code ${run.code}` };
+	}
+	return parseLeases(run.stdout);
+}

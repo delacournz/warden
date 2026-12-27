@@ -41,6 +41,7 @@ type Manifest = {
 const WORKSPACE_DIRS = [
 	...scan("apps/*/package.json"),
 	...scan("packages/*/package.json"),
+	...scan("plugins/*/package.json"),
 	...scan("scripts/*/package.json"),
 ].map((file) => file.replace(/\/package\.json$/, ""));
 
@@ -109,7 +110,7 @@ describe("turbo --affected", () => {
 		const flag = ["--", "affected"].join("");
 		const files = [
 			...scan("package.json"),
-			...scan("{apps,packages,scripts}/*/package.json"),
+			...scan("{apps,packages,plugins,scripts}/*/package.json"),
 			...scan("scripts/*/*.ts"),
 			...scan(".github/workflows/*.yml"),
 		].filter((file) => file !== relative(ROOT, import.meta.path));

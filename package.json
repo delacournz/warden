@@ -42,6 +42,7 @@
 	"workspaces": [
 		"apps/*",
 		"packages/*",
+		"plugins/*",
 		"scripts/ax-witness",
 		"scripts/demo",
 		"scripts/host-matrix",
