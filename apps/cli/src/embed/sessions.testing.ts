@@ -14,13 +14,14 @@ export const OTHER: Owner = { kind: "agent", sessionId: "other", cwd: "/" };
 
 export function leaseFor(
 	ctx: TestContext,
-	opts: { platform?: "ios" | "android"; id?: string; owner?: Owner; ttlMs?: number } = {}
+	opts: { platform?: "ios" | "android"; id?: string; owner?: Owner; ttlMs?: number; pid?: number } = {}
 ) {
 	return ctx.db.insertLease(
 		{
 			resource: { kind: "device", platform: opts.platform ?? "ios", id: opts.id ?? "SIM-1", name: "warden-iphone-1" },
 			owner: opts.owner ?? ME,
 			ttlMs: opts.ttlMs ?? 60_000,
+			...(opts.pid === undefined ? {} : { pid: opts.pid }),
 		},
 		ctx.now()
 	);

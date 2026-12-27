@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type PidAlive, processAlive } from "@delacour/warden-core/liveness";
+import { privateTmpDir } from "@delacour/warden-core/private-fs";
 import type { AuReader } from "@delacour/warden-e2e/driver/android/stream/au-framing";
 import type { DeviceStream } from "@delacour/warden-e2e/driver/device-stream";
 import type { Driver, DriverError } from "@delacour/warden-e2e/driver/driver.types";
@@ -21,6 +22,8 @@ export type EmbedDeps = {
 	openDriver?: (ctx: CommandContext, device: UiDevice) => Promise<Result<Driver, string>>;
 	openStream?: (ctx: CommandContext, device: UiDevice) => Promise<Result<OpenedStream, DriverError>>;
 	connectUnits?: ConnectUnits;
+	/** whether a lease holder's process runs (default: a signal 0 probe) */
+	pidAlive?: PidAlive;
 	/** how often a session checks its lease and whether it was superseded (default 500) */
 	tickMs?: number;
 	/** a session nobody asked for frames for this long ends (default 10 000; 0 = never) */
@@ -128,6 +131,7 @@ function unitSink(session: Session, reader: AuReader, onBroken: (message: string
 }
 
 export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): EmbedSessions {
+	const pidAlive = deps.pidAlive ?? processAlive;
 	const tickMs = deps.tickMs ?? 500;
 	const idleMs = deps.idleMs ?? 10_000;
 	const closeWaitMs = deps.closeWaitMs ?? 1_000;
@@ -213,7 +217,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 	const newSession = (device: UiDevice): Session => ({
 		id: randomBytes(9).toString("hex"),
 		leaseId: device.lease.id,
-		lease: watchLease(ctx, device.lease),
+		lease: watchLease(ctx, device.lease, pidAlive),
 		ring: createUnitRing(),
 		parts: {},
 		over: undefined,
@@ -281,7 +285,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 			maxEdge: request.maxEdge ?? MAX_EDGE,
 			...(request.bitrate !== undefined ? { bitrate: request.bitrate } : {}),
 			// each process encodes for itself here: sharing the default path would unlink another viewer's socket
-			...(opened.encoder === "own" ? { path: join(tmpdir(), `warden-${session.id}.sock`) } : {}),
+			...(opened.encoder === "own" ? { path: join(privateTmpDir(), `embed-${session.id}.sock`) } : {}),
 		});
 		if (!stream.success) return driverFailure(stream.error);
 		session.parts.stream = stream.data;
@@ -322,7 +326,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 
 	const open = async (request: OpenRequest): AsyncResult<Opened, EmbedError> => {
 		if (closedAll) return noSession();
-		const device = openableDevice(ctx, request.leaseId, request.owner);
+		const device = openableDevice(ctx, request.leaseId, request.owner, pidAlive);
 		if (!device.success) return device;
 		const session = newSession(device.data);
 		const built = await build(session, device.data, request);
@@ -405,7 +409,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 	};
 
 	return {
-		list: (owner) => viewableLeases(ctx, owner),
+		list: (owner) => viewableLeases(ctx, owner, pidAlive),
 		open(request) {
 			const work = open(request);
 			opening.add(work);

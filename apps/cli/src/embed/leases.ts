@@ -1,11 +1,11 @@
-import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
+import { isLeaseAlive, type PidAlive } from "@delacour/warden-core/liveness";
 import { type DeviceResource, isPhysicalIosId, type Lease, type Owner, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { UiDevice } from "../agent-ui/device";
 import type { CommandContext } from "../context";
 import type { EmbedError, ViewableLease } from "./types";
 
-const alive = (ctx: CommandContext, lease: Lease) => isLeaseAlive(lease, ctx.now(), processAlive);
+const alive = (ctx: CommandContext, lease: Lease, pidAlive: PidAlive) => isLeaseAlive(lease, ctx.now(), pidAlive);
 
 function refuse(code: EmbedError["code"], message: string): { success: false; error: EmbedError } {
 	return { success: false, error: { code, message } };
@@ -39,26 +39,27 @@ function streamable(lease: Lease): Result<DeviceResource, EmbedError> {
 export function openableDevice(
 	ctx: CommandContext,
 	leaseId: string,
-	owner: Owner | undefined
+	owner: Owner | undefined,
+	pidAlive: PidAlive
 ): Result<UiDevice, EmbedError> {
 	const lease = ctx.store().getLease(leaseId);
 	if (lease === undefined) return refuse("NO_LEASE", `no lease ${leaseId}`);
 	if (owner === undefined || !sameOwner(lease.owner, owner)) {
 		return refuse("NOT_OWNER", `lease ${leaseId} is not yours: a view opens only devices its own session leased`);
 	}
-	if (!alive(ctx, lease)) return refuse("LEASE_GONE", `lease ${leaseId} has expired`);
+	if (!alive(ctx, lease, pidAlive)) return refuse("LEASE_GONE", `lease ${leaseId} has expired`);
 	const device = streamable(lease);
 	if (!device.success) return device;
 	const { id: udid, platform, name } = device.data;
 	return ok({ udid, platform, name, lease, action: "own", source: "lease" });
 }
 
-export function viewableLeases(ctx: CommandContext, owner: Owner | undefined): ViewableLease[] {
+export function viewableLeases(ctx: CommandContext, owner: Owner | undefined, pidAlive: PidAlive): ViewableLease[] {
 	if (owner === undefined) return [];
 	return ctx
 		.store()
 		.listLeasesByOwner(owner)
-		.filter((lease) => alive(ctx, lease))
+		.filter((lease) => alive(ctx, lease, pidAlive))
 		.flatMap((lease) => {
 			const device = streamable(lease);
 			if (!device.success) return [];
@@ -75,13 +76,13 @@ export type LeaseWatch = {
 };
 
 /** Watches one lease. A row that vanished counts as expired when it had run out by then (gc swept it). */
-export function watchLease(ctx: CommandContext, lease: Lease): LeaseWatch {
+export function watchLease(ctx: CommandContext, lease: Lease, pidAlive: PidAlive): LeaseWatch {
 	let last = lease;
 	return {
 		gone() {
 			const row = ctx.store().getLease(lease.id);
 			if (row !== undefined) last = row;
-			if (!alive(ctx, last)) return "expired";
+			if (!alive(ctx, last, pidAlive)) return "expired";
 			return row === undefined ? "released" : undefined;
 		},
 		beat() {

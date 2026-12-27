@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { privateTmpDir } from "@delacour/warden-core/private-fs";
 import type { Owner } from "@delacour/warden-core/types";
 import { driverError } from "@delacour/warden-e2e/driver/errors";
 import { type TestContext, testContext } from "../testing";
@@ -70,6 +71,20 @@ describe("embed sessions: which leases open", () => {
 		const opened = await sessions.open({ leaseId: lease.id, viewerId: "v", owner: undefined });
 		expect(opened.success ? "ok" : opened.error.code).toBe("NOT_OWNER");
 		expect(sessions.list(undefined)).toEqual([]);
+	});
+
+	test("a lease that ran out lives on while its pid does", async () => {
+		const ctx = context();
+		const lease = leaseFor(ctx, { ttlMs: -1, pid: 4242 });
+		const living = new Set([4242]);
+		const device = fakeDevice();
+		const sessions = sessionsOf(ctx, { ...device.deps, pidAlive: (pid) => living.has(pid) });
+		expect(sessions.list(ME).map((l) => l.leaseId)).toEqual([lease.id]);
+		const { sessionId } = await openOk(sessions, lease.id);
+		living.clear();
+		expect(await ending(sessions, sessionId)).toEqual({ state: "lease_gone", reason: "expired" });
+		expect(sessions.list(ME)).toEqual([]);
+		expect(await openCode(sessions, lease.id)).toBe("LEASE_GONE");
 	});
 
 	test("unknown is NO_LEASE, expired is LEASE_GONE", async () => {
@@ -162,7 +177,8 @@ describe("embed sessions: frames", () => {
 		await openOk(sessionsOf(ctx, own.deps), lease.id);
 		const paths = own.starts.map((s) => String(s.path));
 		expect(new Set(paths).size).toBe(2);
-		expect(paths.every((p) => p.endsWith(".sock"))).toBe(true);
+		// warden's own short directory: a long TMPDIR would not fit a socket path
+		expect(paths.every((p) => dirname(p) === privateTmpDir() && p.endsWith(".sock"))).toBe(true);
 	});
 
 	test("bytes that lost their framing end the stream as failed", async () => {
