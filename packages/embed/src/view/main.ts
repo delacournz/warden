@@ -13,7 +13,7 @@ import { createTextBatcher } from "../text-batcher";
 import { classifyTypingKey, TYPING_BUFFER_MS } from "../typing-keys";
 import { createDeviceView, type Picture, type ViewState, type ViewTransport } from "./controller";
 import { replyOf, startOf, type ToolReply } from "./tool-replies";
-import { createTouch, type Placement } from "./touch";
+import { createTouch, type Placement, placementOf } from "./touch";
 import { wordsFor } from "./words";
 
 const byId = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
@@ -53,6 +53,10 @@ const transport: ViewTransport = {
 
 let state: ViewState = { kind: "connecting" };
 let orientation: DisplayOrientation = "portrait";
+/** which way the iPhone app in front draws itself, while the server says */
+let drawn: DisplayOrientation | undefined;
+/** a new stream's phone may be turned already: its first `drawn` decides, unless the user pressed Rotate before it */
+let adoptTurn = false;
 let typing = false;
 let player: Player | undefined;
 let stillTurn = 0;
@@ -126,6 +130,10 @@ const choiceButton = ({ name, platform }: ViewChoice, index: number) => {
 
 const render = (next: ViewState) => {
 	state = next;
+	if (next.kind === "connecting") {
+		drawn = undefined;
+		adoptTurn = true;
+	}
 	root.dataset.state = next.kind;
 	const words = wordsFor(next);
 	notice.hidden = words === undefined;
@@ -161,18 +169,27 @@ const view = createDeviceView({
 	show: ({ fresh, ...pictures }: Picture) =>
 		pictures.kind === "units" ? playUnits(pictures, fresh) : void drawStill(pictures),
 	onState: render,
+	turned: () => orientation === "landscape",
+	onDrawn: (way) => {
+		drawn = way;
+		if (adoptTurn && way === "landscape") orientation = way;
+		adoptTurn = false;
+		layout();
+	},
 	onRefused: (message) => say(message),
 });
 
 const place = (): Placement | undefined => {
 	if (state.kind !== "live" || canvas.width === 0) return undefined;
 	const { left, top, width, height } = device.getBoundingClientRect();
-	return {
+	return placementOf({
 		box: { left, top, width, height },
 		picture: picture(),
 		device: state.screen,
-		orientation: turned() ? "landscape" : "portrait",
-	};
+		platform: state.platform,
+		turned: turned(),
+		drawn,
+	});
 };
 const touch = createTouch({ place, send: (frame) => view.send(frame) });
 
@@ -218,6 +235,7 @@ document.addEventListener("paste", (event) => {
 home.onclick = () => view.send({ type: "goHome" });
 rotate.onclick = () => {
 	orientation = orientation === "portrait" ? "landscape" : "portrait";
+	adoptTurn = false;
 	view.send({ type: "orientation", orientation });
 	layout();
 };

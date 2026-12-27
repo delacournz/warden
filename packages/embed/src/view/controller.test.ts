@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { FramesReply, OpenReply, ViewChoice, ViewError, ViewStart } from "../device-view";
 import type { AccessUnit } from "../protocol";
-import { createDeviceView, type Picture, type ViewState, type ViewTransport } from "./controller";
+import {
+	createDeviceView,
+	type DeviceViewOptions,
+	type Picture,
+	type ViewState,
+	type ViewTransport,
+} from "./controller";
 
 const stops: (() => void)[] = [];
 afterEach(() => {
@@ -38,7 +44,8 @@ async function until(check: () => boolean): Promise<void> {
 
 /** A scripted server: each `open` / `frames` takes the next answer; the last `frames` one repeats, slowly. */
 function setup(
-	script: { open?: Answer<OpenReply>[]; frames?: Answer<FramesReply>[]; lists?: ViewChoice[][]; video?: boolean } = {}
+	script: { open?: Answer<OpenReply>[]; frames?: Answer<FramesReply>[]; lists?: ViewChoice[][]; video?: boolean } = {},
+	more: Partial<DeviceViewOptions> = {}
 ) {
 	const calls: string[] = [];
 	const opens = [...(script.open ?? [OPEN])];
@@ -82,6 +89,7 @@ function setup(
 		show: (picture) => shown.push(picture),
 		onState: (state) => states.push(state),
 		times: { hideAfterMs: 10, retryMs: 1, stillsEveryMs: 1 },
+		...more,
 	});
 	stops.push(() => view.dispose());
 	const kind = () => states.at(-1)?.kind;
@@ -285,6 +293,19 @@ describe("losing the stream", () => {
 		expect(states.at(-1)).toMatchObject({ retry: true });
 		expect(kinds(states)).toEqual(["connecting", "live", "failed"]);
 	});
+});
+
+test("tells the server when the phone is shown turned, and hands on which way its app draws itself", async () => {
+	const drawn: string[] = [];
+	const { view, framesArgs } = setup(
+		{ frames: [live(1), { state: "live", count: 0, dropped: 0, drawn: "landscape" }, live()] },
+		{ turned: () => true, onDrawn: (way) => drawn.push(way) }
+	);
+	view.setVisible(true);
+	view.start(START);
+	await until(() => drawn.length > 0);
+	expect(drawn).toEqual(["landscape"]);
+	expect(framesArgs[0]?.turned).toBe(true);
 });
 
 describe("visibility and input", () => {

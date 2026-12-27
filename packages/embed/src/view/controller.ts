@@ -11,6 +11,7 @@ import type {
 	ViewError,
 	ViewStart,
 } from "../device-view";
+import type { DisplayOrientation } from "../geometry";
 import type { InputFrame, Platform } from "../input-frame";
 import { createInputQueue } from "../input-queue";
 
@@ -27,6 +28,7 @@ export type ViewTransport = {
 		carrier: FrameCarrier;
 		stills: boolean;
 		needKey: boolean;
+		turned: boolean;
 	}): Answer<FramesReply>;
 	input(args: { token: string; sessionId: string; frames: InputFrame[] }): Answer<InputReply>;
 	close(args: { token: string; sessionId: string }): Answer<void>;
@@ -56,6 +58,9 @@ export type DeviceViewOptions = {
 	video: boolean;
 	show: (picture: Picture) => void;
 	onState: (state: ViewState) => void;
+	/** whether the page shows the phone turned: the server then says which way the app in front draws itself */
+	turned?: () => boolean;
+	onDrawn?: (drawn: DisplayOrientation) => void;
 	/** the device did not take an input */
 	onRefused?: (message: string) => void;
 	times?: { hideAfterMs?: number; retryMs?: number; stillsEveryMs?: number };
@@ -165,7 +170,10 @@ export function createDeviceView(options: DeviceViewOptions): DeviceView {
 	};
 
 	/** What one poll means: pictures to go on from, a state the view stays in, or a stream that is gone. */
-	type Step = { kind: "on"; pictures?: FramePictures } | { kind: "over"; state: ViewState } | { kind: "lost" };
+	type Step =
+		| { kind: "on"; pictures?: FramePictures; drawn?: DisplayOrientation }
+		| { kind: "over"; state: ViewState }
+		| { kind: "lost" };
 
 	const stepOf = (reply: Result<FramesReply, ViewError> | undefined, name: string): Step => {
 		if (reply === undefined) return { kind: "over", state: NO_ANSWER };
@@ -182,7 +190,7 @@ export function createDeviceView(options: DeviceViewOptions): DeviceView {
 			case "failed":
 				return { kind: "over", state: { kind: "failed", message: batch.message, retry: true } };
 			case "live":
-				return picturesOf(batch);
+				return { ...picturesOf(batch), ...(batch.drawn === undefined ? {} : { drawn: batch.drawn }) };
 		}
 	};
 
@@ -206,7 +214,15 @@ export function createDeviceView(options: DeviceViewOptions): DeviceView {
 		const poll = () => {
 			const needKey = wantsKey;
 			wantsKey = false;
-			return transport.frames({ token, sessionId, since, carrier, stills, needKey });
+			return transport.frames({
+				token,
+				sessionId,
+				since,
+				carrier,
+				stills,
+				needKey,
+				turned: options.turned?.() ?? false,
+			});
 		};
 		const draw = (next: FramePictures) => {
 			show({ ...next, fresh: !pictures });
@@ -224,6 +240,7 @@ export function createDeviceView(options: DeviceViewOptions): DeviceView {
 			const step = stepOf(reply, name);
 			if (step.kind === "over") set(step.state);
 			if (step.kind !== "on") return step.kind;
+			if (step.drawn !== undefined) options.onDrawn?.(step.drawn);
 			if (step.pictures !== undefined) draw(step.pictures);
 			if (pictures && !hidden) set({ kind: "live", name, platform, screen, stills });
 			if (stills) await pause(stillsEveryMs);

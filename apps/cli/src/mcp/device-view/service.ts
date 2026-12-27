@@ -10,6 +10,7 @@ import type {
 	ViewError,
 	ViewStart,
 } from "@delacour/warden-embed/device-view";
+import type { DisplayOrientation } from "@delacour/warden-embed/geometry";
 import { type AsyncResult, ok, type Result } from "@delacour/warden-types/result";
 import type { UiDevice } from "../../agent-ui/device";
 import type { CommandContext } from "../../context";
@@ -25,6 +26,8 @@ export type DeviceViewDeps = {
 	claimedOwner: (leaseId: string) => Owner | undefined;
 	/** one screenshot, for a view that cannot decode video */
 	takeStill: (ctx: CommandContext, device: UiDevice) => AsyncResult<Uint8Array>;
+	/** which way an iPhone's app in front draws itself: touches go by that, and the video does not show it */
+	readDrawn: (ctx: CommandContext, device: UiDevice) => AsyncResult<DisplayOrientation>;
 	pidAlive?: PidAlive;
 };
 
@@ -43,6 +46,8 @@ export type FramesArgs = {
 	/** its decoder lost its place */
 	needKey?: boolean;
 	stills?: boolean;
+	/** it shows the phone turned */
+	turned?: boolean;
 };
 
 /**
@@ -66,6 +71,8 @@ export type DeviceViews = {
 const WAIT_MS = 1_000;
 /** Base64 characters of video in one reply; a single bigger unit still goes alone. */
 const BATCH_CHARS = 200_000;
+/** How old `drawn` may be before a poll reads it again. */
+const DRAWN_MS = 500;
 /** The encoder still runs while a view shows stills: keep it as idle as it gets. */
 const STILLS_STREAM = { fps: 1, maxEdge: 160 };
 
@@ -84,6 +91,8 @@ const noSession = () => refuse("NO_SESSION", "this view has no such stream");
 const describe = (device: { name: string; platform: "ios" | "android" }) =>
 	`${device.name} (${device.platform === "ios" ? "iOS simulator" : "Android emulator"})`;
 
+type Stream = { grantId: string; device: UiDevice; drawn?: DisplayOrientation; drawnAt?: number };
+
 export function createDeviceViews(ctx: CommandContext, deps: DeviceViewDeps): DeviceViews {
 	const { sessions, claimedOwner } = deps;
 	const pidAlive = deps.pidAlive ?? processAlive;
@@ -93,7 +102,7 @@ export function createDeviceViews(ctx: CommandContext, deps: DeviceViewDeps): De
 		leaseExists: (leaseId) => ctx.store().getLease(leaseId) !== undefined,
 	});
 	/** which grant opened each stream of this process */
-	const streams = new Map<string, { grantId: string; device: UiDevice }>();
+	const streams = new Map<string, Stream>();
 
 	/** Whom a lease must belong to for `caller` to show it. */
 	const ownerFor = (caller: ViewCaller, leaseId: string): Owner | undefined =>
@@ -208,7 +217,7 @@ export function createDeviceViews(ctx: CommandContext, deps: DeviceViewDeps): De
 	};
 
 	/** The stream `sessionId`, when `token` is the one that opened it. */
-	const streamOf = (token: string, sessionId: string): Result<{ device: UiDevice }, ViewError> => {
+	const streamOf = (token: string, sessionId: string): Result<Stream, ViewError> => {
 		const stream = streams.get(sessionId);
 		if (stream !== undefined && stream.grantId === grantIdOf(token)) return ok(stream);
 		return grants.resolve(token) === undefined ? expired() : noSession();
@@ -225,11 +234,36 @@ export function createDeviceViews(ctx: CommandContext, deps: DeviceViewDeps): De
 		return ok({ state: "live", count: 1, dropped: 0, pictures });
 	};
 
+	/**
+	 * What the last look said, while a new look runs beside the poll: on an iPhone once per stream, then again and again
+	 * while the view shows it turned. No picture or touch waits for it.
+	 */
+	const drawnOf = (stream: Stream, turned: boolean): { drawn?: DisplayOrientation } => {
+		if (stream.device.platform !== "ios") return {};
+		const { drawn, drawnAt } = stream;
+		if (drawnAt === undefined || (turned && ctx.now() - drawnAt >= DRAWN_MS)) {
+			// a look still running is not joined by another
+			stream.drawnAt = Number.POSITIVE_INFINITY;
+			void deps.readDrawn(ctx, stream.device).then((read) => {
+				if (read.success) stream.drawn = read.data;
+				stream.drawnAt = ctx.now();
+			});
+		}
+		return drawn === undefined ? {} : { drawn };
+	};
+
 	/** a still needs the lease check and the heartbeat of a poll, not its units */
 	const pollOf = (since: number, stills: boolean) =>
 		stills ? { since: Number.MAX_SAFE_INTEGER, waitMs: 0 } : { since, waitMs: WAIT_MS };
 
-	const frames: DeviceViews["frames"] = async ({ token, sessionId, since, needKey, stills = false }) => {
+	const frames: DeviceViews["frames"] = async ({
+		token,
+		sessionId,
+		since,
+		needKey,
+		stills = false,
+		turned = false,
+	}) => {
 		const stream = streamOf(token, sessionId);
 		if (!stream.success) return stream;
 		if (needKey === true) await sessions.keyframe(sessionId);
@@ -239,7 +273,8 @@ export function createDeviceViews(ctx: CommandContext, deps: DeviceViewDeps): De
 		if (batch.data.state !== "live") return ok(batch.data);
 		if (stills) return stillOf(stream.data.device);
 		const { units, dropped } = batch.data;
-		return ok({ state: "live", count: units.length, dropped, pictures: { kind: "units", units } });
+		const drawn = drawnOf(stream.data, turned);
+		return ok({ state: "live", count: units.length, dropped, pictures: { kind: "units", units }, ...drawn });
 	};
 
 	const input: DeviceViews["input"] = async ({ token, sessionId, frames: sent }) => {

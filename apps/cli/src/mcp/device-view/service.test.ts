@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Owner } from "@delacour/warden-core/types";
 import type { FramesReply, OpenReply, ViewError, ViewStart } from "@delacour/warden-embed/device-view";
+import type { DisplayOrientation } from "@delacour/warden-embed/geometry";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { createEmbedSessions, type EmbedDeps } from "../../embed/sessions";
 import { deltaUnit, fakeDevice, keyUnit, leaseFor, ME, OTHER } from "../../embed/sessions.testing";
@@ -23,6 +24,7 @@ function setup(claimed: Record<string, Owner> = {}, encoder?: "own") {
 	const ctx = testContext([], { now: () => time.now });
 	cleanups.push(ctx.cleanup);
 	const device = fakeDevice(encoder);
+	const looks = { drawn: "portrait" as DisplayOrientation, count: 0 };
 	/** one `warden mcp` process on this home */
 	const server = (deps: EmbedDeps = {}, claims: Record<string, Owner> = claimed): DeviceViews => {
 		const sessions = createEmbedSessions(ctx, { ...device.deps, pidAlive: () => true, ...deps });
@@ -31,11 +33,15 @@ function setup(claimed: Record<string, Owner> = {}, encoder?: "own") {
 			claimedOwner: (leaseId) => claims[leaseId],
 			pidAlive: () => true,
 			takeStill: async () => ok(new Uint8Array([1, 2, 3])),
+			readDrawn: async () => {
+				looks.count += 1;
+				return ok(looks.drawn);
+			},
 		});
 		cleanups.push(() => views.close());
 		return views;
 	};
-	return { ctx, device, server, time };
+	return { ctx, device, server, time, looks };
 }
 
 function value<T>(result: Result<T, ViewError>): T {
@@ -257,6 +263,28 @@ describe("streaming", () => {
 		ctx.db.deleteLeases([lease.id]);
 		await Bun.sleep(30);
 		expect(value(await views.frames({ ...ask(token, sessionId), stills: true })).state).toBe("lease_gone");
+	});
+
+	test("says which way an iPhone's app draws itself: once per stream, then only while the view is turned", async () => {
+		const { ctx, device, server, time, looks } = setup();
+		leaseFor(ctx);
+		const views = server();
+		const token = tokenOf(value(views.show(session(ME), {})));
+		const { sessionId } = opened(value(await views.open(mount(token))));
+		const poll = async (turned: boolean) => {
+			device.send(keyUnit());
+			const reply = value(await views.frames({ ...ask(token, sessionId), turned }));
+			await Bun.sleep(1);
+			return "drawn" in reply ? reply.drawn : undefined;
+		};
+		await poll(false);
+		time.now += 10_000;
+		expect(await poll(false)).toBe("portrait");
+		expect(looks.count).toBe(1);
+		looks.drawn = "landscape";
+		await poll(true);
+		expect(await poll(true)).toBe("landscape");
+		expect(looks.count).toBe(2);
 	});
 
 	test("an explicit keyframe request reaches the encoder", async () => {

@@ -1,3 +1,4 @@
+import type { DisplayOrientation } from "./geometry";
 import type { Platform } from "./input-frame";
 import type { AccessUnit, EmbedErrorCode } from "./protocol";
 
@@ -50,8 +51,12 @@ export const PICTURES_META = "warden/pictures";
 export type FramePictures = { kind: "units"; units: AccessUnit[] } | { kind: "still"; mime: "image/png"; data: string };
 
 export type FramesReply =
-	/** `count`: how many pictures the carrier holds, so a view can tell a host that dropped them from a still screen */
-	| { state: "live"; count: number; dropped: number; pictures?: FramePictures }
+	/**
+	 * `count`: how many pictures the carrier holds, so a view can tell a host that dropped them from a still screen.
+	 * `drawn` (iPhone, on a new stream and while the view says `turned`): which way the app in front draws itself. A
+	 * portrait-only app stays portrait on a turned phone, and iOS takes touches in the app's space, not the phone's.
+	 */
+	| { state: "live"; count: number; dropped: number; pictures?: FramePictures; drawn?: DisplayOrientation }
 	| { state: "superseded" }
 	| { state: "lease_gone"; reason: "released" | "expired" }
 	| { state: "failed"; message: string };

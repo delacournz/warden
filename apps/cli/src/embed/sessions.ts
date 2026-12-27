@@ -244,6 +244,9 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 		const { canLiveTouch } = await import("@delacour/warden-e2e/driver/live-touch");
 		const { liveInput, touchScreenOf } = await import("../stream/input");
 		const screen = touchScreenOf(device.platform, health.data.screen);
+		// iOS takes points as the app in front draws itself: a landscape one's run along the long side both ways
+		const side = Math.max(screen.width, screen.height);
+		const reach = device.platform === "ios" ? { ...screen, width: side, height: side } : screen;
 		session.parts.input = liveInput({
 			driver: {
 				pressButton: (button) => driver.pressButton(button),
@@ -254,7 +257,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 				orientation: (set) => driver.orientation(set),
 			},
 			live: canLiveTouch(driver) ? driver : undefined,
-			screen,
+			screen: reach,
 			log,
 			refuse: (type, message) => session.refused.push({ type, message }),
 			watch,

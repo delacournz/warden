@@ -452,3 +452,14 @@ describe("embed sessions: input", () => {
 		expect(device.count("close-client")).toBeLessThanOrEqual(1);
 	});
 });
+
+test("a landscape iPhone app's points reach it: they run past the upright screen's width", async () => {
+	const ctx = context();
+	const device = fakeDevice();
+	const sessions = sessionsOf(ctx, device.deps);
+	const { sessionId, screen } = await openOk(sessions, leaseFor(ctx).id);
+	const x = screen.height - 10;
+	expect(x).toBeGreaterThan(screen.width);
+	await sessions.input({ sessionId, frame: JSON.stringify({ type: "touch", phase: "down", x, y: 20 }) });
+	expect(device.touches).toEqual([`down ${x},20`]);
+});

@@ -34,6 +34,7 @@ async function serve(env: Record<string, string> = {}, hosts?: readonly AppHost[
 		sessions: createEmbedSessions(ctx, device.deps),
 		claimedOwner: () => undefined,
 		takeStill: async () => ok(still),
+		readDrawn: async () => ok("portrait"),
 	});
 	cleanups.push(() => views.close());
 	const server = createWardenMcp(ctx.env, [], "0.0.0-test");

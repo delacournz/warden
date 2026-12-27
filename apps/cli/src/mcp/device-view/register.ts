@@ -177,10 +177,11 @@ export function registerDeviceView(server: McpServer, options: DeviceViewOptions
 			carrier: z.enum(FRAME_CARRIERS).optional(),
 			stills: z.boolean().optional(),
 			needKey: z.boolean().optional(),
+			turned: z.boolean().optional(),
 		},
 		{ readOnlyHint: true },
-		async ({ carrier = "meta", stills = false, needKey = false, ...args }) => {
-			const reply = await views.frames({ ...args, stills, needKey });
+		async ({ carrier = "meta", stills = false, needKey = false, turned = false, ...args }) => {
+			const reply = await views.frames({ ...args, stills, needKey, turned });
 			return reply.success ? picturesReply(reply.data, carrier) : reply;
 		}
 	);

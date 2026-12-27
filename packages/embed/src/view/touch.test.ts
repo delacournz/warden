@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { InputFrame } from "../input-frame";
-import { createTouch, type Placement } from "./touch";
+import { createTouch, type Placement, placementOf, type Shown } from "./touch";
 
 /** A 390x844 device whose picture fills a 195x422 box, with 100 px of letterbox on each side. */
 const portrait: Placement = {
@@ -76,4 +76,38 @@ test("without a picture there is nothing to touch", () => {
 	const { sent, touch } = setup(undefined);
 	expect(touch.down(1, 10, 10)).toBe(false);
 	expect(sent).toEqual([]);
+});
+
+/** A turned 400x800 phone filling an 800x400 box, pressed a quarter in from the left and near the top. */
+function turnedPress(shown: Partial<Shown>): string[] {
+	const place = placementOf({
+		box: { left: 0, top: 0, width: 800, height: 400 },
+		picture: { width: 400, height: 800 },
+		device: { width: 400, height: 800 },
+		platform: "ios",
+		turned: true,
+		...shown,
+	});
+	const { sent, touch } = setup(place);
+	touch.down(1, 200, 40);
+	return points(sent);
+}
+
+test("an iPhone app that turned with the phone gets the point as it draws itself", () => {
+	expect(turnedPress({ drawn: "landscape" })).toEqual(["down 200,40"]);
+});
+
+test("a portrait-only app on a turned iPhone gets the upright point", () => {
+	expect(turnedPress({ drawn: "portrait" })).toEqual(["down 360,200"]);
+	expect(turnedPress({})).toEqual(["down 360,200"]);
+});
+
+test("a turned Android phone always gets the upright point", () => {
+	expect(turnedPress({ platform: "android", drawn: "landscape" })).toEqual(["down 360,200"]);
+});
+
+test("a still that came sideways means the same as a picture the page turned", () => {
+	const sideways = { picture: { width: 800, height: 400 }, turned: false };
+	expect(turnedPress(sideways)).toEqual(["down 200,40"]);
+	expect(turnedPress({ ...sideways, platform: "android" })).toEqual(["down 360,200"]);
 });

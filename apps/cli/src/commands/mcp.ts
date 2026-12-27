@@ -15,7 +15,7 @@ async function openDeviceViews(
 		{ devicePage },
 		{ createDeviceViews },
 		{ createEmbedSessions },
-		{ takeStillWith },
+		{ readDrawnWith, takeStillWith },
 		{ openLeasedDriver },
 		build,
 	] = await Promise.all([
@@ -35,6 +35,7 @@ async function openDeviceViews(
 		sessions: createEmbedSessions(ctx, { closeWaitMs: STREAM_CLOSE_MS }),
 		claimedOwner: claims.ownerOf,
 		takeStill: takeStillWith(openLeasedDriver),
+		readDrawn: readDrawnWith(openLeasedDriver),
 	});
 	return { page: page.data, views };
 }
