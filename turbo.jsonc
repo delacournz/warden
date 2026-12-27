@@ -164,6 +164,7 @@
 				"$TURBO_ROOT$/.github/dependabot.yml",
 				"$TURBO_ROOT$/.github/CODEOWNERS",
 				"$TURBO_ROOT$/SECURITY.md",
+				"$TURBO_ROOT$/apps/desktop/src-tauri/src/dashboard/cli.rs",
 				"$TURBO_ROOT$/apps/docs/Dockerfile",
 				"$TURBO_ROOT$/apps/example/.eas/workflows/**",
 				"$TURBO_ROOT$/packages/e2e-bench/scripts/eas-bench.sh",
