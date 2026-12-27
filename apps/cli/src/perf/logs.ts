@@ -184,7 +184,7 @@ export async function streamAppLogs(
 
 /**
  * Collector entry point: append the app's redacted logs to `outFile` (`<session>/logs/device.log`) until `signal`
- * aborts. Returns how many lines were written.
+ * aborts; a line for which `keep` says no is left out. Returns how many lines were written.
  */
 export async function runLogCapture(
 	ctx: CommandContext,
@@ -192,7 +192,8 @@ export async function runLogCapture(
 	app: { id: string },
 	outFile: string,
 	signal: AbortSignal,
-	deps: LogDeps = defaultLogDeps
+	deps: LogDeps = defaultLogDeps,
+	keep: () => boolean = () => true
 ): Promise<Result<{ lines: number }, UiError>> {
 	mkdirSync(dirname(outFile), { recursive: true });
 	let lines = 0;
@@ -203,6 +204,7 @@ export async function runLogCapture(
 		{
 			signal,
 			onLine: (line) => {
+				if (!keep()) return;
 				lines++;
 				appendFileSync(outFile, `${line}\n`);
 			},

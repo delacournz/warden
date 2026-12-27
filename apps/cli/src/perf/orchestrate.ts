@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
 import { crashFindings } from "@delacour/warden-perf/logs/crash-findings";
 import { parseDuration } from "@delacour/warden-perf/metrics/duration";
 import { clampMaxDuration } from "@delacour/warden-perf/shared/caps";
@@ -320,6 +321,8 @@ function buildPlan(
 	metroUrl: string | undefined,
 	leaseId: string | undefined
 ): PerfPlan {
+	// served to a host caller: the lease it named, which the collector watches
+	const heldLeaseId = ctx.env[HOST_OWNER_ENV] ? opts.lease : undefined;
 	return {
 		version: 1,
 		app: appId,
@@ -333,6 +336,7 @@ function buildPlan(
 		relaunch: opts.relaunch === true,
 		...(metroUrl === undefined ? {} : { metroUrl }),
 		...(leaseId === undefined ? {} : { leaseId }),
+		...(heldLeaseId === undefined ? {} : { heldLeaseId }),
 	};
 }
 

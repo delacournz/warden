@@ -108,6 +108,7 @@ function setup(opts: { maxDurationMs?: number; plan?: Partial<PerfPlan>; logSpaw
 	const logKills: number[] = [];
 	const log: string[] = [];
 	const finalized: string[] = [];
+	const reasons: string[] = [];
 	const snapshots: Array<Record<string, string>> = [];
 	const deps: CollectorDeps = {
 		js: {
@@ -145,8 +146,9 @@ function setup(opts: { maxDurationMs?: number; plan?: Partial<PerfPlan>; logSpaw
 		},
 		sleep,
 		log: (line) => log.push(line),
-		finalize: async (sid) => {
+		finalize: async (sid, reason) => {
 			finalized.push(sid);
+			reasons.push(reason);
 			const s = readSession(c, sid);
 			snapshots.push(Object.fromEntries((s?.capturers ?? []).map((x) => [x.kind, x.state])));
 		},
@@ -163,6 +165,7 @@ function setup(opts: { maxDurationMs?: number; plan?: Partial<PerfPlan>; logSpaw
 		logArgv,
 		logKills,
 		finalized,
+		reasons,
 		snapshots,
 		closes: () => closed,
 		opens: () => opened,
@@ -255,6 +258,78 @@ describe("runSessionCollector", () => {
 		const r = await runSessionCollector(h.c, h.perfDeps, h.deps, h.id, stop.signal);
 		expect(r).toEqual({ success: true, data: "aborted" });
 		expect(h.finalized).toEqual([]);
+	});
+
+	describe("a session a host caller started on a lease", () => {
+		const caller: HostOwner = { kind: "host", machineId: "mach-ann", user: "user-ann", org: "org-ann" };
+		const resource = { kind: "device", platform: "android", id: EMU, name: "pixel" } as const;
+		const samples = (h: Harness) =>
+			readFileSync(join(sessionDir(h.c, h.id), "metrics", "samples.jsonl"), "utf8")
+				.trim()
+				.split("\n").length;
+
+		function held(ttlMs: number) {
+			const h = setup({ plan: { metrics: true, logs: true }, maxDurationMs: 120_000 });
+			const lease = h.c.db.insertLease({ resource, owner: caller, ttlMs }, h.c.now());
+			writePlan(h.c, h.id, plan({ metrics: true, logs: true, heldLeaseId: lease.id }));
+			return { h, lease };
+		}
+
+		test("stops recording once the lease is released, and ends the session as device-released", async () => {
+			const { h, lease } = held(600_000);
+			h.hooks.onSleep = (n) => {
+				if (n === 6) h.c.db.deleteLeases([lease.id]);
+			};
+			const r = await runSessionCollector(h.c, h.perfDeps, h.deps, h.id, new AbortController().signal);
+			expect(r).toEqual({ success: true, data: "lease-lost" });
+			expect(h.finalized).toEqual([h.id]);
+			expect(h.reasons).toEqual(["device-released"]);
+			expect(h.snapshots[0]).toEqual({ metrics: "stopped", logs: "stopped" });
+			expect(h.logKills).toHaveLength(1);
+			expect(h.clock.now).toBeLessThan(T0 + 10_000);
+			const taken = samples(h);
+			h.clock.now += 60_000;
+			await Bun.sleep(5);
+			expect(samples(h)).toBe(taken);
+		});
+
+		test("stops once the lease expires with nobody heartbeating", async () => {
+			const { h } = held(4_000);
+			const r = await runSessionCollector(h.c, h.perfDeps, h.deps, h.id, new AbortController().signal);
+			expect(r).toEqual({ success: true, data: "lease-lost" });
+			expect(h.reasons).toEqual(["device-released"]);
+			expect(h.clock.now).toBeLessThan(T0 + 10_000);
+		});
+
+		test("stops when another owner holds the device on a lease of their own", async () => {
+			const { h, lease } = held(600_000);
+			h.hooks.onSleep = (n) => {
+				if (n !== 6) return;
+				h.c.db.deleteLeases([lease.id]);
+				h.c.db.insertLease({ resource, owner: { ...caller, user: "user-bob" }, ttlMs: 600_000 }, h.c.now());
+			};
+			const r = await runSessionCollector(h.c, h.perfDeps, h.deps, h.id, new AbortController().signal);
+			expect(r).toEqual({ success: true, data: "lease-lost" });
+			expect(h.clock.now).toBeLessThan(T0 + 10_000);
+		});
+
+		test("a lease already gone records nothing", async () => {
+			const { h, lease } = held(600_000);
+			h.c.db.deleteLeases([lease.id]);
+			const r = await runSessionCollector(h.c, h.perfDeps, h.deps, h.id, new AbortController().signal);
+			expect(r).toEqual({ success: true, data: "lease-lost" });
+			expect(existsSync(join(sessionDir(h.c, h.id), "metrics", "samples.jsonl"))).toBe(false);
+			expect(h.logArgv).toEqual([]);
+		});
+
+		test("a lease still held records to the cap", async () => {
+			const h = setup({ plan: { metrics: true }, maxDurationMs: 3_000 });
+			const lease = h.c.db.insertLease({ resource, owner: caller, ttlMs: 600_000 }, h.c.now());
+			writePlan(h.c, h.id, plan({ metrics: true, heldLeaseId: lease.id }));
+			const r = await runSessionCollector(h.c, h.perfDeps, h.deps, h.id, new AbortController().signal);
+			expect(r).toEqual({ success: true, data: "capped" });
+			expect(h.reasons).toEqual(["max-duration"]);
+		});
 	});
 
 	test("a session someone else stopped ends the run without finalize", async () => {

@@ -187,6 +187,25 @@ describe("startPerf", () => {
 		expect(r.data.warnings[0]).toContain("capped at 5m");
 	});
 
+	test("a start served to a host caller records the lease it runs on; one on this machine records none", async () => {
+		const owner: HostOwner = { kind: "host", machineId: "mach-ann", user: "user-ann", org: "org-ann" };
+		const served = setup();
+		const lease = served.c.db.insertLease(
+			{ resource: { kind: "device", platform: "android", id: EMU, name: "pixel" }, owner, ttlMs: 60_000 },
+			served.c.now()
+		);
+		served.c.env[HOST_OWNER_ENV] = hostOwnerEnv(owner);
+		const opts = startOpts({ app: APP, metrics: true, lease: lease.id });
+		const there = await startPerf(served.c, served.deps, served.kit, target(), opts);
+		if (!there.success) throw new Error(there.error.message);
+		expect(readPlan(served.c, there.data.session.id)?.heldLeaseId).toBe(lease.id);
+		served.c.cleanup();
+		const local = setup();
+		const here = await startPerf(local.c, local.deps, local.kit, target(), opts);
+		if (!here.success) throw new Error(here.error.message);
+		expect(readPlan(local.c, here.data.session.id)?.heldLeaseId).toBeUndefined();
+	});
+
 	test("a second start on the device is session_active", async () => {
 		const { c, deps, kit } = setup();
 		await startPerf(c, deps, kit, target(), startOpts({ app: APP, metrics: true }));

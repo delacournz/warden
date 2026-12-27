@@ -57,8 +57,13 @@ async function collect(ctx: CommandContext, deps: PerfCollectDeps, id: string | 
 		const collectorDeps: CollectorDeps = {
 			...defaultCollectorDeps((line) => ctx.err(line)),
 			...deps.collector,
-			finalize: (sessionId) =>
-				finalizeSession(ctx, perf, kit, sessionId, { reason: "max-duration", fromCollector: true }),
+			// a lease that ended leaves the device to its next holder: stop, and read nothing more from it
+			finalize: (sessionId, reason) =>
+				finalizeSession(ctx, perf, kit, sessionId, {
+					reason,
+					fromCollector: true,
+					...(reason === "device-released" ? { analyze: false } : {}),
+				}),
 		};
 		const outcome = await runSessionCollector(ctx, perf, collectorDeps, id, controller.signal);
 		return outcome.success ? 0 : 1;
