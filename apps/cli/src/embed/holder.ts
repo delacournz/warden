@@ -26,14 +26,19 @@ export function takeHold(env: Env, leaseId: string, holder: Holder): Result<void
 	}
 }
 
-/** Whether `sessionId` still has the lease's stream. */
-export function holds(env: Env, leaseId: string, sessionId: string): boolean {
+/** The last viewer to open the lease, whether or not it still runs: a viewer that closes leaves its record. */
+export function holderOf(env: Env, leaseId: string): Holder | undefined {
 	try {
 		const holder: unknown = JSON.parse(readFileSync(pathOf(env, leaseId), "utf8"));
-		return typeof holder === "object" && holder !== null && Reflect.get(holder, "sessionId") === sessionId;
+		return typeof holder === "object" && holder !== null ? (holder as Holder) : undefined;
 	} catch {
-		return false;
+		return undefined;
 	}
+}
+
+/** Whether `sessionId` still has the lease's stream. */
+export function holds(env: Env, leaseId: string, sessionId: string): boolean {
+	return holderOf(env, leaseId)?.sessionId === sessionId;
 }
 
 /**

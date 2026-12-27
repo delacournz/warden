@@ -17,6 +17,8 @@ export type UiDeps = {
 	/** open a driver for a leased device (the caller closes it) */
 	driver: (ctx: CommandContext, device: UiDevice) => Promise<Result<Driver, UiError>>;
 	sleep: (ms: number) => Promise<void>;
+	/** told which device a call resolved to, and how it came by the lease, before the verb runs */
+	onDevice?: (device: UiDevice) => void;
 	/** the recording sink (default: the journal of the active `warden ui record`, if any) */
 	record?: RecordSink;
 	/** how `record start` finds the suite and `record stop` verifies the spec (default: the suite config and the spec runner) */

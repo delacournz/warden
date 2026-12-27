@@ -14,6 +14,7 @@ import { bunExec } from "@delacour/warden-core/exec";
 import { RUNNER_BLOB } from "@delacour/warden-core/ios-runner/pack";
 import cliPackage from "../package.json" with { type: "json" };
 import { RUNTIME_BLOB } from "../src/e2e/e2e-runtime";
+import { DEVICE_VIEW_BLOB } from "../src/mcp/device-view/page";
 import { HELPER_ASSET } from "../src/npm/helper";
 import { packedHelperSha256 } from "../src/npm/helper-asset";
 import { RELEASE_TARGETS } from "../src/npm/platforms";
@@ -24,6 +25,7 @@ import {
 	runtimeBlobArgs,
 	STRAY_SOURCE_MAP,
 	sourceCommit,
+	viewBlobArgs,
 } from "../src/update/source-build";
 
 const cliRoot = resolve(import.meta.dir, "..");
@@ -68,8 +70,10 @@ if (values.channel === "local") {
 	const sums: string[] = [];
 	const blob = join(dist, RUNTIME_BLOB);
 	const runnerBlob = join(dist, RUNNER_BLOB);
+	const viewBlob = join(dist, DEVICE_VIEW_BLOB);
 	await run(runtimeBlobArgs(sourceDir, blob, cliPackage.version));
 	await run(runnerBlobArgs(sourceDir, runnerBlob));
+	await run(viewBlobArgs(sourceDir, viewBlob));
 	for (const target of RELEASE_TARGETS) {
 		const name = `warden-${target}`;
 		const outfile = join(dist, name);
@@ -79,7 +83,7 @@ if (values.channel === "local") {
 				outfile,
 				info,
 				target: `bun-${target}`,
-				embed: [blob, runnerBlob],
+				embed: [blob, runnerBlob, viewBlob],
 			})
 		);
 		dropStraySourceMap();
@@ -88,6 +92,7 @@ if (values.channel === "local") {
 	}
 	rmSync(blob, { force: true });
 	rmSync(runnerBlob, { force: true });
+	rmSync(viewBlob, { force: true });
 	writeFileSync(join(dist, "checksums.txt"), `${sums.join("\n")}\n`);
 	const pinned = helper.data === undefined ? "no helper checksum embedded" : `helper sha256 ${helper.data}`;
 	console.log(`release ${info.version}: ${RELEASE_TARGETS.length} binaries + checksums.txt (${pinned})`);

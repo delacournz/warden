@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import type { CommandUnknownOpts } from "@commander-js/extra-typings";
 import { buildProgram } from "./command";
 import { COMMANDS } from "./commands/registry";
+import { DEVICE_VIEW_TOOLS } from "./mcp/device-view/register";
 import { wardenTools } from "./mcp/tools";
 import { RULE_MD, SKILL_FILES, SKILL_PATHS } from "./skill";
 import { SKILL_OMITTED_COMMANDS, SKILL_OMITTED_OPTIONS } from "./skill-coverage.data";
@@ -92,12 +93,11 @@ describe("the warden skill covers the CLI", () => {
 	});
 
 	test("every `warden mcp` tool is named in the skill", () => {
-		const missing = wardenTools({ now: () => 0, ui: async () => ({ exitCode: 0, stdout: "" }) })
-			.map((t) => t.name)
-			.filter((name) => {
-				const family = name.replace(/_[a-z]+$/, "_*");
-				return !CORPUS.includes(name) && !CORPUS.includes(family);
-			});
+		const tools = wardenTools({ now: () => 0, ui: async () => ({ exitCode: 0, stdout: "" }) });
+		const missing = [...tools.map((t) => t.name), ...DEVICE_VIEW_TOOLS].filter((name) => {
+			const family = name.replace(/_[a-z]+$/, "_*");
+			return !CORPUS.includes(name) && !CORPUS.includes(family);
+		});
 		expect(missing).toEqual([]);
 	});
 

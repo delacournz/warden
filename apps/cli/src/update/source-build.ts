@@ -5,6 +5,7 @@ import { execError } from "@delacour/warden-core/exec";
 import { RUNNER_BLOB } from "@delacour/warden-core/ios-runner/pack";
 import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import { RUNTIME_BLOB } from "../e2e/e2e-runtime";
+import { DEVICE_VIEW_BLOB } from "../mcp/device-view/page";
 import { type BuildInfo, DEFINE_KEY } from "./build-info";
 
 export type EmbeddedBuild = Exclude<BuildInfo, { channel: "dev" }>;
@@ -66,6 +67,11 @@ export function runnerBlobArgs(sourceDir: string, blob: string): string[] {
 	return ["bun", join(cliDir(sourceDir), "scripts", "ios-runner-blob.ts"), sourceDir, blob];
 }
 
+/** `bun <apps/cli/scripts/device-view-blob.ts> <repoRoot> <blob>`: writes the MCP device view page the binary embeds. */
+export function viewBlobArgs(sourceDir: string, blob: string): string[] {
+	return ["bun", join(cliDir(sourceDir), "scripts", "device-view-blob.ts"), sourceDir, blob];
+}
+
 export function cliDir(sourceDir: string): string {
 	return join(sourceDir, "apps", "cli");
 }
@@ -97,17 +103,24 @@ export async function buildFromSource(
 	// the blob's name is what `Bun.embeddedFiles` reports (plus a hash), so it must be called RUNTIME_BLOB
 	const blob = join(dirname(outfile), RUNTIME_BLOB);
 	const runnerBlob = join(dirname(outfile), RUNNER_BLOB);
+	const viewBlob = join(dirname(outfile), DEVICE_VIEW_BLOB);
 	try {
-		for (const pack of [runtimeBlobArgs(sourceDir, blob, version), runnerBlobArgs(sourceDir, runnerBlob)]) {
+		const packs = [
+			runtimeBlobArgs(sourceDir, blob, version),
+			runnerBlobArgs(sourceDir, runnerBlob),
+			viewBlobArgs(sourceDir, viewBlob),
+		];
+		for (const pack of packs) {
 			const packed = await exec(pack, { cwd: cliDir(sourceDir) });
 			if (packed.exitCode !== 0) return err(execError(pack, packed));
 		}
-		const embed = [blob, runnerBlob];
+		const embed = [blob, runnerBlob, viewBlob];
 		const cmd = compileArgs({ entry: join(cliDir(sourceDir), "src", "cli.ts"), outfile, info, embed });
 		const result = await exec(cmd, { cwd: cliDir(sourceDir) });
 		return result.exitCode === 0 ? ok(info) : err(execError(cmd, result));
 	} finally {
 		rmSync(blob, { force: true });
 		rmSync(runnerBlob, { force: true });
+		rmSync(viewBlob, { force: true });
 	}
 }

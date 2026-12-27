@@ -3,6 +3,8 @@ import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { processAlive } from "@delacour/warden-core/liveness";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 /** Real processes: `bun src/cli.ts mcp` must not outlive its client (stdin closed, or its parent SIGKILLed). */
 
@@ -105,5 +107,35 @@ describe("warden mcp lifecycle (real processes)", () => {
 		} finally {
 			closeSync(writer);
 		}
+	}, 20_000);
+});
+
+describe("the device view (real process)", () => {
+	test("serves its page and tools over stdio alone, with no port open, and refuses a made-up token", async () => {
+		const transport = new StdioClientTransport({
+			command: process.execPath,
+			args: [CLI, "mcp"],
+			env: env(),
+			stderr: "ignore",
+		});
+		const client = new Client({ name: "test", version: "1" });
+		await client.connect(transport);
+		const pid = transport.pid ?? 0;
+		pids.push(pid);
+		const { resources } = await client.listResources();
+		const [page] = (await client.readResource({ uri: resources[0]?.uri ?? "" })).contents;
+		const html = page && "text" in page ? String(page.text) : "";
+		expect(html.startsWith("<!doctype html>")).toBe(true);
+		expect(html.includes("VideoDecoder")).toBe(true);
+		const shown = await client.callTool({ name: "device_view", arguments: {} });
+		expect(shown.structuredContent).toMatchObject({ kind: "list" });
+		const opened = await client.callTool({
+			name: "device_open",
+			arguments: { token: "guess", viewer: "v", reason: "take" },
+		});
+		expect(opened.structuredContent).toMatchObject({ error: { code: "VIEW_EXPIRED" } });
+		const listening = Bun.spawnSync(["lsof", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN"]);
+		expect(listening.stdout.toString()).toBe("");
+		await client.close();
 	}, 20_000);
 });

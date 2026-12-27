@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpLifecycle, type LifecycleProcess, type ShutdownReason } from "./lifecycle";
+import { createWardenMcp, serveWardenMcp } from "./server";
 
 type Handler = (arg?: unknown) => void;
 
@@ -166,4 +168,20 @@ describe("createMcpLifecycle", () => {
 		await lifecycle2.shutdown({ kind: "stdin_closed" });
 		expect(fake2.state.exits).toEqual([0]);
 	});
+});
+
+test("serveWardenMcp ends what the tools left running before the process exits", async () => {
+	const { proc, state, emit } = fakeProcess();
+	const [, transport] = InMemoryTransport.createLinkedPair();
+	const order: string[] = [];
+	const stop = async () => {
+		await Bun.sleep(20);
+		order.push(`stopped, ${state.exits.length} exits`);
+	};
+	const served = serveWardenMcp(createWardenMcp({}, [], "0"), transport, proc, stop);
+	await flush();
+	emit("stdin:end");
+	await served;
+	expect(order).toEqual(["stopped, 0 exits"]);
+	expect(state.exits).toEqual([0]);
 });
