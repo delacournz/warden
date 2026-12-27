@@ -158,6 +158,12 @@ export function partialEscapeAt(text: string, max = 256): number {
 	ANSI_PATTERN.lastIndex = at;
 	if (ANSI_PATTERN.exec(text) !== null) return text.length;
 	const tail = text.slice(at + 1);
+	if (tail === "") {
+		// that ESC may be the first half of the `ESC \` that ends an OSC begun earlier: hold the whole OSC back
+		const osc = text.lastIndexOf(`${ESC}]`, at - 1);
+		const body = osc < 0 ? "" : text.slice(osc, at);
+		if (osc >= 0 && text.length - osc <= max && !body.includes(BEL) && !body.includes(`${ESC}\\`)) return osc;
+	}
 	// a lone ESC, or the start of a CSI / OSC that has not ended yet
 	return tail === "" || /^\[[0-9;?]*[ -/]*$/.test(tail) || tail.startsWith("]") ? at : text.length;
 }

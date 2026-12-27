@@ -66,6 +66,16 @@ describe("partialEscapeAt", () => {
 		expect(partialEscapeAt(`ab${OSC52}`)).toBe(2 + OSC52.length);
 	});
 
+	test("a text that ends inside an OSC's `ESC \\` terminator is held back from the OSC's start", () => {
+		expect(partialEscapeAt(`a${ESC}]0;title${ESC}`)).toBe(1);
+		expect(sanitizeRemote(`a${ESC}]0;title${ESC}`.slice(0, 1))).toBe("a");
+		// an OSC that already ended leaves only the lone ESC to wait for
+		expect(partialEscapeAt(`ab${TITLE}${ESC}`)).toBe(2 + TITLE.length);
+		expect(partialEscapeAt(`ab${OSC52}x${ESC}`)).toBe(2 + OSC52.length + 1);
+		const long = `${ESC}]0;${"A".repeat(300)}${ESC}`;
+		expect(partialEscapeAt(long)).toBe(long.length - 1);
+	});
+
 	test("does not wait for a tail past the cap", () => {
 		const long = `${ESC}]52;c;${"A".repeat(300)}`;
 		expect(partialEscapeAt(long)).toBe(long.length);
