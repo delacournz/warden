@@ -1,5 +1,5 @@
 import { unlinkSync } from "node:fs";
-import { listenOwnerOnly, restrictSocket } from "@delacour/warden-core/private-fs";
+import { ensureSocketDir, listenOwnerOnly, restrictSocket, type SocketScope } from "@delacour/warden-core/private-fs";
 import type { Socket } from "bun";
 import { type AccessUnit, AuFlag, frameUnit } from "./au-framing";
 
@@ -23,16 +23,22 @@ export type AuSocketOptions = {
 	maxQueued?: number;
 	/** tests: hold writes back as a slow reader would */
 	canWrite?: () => boolean;
+	/** where the socket's directory is judged (tests) */
+	socketScope?: SocketScope;
 };
 
 /**
  * The Android side of the stream socket (`warden-simd` `AUSocket.swift` on iOS): one reader at a time, a newer
  * connection replaces the older, framed units (`au-framing.ts`) from a short queue. A reader that falls behind never
  * makes latency grow: the queue is emptied, units are dropped up to the next keyframe and one is asked for.
+ * The socket's directory goes through `ensureSocketDir` first: one of warden's own that another user owns, or that is
+ * a symbolic link, rejects, and nothing is unlinked or bound there.
  */
 export async function openAuSocket(options: AuSocketOptions): Promise<AuSocket> {
 	const maxQueued = options.maxQueued ?? 3;
 	const canWrite = options.canWrite ?? (() => true);
+	const socketDir = ensureSocketDir(options.path, options.socketScope);
+	if (!socketDir.success) throw new Error(socketDir.error);
 	try {
 		unlinkSync(options.path);
 	} catch {}

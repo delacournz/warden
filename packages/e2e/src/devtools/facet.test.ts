@@ -109,6 +109,38 @@ describe("openDevtoolsFacet", () => {
 		expect(networkRows).toMatchObject([{ url: "https://api.test/x" }]);
 	});
 
+	test("attachArtifacts masks credentials in the files; console and network in memory keep them", async () => {
+		const { facet, fake, state } = await open();
+		state.queue.push(
+			page("https://api.test/login", {
+				requestHeaders: { authorization: "Bearer live-abcdef123456", accept: "application/json" },
+				responseHeaders: { "set-cookie": "sid=s3cr3t-cookie; HttpOnly" },
+				requestBody: '{"email":"a@b.test","password":"hunter2-pass"}',
+				responseBody: '{"access_token":"at-000111222","user":"ada"}',
+			})
+		);
+		fake.emit("Runtime.consoleAPICalled", { type: "log", args: [str("got token=tok-999888777")], timestamp: 20 });
+		await Bun.sleep(30);
+		const dir = await mkdtemp(join(tmpdir(), "warden-facet-"));
+		dirs.push(dir);
+		expect((await facet.attachArtifacts(dir)).success).toBe(true);
+		const files =
+			(await readFile(join(dir, "console.jsonl"), "utf8")) + (await readFile(join(dir, "network.jsonl"), "utf8"));
+		for (const secret of ["live-abcdef123456", "s3cr3t-cookie", "hunter2-pass", "at-000111222", "tok-999888777"]) {
+			expect(files).not.toContain(secret);
+		}
+		const row = JSON.parse((await readFile(join(dir, "network.jsonl"), "utf8")).trimEnd());
+		expect(row).toMatchObject({
+			id: 1,
+			url: "https://api.test/login",
+			requestHeaders: { authorization: "[redacted]", accept: "application/json" },
+			responseHeaders: { "set-cookie": "[redacted]" },
+		});
+		expect(JSON.parse(row.responseBody)).toEqual({ access_token: "[redacted]", user: "ada" });
+		expect((await facet.network.entries())[0]?.requestHeaders.authorization).toBe("Bearer live-abcdef123456");
+		expect(facet.console.lines().at(-1)?.text).toBe("got token=tok-999888777");
+	});
+
 	test("attachArtifacts writes empty files when nothing was captured", async () => {
 		const { facet } = await open({}, false);
 		const dir = await mkdtemp(join(tmpdir(), "warden-facet-"));

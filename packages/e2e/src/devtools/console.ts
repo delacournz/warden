@@ -2,6 +2,7 @@ import { z } from "zod";
 import { describeException, exceptionDetailsSchema } from "./cdp";
 import type { CdpTap, CdpTapEvent, ConsoleLevel, ConsoleLine, StackFrame } from "./devtools.types";
 import { writeJsonl } from "./jsonl";
+import { redactConsoleLine } from "./redact";
 import type { DevtoolsSession } from "./session";
 
 const DEFAULT_RING = 500;
@@ -291,7 +292,7 @@ export function createConsoleCapture(options: ConsoleOptions = {}): ConsoleCaptu
 		mark(label) {
 			record({ ts: now(), level: "info", kind: "note", text: label });
 		},
-		writeJsonl: (path) => writeJsonl(path, buffer),
+		writeJsonl: (path) => writeJsonl(path, buffer.map(redactConsoleLine)),
 	};
 }
 

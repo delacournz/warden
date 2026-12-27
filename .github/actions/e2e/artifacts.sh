@@ -3,7 +3,8 @@
 # the caller as outputs, so `upload-artifacts: false` lets a workflow upload only what it wants. bash 3.2 safe.
 #
 #   report   e2e-report.json
-#   batches  ~/.warden/batches (spec logs, results.jsonl, screen-at-failure.txt, metro.log)
+#   batches  ~/.warden/batches (spec logs, results.jsonl, screen-at-failure.txt, metro.log; app data of a failed
+#            spec: screen text, console.jsonl, network.jsonl, native.log)
 #   logs     ~/.warden/logs (native build logs) and the device helpers' ~/.warden/simd/*.log (copied: no sockets)
 #   app      app.tar: the .app / .apk builds the run used (`warden builds ls`, last used since STARTED), paths kept
 #            relative to $HOME (`.warden/builds/<project>/…/X.app`) so a base and its repack never clash
