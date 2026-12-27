@@ -512,6 +512,38 @@ describe("start / stop / record commands", () => {
 		expect(JSON.parse(c.stdout.join("\n")).result.report.version).toBe(1);
 	});
 
+	test("record served to a host caller stops waiting once its lease is gone, and reads nothing more from the device", async () => {
+		const owner: HostOwner = { kind: "host", machineId: "mach-ann", user: "user-ann", org: "org-ann" };
+		const { c, clock, calls, deps, kit } = setup();
+		const resource = { kind: "device", platform: "android", id: EMU, name: "pixel" } as const;
+		const lease = c.db.insertLease({ resource, owner, ttlMs: 3_600_000 }, c.now());
+		c.env[HOST_OWNER_ENV] = hostOwnerEnv(owner);
+		const sleep = kit.io.sleep;
+		let after: number | undefined;
+		kit.io.sleep = async (ms) => {
+			await sleep(ms);
+			if (after === undefined && clock.now - T0 >= 3_000) {
+				c.db.deleteLeases([lease.id]);
+				c.db.insertLease({ resource, owner: { ...owner, user: "user-bob" }, ttlMs: 3_600_000 }, c.now());
+				after = calls.length;
+			}
+		};
+		const code = await perfRecord(
+			c,
+			deps,
+			{ json: true, app: APP, metrics: true, frames: true, duration: "5m", lease: lease.id },
+			kit,
+			{ interrupt: () => ({ signal: new AbortController().signal, dispose: () => {} }) }
+		);
+		expect(code).toBe(11);
+		const doc = JSON.parse(c.stdout.join("\n"));
+		expect(doc.error).toMatchObject({ code: "LEASE_LOST" });
+		expect(clock.now - T0).toBeLessThan(10_000);
+		expect(listSessions(c)[0]).toMatchObject({ status: "stopped", stopReason: "device-released" });
+		expect(calls.slice(after)).toEqual([]);
+		expect(existsSync(join(sessionDir(c, listSessions(c)[0]?.id ?? ""), "report.json"))).toBe(false);
+	});
+
 	test("record rejects a duration over 5m", async () => {
 		const { c, deps, kit } = setup();
 		expect(await perfRecord(c, deps, { json: true, app: APP, duration: "6m" }, kit)).toBe(1);

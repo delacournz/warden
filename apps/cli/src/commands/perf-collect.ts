@@ -62,7 +62,7 @@ async function collect(ctx: CommandContext, deps: PerfCollectDeps, id: string | 
 				finalizeSession(ctx, perf, kit, sessionId, {
 					reason,
 					fromCollector: true,
-					...(reason === "device-released" ? { analyze: false } : {}),
+					...(reason === "device-released" ? { analyze: false, deviceGone: true } : {}),
 				}),
 		};
 		const outcome = await runSessionCollector(ctx, perf, collectorDeps, id, controller.signal);
