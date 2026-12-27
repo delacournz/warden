@@ -7,6 +7,8 @@ export type PictureLike = { displayWidth: number; displayHeight: number; close()
 /** What the player uses of a `VideoDecoder`. */
 export type DecoderLike = {
 	readonly state: "unconfigured" | "configured" | "closed";
+	/** units handed over and not decoded yet */
+	readonly decodeQueueSize?: number;
 	configure(config: { codec: string; optimizeForLatency: boolean }): void;
 	decode(chunk: unknown): void;
 	close(): void;
@@ -38,6 +40,8 @@ export type Player = {
 
 /** a keyframe that has not come by then is asked for again */
 const ASK_AGAIN_MS = 1_000;
+/** a decoder this far behind skips to the next keyframe rather than play late */
+const MAX_DECODE_QUEUE = 8;
 
 const bytesOf = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
@@ -106,6 +110,7 @@ export function createPlayer(canvas: CanvasLike, options: PlayerOptions): Result
 	/** The decoder for `unit`, or undefined when it cannot be decoded: a delta after a gap or an error. */
 	const targetFor = (unit: AccessUnit): DecoderLike | undefined => {
 		if (unit.key && unit.codec !== undefined) return decoderFor(unit.codec);
+		if ((decoder?.decodeQueueSize ?? 0) > MAX_DECODE_QUEUE) lost = true;
 		return lost ? undefined : decoder;
 	};
 
