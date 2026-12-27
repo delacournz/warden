@@ -28,6 +28,7 @@ async function recv(ctx: CommandContext, deps: HostRecvDeps, opts: RecvOpts): Pr
 	const owner = sender === undefined ? "" : hostOwnerEnv(sender);
 	const got = await receiveUpload(home, { hash, name }, (deps.input ?? (() => Bun.stdin.stream()))(), undefined, {
 		owner,
+		exclusive: (fn) => ctx.store().transaction(fn),
 	});
 	if (!got.success) {
 		reportError(ctx, SCOPE, got.error);

@@ -15,6 +15,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { type PidAlive, processAlive } from "@delacour/warden-core/liveness";
 import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
@@ -174,7 +175,7 @@ export function pruneUploads(home: string, now: number, keepMs = UPLOAD_KEEP_MS,
 	if (!existsSync(root)) return [];
 	const removed: string[] = [];
 	for (const entry of readdirSync(root)) {
-		if (entry === keep || entry === LEDGER) continue;
+		if (entry === keep || entry === LEDGER || entry === RESERVED) continue;
 		const path = join(root, entry);
 		try {
 			const keepFor = entry.startsWith(".") ? Math.min(keepMs, UPLOAD_SCRATCH_KEEP_MS) : keepMs;
@@ -191,7 +192,8 @@ export function pruneUploads(home: string, now: number, keepMs = UPLOAD_KEEP_MS,
 /**
  * How much one caller's uploads, and everybody's, may hold on a host. A caller keeps four full-size builds
  * ({@link UPLOAD_MAX_BYTES}; dozens of real ones) and the host sixteen, so looping `__host-recv` with new content
- * cannot fill its disk.
+ * cannot fill its disk. Every copy under `uploads/<hash>/` counts, and so does the room held for each receive in
+ * progress.
  */
 export const UPLOAD_OWNER_BYTES = 4 * UPLOAD_MAX_BYTES;
 export const UPLOAD_TOTAL_BYTES = 16 * UPLOAD_MAX_BYTES;
@@ -203,7 +205,10 @@ const UPLOAD_BUDGET: UploadBudget = { ownerBytes: UPLOAD_OWNER_BYTES, totalBytes
 /** an upload asked for within this long may be about to be installed, so making room never removes it */
 export const UPLOAD_IN_USE_MS = 3_600_000;
 
-/** `uploads/.ledger/<hash>.json`: who sent an upload and its size, so the budgets need no walk of every build */
+/**
+ * `uploads/.ledger/<hash>.json`: who sent each copy of an upload (`uploads/<hash>/<name>`) and its size, so the
+ * budgets need no walk of every build.
+ */
 const LEDGER = ".ledger";
 
 const ledgerPath = (home: string, hash: string) => join(home, "uploads", LEDGER, `${hash}.json`);
@@ -219,20 +224,39 @@ function treeBytes(path: string): number {
 	return readdirSync(path).reduce((sum, name) => sum + treeBytes(join(path, name)), 0);
 }
 
-type Held = { hash: string; owner: string | undefined; bytes: number; usedMs: number };
-
-function ledgerEntry(home: string, hash: string): { owner: string; bytes: number } | undefined {
+function readJson(path: string): unknown {
 	try {
-		const json: unknown = JSON.parse(readFileSync(ledgerPath(home, hash), "utf8"));
-		const owner: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "owner") : undefined;
-		const bytes: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "bytes") : undefined;
-		return typeof owner === "string" && typeof bytes === "number" ? { owner, bytes } : undefined;
+		return JSON.parse(readFileSync(path, "utf8"));
 	} catch {
 		return undefined;
 	}
 }
 
-/** Every upload on the host, least recently used first. One with no ledger entry has no owner and its size on disk. */
+const field = (json: unknown, key: string): unknown =>
+	typeof json === "object" && json !== null ? Reflect.get(json, key) : undefined;
+
+/** what counts against a budget: one copy of an upload, or the room held for a receive in progress */
+type Share = { owner: string | undefined; bytes: number };
+
+/** The recorded copies of `hash`, by name. A record in another shape reads as none. */
+function ledgerCopies(home: string, hash: string): Map<string, Share> {
+	const copies = new Map<string, Share>();
+	const recorded = field(readJson(ledgerPath(home, hash)), "copies");
+	if (typeof recorded !== "object" || recorded === null) return copies;
+	for (const [name, copy] of Object.entries(recorded)) {
+		const owner = field(copy, "owner");
+		const bytes = field(copy, "bytes");
+		if (typeof owner === "string" && typeof bytes === "number") copies.set(name, { owner, bytes });
+	}
+	return copies;
+}
+
+type Held = { hash: string; copies: Share[]; usedMs: number };
+
+/**
+ * Every upload on the host, least recently used first, with each copy under it. A copy with no ledger entry has no
+ * owner and its size on disk.
+ */
 function heldUploads(home: string): Held[] {
 	const root = join(home, "uploads");
 	if (!existsSync(root)) return [];
@@ -241,8 +265,11 @@ function heldUploads(home: string): Held[] {
 		if (hash.startsWith(".")) continue;
 		try {
 			const usedMs = statSync(join(root, hash)).mtimeMs;
-			const entry = ledgerEntry(home, hash);
-			held.push({ hash, owner: entry?.owner, bytes: entry?.bytes ?? treeBytes(join(root, hash)), usedMs });
+			const recorded = ledgerCopies(home, hash);
+			const copies = readdirSync(join(root, hash)).map(
+				(name) => recorded.get(name) ?? { owner: undefined, bytes: treeBytes(join(root, hash, name)) }
+			);
+			held.push({ hash, copies, usedMs });
 		} catch {
 			// gone meanwhile
 		}
@@ -250,23 +277,88 @@ function heldUploads(home: string): Held[] {
 	return held.sort((a, b) => a.usedMs - b.usedMs);
 }
 
-const sumBytes = (held: readonly Held[]): number => held.reduce((sum, h) => sum + h.bytes, 0);
+/**
+ * `uploads/.reserved/<id>.json`: the room one receive in progress holds, taken before its stream is read and given
+ * back when it ends, so receives running at once are each judged with the others counted.
+ */
+const RESERVED = ".reserved";
 
 /**
- * Make sure both budgets have room for one more upload of `want` bytes from `owner`. While one has less, the least
- * recently used upload it counts (the caller's own for theirs, anyone's for the host's) is removed, unless it was
- * used within {@link UPLOAD_IN_USE_MS}. A budget still short after that is the error.
+ * A reservation older than this is given up whatever its pid says (the pid of a killed receive can be in use
+ * again): far longer than a full-size build takes to arrive.
  */
-function makeRoom(home: string, owner: string, want: number, budget: UploadBudget, now: number): Result<void> {
+export const UPLOAD_RESERVE_MS = 6 * 3_600_000;
+
+const reservedDir = (home: string) => join(home, "uploads", RESERVED);
+
+/** The room held by receives still running. One whose process is gone, or that is too old or unreadable, is removed. */
+function liveReservations(home: string, now: number, pidAlive: PidAlive): Share[] {
+	const dir = reservedDir(home);
+	if (!existsSync(dir)) return [];
+	const live: Share[] = [];
+	for (const file of readdirSync(dir)) {
+		const json = readJson(join(dir, file));
+		const owner = field(json, "owner");
+		const bytes = field(json, "bytes");
+		const pid = field(json, "pid");
+		const atMs = field(json, "atMs");
+		const alive =
+			typeof owner === "string" &&
+			typeof bytes === "number" &&
+			typeof pid === "number" &&
+			typeof atMs === "number" &&
+			now - atMs <= UPLOAD_RESERVE_MS &&
+			pidAlive(pid);
+		if (alive) live.push({ owner, bytes });
+		else rmSync(join(dir, file), { force: true });
+	}
+	return live;
+}
+
+function reserve(home: string, share: { owner: string; bytes: number }, now: number): Result<string> {
+	const path = join(reservedDir(home), `${randomUUID()}.json`);
+	try {
+		mkdirSync(reservedDir(home), { recursive: true });
+		writeFileSync(path, JSON.stringify({ ...share, pid: process.pid, atMs: now }));
+		return ok(path);
+	} catch (cause) {
+		return err(`cannot hold room for the upload: ${cause instanceof Error ? cause.message : String(cause)}`);
+	}
+}
+
+function unreserve(home: string, path: string): void {
+	rmSync(path, { force: true });
+	try {
+		rmdirSync(reservedDir(home));
+	} catch {
+		// another receive still holds room there
+	}
+}
+
+const sumBytes = (shares: readonly Share[]): number => shares.reduce((sum, s) => sum + s.bytes, 0);
+
+/**
+ * Make sure both budgets have room for one more upload of `want` bytes from `owner`, counting every copy held and
+ * the room `reserved` for receives in progress. While one has less, the least recently used upload holding a copy it
+ * counts (the caller's own for theirs, anyone's for the host's) is removed, unless it was used within
+ * {@link UPLOAD_IN_USE_MS}. A budget still short after that is the error.
+ */
+function makeRoom(
+	home: string,
+	ask: { owner: string; want: number; reserved: readonly Share[] },
+	budget: UploadBudget,
+	now: number
+): Result<void> {
+	const { owner, want, reserved } = ask;
 	let held = heldUploads(home);
 	const scopes = [
-		{ limit: budget.ownerBytes, counts: (h: Held) => h.owner === owner, what: "this caller's uploads on the host" },
+		{ limit: budget.ownerBytes, counts: (s: Share) => s.owner === owner, what: "this caller's uploads on the host" },
 		{ limit: budget.totalBytes, counts: () => true, what: "the host's uploads" },
 	];
 	for (const { limit, counts, what } of scopes) {
-		const free = (): number => limit - sumBytes(held.filter(counts));
-		while (free() < want) {
-			const oldest = held.find((h) => counts(h) && now - h.usedMs > UPLOAD_IN_USE_MS);
+		const used = (): number => sumBytes([...held.flatMap((h) => h.copies), ...reserved].filter(counts));
+		while (limit - used() < want) {
+			const oldest = held.find((h) => h.copies.some(counts) && now - h.usedMs > UPLOAD_IN_USE_MS);
 			if (oldest === undefined) {
 				return err(`${what} are at their limit (${limit} bytes): one unused for an hour makes room for the next`);
 			}
@@ -277,13 +369,17 @@ function makeRoom(home: string, owner: string, want: number, budget: UploadBudge
 	return ok(undefined);
 }
 
-function recordUpload(home: string, hash: string, owner: string): void {
-	if (existsSync(ledgerPath(home, hash))) return;
+/** Add the copy at `uploads/<hash>/<name>` to the ledger under `owner`; one recorded already keeps its first sender. */
+function recordUpload(home: string, target: { hash: string; name: string }, owner: string): void {
+	const { hash, name } = target;
 	try {
+		const copies = ledgerCopies(home, hash);
+		if (copies.has(name)) return;
+		copies.set(name, { owner, bytes: treeBytes(uploadPath(home, hash, name)) });
 		mkdirSync(dirname(ledgerPath(home, hash)), { recursive: true });
-		writeFileSync(ledgerPath(home, hash), JSON.stringify({ owner, bytes: treeBytes(join(home, "uploads", hash)) }));
+		writeFileSync(ledgerPath(home, hash), JSON.stringify({ copies: Object.fromEntries(copies) }));
 	} catch {
-		// best effort: an unrecorded upload still counts for the host's budget, by its size on disk
+		// best effort: an unrecorded copy still counts for the host's budget, by its size on disk
 	}
 }
 
@@ -292,13 +388,20 @@ export type ReceiveOptions = {
 	owner?: string;
 	budget?: UploadBudget;
 	now?: number;
+	/**
+	 * Runs `fn` with no other receive on the host inside its own (`__host-recv` passes the store's transaction), so
+	 * two processes cannot both take the last of a budget. Without one, only receives in this process take turns.
+	 */
+	exclusive?: <T>(fn: () => T) => T;
+	/** whether the process that holds a reservation still runs */
+	pidAlive?: PidAlive;
 };
 
 /**
  * On the host: unpack the tar on `input` through {@link safeUnpack} (plain files and directories under `name`
- * only, within `limits`, once {@link makeRoom} found room for it) into a fresh scratch dir, check its tree hash, then
- * move it to `uploads/<hash>/` in one rename. A refusal or a mismatch (a truncated or altered stream) leaves nothing
- * behind.
+ * only, within `limits`, once {@link makeRoom} found room for it and that room is reserved) into a fresh scratch
+ * dir, check its tree hash, then move it to `uploads/<hash>/` in one rename. A refusal or a mismatch (a truncated or
+ * altered stream) leaves nothing behind.
  */
 export async function receiveUpload(
 	home: string,
@@ -309,26 +412,37 @@ export async function receiveUpload(
 ): Promise<Result<string>> {
 	const { hash, name } = target;
 	if (!isUploadHash(hash) || !isUploadName(name)) return err(`bad upload ${hash}/${name}`);
-	const { owner = "", budget = UPLOAD_BUDGET, now = Date.now() } = options;
-	const room = makeRoom(home, owner, limits.maxBytes, budget, now);
-	if (!room.success) return room;
-	const got = await safeUnpack(input, {
-		scratchDir: join(home, "uploads"),
-		final: uploadPath(home, hash, name),
-		expectName: name,
-		...limits,
-		verify: async (path) => {
-			const actual = await treeHash(path);
-			return actual === hash
-				? ok(undefined)
-				: err(`the upload's content (${actual.slice(0, 12)}) does not match ${hash.slice(0, 12)}`);
-		},
+	const { owner = "", budget = UPLOAD_BUDGET, now = Date.now(), pidAlive = processAlive } = options;
+	const exclusive = options.exclusive ?? (<T>(fn: () => T): T => fn());
+	const want = limits.maxBytes;
+	const reserved = exclusive((): Result<string> => {
+		const room = makeRoom(home, { owner, want, reserved: liveReservations(home, now, pidAlive) }, budget, now);
+		return room.success ? reserve(home, { owner, bytes: want }, now) : room;
 	});
-	if (got.success) {
-		recordUpload(home, hash, owner);
-		pruneUploads(home, now, UPLOAD_KEEP_MS, hash);
+	if (!reserved.success) return reserved;
+	let got: Result<string> | undefined;
+	try {
+		got = await safeUnpack(input, {
+			scratchDir: join(home, "uploads"),
+			final: uploadPath(home, hash, name),
+			expectName: name,
+			...limits,
+			verify: async (path) => {
+				const actual = await treeHash(path);
+				return actual === hash
+					? ok(undefined)
+					: err(`the upload's content (${actual.slice(0, 12)}) does not match ${hash.slice(0, 12)}`);
+			},
+		});
+		return got;
+	} finally {
+		// the copy is recorded before its room is given back, so no other receive sees neither
+		exclusive(() => {
+			if (got?.success === true) recordUpload(home, target, owner);
+			unreserve(home, reserved.data);
+		});
+		if (got?.success === true) pruneUploads(home, now, UPLOAD_KEEP_MS, hash);
 	}
-	return got;
 }
 
 export type UploadDeps = { upload?: UploadFile };
