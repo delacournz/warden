@@ -21,7 +21,7 @@ const HEADER_LINE =
 	/((?<![A-Za-z0-9_.])(?:(?:set-)?cookie|(?:proxy-)?authorization)\s*[:=][ \t]*)(?![ \t])[^\r\n"']+/gi;
 /** `password=…` in a form body or a query string, `token: '…'` in a log line. A quoted value is masked whole. */
 const PAIR = new RegExp(
-	`((?<![A-Za-z0-9_.-])(?=[A-Za-z0-9_.-]*${SECRET_NAME})[A-Za-z0-9_.-]+\\s*[=:]\\s*)(?:"(?:[^"\\\\]|\\\\.)*|'[^']*|[^\\s&"',;}]+)`,
+	`((?<![A-Za-z0-9_.-])(?=[A-Za-z0-9_.-]*${SECRET_NAME})[A-Za-z0-9_.-]+\\s*[=:]\\s*)(?:"(?:[^"\\\\]|\\\\.)*|'[^']*|(?:(?:Bearer|Basic|Digest)\\s+)?[^\\s&"',;}]+)`,
 	"gi"
 );
 const BEARER = /\b(Bearer|Basic|Digest)\s+[A-Za-z0-9._~+/=-]{8,}/g;
@@ -70,9 +70,48 @@ export function redactNetworkEntry(entry: NetworkEntry): NetworkEntry {
 	return out;
 }
 
-/** `line` as it is written to `console.jsonl`: its text and arguments through {@link redactText}. */
+/** An argument that only labels the next one: `"token:"`, `"access token ="`, `"password"`, `"Cookie:"`. */
+const LABEL_END = new RegExp(`${SECRET_NAME}[A-Za-z0-9_-]*["']?\\s*[:=]?\\s*$`, "i");
+/** A `%s`-style placeholder in a console format string. */
+const SPECIFIER = /%[sdifoOj]/g;
+
+/** Which of `args` hold a credential's value: the one after a label, and the one a format string puts after a label. */
+function labelledArgs(args: string[]): Set<number> {
+	const labelled = new Set<number>();
+	const format = args[0] ?? "";
+	let substituted = 0;
+	let from = 0;
+	for (const specifier of format.matchAll(SPECIFIER)) {
+		substituted += 1;
+		if (LABEL_END.test(format.slice(from, specifier.index))) labelled.add(substituted);
+		from = specifier.index + specifier[0].length;
+	}
+	for (let index = Math.max(1, substituted); index < args.length - 1; index += 1) {
+		if (LABEL_END.test(args[index] ?? "")) labelled.add(index + 1);
+	}
+	if (substituted === 0 && args.length > 1 && LABEL_END.test(format)) labelled.add(1);
+	return labelled;
+}
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * `line` as it is written to `console.jsonl`: its text and arguments through {@link redactText}. An argument logged
+ * after its label (`console.log("token:", token)`, `console.log("token=%s", token)`) is masked whole, in `args` and
+ * where it stands in `text`.
+ */
 export function redactConsoleLine(line: ConsoleLine): ConsoleLine {
-	const out: ConsoleLine = { ...line, text: redactText(line.text) };
-	if (line.args !== undefined) out.args = line.args.map(redactText);
-	return out;
+	if (line.args === undefined) return { ...line, text: redactText(line.text) };
+	const labelled = labelledArgs(line.args);
+	let text = line.text;
+	for (const index of labelled) {
+		const value = line.args[index] ?? "";
+		if (value === "") continue;
+		text = text.replace(new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(value)}(?![A-Za-z0-9])`, "g"), REDACTED);
+	}
+	return {
+		...line,
+		text: redactText(text),
+		args: line.args.map((arg, index) => (labelled.has(index) ? REDACTED : redactText(arg))),
+	};
 }

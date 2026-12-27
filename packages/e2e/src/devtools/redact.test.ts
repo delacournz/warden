@@ -87,6 +87,10 @@ describe("redactText", () => {
 		expect(redactText('{"token":"a\\"b","n":1}')).toBe(`{"token":"${REDACTED}","n":1}`);
 	});
 
+	test("a Bearer credential after a credential field is masked whole", () => {
+		expect(redactText("x-auth-token: Bearer opaqueabc12345")).toBe(`x-auth-token: ${REDACTED}`);
+	});
+
 	test("ordinary text is unchanged", () => {
 		const text = 'render Home {"items":3,"author":"ada","keyboard":"shown"} in 12ms';
 		expect(redactText(text)).toBe(text);
@@ -108,5 +112,41 @@ describe("redactConsoleLine", () => {
 			text: `login ok token=${REDACTED}`,
 			args: ["login ok", `token=${REDACTED}`],
 		});
+	});
+
+	test("a value logged after its label, as its own argument, is masked in text and args", () => {
+		const log = (text: string, args: string[]): ConsoleLine => ({ ts: 1, level: "info", kind: "console", text, args });
+		const masked = (text: string, args: string[]) => {
+			const out = redactConsoleLine(log(text, args));
+			return [out.text, out.args];
+		};
+		expect(masked("token: tok-999888777", ["token:", "tok-999888777"])).toEqual([
+			`token: ${REDACTED}`,
+			["token:", REDACTED],
+		]);
+		expect(masked("Cookie: sid=abc", ["Cookie:", "sid=abc"])).toEqual([`Cookie: ${REDACTED}`, ["Cookie:", REDACTED]]);
+		expect(masked("token=tok-1", ["token=%s", "tok-1"])).toEqual([
+			`token=${REDACTED}`,
+			[`token=${REDACTED}`, REDACTED],
+		]);
+		expect(masked("password hunter2", ["password", "hunter2"])).toEqual([
+			`password ${REDACTED}`,
+			["password", REDACTED],
+		]);
+		expect(masked("user ada access token: at-1 done", ["user %s access token: %s", "ada", "at-1", "done"])).toEqual([
+			`user ada access token: ${REDACTED} done`,
+			[`user %s access token: ${REDACTED}`, "ada", REDACTED, "done"],
+		]);
+	});
+
+	test("an argument after an ordinary one is left as it is", () => {
+		const line: ConsoleLine = {
+			ts: 1,
+			level: "info",
+			kind: "console",
+			text: "render Home 3",
+			args: ["render", "Home", "3"],
+		};
+		expect(redactConsoleLine(line)).toEqual(line);
 	});
 });
