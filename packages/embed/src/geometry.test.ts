@@ -6,7 +6,7 @@ import {
 	pictureFit,
 	toInteractionPoint,
 	zoomDirection,
-} from "./geometry.ts";
+} from "./geometry";
 
 const device = { width: 440, height: 956 };
 const picture = { width: 1320, height: 2868 };

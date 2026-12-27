@@ -1,5 +1,6 @@
+import type { DeviceKey } from "@delacour/warden-embed/input-frame";
 import { Channel } from "@tauri-apps/api/core";
-import { call, type DeviceKey, type InputFrame, type ViewerInfo } from "../../../core/api/device.api.ts";
+import { call, type InputFrame, type ViewerInfo } from "../../../core/api/device.api.ts";
 
 /** A provider session's info: the core fields plus token expiry and whether a billing URL exists. */
 export type ProviderViewerInfo = ViewerInfo & {

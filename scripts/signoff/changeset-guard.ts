@@ -32,6 +32,7 @@ export const SHIPPING_GLOBS = [
 	"packages/core/**",
 	"packages/perf/**",
 	"packages/types/**",
+	"packages/embed/**",
 	"skills/warden/**",
 ] as const;
 

@@ -1,8 +1,3 @@
-import { Keyboard } from "@phosphor-icons/react";
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
-import { type DeviceActions, logActions } from "./device-actions.ts";
-import { DeviceMenu, type MenuAnchor, type MenuChoice } from "./device-menu.tsx";
-import { TextDialog } from "./dialogs.tsx";
 import {
 	type DisplayOrientation,
 	displayPicture,
@@ -11,10 +6,16 @@ import {
 	pictureFit,
 	type Size,
 	toInteractionPoint,
-} from "./geometry.ts";
-import { createTextBatcher } from "./text-batcher.ts";
+} from "@delacour/warden-embed/geometry";
+import { createTextBatcher } from "@delacour/warden-embed/text-batcher";
+import { createMultiTouchSession, createTouchSession } from "@delacour/warden-embed/touch-session";
+import { classifyTypingKey, TYPING_BUFFER_MS } from "@delacour/warden-embed/typing-keys";
+import { Keyboard } from "@phosphor-icons/react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { type DeviceActions, logActions } from "./device-actions.ts";
+import { DeviceMenu, type MenuAnchor, type MenuChoice } from "./device-menu.tsx";
+import { TextDialog } from "./dialogs.tsx";
 import { type Fingers, MultiTouchFeedback, TouchFeedback } from "./touch-overlay.tsx";
-import { createMultiTouchSession, createTouchSession } from "./touch-session.ts";
 import {
 	idleTouch,
 	moveTouch,
@@ -24,7 +25,6 @@ import {
 	removeTouch,
 	type TouchOverlay,
 } from "./touch-state.ts";
-import { classifyTypingKey, TYPING_BUFFER_MS } from "./typing-keys.ts";
 
 /** How long the "Typing" badge stays after the last key sent. */
 const TYPING_BADGE_MS = 1500;

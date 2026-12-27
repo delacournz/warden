@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createTextBatcher } from "./text-batcher.ts";
+import { createTextBatcher } from "./text-batcher";
 
 describe("createTextBatcher", () => {
 	function harness() {
