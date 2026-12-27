@@ -113,19 +113,21 @@ describe("warden release of a host lease", () => {
 function interruptible(wait: (signal: () => void) => void = () => {}) {
 	const handlers = new Map<string, () => void>();
 	const waited: string[][] = [];
+	const exits: number[] = [];
 	const signal = () => handlers.get("SIGINT")?.();
 	const deps: ClaimDeps = {
 		onSignal: (name, handler) => {
 			handlers.set(name, handler);
 			return () => void handlers.delete(name);
 		},
+		exit: (code) => void exits.push(code),
 		hostReady: async (_ctx, leases) => {
 			waited.push(leases.map((l) => l.resource.id));
 			wait(signal);
 			return new Map();
 		},
 	};
-	return { command: createClaimCommand(deps), handlers, waited, signal };
+	return { command: createClaimCommand(deps), handlers, waited, signal, exits };
 }
 
 describe("warden claim --host, waiting for the device", () => {
@@ -137,6 +139,51 @@ describe("warden claim --host, waiting for the device", () => {
 		expect(waited).toEqual([["U1"]]);
 		expect(JSON.parse(ctx.stdout.join("")).udids).toEqual(["U1"]);
 		expect([...handlers.keys()]).toEqual([]);
+	});
+
+	test("a second Ctrl-C ends the command at once; the first keeps the listener ora's cleanup looks for", async () => {
+		const ctx = context(["ios", "--host", "mac", "--json"]);
+		ctx.env.WARDEN_HOST_WARM = undefined;
+		const seen: Array<{ exits: number[]; listening: string[] }> = [];
+		const { command, handlers, exits } = interruptible((signal) => {
+			for (let press = 0; press < 2; press++) {
+				signal();
+				seen.push({ exits: [...exits], listening: [...handlers.keys()] });
+			}
+		});
+		await command.run(ctx);
+		const listening = ["SIGINT", "SIGTERM"];
+		expect(seen).toEqual([
+			{ exits: [], listening },
+			{ exits: [130], listening },
+		]);
+	});
+
+	test("Ctrl-C drops the local lease before it asks the host, which may never answer, and says so", async () => {
+		const leasesHere: number[] = [];
+		const ctx = context(["ios", "--host", "mac", "--json"]);
+		const { exec } = ctx;
+		ctx.exec = async (cmd, opts) => {
+			if (cmd.includes("release")) leasesHere.push(ctx.db.listLeases().length);
+			return exec(cmd, opts);
+		};
+		ctx.env.WARDEN_HOST_WARM = undefined;
+		const { command } = interruptible((signal) => signal());
+		expect(await command.run(ctx)).toBe(130);
+		expect(leasesHere).toEqual([0]);
+		expect(ctx.stderr.join("\n")).toContain("releasing on mac; Ctrl-C again to stop waiting");
+	});
+
+	test("Ctrl-C with the host gone does not say the device was released there", async () => {
+		const ctx = context(["ios", "--host", "mac", "--json"]);
+		const { exec } = ctx;
+		ctx.exec = async (cmd, opts) =>
+			cmd.includes("release") ? { exitCode: 255, stdout: "", stderr: "Connection refused" } : exec(cmd, opts);
+		ctx.env.WARDEN_HOST_WARM = undefined;
+		const { command } = interruptible((signal) => signal());
+		expect(await command.run(ctx)).toBe(130);
+		expect(ctx.stderr.join("\n")).toContain("the host lease expires there on its own");
+		expect(ctx.stderr.join("\n")).not.toContain("released on mac");
 	});
 
 	test("Ctrl-C while the device is waited for releases it there and here and exits 130", async () => {

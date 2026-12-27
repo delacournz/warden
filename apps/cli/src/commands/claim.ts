@@ -346,29 +346,35 @@ export type ClaimDeps = {
 	view?: ViewDeps;
 	/** `--host`: Ctrl-C / SIGTERM while the host claims and the device is waited for (default: on `process`) */
 	onSignal?: (signal: ForwardedSignal, handler: () => void) => () => void;
+	/** `--host`: a second Ctrl-C ends the command at once (default: `process.exit`) */
+	exit?: (code: number) => void;
 	/** `--host`: wait until the claimed iOS devices answer (default: `awaitHostDevices`) */
 	hostReady?: HostClaimDeps["ready"];
 };
 
 /**
- * End a `claim --host` that Ctrl-C / SIGTERM stopped: what the host had already leased is released there and here
+ * End a `claim --host` that Ctrl-C / SIGTERM stopped: what the host had already leased is released here and there
  * (the device stays up for the next claim), and the command exits 130.
  */
 async function abandonHostClaim(ctx: CommandContext, host: string, leases: readonly HostLease[]): Promise<number> {
+	let released = false;
 	if (leases.length > 0) {
 		const [{ releaseHostLeases }, { releaseDevices }] = await Promise.all([
 			import("../hosts/claim"),
 			import("../device-lease"),
 		]);
-		const there = await releaseHostLeases(ctx, leases, {});
-		for (const line of there.notes) note(ctx, line);
+		// here first: the keepalive renews the host's lease for as long as the local one lives
 		await releaseDevices(
 			ctx,
 			leases.map((l) => l.id),
 			{ touch: false }
 		);
+		note(ctx, `releasing on ${host}; Ctrl-C again to stop waiting`);
+		const there = await releaseHostLeases(ctx, leases, {});
+		for (const line of there.notes) note(ctx, line);
+		released = there.failed.length === 0;
 	}
-	reportError(ctx, "claim", leases.length > 0 ? `interrupted: released on ${host}` : "interrupted");
+	reportError(ctx, "claim", released ? `interrupted: released on ${host}` : "interrupted");
 	return 130;
 }
 
@@ -398,7 +404,11 @@ async function claimHostCommand(
 	// the wait for the device can take minutes: Ctrl-C then must not leave a lease the caller was never told about
 	const stop = new AbortController();
 	const onSignal = deps.onSignal ?? (await import("../lease-session")).processOnSignal;
-	const offs = [onSignal("SIGINT", () => stop.abort()), onSignal("SIGTERM", () => stop.abort())];
+	const exit = deps.exit ?? ((code: number) => process.exit(code));
+	// giving a lease back to a host that is gone can take a minute: a second Ctrl-C does not wait for it. The listener
+	// stays until the spinner is done: ora's cursor cleanup re-raises a signal nobody else listens for.
+	const interrupt = () => (stop.signal.aborted ? exit(130) : stop.abort());
+	const offs = [onSignal("SIGINT", interrupt), onSignal("SIGTERM", interrupt)];
 	const outcome = await withSpinner(ctx, `claiming on ${hostName}…`, async (sctx, spinner) => {
 		const result = await claimOnHost(
 			sctx,
