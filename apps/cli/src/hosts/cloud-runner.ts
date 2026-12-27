@@ -4,7 +4,7 @@ import type { Platform } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { note, reportError } from "../output";
-import type { ApiError, RelayHost, RelayHostManagedState } from "../remote/api.types";
+import type { ApiError, RelayHost, RelayHostManagedState, RelayHostStartFailure } from "../remote/api.types";
 import type { CloudRunnerErrorCode } from "../remote/errors";
 import type { Authed } from "../remote/session";
 import { CLOUD_HOST, isManaged, osWhy, unknownWhy } from "./cloud";
@@ -77,13 +77,27 @@ const STARTING: readonly RelayHostManagedState[] = ["requested", "creating", "bo
 
 type Look = { kind: "ready"; host: RelayHost } | { kind: "starting"; state: string } | { kind: "refused"; why: string };
 
+const SEE_RUNNERS_PAGE = "see the runners page in the warden web app";
+
+/** Why a start was given up, in the server's words when it sent any. They are data to print, never to act on. */
+function failedWhy(failure: RelayHostStartFailure | undefined): string {
+	if (failure?.message !== undefined) return failure.message;
+	return failure?.reason === "boot_timeout" ? "the machine started but its runner never connected" : SEE_RUNNERS_PAGE;
+}
+
+/**
+ * A start that was given up sits in `stopping` until its machine is destroyed and only then reads `failed`, so the
+ * failure is looked at before the state: "run the claim again" would be the wrong advice for it.
+ */
 function look(host: RelayHost, platform: Platform): Look {
 	const refused = (why: string): Look => ({ kind: "refused", why });
 	const unknown = unknownWhy(host);
 	if (unknown !== undefined) return refused(`${host.name} ${unknown}`);
 	const state = host.managed?.state;
 	if (!isManaged(host) || state === undefined) return refused(`${host.name} did not report its cloud instance`);
-	if (state === "failed") return refused(`${host.name} failed to start: see the runners page in the warden web app`);
+	const failure = host.managed?.failure;
+	if (failure !== undefined || state === "failed")
+		return refused(`${host.name} failed to start: ${failedWhy(failure)}`);
 	if (!STARTING.includes(state)) return refused(`${host.name} is ${state}: run the claim again`);
 	if (host.status === "paused") return refused(`${host.name} is paused by an organization admin`);
 	if (state !== "online") return { kind: "starting", state };

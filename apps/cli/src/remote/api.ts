@@ -20,6 +20,8 @@ import type {
 	RelayHostOs,
 	RelayHostPolicy,
 	RelayHostProvider,
+	RelayHostStartFailure,
+	RelayHostStartFailureReason,
 	RelayHostStatus,
 	RemoteConnectionState,
 	RemoteDevice,
@@ -362,6 +364,27 @@ function knownOr<T extends string>(values: readonly T[], v: unknown): T | "unkno
 const epochMs = (v: unknown): number | undefined =>
 	typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
 
+const START_FAILURE_REASONS: readonly RelayHostStartFailureReason[] = ["error", "boot_timeout"];
+const START_FAILURE_MESSAGE_MAX = 300;
+
+/** The server's words as one printable line: they end up on a terminal, so no control character survives. */
+function oneLine(v: unknown): string | undefined {
+	if (typeof v !== "string") return undefined;
+	const printable = Array.from(v, (ch) => ((ch.codePointAt(0) ?? 0) < 32 || ch === "\u007f" ? " " : ch)).join("");
+	const line = printable.replace(/\s+/g, " ").trim().slice(0, START_FAILURE_MESSAGE_MAX);
+	return line === "" ? undefined : line;
+}
+
+/** Anything but an object is no failure; a reason this warden does not know is still a failed start. */
+function parseStartFailure(value: unknown): RelayHostStartFailure | undefined {
+	if (!isRecord(value)) return undefined;
+	const message = oneLine(value.message);
+	return {
+		reason: oneOf(START_FAILURE_REASONS, value.reason) ?? "unknown",
+		...(message !== undefined ? { message } : {}),
+	};
+}
+
 /** A present `managed` always parses: anything malformed or new is `unknown`, so the runner is refused, not hidden. */
 function parseManaged(value: unknown): RelayHostManaged | undefined {
 	if (value === undefined || value === null) return undefined;
@@ -369,8 +392,10 @@ function parseManaged(value: unknown): RelayHostManaged | undefined {
 	const startedAt = epochMs(value.startedAt);
 	const deadlineAt = epochMs(value.deadlineAt);
 	const idleStopAt = epochMs(value.idleStopAt);
+	const failure = parseStartFailure(value.failure);
 	return {
 		state: oneOf(RELAY_HOST_MANAGED_STATES, value.state) ?? "unknown",
+		...(failure !== undefined ? { failure } : {}),
 		...(startedAt !== undefined ? { startedAt } : {}),
 		...(deadlineAt !== undefined ? { deadlineAt } : {}),
 		...(idleStopAt !== undefined ? { idleStopAt } : {}),

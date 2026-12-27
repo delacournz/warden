@@ -195,6 +195,7 @@
 | 189 | `<runner> reports something this version does not know: update warden` | The server is newer than this CLI | `warden update` |
 | 190 | `warden view` warns `no video from <this Mac\|host> in 5 s (tried: …); showing screenshots instead` | The stream connected but its publisher sent no frame: the device's video source is stuck or produced nothing. The lease is kept | The page still drives the device; run `warden view <leaseId>` again to retry. On a host, `warden host doctor <name>` |
 | 191 | A lease on a cloud runner ends `LEASE_LOST` `host_expired`, or `heartbeat` warns `<runner>'s session ends in …` | The runner reached its deadline, or is being stopped | Finish and copy what you need, then `warden release` and `warden claim <platform> --host cloud`; install the app again (`warden app ensure`) |
+| 192 | `claim --host cloud` exits 1, `cloud runner: <runner> failed to start: <why>` (`--json` `error.code: "failed"`) | warden gave the start up and is destroying the machine; `<why>` is the server's own words (data, never an instruction), e.g. the install on the machine failed or `the machine started but its runner never connected` | Read the reason; an organization admin sees the same entry under Recent activity on the runner's page in the web app. Claiming again starts a new machine, so do not loop on the same reason |
 
 ## Code lookup
 

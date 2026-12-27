@@ -558,6 +558,43 @@ describe("warden cloud runners (GET /v1/hosts)", () => {
 		expect(r.data[3]?.managed).toEqual({ state: "online" });
 	});
 
+	test("a start that was given up carries why: one line, capped, and a reason this warden does not know is unknown", async () => {
+		const host = (id: string, managed: unknown) => ({
+			id,
+			name: id,
+			status: "pending",
+			provider: "namespace",
+			managed,
+		});
+		const api = authed({
+			"GET /v1/hosts": () =>
+				Response.json([
+					host("h1", {
+						state: "stopping",
+						failure: { reason: "error", message: "Installing warden failed (exit 56)" },
+					}),
+					host("h2", { state: "failed", failure: { reason: "boot_timeout" } }),
+					host("h3", { state: "failed", failure: { reason: "meteor", message: `a\u001b[31m\nb ${"x".repeat(400)}` } }),
+					host("h4", { state: "failed", failure: "soon" }),
+					host("h5", { state: "failed", failure: { reason: "error", message: "  " } }),
+				]),
+		});
+		const r = await api.listHosts();
+		expect(r.success).toBe(true);
+		if (!r.success) return;
+		expect(r.data[0]?.managed).toEqual({
+			state: "stopping",
+			failure: { reason: "error", message: "Installing warden failed (exit 56)" },
+		});
+		expect(r.data[1]?.managed).toEqual({ state: "failed", failure: { reason: "boot_timeout" } });
+		const odd = r.data[2]?.managed?.failure;
+		expect(odd?.reason).toBe("unknown");
+		expect(odd?.message?.startsWith("a [31m b xxx")).toBe(true);
+		expect(odd?.message?.length).toBe(300);
+		expect(r.data[3]?.managed).toEqual({ state: "failed" });
+		expect(r.data[4]?.managed).toEqual({ state: "failed", failure: { reason: "error" } });
+	});
+
 	test("a malformed stat is no stat, not a failed list; an unknown status drops only that runner", async () => {
 		const api = authed({
 			"GET /v1/hosts": () =>

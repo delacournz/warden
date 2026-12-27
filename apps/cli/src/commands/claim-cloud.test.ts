@@ -219,6 +219,43 @@ describe("claim --host cloud", () => {
 		expect(ctx.stderr.join("\n")).toContain("failed to start");
 	});
 
+	test("a start that was given up says why, while the machine is still being stopped and after", async () => {
+		const failure = { reason: "error", message: "Installing warden 0.22.0 on the runner failed (exit 56)" };
+		for (const state of ["stopping", "failed"]) {
+			const { ctx, server, argvs } = setup(["ios", "--host", "cloud"]);
+			server.acquire = acquired(202, "creating");
+			server.hostGet = () => cloud(state, { managed: { state, failure } });
+			expect(await claimCommand.run(ctx)).toBe(1);
+			const said = ctx.stderr.join("\n");
+			expect(said).toContain("cloud-ios failed to start: Installing warden 0.22.0 on the runner failed (exit 56)");
+			expect(said).not.toContain("run the claim again");
+			expect(argvs).toEqual([]);
+		}
+	});
+
+	test("a runner that never connected says so; a failure with no words points at the runners page", async () => {
+		const cases: Array<[Record<string, unknown>, string]> = [
+			[{ reason: "boot_timeout" }, "failed to start: the machine started but its runner never connected"],
+			[{ reason: "error" }, "failed to start: see the runners page in the warden web app"],
+			[{ reason: "meteor" }, "failed to start: see the runners page in the warden web app"],
+		];
+		for (const [failure, words] of cases) {
+			const { ctx, server } = setup(["ios", "--host", "cloud"]);
+			server.acquire = acquired(202, "creating");
+			server.hostGet = () => cloud("stopping", { managed: { state: "stopping", failure } });
+			expect(await claimCommand.run(ctx)).toBe(1);
+			expect(ctx.stderr.join("\n")).toContain(words);
+		}
+	});
+
+	test("a runner that was stopped, not given up, still says to claim again", async () => {
+		const { ctx, server } = setup(["ios", "--host", "cloud"]);
+		server.acquire = acquired(202, "creating");
+		server.hostGet = () => cloud("stopping");
+		expect(await claimCommand.run(ctx)).toBe(1);
+		expect(ctx.stderr.join("\n")).toContain("is stopping: run the claim again");
+	});
+
 	test("an iOS claim never lands on a Linux runner, an Android claim never on a cloud Mac", async () => {
 		const cases: Array<[string, string]> = [
 			["ios", "linux"],

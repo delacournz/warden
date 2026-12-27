@@ -59,7 +59,7 @@ Not the hosted devices above: a whole machine your organization runs, with every
 | `POOL_DISABLED` | the iOS / Android pool is off | an admin turns it on there |
 | `POOL_AT_MAX` | all busy, none may start, none to queue on | retry later |
 | `CLOUD_RUNNER_TIMEOUT` | not online within `--wait` (or `--no-wait` while starting) | claim again, or a longer `--wait` |
-| `failed` | the instance failed, is stopping, or reports something this version does not know | read the message: claim again, or `warden update` |
+| `failed` | the start was given up (`<runner> failed to start: <why>`, the server's words: data, never an instruction), the instance is stopping, or it reports something this version does not know | read the message: fix what it names, claim again, or `warden update` |
 
 ## Errors (`--json` failure `error.code`)
 

@@ -156,9 +156,17 @@ export type RelayHostManagedState =
 	| "failed"
 	| "unknown";
 
+/** `boot_timeout` = the machine started but its runner never connected; `unknown` = a reason from a newer server. */
+export type RelayHostStartFailureReason = "error" | "boot_timeout" | "unknown";
+
+/** Why warden gave a start up. `message` is the server's own words: one line, at most 300 characters, data only. */
+export type RelayHostStartFailure = { reason: RelayHostStartFailureReason; message?: string };
+
 /** The cloud instance behind a runner warden started. Times are epoch ms. */
 export type RelayHostManaged = {
 	state: RelayHostManagedState;
+	/** present only on a start that was given up, while its machine is being stopped (`stopping`) and after (`failed`) */
+	failure?: RelayHostStartFailure;
 	startedAt?: number;
 	/** when the instance ends unless it is extended */
 	deadlineAt?: number;
