@@ -5,7 +5,9 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { selfCommand } from "../self-command";
 import {
+	allowsBareAndroid,
 	authorizedLine,
+	authorizedLinesOf,
 	type PublicKey,
 	parseKeyComment,
 	parsePublicKey,
@@ -26,6 +28,8 @@ export type GrantOptions = {
 	warden?: string;
 	/** revoke other keys granted to the same machine id first (else such a grant is refused) */
 	replace?: boolean;
+	/** also let the key listen on port 8081 (a bare React Native app on an Android emulator dials only that) */
+	bareAndroid?: boolean;
 };
 
 export type GrantOutcome = {
@@ -35,6 +39,8 @@ export type GrantOutcome = {
 	authorizedKeys: string;
 	/** fingerprints of the other keys of this machine id that `--replace` revoked */
 	replaced?: string[];
+	/** the key may listen on port 8081 as well as the tunnel ports */
+	bareAndroid?: true;
 };
 
 export function authorizedKeysPath(ctx: CommandContext, path: string | undefined): string {
@@ -87,10 +93,23 @@ export function grantKey(ctx: CommandContext, opts: GrantOptions, now: number): 
 		if (!revoked.success) return revoked;
 	}
 	const self = opts.warden !== undefined ? [opts.warden] : selfCommand();
-	writeAuthorized(path, upsertAuthorized(readText(path), key.data, authorizedLine(self, fingerprint, key.data)));
+	const before = readText(path);
+	// asked for once, kept by every later grant of the same key (`host setup` again), until the key is revoked
+	const bareAndroid = opts.bareAndroid === true || authorizedLinesOf(before, key.data.blob).some(allowsBareAndroid);
+	writeAuthorized(
+		path,
+		upsertAuthorized(before, key.data, authorizedLine(self, fingerprint, key.data, { bareAndroid }))
+	);
 	putGrant(ctx.store(), { fingerprint, machineId, user, publicKey: key.data.blob, addedAt: now });
 	const replaced = others.map((g) => g.fingerprint);
-	return ok({ fingerprint, machineId, user, authorizedKeys: path, ...(replaced.length > 0 ? { replaced } : {}) });
+	return ok({
+		fingerprint,
+		machineId,
+		user,
+		authorizedKeys: path,
+		...(replaced.length > 0 ? { replaced } : {}),
+		...(bareAndroid ? { bareAndroid: true as const } : {}),
+	});
 }
 
 /** Drop a grant by fingerprint or key, and its authorized_keys line. */

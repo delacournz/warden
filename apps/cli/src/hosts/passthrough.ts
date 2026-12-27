@@ -3,6 +3,7 @@ import type { Owner } from "@delacour/warden-core/types";
 import { sameOwner } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
+import { partialEscapeAt, sanitizeRemote } from "../dev-tui/ansi";
 import { reportClaimFailure } from "../physical-lock";
 import { type HostLease, hostLeases } from "./claim";
 import { parseRelayFailureLine } from "./relay-dial";
@@ -61,6 +62,8 @@ export function passthroughArgs(
 export type PassthroughSpawnOptions = {
 	/** a relayed host: the dial's own `relay[<kind>]:` line is kept (for `hostTransportFailure`) but not shown */
 	holdRelayLines?: boolean;
+	/** the command prints text, not `--json`: its stdout goes through the terminal filter too */
+	filterStdout?: boolean;
 };
 
 export type PassthroughSpawn = (
@@ -110,21 +113,69 @@ export function relayLineFilter(write: (text: string) => void): { push: (text: s
 	};
 }
 
-/** stdin and stdout are the terminal's; stderr is shown as it comes and kept, to tell ssh's own failure apart. */
-const spawnPassthrough: PassthroughSpawn = async (argv, opts) => {
-	const proc = Bun.spawn([...argv], { stdin: "inherit", stdout: "inherit", stderr: "pipe" });
-	let stderr = "";
+/**
+ * A host's terminal output → `write`, through `sanitizeRemote` as it streams: text, line breaks, colours and a live
+ * display's redraw pass; any other escape sequence or control character the host sent is dropped. Only an escape
+ * sequence cut off by the end of a chunk is held until the rest arrives.
+ */
+export function remoteTextFilter(write: (text: string) => void): { push: (text: string) => void; end: () => void } {
+	let held = "";
+	const emit = (text: string) => {
+		const clean = sanitizeRemote(text);
+		if (clean !== "") write(clean);
+	};
+	return {
+		push(text) {
+			const all = held + text;
+			const cut = partialEscapeAt(all);
+			held = all.slice(cut);
+			emit(all.slice(0, cut));
+		},
+		end() {
+			emit(held);
+			held = "";
+		},
+	};
+}
+
+async function pump(stream: ReadableStream<Uint8Array>, onText: (text: string) => void): Promise<void> {
 	const decoder = new TextDecoder();
-	const shown = opts?.holdRelayLines ? relayLineFilter((text) => process.stderr.write(text)) : undefined;
-	for await (const chunk of proc.stderr) {
-		const text = decoder.decode(chunk, { stream: true });
-		if (shown === undefined) process.stderr.write(chunk);
-		else shown.push(text);
-		stderr += text;
-	}
-	shown?.end();
-	return { exitCode: await proc.exited, stderr };
-};
+	for await (const chunk of stream) onText(decoder.decode(chunk, { stream: true }));
+	const rest = decoder.decode();
+	if (rest !== "") onText(rest);
+}
+
+/**
+ * stdin is the terminal's. stdout and stderr are the host's text: each is shown as it comes through
+ * {@link remoteTextFilter}, except a `--json` command's stdout (`filterStdout: false`), which is the host's bytes
+ * unchanged. stderr is also kept as it was, to tell ssh's own failure apart.
+ */
+export function passthroughSpawn(sink: { out: (text: string) => void; err: (text: string) => void }): PassthroughSpawn {
+	return async (argv, opts) => {
+		const filterStdout = opts?.filterStdout === true;
+		const proc = Bun.spawn([...argv], { stdin: "inherit", stdout: filterStdout ? "pipe" : "inherit", stderr: "pipe" });
+		let stderr = "";
+		const relay = opts?.holdRelayLines ? relayLineFilter(sink.err) : undefined;
+		const shownErr = remoteTextFilter(relay === undefined ? sink.err : (text) => relay.push(text));
+		const shownOut = remoteTextFilter(sink.out);
+		await Promise.all([
+			pump(proc.stderr, (text) => {
+				shownErr.push(text);
+				stderr += text;
+			}),
+			proc.stdout === undefined ? undefined : pump(proc.stdout, (text) => shownOut.push(text)),
+		]);
+		shownOut.end();
+		shownErr.end();
+		relay?.end();
+		return { exitCode: await proc.exited, stderr };
+	};
+}
+
+const spawnPassthrough: PassthroughSpawn = passthroughSpawn({
+	out: (text) => void process.stdout.write(text),
+	err: (text) => void process.stderr.write(text),
+});
 
 export type PassthroughDeps = { spawn?: PassthroughSpawn; tty?: boolean; owner?: Owner };
 
@@ -145,7 +196,10 @@ export async function runPassthrough(
 		home,
 		...(deps.tty ? { forwards: ["-t"] } : {}),
 	});
-	const ran = await (deps.spawn ?? spawnPassthrough)(argv, { holdRelayLines: host.data.relay !== undefined });
+	const ran = await (deps.spawn ?? spawnPassthrough)(argv, {
+		holdRelayLines: host.data.relay !== undefined,
+		filterStdout: !args.includes("--json"),
+	});
 	const failure = hostTransportFailure(host.data, ran.exitCode, ran.stderr, 1);
 	return failure === undefined ? ran.exitCode : reportHostFailure(ctx, "host run", failure);
 }

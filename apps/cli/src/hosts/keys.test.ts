@@ -1,13 +1,19 @@
 import { describe, expect, test } from "bun:test";
+import { BARE_ANDROID_PORT } from "./dev";
 import {
+	allowsBareAndroid,
 	authorizedLine,
+	BARE_ANDROID_LISTEN_PORT,
+	isTunnelPort,
 	keyComment,
 	parseKeyComment,
 	parsePublicKey,
 	removeAuthorized,
 	sshFingerprint,
+	TUNNEL_PORTS,
 	upsertAuthorized,
 } from "./keys";
+import { HOST_METRO_FROM } from "./tunnel";
 
 // ssh-keygen -lf of this key prints SHA256:qXQu2Pm0mNLK3+EFAN/Ijit7QhdXjOkR6AN/8l4Ma3k
 const PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAh3L5LzY7nqH3e7x5e0RgK4mTj9cH0zU0bAx5Xh7m1y warden:m1:chris";
@@ -64,10 +70,39 @@ describe("authorized_keys", () => {
 	const key = { type: "ssh-ed25519", blob: "AAAAkey1", comment: "warden:m1:chris" };
 	const line = authorizedLine(["/Users/me/.local/bin/warden"], "SHA256:fp1", key);
 
-	test("the line forces __host-serve, refuses every -L and lets -R listen on the host's loopback only", () => {
+	test("the line forces __host-serve, refuses every -L and lets -R listen only on the host's tunnel ports", () => {
+		const listen = Array.from({ length: 32 }, (_, i) => `permitlisten="127.0.0.1:${8091 + i}"`).join(",");
 		expect(line).toBe(
-			'command="/Users/me/.local/bin/warden __host-serve --key SHA256:fp1",restrict,port-forwarding,permitopen="192.0.2.1:9",permitlisten="127.0.0.1:*" ssh-ed25519 AAAAkey1 warden:m1:chris'
+			`command="/Users/me/.local/bin/warden __host-serve --key SHA256:fp1",restrict,port-forwarding,permitopen="192.0.2.1:9",${listen} ssh-ed25519 AAAAkey1 warden:m1:chris`
 		);
+		expect(line).not.toContain("127.0.0.1:*");
+		expect(line).not.toContain(":8081");
+		expect(line.length).toBeLessThan(4096);
+	});
+
+	test("port 8081 is added only when the grant asks for a bare Android app's Metro", () => {
+		const bare = authorizedLine(["/w"], "SHA256:fp1", key, { bareAndroid: true });
+		expect(bare).toContain('permitlisten="127.0.0.1:8081",permitlisten="127.0.0.1:8091"');
+		expect(allowsBareAndroid(bare)).toBe(true);
+		expect(allowsBareAndroid(line)).toBe(false);
+		// a line from before the ports were listed let every port in, 8081 among them, without being asked to
+		expect(
+			allowsBareAndroid(line.replace(/permitlisten="[^"]*"(,permitlisten="[^"]*")*/, 'permitlisten="127.0.0.1:*"'))
+		).toBe(false);
+	});
+
+	test("the tunnel ports are the ones dev --host asks a host for", () => {
+		expect(TUNNEL_PORTS.from).toBe(HOST_METRO_FROM);
+		expect(BARE_ANDROID_LISTEN_PORT).toBe(BARE_ANDROID_PORT);
+		expect([8090, 8091, 8122, 8123, 8081, 80, 47310].map(isTunnelPort)).toEqual([
+			false,
+			true,
+			true,
+			false,
+			true,
+			false,
+			false,
+		]);
 	});
 
 	test("a from-source warden is quoted inside the command", () => {

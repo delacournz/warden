@@ -8,6 +8,7 @@ import { selfCommand } from "../self-command";
 import { toolEnv } from "../viewer/desktop-record";
 import { SERVE_LOG_ENV } from "./attach-log";
 import { type GrantOutcome, grantKey } from "./grant";
+import { remoteListen } from "./keys";
 import { shellQuote } from "./ssh";
 
 /**
@@ -34,6 +35,8 @@ export type AttachOptions = {
 	jump?: AttachJump;
 	/** the warden argv the forced command runs (default: this one) */
 	warden?: readonly string[];
+	/** the laptop's key may also forward port 8081 (`dev --host` of a bare React Native app on Android) */
+	bareAndroid?: boolean;
 };
 
 export type Attached = {
@@ -67,7 +70,8 @@ export function sshdConfig(p: { listen: string; port: number; dir: string }): st
 		"PermitUserEnvironment no",
 		"AllowAgentForwarding no",
 		"AllowTcpForwarding remote",
-		"PermitListen 127.0.0.1:*",
+		// the most any grant's own `permitlisten` list holds (`keys.ts`); the granted key's line narrows it
+		`PermitListen ${remoteListen({ bareAndroid: true }).join(" ")}`,
 		"PermitOpen none",
 		"AllowStreamLocalForwarding no",
 		"X11Forwarding no",
@@ -214,6 +218,30 @@ export async function loginUser(ctx: CommandContext): Promise<Result<string>> {
 	return id.exitCode === 0 && name !== "" ? ok(name) : err(`id -un failed: ${id.stderr.trim() || "no output"}`);
 }
 
+/**
+ * Write attach's `authorized_keys` afresh: its only key is the laptop's, through the forced command `warden`, with
+ * port 8081 among its forwards only when asked for.
+ */
+export function grantAttachKey(
+	ctx: CommandContext,
+	opts: Pick<AttachOptions, "grant" | "bareAndroid">,
+	files: { authorizedKeys: string; warden: string }
+): ReturnType<typeof grantKey> {
+	rmSync(files.authorizedKeys, { force: true });
+	// replace: whoever runs attach owns this machine's warden, so the key they hand it takes over its machine id.
+	return grantKey(
+		ctx,
+		{
+			key: opts.grant,
+			authorizedKeys: files.authorizedKeys,
+			warden: files.warden,
+			replace: true,
+			...(opts.bareAndroid === true ? { bareAndroid: true } : {}),
+		},
+		ctx.now()
+	);
+}
+
 /** Set up and start the sshd (and the dial-out); `stop` ends both. sshd's log lines go to `onSshdLine`. */
 export async function startAttach(
 	ctx: CommandContext,
@@ -227,16 +255,10 @@ export async function startAttach(
 	const hostKey = await keygen(ctx, join(dir, "ssh_host_ed25519_key"));
 	if (!hostKey.success) return hostKey;
 	const authorized = join(dir, "authorized_keys");
-	rmSync(authorized, { force: true });
 	const serveLog = join(dir, "serve.log");
 	rmSync(serveLog, { force: true });
 	const wrapper = writeWrapper(dir, { home, warden: opts.warden ?? selfCommand(), serveLog, env: ctx.env });
-	// replace: whoever runs attach owns this machine's warden, so the key they hand it takes over its machine id.
-	const granted = grantKey(
-		ctx,
-		{ key: opts.grant, authorizedKeys: authorized, warden: wrapper, replace: true },
-		ctx.now()
-	);
+	const granted = grantAttachKey(ctx, opts, { authorizedKeys: authorized, warden: wrapper });
 	if (!granted.success) return granted;
 	const port = opts.port ?? (await freePort(opts.listen));
 	writeFileSync(join(dir, "sshd_config"), sshdConfig({ listen: opts.listen, port, dir }));

@@ -187,6 +187,25 @@ describe("startPerf", () => {
 		expect(r.data.warnings[0]).toContain("capped at 5m");
 	});
 
+	test("a start served to a host caller records the lease it runs on; one on this machine records none", async () => {
+		const owner: HostOwner = { kind: "host", machineId: "mach-ann", user: "user-ann", org: "org-ann" };
+		const served = setup();
+		const lease = served.c.db.insertLease(
+			{ resource: { kind: "device", platform: "android", id: EMU, name: "pixel" }, owner, ttlMs: 60_000 },
+			served.c.now()
+		);
+		served.c.env[HOST_OWNER_ENV] = hostOwnerEnv(owner);
+		const opts = startOpts({ app: APP, metrics: true, lease: lease.id });
+		const there = await startPerf(served.c, served.deps, served.kit, target(), opts);
+		if (!there.success) throw new Error(there.error.message);
+		expect(readPlan(served.c, there.data.session.id)?.heldLeaseId).toBe(lease.id);
+		served.c.cleanup();
+		const local = setup();
+		const here = await startPerf(local.c, local.deps, local.kit, target(), opts);
+		if (!here.success) throw new Error(here.error.message);
+		expect(readPlan(local.c, here.data.session.id)?.heldLeaseId).toBeUndefined();
+	});
+
 	test("a second start on the device is session_active", async () => {
 		const { c, deps, kit } = setup();
 		await startPerf(c, deps, kit, target(), startOpts({ app: APP, metrics: true }));
@@ -216,20 +235,21 @@ describe("startPerf", () => {
 			const again = await start();
 			if (again.success) throw new Error("the second start was not refused");
 			expect(again.error).toMatchObject({ code: "session_active", details: { sessionId: first.data.session.id } });
-			return { owner: again.error.details?.owner, text: JSON.stringify(again.error) };
+			const tag = ownerTag(bob, c.db.ownerTagSalt());
+			return { owner: again.error.details?.owner, text: JSON.stringify(again.error), tag };
 		}
 
 		test("another owner through a host reads bob only as a hash", async () => {
-			const { owner, text } = await refusedAs(hostOwnerEnv(alice));
+			const { owner, text, tag } = await refusedAs(hostOwnerEnv(alice));
 			expect(text).not.toContain("user-bob");
 			expect(text).not.toContain("mach-bob");
-			expect(owner).toBe(`other ${ownerTag(bob)}`);
+			expect(owner).toBe(`other ${tag}`);
 		});
 
 		test("a caller that cannot be read sees the hash too (fail closed)", async () => {
-			const { owner, text } = await refusedAs("not json");
+			const { owner, text, tag } = await refusedAs("not json");
 			expect(text).not.toContain("user-bob");
-			expect(owner).toBe(`other ${ownerTag(bob)}`);
+			expect(owner).toBe(`other ${tag}`);
 		});
 
 		test("bob, and the host's own user, see bob in full", async () => {
@@ -264,7 +284,7 @@ describe("startPerf", () => {
 			const { c, id } = await handedToAlice();
 			expect(perfSendRefusal(c, id)).toBeUndefined();
 			const bytes = await new Response(packPerfSession(c, id)).text();
-			expect(bytes).toContain(ownerTag(bob));
+			expect(bytes).toContain(ownerTag(bob, c.db.ownerTagSalt()));
 			for (const raw of ["user-bob", "mach-bob", "org-bob"]) expect(bytes).not.toContain(raw);
 		});
 
@@ -490,6 +510,38 @@ describe("start / stop / record commands", () => {
 		});
 		expect(code).toBe(130);
 		expect(JSON.parse(c.stdout.join("\n")).result.report.version).toBe(1);
+	});
+
+	test("record served to a host caller stops waiting once its lease is gone, and reads nothing more from the device", async () => {
+		const owner: HostOwner = { kind: "host", machineId: "mach-ann", user: "user-ann", org: "org-ann" };
+		const { c, clock, calls, deps, kit } = setup();
+		const resource = { kind: "device", platform: "android", id: EMU, name: "pixel" } as const;
+		const lease = c.db.insertLease({ resource, owner, ttlMs: 3_600_000 }, c.now());
+		c.env[HOST_OWNER_ENV] = hostOwnerEnv(owner);
+		const sleep = kit.io.sleep;
+		let after: number | undefined;
+		kit.io.sleep = async (ms) => {
+			await sleep(ms);
+			if (after === undefined && clock.now - T0 >= 3_000) {
+				c.db.deleteLeases([lease.id]);
+				c.db.insertLease({ resource, owner: { ...owner, user: "user-bob" }, ttlMs: 3_600_000 }, c.now());
+				after = calls.length;
+			}
+		};
+		const code = await perfRecord(
+			c,
+			deps,
+			{ json: true, app: APP, metrics: true, frames: true, duration: "5m", lease: lease.id },
+			kit,
+			{ interrupt: () => ({ signal: new AbortController().signal, dispose: () => {} }) }
+		);
+		expect(code).toBe(11);
+		const doc = JSON.parse(c.stdout.join("\n"));
+		expect(doc.error).toMatchObject({ code: "LEASE_LOST" });
+		expect(clock.now - T0).toBeLessThan(10_000);
+		expect(listSessions(c)[0]).toMatchObject({ status: "stopped", stopReason: "device-released" });
+		expect(calls.slice(after)).toEqual([]);
+		expect(existsSync(join(sessionDir(c, listSessions(c)[0]?.id ?? ""), "report.json"))).toBe(false);
 	});
 
 	test("record rejects a duration over 5m", async () => {

@@ -5,6 +5,7 @@ import { wardenHome } from "@delacour/warden-core/store";
 import type { Platform } from "@delacour/warden-core/types";
 import { type ErrorResult, err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
+import { sanitizeLine } from "../dev-tui/ansi";
 import { note, reportError } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import type { RelayHost } from "../remote/api.types";
@@ -91,7 +92,7 @@ export function reportHostFailure(ctx: CommandContext, scope: string, error: str
 	if (error.startsWith(HOST_REFUSED)) {
 		const text = error.slice(HOST_REFUSED.length);
 		ctx.failure?.record(text);
-		for (const line of text.split("\n")) ctx.err(line);
+		for (const line of text.split("\n")) ctx.err(sanitizeLine(line));
 		return HOST_REFUSED_EXIT;
 	}
 	const relayed = relayFailureOf(error);

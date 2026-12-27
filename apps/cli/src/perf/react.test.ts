@@ -188,8 +188,8 @@ describe("another owner's live profile, as a caller through a host sees it", () 
 			expect(await command(s.c, s.deps, opts(), s.js)).toBe(1);
 			expect(doc(s).error).toMatchObject({
 				code: "session_active",
-				message: `React profiling is already held by other ${ownerTag(bob)}`,
-				details: { owner: `other ${ownerTag(bob)}` },
+				message: `React profiling is already held by other ${ownerTag(bob, s.c.db.ownerTagSalt())}`,
+				details: { owner: `other ${ownerTag(bob, s.c.db.ownerTagSalt())}` },
 			});
 			const all = [...s.c.stdout, ...s.c.stderr].join("\n");
 			for (const raw of ["mach-bob", "user-bob", "org-bob"]) expect(all).not.toContain(raw);
@@ -201,7 +201,7 @@ describe("another owner's live profile, as a caller through a host sees it", () 
 		await startReactProfile(runtimeCdp(s.g), { owner: ownerKey(bob) });
 		s.c.env[HOST_OWNER_ENV] = "not json";
 		expect(await perfReact(s.c, s.deps, opts(), s.js)).toBe(1);
-		expect(doc(s).error.details.owner).toBe(`other ${ownerTag(bob)}`);
+		expect(doc(s).error.details.owner).toBe(`other ${ownerTag(bob, s.c.db.ownerTagSalt())}`);
 		expect(s.c.stdout.join("\n")).not.toContain("user-bob");
 	});
 

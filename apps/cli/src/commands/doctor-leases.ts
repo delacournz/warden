@@ -81,7 +81,7 @@ export async function doctorLeases(
 	const queueOwners = new Map(store.listQueue().map((e) => [e.id, e.owner]));
 	const outcome = opts.fix ? applyLeaseFixes(store, found, now, deps.pidAlive) : { fixed: [], unfixed: found };
 	const fixedSet = new Set<LeaseFinding>(outcome.fixed);
-	const view = ownerViewOf(ctx.env);
+	const view = ownerViewOf(ctx.env, ctx.store());
 	const rows: Row[] = found.map((f) => {
 		const shown = viewFinding(f, view, queueOwners);
 		return {

@@ -34,8 +34,8 @@ export type LoopbackSshd = {
 	hostPublicKey: string;
 	/** the first client key (authorized with `forcedCommand`) */
 	client: SshClientKey;
-	/** a fresh client key authorized with its own forced command */
-	addClient(opts: { forcedCommand: string }): Promise<SshClientKey>;
+	/** a fresh client key authorized with its own forced command, or with the whole `authorized_keys` line `line` makes */
+	addClient(opts: { forcedCommand: string } | { line: (publicKey: string) => string }): Promise<SshClientKey>;
 	/** `ssh … 127.0.0.1 -- <cmd…>` with strict host keys, batch mode, no agent */
 	sshArgv(cmd: readonly string[], opts?: SshArgvOptions): string[];
 	stop(): Promise<void>;
@@ -166,10 +166,12 @@ export async function startLoopbackSshd(opts: { forcedCommand: string }): Promis
 			knownHosts,
 			hostPublicKey,
 			client,
-			async addClient({ forcedCommand }) {
+			async addClient(opts) {
 				const path = join(dir, `client_${Math.random().toString(36).slice(2, 8)}`);
 				const key: SshClientKey = { path, publicKey: await keygen(path) };
-				await appendFile(authorized, authorizedLine(forcedCommand, key.publicKey));
+				const line =
+					"line" in opts ? `${opts.line(key.publicKey)}\n` : authorizedLine(opts.forcedCommand, key.publicKey);
+				await appendFile(authorized, line);
 				return key;
 			},
 			sshArgv,

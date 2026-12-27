@@ -156,6 +156,7 @@ describe("openTunnel", () => {
 		});
 		const r = await openTunnel(ctx, "mac", 8081, { spawn: proc.spawn });
 		expect(!r.success && r.error).toContain("remote port forwarding failed");
+		expect(!r.success && r.error).toContain("warden host setup mac");
 		expect(remotes.at(-1)?.slice(0, 2)).toEqual(["port", "release"]);
 	});
 });
