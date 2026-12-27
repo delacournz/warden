@@ -190,6 +190,13 @@ export function hostBrokerMissing(host: string): { message: string; hint: string
 }
 
 /**
+ * For a caller whose own session may be the hidden one: `warden mcp` without Claude Code's hook keeps the id it was
+ * started with, so after `/clear` it takes the new session's `warden dev` for another's.
+ */
+const OWN_SESSION_HINT =
+	"If the running one is yours: `warden doctor` shows whether the Claude Code hook that names your session is missing (`warden install --claude` adds it); one started before /clear has to be restarted";
+
+/**
  * The one live session matching `query` (`udid` = device id, `projectRoot` compared resolved). No match is
  * `no_dev_session`; more than one is `ambiguous_dev_session`, naming each so the caller can pass `--udid`; a named one
  * the caller may not use is `device_foreign`.
@@ -216,7 +223,7 @@ export function findDevSession(
 			error: sessionError(
 				"device_foreign",
 				`the \`warden dev\` session on ${query.udid} belongs to another agent session`,
-				"use a device this session claimed; if it is yours from before /clear, restart `warden dev`, and check that `warden doctor` finds the Claude Code hooks"
+				`use a device this session claimed. ${OWN_SESSION_HINT}`
 			),
 		};
 	}
@@ -228,7 +235,7 @@ export function findDevSession(
 				named.length > 0
 					? "no running `warden dev` session of yours: the running one belongs to another agent session (after /clear, the one you left running does)"
 					: "no running `warden dev` session matches",
-				"start one with `warden dev`"
+				named.length > 0 ? OWN_SESSION_HINT : "start `warden dev`"
 			),
 		};
 	}

@@ -135,7 +135,7 @@ function lookupError({ code, message, hint }: DevSessionError): UiError {
 		case "device_foreign":
 			return uiError("device_foreign", message, hint === undefined ? {} : { hint });
 		case "no_dev_session":
-			return uiError("devtools_unavailable", message, { hint: START_HINT, details: { reason: code } });
+			return uiError("devtools_unavailable", message, { hint: hint ?? START_HINT, details: { reason: code } });
 		case "dev_session_io":
 			return uiError("failed", message, { hint: hint ?? START_HINT, details: { reason: code } });
 	}

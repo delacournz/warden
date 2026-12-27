@@ -186,6 +186,25 @@ describe("one server process, several sessions", () => {
 		});
 	}
 
+	test("only another session's dev session runs: every debug tool's hint names the missing hook, not just `warden dev`", async () => {
+		const ctx = context({ CLAUDE_CODE_SESSION_ID: "before-clear" });
+		devSession(ctx, lease(ctx, agent("after-clear"), SIM_A).id, SIM_A);
+		const client = await serve(ctx);
+		for (const [name, args] of [
+			["metro_logs", {}],
+			["app_console", {}],
+			["logpoint_list", {}],
+			["devtools_status", {}],
+			["profile_status", {}],
+		] as const) {
+			const reply = await call(client, "claude", undefined, name, args);
+			expect([name, reply.data]).toMatchObject([
+				name,
+				{ error: { hint: expect.stringContaining("warden install --claude") } },
+			]);
+		}
+	});
+
 	test("WARDEN_SESSION_ID in the server's env makes every caller that one session", async () => {
 		const gate = Promise.resolve();
 		const client = await connect({ WARDEN_SESSION_ID: "fixed" }, [whoami(gate, [])]);

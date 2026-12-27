@@ -68,6 +68,9 @@ describe("dev session registry", () => {
 		const none = findDevSession(env, {}, { ...alive, visible: () => false });
 		expect(!none.success && none.error.code).toBe("no_dev_session");
 		expect(!none.success && none.error.message).toContain("belongs to another agent session");
+		expect(!none.success && none.error.hint).toContain("warden install --claude");
+		const nothing = findDevSession(tempEnv(), {}, mine);
+		expect(!nothing.success && nothing.error.hint).toBe("start `warden dev`");
 	});
 
 	test("remove deletes the record and tolerates a missing one", () => {
