@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { DevtoolsResult, NetworkEntry, NetworkQuery, Sleep } from "./devtools.types";
 import { writeJsonl } from "./jsonl";
 import { NETWORK_DRAIN_EXPRESSION, networkInstallExpression } from "./network.script";
+import { redactNetworkEntry } from "./redact";
 import type { DevtoolsSession } from "./session";
 
 const DEFAULT_RING = 2_000;
@@ -151,7 +152,7 @@ export async function attachNetwork(
 		},
 		async writeJsonl(path) {
 			await serial(drain);
-			await writeJsonl(path, buffer);
+			await writeJsonl(path, buffer.map(redactNetworkEntry));
 		},
 		stop() {
 			stopped = true;

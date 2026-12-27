@@ -4,11 +4,16 @@
 //! packet as a finished frame and then sends the IDR with the same timestamp, which WebKit's
 //! receiver never assembles. One timestamp is one access unit here, so the parameter sets land in
 //! front of their IDR. A sequence gap drops everything until the next keyframe and asks for one.
+//! So does an access unit that grows past [`MAX_UNIT_LEN`]: a sender that never moves the
+//! timestamp on cannot make the assembler hold more than that.
 
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
 const NAL_IDR: u8 = 5;
 const STAP_A: u8 = 24;
 const FU_A: u8 = 28;
+
+/// The most bytes one access unit may hold (the stream framing's own limit, `warden-stream`).
+pub const MAX_UNIT_LEN: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessUnit {
@@ -42,6 +47,8 @@ struct Pending {
     broken: bool,
     /// Inside a fragmented NAL (FU-A) whose start we saw.
     in_fragment: bool,
+    /// Grew past `MAX_UNIT_LEN`: its data is gone and the rest of its packets are skipped.
+    oversized: bool,
 }
 
 impl Pending {
@@ -52,6 +59,7 @@ impl Pending {
             key: false,
             broken: false,
             in_fragment: false,
+            oversized: false,
         }
     }
 
@@ -123,9 +131,16 @@ impl Assembler {
         }
     }
 
-    /// Access units discarded because a packet was lost or a fragment was left open.
+    /// Access units discarded because a packet was lost, a fragment was left open or the unit
+    /// grew past `MAX_UNIT_LEN`.
     pub fn dropped(&self) -> u64 {
         self.dropped
+    }
+
+    /// Bytes held for the access unit being assembled.
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.current.as_ref().map_or(0, |p| p.data.len())
     }
 
     /// Feed one RTP packet's sequence number, timestamp and payload.
@@ -152,7 +167,21 @@ impl Assembler {
         if gap {
             pending.broken = true;
         }
-        pending.payload(payload);
+        // the rest of a unit that was cut is skipped: nothing of it is kept
+        if !pending.oversized {
+            // a payload is at most twice its size as Annex-B (a STAP-A of one-byte NAL units)
+            let grown = pending.data.len() + 2 * payload.len() + START_CODE.len();
+            if grown > MAX_UNIT_LEN {
+                pending.oversized = true;
+                pending.broken = true;
+                pending.data = Vec::new();
+                self.dropped += 1;
+                self.waiting_for_key = true;
+                out.request_keyframe = true;
+            } else {
+                pending.payload(payload);
+            }
+        }
         if !self.started {
             self.started = true;
             out.request_keyframe = true;
@@ -165,7 +194,9 @@ impl Assembler {
             return;
         };
         if done.broken || done.in_fragment {
-            self.dropped += 1;
+            if !done.oversized {
+                self.dropped += 1;
+            }
             self.waiting_for_key = true;
             out.request_keyframe = true;
             return;
@@ -290,6 +321,37 @@ mod tests {
         a.push(u16::MAX, 100, &[0x65, 1]);
         let out = a.push(0, 200, &[0x41, 1]);
         assert_eq!(out.units.len(), 1);
+    }
+
+    #[test]
+    fn an_access_unit_that_never_ends_is_dropped_at_the_cap() {
+        let mut a = Assembler::new();
+        a.push(0, 50, &[0x65, 1]);
+        let packet = [0x41; 1200];
+        let mut requests = 0;
+        let mut seq = 1u16;
+        let mut sent = 0;
+        while sent <= 2 * MAX_UNIT_LEN {
+            let out = a.push(seq, 100, &packet);
+            assert!(out.units.len() <= 1, "only the frame at 50 can come out");
+            assert!(a.held() <= MAX_UNIT_LEN);
+            requests += usize::from(out.request_keyframe);
+            seq = seq.wrapping_add(1);
+            sent += packet.len();
+        }
+        assert_eq!(a.held(), 0, "the oversized unit's data is gone");
+        assert_eq!(a.dropped(), 1);
+        assert_eq!(
+            requests, 1,
+            "one keyframe request at the cut, not one per packet"
+        );
+        let after = a.push(seq, 200, &[0x65, 2]);
+        assert!(after.units.is_empty(), "the oversized unit never comes out");
+        assert!(after.request_keyframe);
+        assert_eq!(a.dropped(), 1);
+        let key = a.push(seq.wrapping_add(1), 300, &[0x41, 3]);
+        assert_eq!(key.units.len(), 1);
+        assert!(key.units[0].key);
     }
 
     #[test]

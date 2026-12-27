@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { collectSpanDetail, type SpanDetail } from "../span-detail";
-import { type AdbSession, openAdbSession, type SpawnAdb, spawnAdb } from "./adb-session";
+import { type AdbSession, commandLabel, openAdbSession, type SpawnAdb, spawnAdb } from "./adb-session";
 
 const FAKE_ADB = join(import.meta.dir, "../../../native/scripts/fake-adb.ts");
 
@@ -205,10 +205,41 @@ describe("adb session", () => {
 		expect(r.success).toBe(false);
 	});
 
-	test("logs each command", async () => {
+	test("logs each command by its first two words and the length of the rest", async () => {
 		const lines: string[] = [];
 		const s = open({ log: (l) => lines.push(l) });
 		await data(s.run("echo logged"));
-		expect(lines.some((l) => l.includes("echo logged") && l.includes("-> 0"))).toBe(true);
+		await data(s.run("echo typed MARKER-hunter2 'myapp://reset?token=MARKER-t0ken'"));
+		expect(lines[0]).toStartWith("adb[emulator-5554] echo logged -> 0 in ");
+		expect(lines[1]).toStartWith("adb[emulator-5554] echo typed <49 chars> -> 0 in ");
+		expect(lines.join("\n")).not.toContain("MARKER");
+	});
+
+	test("a command that times out is named the same way in the log and in the error", async () => {
+		const lines: string[] = [];
+		const s = open({ log: (l) => lines.push(l) });
+		const timedOut = await s.run("sleep 600000", { timeoutMs: 80 });
+		expect(!timedOut.success && timedOut.error.message).toBe(
+			"`sleep <6 chars>` did not finish within 80ms on emulator-5554"
+		);
+		expect(lines).toEqual(["adb[emulator-5554] sleep <6 chars> timed out after 80ms; restarting shell"]);
+	});
+});
+
+describe("commandLabel", () => {
+	test("the first two plain words, then how long the rest is", () => {
+		expect(commandLabel("input text 'hunter2'")).toBe("input text <9 chars>");
+		expect(commandLabel("am start -a android.intent.action.VIEW -d 'myapp://x?token=1'")).toBe("am start <52 chars>");
+		expect(commandLabel("uiautomator dump")).toBe("uiautomator dump");
+		expect(commandLabel("getprop")).toBe("getprop");
+		expect(commandLabel("  wm   size  ")).toBe("wm size");
+	});
+
+	test("a word that is not a plain command word is counted, not shown", () => {
+		expect(commandLabel("input 'hunter2'")).toBe("input <9 chars>");
+		expect(commandLabel("'hunter2'")).toBe("<9 chars>");
+		expect(commandLabel("open myapp://reset?token=abc")).toBe("open <23 chars>");
+		expect(commandLabel("TOKEN=abc run")).toBe("<13 chars>");
+		expect(commandLabel(`input ${"a".repeat(41)}`)).toBe("input <41 chars>");
 	});
 });

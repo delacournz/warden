@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { nodePrivateFs } from "@delacour/warden-core/private-fs";
 import { androidStreamService, parseStreamParams } from "./android-stream";
 import { AuFlag, AuReader } from "./au-framing";
 import type { RecorderProcess } from "./screenrecord";
@@ -291,6 +292,47 @@ describe("androidStreamService (gRPC)", () => {
 		const strict = androidStreamService({ ...deps, defaultSocketPath: join(dir, "s.sock") });
 		const failed = await strict.start({ source: "grpc" });
 		expect(failed.success ? "" : failed.error.code).toBe("E_TIMEOUT");
+	});
+
+	test("with no path given the socket goes in the per-user socket directory, never the shared temp dir", async () => {
+		const own = join(dir, "warden-own");
+		const service = androidStreamService({
+			serial: "emulator-5554",
+			adb: "/adb",
+			exec: wm,
+			spawn: () => recorder().process,
+			grpcEndpoint: () => undefined,
+			socketScope: { tmp: () => own },
+		});
+		const started = await service.start({});
+		expect(started.success && started.data).toMatchObject({ path: join(own, "wand-emulator-5554.sock") });
+		expect(statSync(own).mode & 0o777).toBe(0o700);
+		await service.stop();
+	});
+
+	test("a socket directory another user owns is E_IO before any encoder starts", async () => {
+		let spawned = 0;
+		const calls: string[] = [];
+		const otherUid = statSync(dir).uid + 1;
+		const service = androidStreamService({
+			serial: "emulator-5554",
+			adb: "/adb",
+			exec: wm,
+			spawn: () => {
+				spawned++;
+				return recorder().process;
+			},
+			grpcEndpoint: () => ({ host: "127.0.0.1", port: 8554, token: "t" }),
+			startGrpc: async (_endpoint, _params, path) => {
+				calls.push(path);
+				return { success: false, error: { code: "E_IO", message: "not reached", retryable: false } };
+			},
+			socketScope: { tmp: () => dir, fs: { ...nodePrivateFs, uid: () => otherUid } },
+		});
+		const started = await service.start({});
+		expect(started.success ? "" : started.error.code).toBe("E_IO");
+		expect(started.success ? "" : started.error.message).toContain("owned by uid");
+		expect([spawned, calls]).toEqual([0, []]);
 	});
 
 	test("source grpc on a device without the bridge is E_UNSUPPORTED", async () => {

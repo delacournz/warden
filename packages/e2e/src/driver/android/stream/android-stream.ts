@@ -1,5 +1,5 @@
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ensureSocketDir, privateTmpDir, type SocketScope } from "@delacour/warden-core/private-fs";
 import { type AsyncResult, ok, type Result } from "@delacour/warden-types/result";
 import type { DriverError, DriverResult } from "../../driver.types";
 import { driverError } from "../../errors";
@@ -114,6 +114,8 @@ export type AndroidStreamDeps = {
 		size: Size
 	) => AsyncResult<GrpcStream, DriverError>;
 	defaultSocketPath?: string;
+	/** where the socket's directory is judged, and the per-user socket directory a default path goes in (tests) */
+	socketScope?: SocketScope;
 	log?: (line: string) => void;
 };
 
@@ -173,7 +175,11 @@ export function androidStreamService(deps: AndroidStreamDeps) {
 	const startScreenrecord = async (params: StreamParams, path: string, display: Size): DriverResult<Running> => {
 		const size = screenrecordSize(display, params.maxEdge);
 		let source: ScreenrecordSource | undefined;
-		const socket = await openAuSocket({ path, onNeedKeyframe: () => source?.requestKeyframe() });
+		const socket = await openAuSocket({
+			path,
+			onNeedKeyframe: () => source?.requestKeyframe(),
+			...(deps.socketScope !== undefined ? { socketScope: deps.socketScope } : {}),
+		});
 		source = startScreenrecordSource({
 			argv: screenrecordArgv(deps.adb, deps.serial, size, params.bitrate, 180),
 			spawn: deps.spawn,
@@ -207,7 +213,11 @@ export function androidStreamService(deps: AndroidStreamDeps) {
 		if (!params.success) return params;
 		await stopRunning();
 		const path =
-			params.data.path ?? deps.defaultSocketPath ?? join(tmpdir(), `wand-${deps.serial.replace(/[^\w.-]/g, "_")}.sock`);
+			params.data.path ??
+			deps.defaultSocketPath ??
+			join((deps.socketScope?.tmp ?? privateTmpDir)(), `wand-${deps.serial.replace(/[^\w.-]/g, "_")}.sock`);
+		const socketDir = ensureSocketDir(path, deps.socketScope);
+		if (!socketDir.success) return fail(driverError("E_IO", `${deps.serial}: ${socketDir.error}`));
 		const endpoint = params.data.source === "screenrecord" ? undefined : deps.grpcEndpoint();
 		if (params.data.source === "grpc" && (endpoint === undefined || deps.startGrpc === undefined)) {
 			return fail(driverError("E_UNSUPPORTED", `${deps.serial} has no emulator gRPC bridge to stream from`));
