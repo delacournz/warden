@@ -407,7 +407,16 @@ async function claimHostCommand(
 	const exit = deps.exit ?? ((code: number) => process.exit(code));
 	// giving a lease back to a host that is gone can take a minute: a second Ctrl-C does not wait for it. The listener
 	// stays until the spinner is done: ora's cursor cleanup re-raises a signal nobody else listens for.
-	const interrupt = () => (stop.signal.aborted ? exit(130) : stop.abort());
+	// It still drops the leases recorded here, or the detached keepalive would go on renewing the host's.
+	let recorded: string[] = [];
+	const interrupt = () => {
+		if (!stop.signal.aborted) return stop.abort();
+		try {
+			ctx.store().deleteLeases(recorded, { type: "released", now: ctx.now() });
+		} finally {
+			exit(130);
+		}
+	};
 	const offs = [onSignal("SIGINT", interrupt), onSignal("SIGTERM", interrupt)];
 	const outcome = await withSpinner(ctx, `claiming on ${hostName}…`, async (sctx, spinner) => {
 		const result = await claimOnHost(
@@ -420,6 +429,9 @@ async function claimHostCommand(
 				remoteArgs: hostClaimArgs(opts),
 				onWait: (line) => sctx.err(color.dim(`${hostName}: ${line}`)),
 				signal: stop.signal,
+				onRecorded: (claimed) => {
+					recorded = claimed.filter((c) => !c.existing).map((c) => c.lease.id);
+				},
 				...(flags.label !== undefined ? { label: flags.label } : {}),
 				...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
 				...(pid !== undefined ? { pid } : {}),

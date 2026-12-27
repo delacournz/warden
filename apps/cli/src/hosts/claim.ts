@@ -74,6 +74,8 @@ export type HostClaimInput = {
 	onWait?: (line: string) => void;
 	/** an interrupted run: ends the claim's ssh, sends no other, and releases what the host answered with */
 	signal?: AbortSignal;
+	/** the leases just recorded here, before the wait for their devices: a caller that exits mid-wait drops them */
+	onRecorded?: (claimed: readonly HostClaimed[]) => void;
 	/** false: hand an iOS device back without waiting for it to answer (`e2e --no-warm`, a suite's `warmDrivers: false`) */
 	warm?: boolean;
 };
@@ -266,6 +268,7 @@ export async function claimOnHost(
 		}
 		return recorded;
 	}
+	input.onRecorded?.(recorded.data);
 	await waitForClaimed(ctx, input, deps, recorded.data);
 	return ok({ host, claimed: recorded.data });
 }

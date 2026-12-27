@@ -159,6 +159,35 @@ describe("warden claim --host, waiting for the device", () => {
 		]);
 	});
 
+	test("a second Ctrl-C during the wait drops the lease recorded here before it exits", async () => {
+		const ctx = context(["ios", "--host", "mac", "--json"]);
+		ctx.env.WARDEN_HOST_WARM = undefined;
+		const heldAfterPress: number[] = [];
+		const { command, exits } = interruptible((signal) => {
+			for (let press = 0; press < 2; press++) {
+				signal();
+				heldAfterPress.push(ctx.db.listLeases().length);
+			}
+		});
+		await command.run(ctx);
+		expect(exits).toEqual([130]);
+		expect(heldAfterPress).toEqual([1, 0]);
+	});
+
+	test("a second Ctrl-C during a repeat claim's wait keeps the lease the first claim returned", async () => {
+		const argv = ["ios", "--host", "mac", "--idempotency-key", "k1", "--json"];
+		const ctx = context(argv);
+		ctx.env.WARDEN_HOST_WARM = undefined;
+		expect(await interruptible().command.run(ctx)).toBe(0);
+		const { command, exits } = interruptible((signal) => {
+			signal();
+			signal();
+		});
+		await command.run(again(ctx, argv));
+		expect(exits).toEqual([130]);
+		expect(ctx.db.listLeases()).toHaveLength(1);
+	});
+
 	test("Ctrl-C drops the local lease before it asks the host, which may never answer, and says so", async () => {
 		const leasesHere: number[] = [];
 		const ctx = context(["ios", "--host", "mac", "--json"]);
