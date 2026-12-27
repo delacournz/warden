@@ -223,7 +223,13 @@ export function findDevSession(
 	if (first === undefined) {
 		return {
 			success: false,
-			error: sessionError("no_dev_session", "no running `warden dev` session matches", "start one with `warden dev`"),
+			error: sessionError(
+				"no_dev_session",
+				named.length > 0
+					? "no running `warden dev` session of yours: the running one belongs to another agent session (after /clear, the one you left running does)"
+					: "no running `warden dev` session matches",
+				"start one with `warden dev`"
+			),
 		};
 	}
 	if (rest.length > 0) {

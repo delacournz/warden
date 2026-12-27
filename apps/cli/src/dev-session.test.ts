@@ -67,6 +67,7 @@ describe("dev session registry", () => {
 		}
 		const none = findDevSession(env, {}, { ...alive, visible: () => false });
 		expect(!none.success && none.error.code).toBe("no_dev_session");
+		expect(!none.success && none.error.message).toContain("belongs to another agent session");
 	});
 
 	test("remove deletes the record and tolerates a missing one", () => {

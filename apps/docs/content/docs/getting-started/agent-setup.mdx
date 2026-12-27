@@ -51,7 +51,7 @@ Every agent-config change shows a diff and asks first. `--yes` skips the prompt,
 `warden install --claude` installs the skill, the rule, the SessionEnd hook and the MCP session hook, which tells `warden mcp` which session is calling. It also removes the `PreToolUse` hook (`warden hook pretool`) that older versions installed. Details: [Agent rules](/docs/sims/rules#claude-code).
 </Tab>
 <Tab value="Codex">
-`warden install --codex` merges the SessionEnd hook into `$CODEX_HOME/hooks.json`. Run `/hooks` in Codex once to trust it. Leases belong to the Codex session: warden reads its id from the shell's env and from each MCP call. Details: [Agent rules](/docs/sims/rules#codex).
+`warden install --codex` merges the SessionEnd hook into `$CODEX_HOME/hooks.json`. Run `/hooks` in Codex once to trust it. warden reads the session's id from the shell's env and from each MCP call's metadata (not yet verified in the Codex app); if shell and MCP end up as different owners, set `WARDEN_SESSION_ID` in both. Details: [Agent rules](/docs/sims/rules#codex).
 </Tab>
 <Tab value="Other agents">
 ```bash
