@@ -139,6 +139,27 @@ describe("redactConsoleLine", () => {
 		]);
 	});
 
+	test("a styled format string and a label after the last placeholder still mask the value", () => {
+		const styled = redactConsoleLine({
+			ts: 1,
+			level: "info",
+			kind: "console",
+			text: "Auth token: tok-1",
+			args: ["%cAuth token: %s", "color:red", "tok-1"],
+		});
+		expect(styled.args?.[1]).toBe("color:red");
+		expect(styled.args?.[2]).toBe(REDACTED);
+		const trailing = redactConsoleLine({
+			ts: 1,
+			level: "info",
+			kind: "console",
+			text: "user ada token: tok-2",
+			args: ["user %s token:", "ada", "tok-2"],
+		});
+		expect(trailing.args).toEqual(["user %s token:", "ada", REDACTED]);
+		expect(trailing.text).toBe(`user ada token: ${REDACTED}`);
+	});
+
 	test("an argument after an ordinary one is left as it is", () => {
 		const line: ConsoleLine = {
 			ts: 1,

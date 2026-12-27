@@ -73,7 +73,7 @@ export function redactNetworkEntry(entry: NetworkEntry): NetworkEntry {
 /** An argument that only labels the next one: `"token:"`, `"access token ="`, `"password"`, `"Cookie:"`. */
 const LABEL_END = new RegExp(`${SECRET_NAME}[A-Za-z0-9_-]*["']?\\s*[:=]?\\s*$`, "i");
 /** A `%s`-style placeholder in a console format string. */
-const SPECIFIER = /%[sdifoOj]/g;
+const SPECIFIER = /%[sdifoOjc]/g;
 
 /** Which of `args` hold a credential's value: the one after a label, and the one a format string puts after a label. */
 function labelledArgs(args: string[]): Set<number> {
@@ -89,7 +89,7 @@ function labelledArgs(args: string[]): Set<number> {
 	for (let index = Math.max(1, substituted); index < args.length - 1; index += 1) {
 		if (LABEL_END.test(args[index] ?? "")) labelled.add(index + 1);
 	}
-	if (substituted === 0 && args.length > 1 && LABEL_END.test(format)) labelled.add(1);
+	if (args.length > substituted + 1 && LABEL_END.test(format.slice(from))) labelled.add(substituted + 1);
 	return labelled;
 }
 
