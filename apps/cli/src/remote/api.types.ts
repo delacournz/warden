@@ -130,6 +130,12 @@ export type DirectTicket = { ticket: string; expiresAt: number; directUrl: strin
 /** `pending` = enrolled, never connected; `paused` = an organization admin paused it (the relay refuses dials). */
 export type RelayHostStatus = "pending" | "online" | "offline" | "paused";
 
+/**
+ * Whether a laptop could dial the runner over Tailscale, as it last reported: `update_required` = its warden cannot,
+ * or it has not said yet; `no_address` = it is not on a tailnet.
+ */
+export type RelayHostDirect = "ready" | "update_required" | "no_address";
+
 /** The runner's last `stat` frame without `t` (`warden capacity` figures, the queue, measured RAM / CPU). */
 export type RelayHostCapacity = Omit<RelayStat, "t">;
 
@@ -150,6 +156,8 @@ export type RelayHost = {
 	policy?: RelayHostPolicy;
 	/** laptops reach it over Tailscale only, never the relay; left out = through the relay */
 	network?: "tailnet";
+	/** sent for every runner, but it matters only with `network`; left out by an older API */
+	direct?: RelayHostDirect;
 	/** the warden version the runner last reported */
 	version?: string;
 	expiresAt?: number;

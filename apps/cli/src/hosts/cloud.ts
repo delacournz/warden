@@ -89,11 +89,24 @@ export function runnerFreeSlots(h: RelayHost): number | undefined {
 	return Math.max(0, Math.min(budgetSlots(c), cap));
 }
 
+/**
+ * Why nobody can reach a Tailscale only runner now, though it is online. A runner that just connected is
+ * `update_required` until it reports, so that says to wait first. No `direct` (an older API) = not known, so usable.
+ */
+function unreachableWhy(h: RelayHost): string | undefined {
+	if (h.network !== "tailnet") return undefined;
+	if (h.direct === "no_address") return "not connected to Tailscale";
+	if (h.direct === "update_required") return "has not reported Tailscale yet (if this lasts, update warden on it)";
+	return undefined;
+}
+
 /** Why `--host auto` cannot use this runner for `platform`, or undefined when it can. */
 export function unusableWhy(h: RelayHost, platform: Platform): string | undefined {
 	if (h.status === "offline") return "offline";
 	if (h.status === "pending") return "not connected yet";
 	if (h.status === "paused") return "paused by an organization admin";
+	const unreachable = unreachableWhy(h);
+	if (unreachable !== undefined) return unreachable;
 	const blocked = h.capacity?.blocked[platform];
 	if (blocked !== null && blocked !== undefined) return `at capacity for ${platform} (${blocked})`;
 	return undefined;
