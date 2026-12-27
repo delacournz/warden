@@ -334,3 +334,19 @@ test("a worker that is stopped detaches what it opened, since nobody would watch
 	await next.check();
 	expect(await next.snapshot("a")).toMatchObject({ devices: [{ tab: { kind: "closed" } }], ended: [] });
 });
+
+test("whether taps reach an open device follows Device Hub, also after a worker died while opening", async () => {
+	await open();
+	const input = async (from: Devices) => {
+		const shot = await from.snapshot("a");
+		return shot.kind === "ready" ? shot.devices[0]?.tab : undefined;
+	};
+	world.input = "device-hub";
+	const next = createDevices(deps);
+	await next.check();
+	expect(await input(next)).toEqual({ kind: "open", input: "device-hub" });
+	world.input = "ready";
+	world.now += 5_000;
+	await next.check();
+	expect(await input(next)).toEqual({ kind: "open", input: "ready" });
+});

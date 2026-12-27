@@ -51,7 +51,7 @@ export type Devices = {
 /** Failed reads of the lease list before an open device counts as no longer leased. */
 const MAX_FAILURES = 3;
 const ENDED_SHOWN_MS = 10 * 60_000;
-/** How often a check also asks Orca whether the person closed the tab. */
+/** How often a check also asks whether the person closed the tab, and whether taps still reach the device. */
 const TAB_CHECK_MS = 3_000;
 
 const fail = (code: DeviceError["code"], message: string): { success: false; error: DeviceError } => ({
@@ -189,11 +189,15 @@ export function createDevices(deps: DevicesDeps): Devices {
 		state = { ...state, open };
 	}
 
-	async function noteClosedTabs(): Promise<void> {
+	async function refreshTabs(): Promise<void> {
 		if (deps.now() - tabsCheckedAt < TAB_CHECK_MS) return;
 		tabsCheckedAt = deps.now();
-		for (const { leaseId, deviceId, workspacePath } of state.open) {
-			const attached = await deps.orca.attachedDevices(workspacePath);
+		for (const device of [...state.open]) {
+			const { leaseId, deviceId, workspacePath } = device;
+			const [attached, input] = await Promise.all([deps.orca.attachedDevices(workspacePath), deps.readInput(device)]);
+			if (input !== device.input) {
+				await update({ ...state, open: state.open.map((other) => (other === device ? { ...device, input } : other)) });
+			}
 			if (!attached.success || attached.data.includes(deviceId) === !closedInOrca.has(leaseId)) continue;
 			if (attached.data.includes(deviceId)) closedInOrca.delete(leaseId);
 			else closedInOrca.add(leaseId);
@@ -207,7 +211,7 @@ export function createDevices(deps: DevicesDeps): Devices {
 		if (listed.success) {
 			failures = 0;
 			await endFinished(listed.data);
-			await noteClosedTabs();
+			await refreshTabs();
 			return;
 		}
 		failures += 1;
