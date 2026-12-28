@@ -63,6 +63,13 @@ describe("servicePlist", () => {
 		expect(xml).toStartWith('<?xml version="1.0" encoding="UTF-8"?>');
 	});
 
+	test("gives a stopped uplink two minutes: launchd's own limit is seconds, too short for a running install", () => {
+		const s = env();
+		expect(servicePlist({ self: SELF, paths: servicePaths(s.env), env: s.env })).toContain(
+			"<key>ExitTimeOut</key>\n\t<integer>120</integer>"
+		);
+	});
+
 	test("copies the tool variables a served warden needs, JAVA_HOME included", () => {
 		const s = env();
 		const xml = servicePlist({ self: SELF, paths: servicePaths(s.env), env: { ...s.env, JAVA_HOME: "/jdk" } });
@@ -192,6 +199,18 @@ describe("service lifecycle", () => {
 		});
 		expect(verbs.filter((verb) => verb === "bootstrap")).toHaveLength(5);
 		expect(await stopService({ ...s, exec })).toEqual({ success: true, data: { kind: "not-loaded" } });
+	});
+
+	test("start waits longer than launchd gives the old process", async () => {
+		const s = env();
+		installService(s, SELF);
+		let waited = 0;
+		const { exec } = loadedLaunchd(Number.POSITIVE_INFINITY);
+		const sleep = async (ms: number) => {
+			waited += ms;
+		};
+		expect((await startService({ ...s, exec, sleep })).success).toBe(false);
+		expect(waited).toBeGreaterThan(120_000);
 	});
 
 	test("start says so when the old process never goes away", async () => {

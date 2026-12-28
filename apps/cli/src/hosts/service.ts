@@ -79,6 +79,12 @@ function xml(text: string): string {
 
 const str = (value: string, indent: string) => `${indent}<string>${xml(value)}</string>`;
 
+/**
+ * Seconds from SIGTERM to SIGKILL. The uplink exits at once unless an update is being installed, which it finishes first;
+ * launchd's default (about 5 s for an agent) would cut the package manager off halfway.
+ */
+const EXIT_TIMEOUT_S = 120;
+
 /** The agent's plist: `<self> host uplink --token-file <path>`, kept alive, logging under `$WARDEN_HOME/logs`. */
 export function servicePlist(o: {
 	self: readonly string[];
@@ -111,6 +117,8 @@ export function servicePlist(o: {
 		"\t</dict>",
 		"\t<key>ProcessType</key>",
 		str("Interactive", "\t"),
+		"\t<key>ExitTimeOut</key>",
+		`\t<integer>${EXIT_TIMEOUT_S}</integer>`,
 		"\t<key>ThrottleInterval</key>",
 		"\t<integer>10</integer>",
 		"\t<key>StandardOutPath</key>",
@@ -173,8 +181,8 @@ async function startedStatus(s: ServiceEnv): Promise<ServiceState> {
 	return state;
 }
 
-/** launchd ends a job that ignores SIGTERM after 20 s; only then can its label be loaded again. */
-const REPLACE_POLLS = 125;
+/** launchd ends the old process after {@link EXIT_TIMEOUT_S} at the latest; only then can its label be loaded again. */
+const REPLACE_POLLS = ((EXIT_TIMEOUT_S + 5) * 1000) / START_POLL_MS;
 
 /** Boot the loaded agent out and load the plist as it is now, once the old process is gone. */
 async function replaceService(s: ServiceEnv, plist: string): Promise<Result<void>> {
