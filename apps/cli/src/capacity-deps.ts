@@ -21,20 +21,26 @@ import { isTimedOutError } from "@delacour/warden-core/providers/ios";
 import type { InventoryDevice, Owner, Platform } from "@delacour/warden-core/types";
 import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import { stopHelperAfter } from "./agent-ui/stop-helper-after";
+import { CAPACITY_ADMISSION_ENABLED } from "./capacity-switch";
 import { closeSimWindowsAfter } from "./close-sim-windows-after";
 import type { CommandContext } from "./context";
 import { providerFor } from "./providers";
 
 export const CAPACITY_PLATFORMS: readonly Platform[] = ["ios", "android"];
 
-/**
- * Host-spec limits (the RAM / CPU budget, the boot queue, a `--max` grown to the budget) are opt-in:
- * `WARDEN_CAPACITY=on` (or 1 / true / yes). Anything else, including unset, enforces nothing and warden
- * boots what is asked for. An explicit `--max` / profile `max` is a user choice and always holds.
- */
-export function capacityEnabled(env: Record<string, string | undefined>): boolean {
+/** Whether the env asks for host-spec limits: `WARDEN_CAPACITY=on` (or 1 / true / yes). Unset or anything else does not. */
+export function capacityOptIn(env: Record<string, string | undefined>): boolean {
 	const value = env.WARDEN_CAPACITY?.trim().toLowerCase();
 	return value === "on" || value === "1" || value === "true" || value === "yes";
+}
+
+/**
+ * Whether host-spec limits (the RAM / CPU budget, the boot queue, a `--max` grown to the budget) gate claims: the
+ * env opts in ({@link capacityOptIn}) and {@link CAPACITY_ADMISSION_ENABLED} is on. It is off now, so nothing is
+ * enforced and warden boots what is asked for. An explicit `--max` / profile `max` is a user choice and always holds.
+ */
+export function capacityEnabled(env: Record<string, string | undefined>): boolean {
+	return CAPACITY_ADMISSION_ENABLED && capacityOptIn(env);
 }
 
 /**
@@ -115,9 +121,13 @@ export function enforcedBudget(env: Record<string, string | undefined>, basis: C
 	return capacityEnabled(env) ? basis.budget : UNLIMITED_BUDGET;
 }
 
-/** Capacity gate deps for a claim; undefined unless opted in with `WARDEN_CAPACITY=on`. */
+/** Capacity gate deps for a claim; undefined while limits are not enforced ({@link capacityEnabled}). */
 export async function buildCapacityDeps(ctx: CommandContext, owner: Owner): Promise<CapacityDeps | undefined> {
-	if (!capacityEnabled(ctx.env)) return undefined;
+	return capacityEnabled(ctx.env) ? capacityDepsOf(ctx, owner) : undefined;
+}
+
+/** The gate deps themselves, whether or not limits are enforced. Claims go through {@link buildCapacityDeps}. */
+export async function capacityDepsOf(ctx: CommandContext, owner: Owner): Promise<CapacityDeps> {
 	const { budget, config } = await readCapacityBasis(ctx);
 	return {
 		budget,

@@ -1840,6 +1840,33 @@ describe("claimDevices admission", () => {
 		expect(store.listQueue()).toEqual([]);
 	});
 
+	test("with no capacity gate a held claim still keeps its queue row, so others see it is first", async () => {
+		let now = NOW;
+		const provider = fakeProvider([sim("1", { state: "booted" })]);
+		const seen: { own: string[]; enqueuedAt: number }[] = [];
+		const result = await claimDevices(
+			input(provider, {
+				now: () => now,
+				waitMs: 5_000,
+				pidAlive: (pid) => pid === process.pid,
+				sleep: async (ms) => {
+					now += ms;
+				},
+				admission: (view) => {
+					const own = view.queue.filter((q) => q.id === view.queueId).map((q) => `${q.reason}:${q.units}`);
+					seen.push({ own, enqueuedAt: view.enqueuedAt });
+					return { kind: "hold", reason: "cpu-budget", message: "the cap is reached" };
+				},
+			})
+		);
+		expect(result.success).toBe(false);
+		if (result.success) return;
+		expect(parseClaimError(result.error)).toMatchObject({ code: "NO_CAPACITY", capacityReason: "cpu-budget" });
+		expect(seen[1]).toEqual({ own: ["device-limit:0"], enqueuedAt: NOW });
+		expect(store.listLeases()).toEqual([]);
+		expect(store.listQueue()).toEqual([]);
+	});
+
 	test("a hold that lifts lets the claim through", async () => {
 		const provider = fakeProvider([sim("1", { state: "booted" })]);
 		let calls = 0;
@@ -1853,6 +1880,7 @@ describe("claimDevices admission", () => {
 		expect(result.success).toBe(true);
 		expect(calls).toBe(2);
 		expect(store.listLeases()).toHaveLength(1);
+		expect(store.listQueue()).toEqual([]);
 	});
 
 	test("refuse ends the claim at once with the message and takes nothing", async () => {

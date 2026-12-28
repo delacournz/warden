@@ -47,7 +47,7 @@ export function uplinkTarget(ctx: CommandContext, flags: UplinkFlags): Result<Up
 
 /**
  * One `stat` per call: measure (RAM, CPU), store the 3-sample average for the policy's ceilings, then the
- * `warden capacity` / `warden queue` figures as relay claims see them (capacity on).
+ * `warden capacity` / `warden queue` figures as relay claims see them (`relayChannelEnv`).
  */
 export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
 	const measurer = createMeasurer({ exec: ctx.exec, platform: process.platform, totalMem: totalmem(), cpus });

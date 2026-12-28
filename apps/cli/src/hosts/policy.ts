@@ -24,7 +24,7 @@ export const MEASURED_MAX_AGE_MS = 60_000;
 
 export type HostPolicy = Omit<RelayPolicy, "t">;
 
-/** No policy received yet: capacity enforcement (forced on for relay channels anyway) and no extra caps. */
+/** No policy received yet: no caps. */
 export const DEFAULT_POLICY: HostPolicy = { maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false };
 
 type MetaStore = { getMeta(key: string): string | undefined; setMeta(key: string, value: string): void };

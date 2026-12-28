@@ -9,5 +9,5 @@ argent, agent-device and tester.army `e2e` / `@e2e-dev/mobile` are retired. Neve
 - **Evidence** = `screen-at-failure.txt` / `results.jsonl` / `e2e-report.json` under the batch dir, then logs. Fix a missing testID in the component (`accessible`), not with retries.
 - **Release.** `warden ui close --release` or `warden release <leaseId> [--shutdown]`. A bare claim lasts 5 min. Subagents never run bare `warden release --mine`: release by id, or `--mine --label <x>`.
 - **Xcode 27 MCP** (`xcrun mcpbridge`, `xcrun mcp-server`): fine for build, test, previews, docs. `DeviceInteraction*` tools drive any booted sim and skip leases: only on a udid you `warden claim`ed, end the session before `warden release`. Never `mcp-server enable --unsafe-always-allow-all-agents`.
-- **Queue.** A claim may block in the boot queue when the host is full (default `--wait 30m`). Don't retry, loop or raise `--max` to jump it; `warden queue` shows your position. `--no-wait` only for fail-fast.
+- **Queue.** A claim may wait for a free device or a runner's cap (default `--wait 30m`). Don't retry or loop; its `waiting for …` line says why. `--no-wait` only for fail-fast.
 - **Perf.** Profiling = `warden perf` (`doctor` → `record --all` → `report` → `query` → fix → `record --relaunch` → `diff`); see the skill's `references/perf.md`.

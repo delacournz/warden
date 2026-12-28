@@ -76,8 +76,8 @@ export const bunChannel: ChannelSpawn = (argv, env) => {
 
 /**
  * The channel's argv and env: the relay's owner as a flag (`hostOwnerEnv`, org kept), its command line where sshd
- * would put it, and the relay channel env ({@link relayChannelEnv}: capacity on) laid over last so nothing in the
- * uplink's own env can turn it off.
+ * would put it, and the relay channel env ({@link relayChannelEnv}: the capacity setting) laid over last so nothing in
+ * the uplink's own env can change it.
  */
 export function channelCommand(
 	self: readonly string[],

@@ -88,6 +88,17 @@ describe("claim under the runner policy", () => {
 		expect(JSON.parse(c.stdout.join("\n")).error.code).toBe("NO_CAPACITY");
 	});
 
+	test("device cap: a waiting claim shows in the queue and gets the device once the cap frees", async () => {
+		const c = ctx(alice, { maxDevices: 1 });
+		c.argv.splice(c.argv.indexOf("--no-wait"), 1, "--wait", "20s");
+		const running = claimCommand.run(c);
+		for (let i = 0; i < 1_200 && c.db.listQueue().length === 0; i++) await Bun.sleep(5);
+		expect(c.db.listQueue().map((q) => q.reason)).toEqual(["device-limit"]);
+		c.db.deleteLeases(c.db.listLeases().map((l) => l.id));
+		expect(await running).toBe(0);
+		expect(c.db.listQueue()).toEqual([]);
+	}, 30_000);
+
 	test("a repeat of an earlier claim (same --idempotency-key) at the cap returns its leases, not NO_CAPACITY", async () => {
 		const first = ctx(alice, { maxDevices: 2 });
 		first.argv.push("--idempotency-key", "k1");

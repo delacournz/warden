@@ -51,7 +51,7 @@ describe("channelCommand", () => {
 			channelCommand(["/w"], { A: "1" }, { machineId: "m", user: "u@x" }, ["claim", "ios", "--label", "a b"])
 		).toEqual({
 			argv: ["/w", "__host-serve", "--relay-owner", '{"machineId":"m","user":"u@x"}'],
-			env: { A: "1", SSH_ORIGINAL_COMMAND: "claim ios --label 'a b'", WARDEN_CAPACITY: "on" },
+			env: { A: "1", SSH_ORIGINAL_COMMAND: "claim ios --label 'a b'", WARDEN_CAPACITY: "off" },
 		});
 	});
 });

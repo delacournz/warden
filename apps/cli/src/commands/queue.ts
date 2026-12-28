@@ -16,6 +16,7 @@ import {
 } from "@delacour/warden-core/queue";
 import type { Platform } from "@delacour/warden-core/types";
 import { capacityEnabled } from "../capacity-deps";
+import { CAPACITY_OPT_IN_NOTE } from "../capacity-switch";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { emit, plural, table } from "../output";
@@ -102,7 +103,7 @@ function queue(ctx: CommandContext, json: boolean): number {
 	const note = color.dim(
 		enforced
 			? "capacity limits enforced (WARDEN_CAPACITY=on)"
-			: "capacity limits not enforced (WARDEN_CAPACITY=on to enforce)"
+			: `capacity limits not enforced (${CAPACITY_OPT_IN_NOTE})`
 	);
 	const list =
 		rows.length === 0

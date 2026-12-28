@@ -161,10 +161,12 @@ describe("buildStat", () => {
 
 	test("capacity not enforced: still the finite host budget", async () => {
 		ctx = fakeHost(["--json"]);
-		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "off" };
-		const stat = await statOf(ctx);
-		expect(stat.enforced).toBe(false);
-		expect(stat.budget).toEqual({ memMb: 57344, cpu: 12, maxUnits: 3 });
+		for (const value of ["off", "on"]) {
+			ctx.env = { ...ctx.env, WARDEN_CAPACITY: value };
+			const stat = await statOf(ctx);
+			expect(stat.enforced).toBe(false);
+			expect(stat.budget).toEqual({ memMb: 57344, cpu: 12, maxUnits: 3 });
+		}
 	});
 
 	test("a bad measured value goes out as null, an out-of-range one is clamped", async () => {
