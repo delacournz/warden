@@ -12,7 +12,7 @@ afterEach(() => c.cleanup());
 
 const API = "https://api.test";
 const old = { apiUrl: API, hostId: "h1" };
-const pin: HostRelay = { ...old, relayUrl: "wss://relay.test", account: "work", organization: "org1" };
+const pin: HostRelay = { ...old, runner: "mini", relayUrl: "wss://relay.test", account: "work", organization: "org1" };
 const again: RelayHost = {
 	id: "h2",
 	name: "mini",
@@ -98,6 +98,7 @@ describe("a runner enrolled again under its name", () => {
 	const kept: [string, RelayHost[], string | undefined][] = [
 		["the old runner is still listed: the refusal is real", [again, { ...again, id: "h1", name: "was-mini" }], "org1"],
 		["no runner has the name", [{ ...again, name: "studio" }], "org1"],
+		["two runners have the name", [again, { ...again, id: "h3" }], "org1"],
 		["the list is another organization's", [again], "org2"],
 		["the organization is not known", [again], undefined],
 		["the new runner has no relay address", [{ id: "h2", name: "mini", status: "online" }], "org1"],
@@ -107,6 +108,13 @@ describe("a runner enrolled again under its name", () => {
 		const before = getHost(c.db, "mini");
 		expect(adoptReplacement(c.db, old, { organization, runners: listed })).toBeUndefined();
 		expect(getHost(c.db, "mini")).toEqual(before);
+	});
+
+	test("a record from before the runner's own name was kept is left alone, even when a runner has its local name", () => {
+		const { runner: _, ...older } = pin;
+		put("mini", older);
+		expect(adopt([again])).toBeUndefined();
+		expect(getHost(c.db, "mini")?.relay).toEqual(older);
 	});
 
 	test("a record that names no organization is left alone: the session's own one may have changed", () => {

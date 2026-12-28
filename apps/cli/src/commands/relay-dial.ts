@@ -10,6 +10,7 @@ const FAILED = 255;
 type DialFlags = {
 	api?: string;
 	hostId?: string;
+	name?: string;
 	relayUrl?: string;
 	network?: string;
 	account?: string;
@@ -57,20 +58,22 @@ async function relayUrlFor(
 }
 
 /**
- * `__relay-dial --api <url> --host-id <id> [--relay-url <relay>] [--network tailnet] [--account a] [--organization o] -- <cmd…>`: what
+ * `__relay-dial --api <url> --host-id <id> [--name <host>] [--relay-url <relay>] [--network tailnet] [--account a] [--organization o] -- <cmd…>`: what
  * `sshArgv` runs for a relayed host, with ssh's stdio and exit codes. Takes the relay from argv (not the registry):
  * `host add --cloud` dials before it records the host. The dial goes to `--relay-url` (the runner's relay service),
- * never to `--api`, which is only asked for that address when the record predates it. A runner that takes laptops over
+ * never to `--api`, which is only asked for that address when the record predates it.
+ * `--name` is the local host it is for, so a record whose runner is gone can be named. A runner that takes laptops over
  * Tailscale only (`--network`, or what a local record of it says by now) is dialled there (`hosts/direct-dial.ts`).
  * A runner that is gone, with its name enrolled again in the same organization, is dialled as the new one, once and only
  * while nothing was sent or printed; the command that started this one says so (`hosts/runner-replaced.ts`).
+ * A record that is not moved gets the cause and the fix instead (`hosts/stale-record.ts`).
  */
 async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): Promise<number> {
 	if (flags.api === undefined || flags.hostId === undefined) {
 		return fail({ kind: "relay", message: "--api and --host-id are required" });
 	}
 	const [
-		{ authContext, authedApi },
+		{ authContext, authedApi, pinOf },
 		{ dialThroughRelay, dialUrl, relayFailureLine, StdinFeed, RELAY_FAILED },
 		{ laptopMachineId },
 		{ dialDirect, dialRunner },
@@ -78,6 +81,7 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 		{ knownNetwork, learnNetwork },
 		{ LAPTOP_TAILSCALE_BINARIES, tailnetIp },
 		{ adoptReplacement, replacementOf },
+		{ explainNoAccess },
 	] = await Promise.all([
 		import("../remote/session"),
 		import("../hosts/relay-dial"),
@@ -87,6 +91,7 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 		import("../hosts/runner-network"),
 		import("../hosts/tailscale"),
 		import("../hosts/runner-replaced"),
+		import("../hosts/stale-record"),
 	]);
 	const pin = {
 		...(flags.account !== undefined ? { account: flags.account } : {}),
@@ -142,19 +147,39 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 	const network: Pick<DialTarget, "network"> = flags.network === "tailnet" ? { network: "tailnet" } : {};
 	// a parent that runs many commands may still hold the id from before the runner was enrolled again
 	const target = replacementOf(ctx.store(), pinned) ?? { ...pinned, relayUrl: flags.relayUrl, ...network };
+	let dialled: DialTarget = target;
 	let end = await dial(target);
+	let runners: ReturnType<typeof api.listHosts> | undefined;
 	if (end.failure?.kind === "no-access" && end.untouched && authed.data.apiUrl === target.apiUrl) {
-		const listed = await api.listHosts();
-		const runners = listed.success ? listed.data : [];
-		const moved = adoptReplacement(ctx.store(), target, { organization: authed.data.organization, runners });
+		runners = api.listHosts();
+		const listed = await runners;
+		const moved = adoptReplacement(ctx.store(), target, {
+			organization: authed.data.organization,
+			runners: listed.success ? listed.data : [],
+		});
 		// a command started at the same time may have moved the record first, so there was none left to move
 		const next = moved?.relay ?? replacementOf(ctx.store(), target);
 		if (next !== undefined) {
 			dropTicket(ctx.env, target.hostId);
+			runners = undefined;
+			dialled = next;
 			end = await dial(next);
 		}
 	}
-	if (end.failure !== undefined) process.stderr.write(relayFailureLine(end.failure));
+	if (end.failure === undefined) return end.code;
+	let { failure } = end;
+	if (failure.kind === "no-access") {
+		const active = authedApi(ctx);
+		failure = await explainNoAccess(ctx.store(), {
+			name: flags.name,
+			runner: { apiUrl: dialled.apiUrl, hostId: dialled.hostId },
+			sessionApiUrl: authed.data.apiUrl,
+			pinned: pinOf(authed.data),
+			active: active.success ? pinOf(active.data) : undefined,
+			listRunners: () => runners ?? api.listHosts(),
+		});
+	}
+	process.stderr.write(relayFailureLine(failure));
 	return end.code;
 }
 
@@ -166,6 +191,7 @@ export const relayDialCommand = defineCommand({
 		cmd
 			.option("--api <url>")
 			.option("--host-id <id>")
+			.option("--name <host>")
 			.option("--relay-url <url>")
 			.option("--network <network>")
 			.option("--account <name>")

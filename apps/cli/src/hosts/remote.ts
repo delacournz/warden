@@ -37,6 +37,7 @@ const RELAY_CLAIM_CODES: readonly RelayClaimCode[] = ["HOST_AUTH", "HOST_UNKNOWN
 const RELAY_FAILURE_CODE: Record<RelayFailureKind, RelayClaimCode> = {
 	session: "HOST_AUTH",
 	"no-access": "HOST_UNKNOWN",
+	"stale-record": "HOST_UNKNOWN",
 	offline: "HOST_UNREACHABLE",
 	paused: "HOST_UNREACHABLE",
 	expired: "HOST_UNREACHABLE",
@@ -59,6 +60,9 @@ const RELAY_HINT: Record<RelayClaimCode, string> = {
 	HOST_UNKNOWN: "warden host ls lists the runners you can use",
 	HOST_UNREACHABLE: "warden host ls shows each runner's status",
 };
+
+/** The copy names the command to run; the code's own hint would send the member past the record in the way. */
+const STALE_RECORD_HINT = "warden host ls shows your host records and the runners you can use";
 
 /** `HOST_X: <host>: <relay copy>` → the code and the relay failure kind, when the message is a relay failure. */
 function relayFailureOf(error: string): { code: RelayClaimCode; kind: RelayFailureKind } | undefined {
@@ -98,7 +102,7 @@ export function reportHostFailure(ctx: CommandContext, scope: string, error: str
 	}
 	const relayed = relayFailureOf(error);
 	if (relayed === undefined) return reportClaimFailure(ctx, scope, error);
-	const hint = RELAY_HINT[relayed.code];
+	const hint = relayed.kind === "stale-record" ? STALE_RECORD_HINT : RELAY_HINT[relayed.code];
 	reportError(ctx, scope, error.slice(relayed.code.length + 2), { code: relayed.code, hint });
 	note(ctx, hint);
 	return CLAIM_ERRORS[relayed.code].exit;

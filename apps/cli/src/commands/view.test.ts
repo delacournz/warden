@@ -301,6 +301,8 @@ describe("warden view: relayed host (host add --cloud)", () => {
 			"https://api.test",
 			"--host-id",
 			"h1",
+			"--name",
+			"mac",
 			"--account",
 			"work",
 			"--",

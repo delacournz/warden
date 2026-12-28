@@ -4,7 +4,7 @@ import type { CommandContext } from "../context";
 import { isDetached } from "../detached";
 import { note } from "../output";
 import type { RelayHost } from "../remote/api.types";
-import { cloudRecord, findRunner } from "./cloud";
+import { cloudRecord } from "./cloud";
 import type { RunnerRef } from "./runner-network";
 
 /**
@@ -45,9 +45,10 @@ export function adoptReplacement(
 			const { relay } = host;
 			if (relay.hostId !== runner.hostId || relay.apiUrl !== runner.apiUrl) return [];
 			if (relay.organization !== organization) return [];
-			// a record from before `runner` was kept: its local name is the runner's, unless `host add --host-id` chose another
-			const found = findRunner(runners, relay.runner ?? host.name);
-			if (found?.relayUrl === undefined) return [];
+			// a record from before `runner` was kept may have any local name: `stale-record.ts` tells the member instead
+			if (relay.runner === undefined) return [];
+			const [found, another] = runners.filter((r) => r.name === relay.runner);
+			if (found?.relayUrl === undefined || another !== undefined) return [];
 			const next = cloudRecord(host.name, found, relay, host.addedAt);
 			if (next.relay === undefined) return [];
 			return [{ ...next, relay: { ...next.relay, replaced: runner.hostId } }];

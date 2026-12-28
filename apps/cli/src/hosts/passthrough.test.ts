@@ -105,7 +105,7 @@ describe("runPassthrough", () => {
 
 	test("a relayed host that moved to a new runner during the command: said once it ends", async () => {
 		const { ctx } = context();
-		const relay = { apiUrl: "https://api.warden.test", hostId: "h-old", organization: "org1" };
+		const relay = { apiUrl: "https://api.warden.test", hostId: "h-old", runner: "mini", organization: "org1" };
 		putHost(ctx.db, { name: "mini", ssh: { hostname: "relay" }, relay, addedAt: 2 });
 		const again = { id: "h-mini", name: "mini", status: "online" as const, relayUrl: "wss://relay.warden.test" };
 		const code = await runPassthrough(ctx, "mini", ["golden", "ls"], {
