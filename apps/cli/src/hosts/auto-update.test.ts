@@ -42,6 +42,7 @@ function rig(o: { record?: Partial<UpdateRecord>; install?: SelfInstall; current
 		onHold: () => {},
 		relayUp: true,
 		restarts: 0,
+		saveFails: false,
 		sent: [] as UpdateStateFrame[],
 	};
 	const timers: { at: number; fn: () => void; off: boolean }[] = [];
@@ -70,6 +71,7 @@ function rig(o: { record?: Partial<UpdateRecord>; install?: SelfInstall; current
 		offHere: () => world.off,
 		read: () => world.record,
 		save: (record) => {
+			if (world.saveFails) throw new Error("disk full");
 			world.record = record;
 		},
 		hold: (until) => {
@@ -341,6 +343,37 @@ describe("a failed update", () => {
 		expect(r.world.restarts).toBe(0);
 	});
 
+	test("an install that throws is a failed one: the runner takes commands again and tries later", async () => {
+		const r = rig();
+		r.world.duringApply = () => {
+			throw new Error("disk full");
+		};
+		await r.up(true);
+		await r.pass(FIRST_CHECK_MS);
+		expect(r.updater.installing()).toBe(false);
+		expect(r.held()).toBe(false);
+		expect(r.world.sent.at(-1)).toMatchObject({ state: "failed", reason: "install" });
+		r.world.duringApply = () => {};
+		await r.pass(HOUR + TICK_MS);
+		expect(r.world.applied).toHaveLength(2);
+		expect(r.world.restarts).toBe(1);
+	});
+
+	test("a store that cannot be written never leaves the runner refusing commands, and an install that is in restarts", async () => {
+		const r = rig();
+		await r.up(true);
+		r.world.saveFails = true;
+		await r.pass(FIRST_CHECK_MS);
+		expect(r.updater.installing()).toBe(false);
+		const late = rig();
+		late.world.duringApply = () => {
+			late.world.saveFails = true;
+		};
+		await late.up(true);
+		await late.pass(FIRST_CHECK_MS);
+		expect(late.world.restarts).toBe(1);
+	});
+
 	test("Update now tries at once", async () => {
 		const r = rig();
 		r.world.applyAnswer = fails;
@@ -403,6 +436,15 @@ describe("proving a new version", () => {
 		const plain = rig();
 		await plain.updater.start();
 		expect(await plain.updater.refused()).toBe(false);
+	});
+
+	test("a rollback that throws leaves this version running too", async () => {
+		const r = updated(MAX_STARTS);
+		r.world.duringApply = () => {
+			throw new Error("disk full");
+		};
+		expect(await r.updater.start()).toBe(false);
+		expect(r.updater.installing()).toBe(false);
 	});
 
 	test("a rollback that fails leaves this version running", async () => {

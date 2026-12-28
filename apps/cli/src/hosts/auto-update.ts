@@ -1,4 +1,4 @@
-import type { Result } from "@delacour/warden-types/result";
+import type { AsyncResult, Result } from "@delacour/warden-types/result";
 import type { SelfInstall, SelfUpdateFailure, SupportedInstall } from "../update/self-update";
 import { compareVersions } from "../update/version";
 import type { RelayPolicy, UpdateReason, UpdateState, UpdateStateFrame } from "./relay-protocol";
@@ -164,6 +164,24 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 		return emptying() ? d.inUse("members") : commands.claims > 0 || d.inUse("anyone");
 	};
 
+	/** `deps.apply`, where a throw (a full disk, say) is a failed install too: `busy` must never outlive it. */
+	const apply = async (how: SupportedInstall, version: string): AsyncResult<void, SelfUpdateFailure> => {
+		try {
+			return await d.apply(how, version);
+		} catch (e) {
+			return { success: false, error: { reason: "install", message: e instanceof Error ? e.message : String(e) } };
+		}
+	};
+
+	/** The binary was replaced: a record that cannot be written must not stop the restart. */
+	const saveInstalled = (patch: Partial<UpdateRecord>) => {
+		try {
+			save(patch);
+		} catch (e) {
+			d.log(`could not write down the update: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	};
+
 	const install = async (how: SupportedInstall, version: string) => {
 		d.hold(d.now() + INSTALL_HOLD_MS);
 		holding = true;
@@ -172,13 +190,13 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 			setHold(emptying());
 			return;
 		}
-		busy = true;
 		report("installing");
+		busy = true;
 		d.log(`updating ${d.current} → ${version}`);
-		const done = await d.apply(how, version);
+		const done = await apply(how, version);
 		if (done.success) {
 			const pending = { from: d.current, to: version, starts: 0 };
-			save({ pending, asked: false, waitingSince: null, failures: 0, retryAt: null });
+			saveInstalled({ pending, asked: false, waitingSince: null, failures: 0, retryAt: null });
 			d.log(`installed ${version}; restarting`);
 			// `busy` stays set: nothing may start on a binary that was replaced
 			d.restart();
@@ -259,13 +277,13 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 		if (pending === null || d.install.kind === "unsupported") return false;
 		d.log(`${pending.to} cannot reach the relay: going back to ${pending.from}`);
 		busy = true;
-		const back = await d.apply(d.install, pending.from);
+		const back = await apply(d.install, pending.from);
 		if (!back.success) {
 			busy = false;
 			d.log(`could not go back to ${pending.from}: ${back.error.message}`);
 			return false;
 		}
-		save({ pending: null, bad: pending.to, state: "failed", reason: "rolled-back", waitingSince: null });
+		saveInstalled({ pending: null, bad: pending.to, state: "failed", reason: "rolled-back", waitingSince: null });
 		return true;
 	};
 

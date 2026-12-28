@@ -154,6 +154,14 @@ async function replace(
 	return ok(undefined);
 }
 
+/** Leftovers in the temp directory are not a reason to call a finished install a failed one. */
+function dropStaged(dir: string): void {
+	try {
+		rmSync(join(dir, "warden"), { force: true });
+		rmdirSync(dir);
+	} catch {}
+}
+
 /** Replace this warden with `version`. A failure before the last step has changed nothing on the Mac. */
 export async function installVersion(
 	deps: SelfUpdateDeps,
@@ -164,9 +172,10 @@ export async function installVersion(
 	if (!registry.success) return failure("registry-unreachable", registry.error);
 	const bytes = await download(deps, registry.data, version);
 	if (!bytes.success) return bytes;
-	const dir = mkdtempSync(join(tmpdir(), "warden-self-update-"));
-	const staged = join(dir, "warden");
+	let dir: string | undefined;
 	try {
+		dir = mkdtempSync(join(tmpdir(), "warden-self-update-"));
+		const staged = join(dir, "warden");
 		writeFileSync(staged, bytes.data);
 		chmodSync(staged, 0o755);
 		const flight = await deps.exec([staged, ...PREFLIGHT_ARGS], { timeoutMs: PREFLIGHT_TIMEOUT_MS });
@@ -177,7 +186,6 @@ export async function installVersion(
 	} catch (e) {
 		return failure("install", e instanceof Error ? e.message : String(e));
 	} finally {
-		rmSync(staged, { force: true });
-		rmdirSync(dir);
+		if (dir !== undefined) dropStaged(dir);
 	}
 }
