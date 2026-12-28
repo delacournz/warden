@@ -374,7 +374,7 @@ describe("steadyStat", () => {
 		const r = rig();
 		const first = r.stat();
 		r.reads[0]?.reject(new Error("no store"));
-		expect(first).rejects.toThrow("no store");
+		await expect(first).rejects.toThrow("no store");
 	});
 
 	test("figures read within the wait are the ones sent, and the wait is cancelled", async () => {
