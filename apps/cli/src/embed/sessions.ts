@@ -30,8 +30,10 @@ export type EmbedDeps = {
 	idleMs?: number;
 	/** how long to look for the lease's end after the stream closed by itself, before calling it failed (default 1000) */
 	eofGraceMs?: number;
-	/** the most a session's teardown may take (default 1000) */
+	/** the most a session's teardown may take before its driver closes (default 1000) */
 	closeWaitMs?: number;
+	/** the most the driver's close may take: in-process on Android it puts the device's settings back (default 10 000) */
+	driverWaitMs?: number;
 };
 
 const FPS = 60;
@@ -135,6 +137,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 	const tickMs = deps.tickMs ?? 500;
 	const idleMs = deps.idleMs ?? 10_000;
 	const closeWaitMs = deps.closeWaitMs ?? 1_000;
+	const driverWaitMs = deps.driverWaitMs ?? 10_000;
 	const sessions = new Map<string, Session>();
 	const opening = new Set<Promise<unknown>>();
 	const closing = new Set<Promise<void>>();
@@ -149,7 +152,10 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 	 */
 	const mayStop = (session: Session) => session.parts.opened?.encoder === "own" || (!session.eof && isHolder(session));
 
-	/** Each step has its own share of `closeWaitMs`, so an input that hangs never keeps the encoder running. */
+	/**
+	 * Each step has its own share of `closeWaitMs`, so an input that hangs never keeps the encoder running. The driver's
+	 * close gets longer: the process may exit after it, and what it did not put back by then stays on the device.
+	 */
 	const dismantle = async (session: Session): Promise<void> => {
 		const { driver, opened, stream, units, input } = session.parts;
 		units?.close();
@@ -158,7 +164,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 			atMost(closeWaitMs / 2, input?.end()),
 			atMost(closeWaitMs / 2, stream !== undefined && mayStop(session) ? stream.stop() : undefined),
 		]);
-		await atMost(closeWaitMs / 4, Promise.all([opened?.close(), driver?.close()]));
+		await Promise.all([atMost(closeWaitMs / 4, opened?.close()), atMost(driverWaitMs, driver?.close())]);
 	};
 
 	const teardown = (session: Session): Promise<void> => {
