@@ -4,7 +4,7 @@
 # `warden view`). The ssh / tailnet way is remote-host.yml.
 #
 # The golden simulator of `profile` is built before the runner goes online (measured 7 to 10 minutes on a hosted
-# runner), so the first claim takes seconds. Left to the first claim, that claim waits those minutes on a Mac whose
+# runner), so the first claim does not wait for it. Left to the first claim, that claim waits those minutes on a Mac whose
 # CoreSimulator is at its slowest. Empty `profile` = skip it.
 #
 # Before each run (a code works once, for 15 minutes):
@@ -56,7 +56,8 @@ concurrency:
 jobs:
   runner:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 130
+    # 120 min online at most, plus the install and the golden build before it
+    timeout-minutes: 150
     # bash with -eo pipefail: a failing command in a pipe into `scrub` fails its step
     defaults:
       run:
