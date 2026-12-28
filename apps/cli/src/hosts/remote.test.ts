@@ -45,6 +45,7 @@ describe("resolveHost: a name with no local record", () => {
 		expect(r.data.host.relay).toEqual({
 			apiUrl: "https://api.warden.test",
 			hostId: "h-mini",
+			runner: "mini",
 			relayUrl: "wss://relay.warden.test",
 		});
 		expect(getHost(ctx.store(), "mini")?.relay?.hostId).toBe("h-mini");

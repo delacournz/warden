@@ -49,7 +49,7 @@ warden host doctor           # no name: this runner
 
 `warden host doctor` with no name checks the enrollment and the credential file's mode, the uplink (when it last sent a status report: more than 60 seconds ago fails, since the relay then shows the runner offline; none yet is a warning), and on macOS that the LaunchAgent is running. Any of those failing exits 1. A LaunchAgent that is not installed is only a warning, because a runner enrolled with `--no-service` runs `warden host uplink` by hand. It also warns, without failing, about what takes a runner offline unseen: the Mac goes to sleep, automatic login is off (after a restart nobody is logged in, so the service cannot start), and Remote Login is on (an enrolled runner needs no inbound ssh).
 
-To take the Mac out, run `warden host unenroll` on it. That stops and removes the service and deletes the credential and the enrollment record, **on this Mac only**: the runner stays listed in the web app until an owner or admin removes it there.
+To take the Mac out, run `warden host unenroll` on it. That stops and removes the service and deletes the credential and the enrollment record, **on this Mac only**: the runner stays listed in the web app until an owner or admin removes it there. To enroll the Mac again, for example to make it Tailscale only, use the same name: laptops that used it before switch to the new runner on their next command and print `was enrolled again: using the new runner`.
 
 ### Who can do what on the Mac
 

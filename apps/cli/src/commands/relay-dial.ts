@@ -16,6 +16,8 @@ type DialFlags = {
 	organization?: string;
 };
 
+type DialTarget = { apiUrl: string; hostId: string; relayUrl?: string | undefined; network?: "tailnet" };
+
 async function fail(failure: RelayFailure): Promise<number> {
 	const { relayFailureLine } = await import("../hosts/relay-dial");
 	process.stderr.write(relayFailureLine(failure));
@@ -28,7 +30,7 @@ async function fail(failure: RelayFailure): Promise<number> {
  */
 async function relayUrlFor(
 	ctx: CommandContext,
-	flags: DialFlags & { hostId: string },
+	flags: { relayUrl?: string | undefined; hostId: string },
 	api: import("../remote/api").WardenApi
 ): Promise<Result<string, RelayFailure>> {
 	if (flags.relayUrl !== undefined) return ok(flags.relayUrl);
@@ -60,6 +62,8 @@ async function relayUrlFor(
  * `host add --cloud` dials before it records the host. The dial goes to `--relay-url` (the runner's relay service),
  * never to `--api`, which is only asked for that address when the record predates it. A runner that takes laptops over
  * Tailscale only (`--network`, or what a local record of it says by now) is dialled there (`hosts/direct-dial.ts`).
+ * A runner that is gone, with its name enrolled again in the same organization, is dialled as the new one, once and only
+ * while nothing was sent or printed (`hosts/runner-replaced.ts`).
  */
 async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): Promise<number> {
 	if (flags.api === undefined || flags.hostId === undefined) {
@@ -70,9 +74,10 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 		{ dialThroughRelay, dialUrl, relayFailureLine, StdinFeed, RELAY_FAILED },
 		{ laptopMachineId },
 		{ dialDirect, dialRunner },
-		{ ticketSource },
+		{ dropTicket, ticketSource },
 		{ knownNetwork, learnNetwork },
 		{ LAPTOP_TAILSCALE_BINARIES, tailnetIp },
+		{ adoptReplacement, replacementOf },
 	] = await Promise.all([
 		import("../remote/session"),
 		import("../hosts/relay-dial"),
@@ -81,6 +86,7 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 		import("../hosts/direct-tickets"),
 		import("../hosts/runner-network"),
 		import("../hosts/tailscale"),
+		import("../hosts/runner-replaced"),
 	]);
 	const pin = {
 		...(flags.account !== undefined ? { account: flags.account } : {}),
@@ -93,8 +99,7 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 	const authed = authedApi(ctx, pin);
 	if (!authed.success) return fail({ kind: "session" });
 	const { api } = authed.data;
-	const { hostId } = flags;
-	const runner = { apiUrl: flags.api, hostId };
+	const pinned = { apiUrl: flags.api, hostId: flags.hostId };
 	const machine = laptopMachineId(ctx);
 	const organization = a.organization !== undefined ? { organization: a.organization } : {};
 	const stdin = new StdinFeed(Bun.stdin.stream());
@@ -103,34 +108,51 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 		out: (chunk: Uint8Array) => void process.stdout.write(chunk),
 		err: (chunk: Uint8Array) => void process.stderr.write(chunk),
 	};
-	const end = await dialRunner({
-		// a parent that runs many commands may still hold the record as it was when it started
-		network: knownNetwork(ctx.store(), runner) ?? (flags.network === "tailnet" ? "tailnet" : "any"),
-		learned: (network) => learnNetwork(ctx.store(), runner, network),
-		relay: async () => {
-			const refused = (failure: RelayFailure) => ({ code: RELAY_FAILED, failure, untouched: true });
-			const relayUrl = await relayUrlFor(ctx, { ...flags, hostId }, api);
-			if (!relayUrl.success) return refused(relayUrl.error);
-			const url = dialUrl(relayUrl.data, hostId);
-			if (!url.success) return refused({ kind: "bad-relay-url", why: url.error });
-			return dialThroughRelay({ ...io, ...organization, url: url.data, token, machine }, stdin);
-		},
-		direct: () =>
-			dialDirect(
-				{
-					...io,
-					lookup: () => tailnetIp(ctx.exec, LAPTOP_TAILSCALE_BINARIES),
-					tickets: ticketSource({
-						env: ctx.env,
-						api,
-						hostId,
-						holder: { apiUrl: authed.data.apiUrl, token, ...organization, machine },
-						now: () => ctx.now(),
-					}),
-				},
-				stdin
-			),
-	});
+	const dial = ({ apiUrl, hostId, relayUrl: known, network }: DialTarget) => {
+		const runner = { apiUrl, hostId };
+		return dialRunner({
+			// a parent that runs many commands may still hold the record as it was when it started
+			network: knownNetwork(ctx.store(), runner) ?? network ?? "any",
+			learned: (network) => learnNetwork(ctx.store(), runner, network),
+			relay: async () => {
+				const refused = (failure: RelayFailure) => ({ code: RELAY_FAILED, failure, untouched: true });
+				const relayUrl = await relayUrlFor(ctx, { relayUrl: known, hostId }, api);
+				if (!relayUrl.success) return refused(relayUrl.error);
+				const url = dialUrl(relayUrl.data, hostId);
+				if (!url.success) return refused({ kind: "bad-relay-url", why: url.error });
+				return dialThroughRelay({ ...io, ...organization, url: url.data, token, machine }, stdin);
+			},
+			direct: () =>
+				dialDirect(
+					{
+						...io,
+						lookup: () => tailnetIp(ctx.exec, LAPTOP_TAILSCALE_BINARIES),
+						tickets: ticketSource({
+							env: ctx.env,
+							api,
+							hostId,
+							holder: { apiUrl: authed.data.apiUrl, token, ...organization, machine },
+							now: () => ctx.now(),
+						}),
+					},
+					stdin
+				),
+		});
+	};
+	const network: Pick<DialTarget, "network"> = flags.network === "tailnet" ? { network: "tailnet" } : {};
+	// a parent that runs many commands may still hold the id from before the runner was enrolled again
+	const target = replacementOf(ctx.store(), pinned) ?? { ...pinned, relayUrl: flags.relayUrl, ...network };
+	let end = await dial(target);
+	if (end.failure?.kind === "no-access" && end.untouched && authed.data.apiUrl === target.apiUrl) {
+		const listed = await api.listHosts();
+		const runners = listed.success ? listed.data : [];
+		const moved = adoptReplacement(ctx.store(), target, { organization: authed.data.organization, runners });
+		if (moved !== undefined) {
+			dropTicket(ctx.env, target.hostId);
+			process.stderr.write(`${moved.name} was enrolled again: using the new runner\n`);
+			end = await dial(moved.relay);
+		}
+	}
 	if (end.failure !== undefined) process.stderr.write(relayFailureLine(end.failure));
 	return end.code;
 }

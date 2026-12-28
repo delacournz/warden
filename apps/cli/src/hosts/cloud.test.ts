@@ -30,14 +30,14 @@ describe("cloudRecord", () => {
 		expect(cloudRecord("ci", host, { apiUrl: "https://api", account: "work", organization: "org1" }, 5)).toEqual({
 			name: "ci",
 			ssh: { hostname: "relay" },
-			relay: { apiUrl: "https://api", hostId: "h1", account: "work", organization: "org1" },
+			relay: { apiUrl: "https://api", hostId: "h1", runner: "mini", account: "work", organization: "org1" },
 			expiresAt: 9_000,
 			addedAt: 5,
 		});
 		expect(cloudRecord("ci", hosts[1] as RelayHost, { apiUrl: "https://api" }, 5)).toEqual({
 			name: "ci",
 			ssh: { hostname: "relay" },
-			relay: { apiUrl: "https://api", hostId: "h2" },
+			relay: { apiUrl: "https://api", hostId: "h2", runner: "studio" },
 			addedAt: 5,
 		});
 	});
@@ -47,6 +47,7 @@ describe("cloudRecord", () => {
 		expect(cloudRecord("mini", host, { apiUrl: "https://api" }, 5).relay).toEqual({
 			apiUrl: "https://api",
 			hostId: "h9",
+			runner: "mini",
 			network: "tailnet",
 		});
 	});
@@ -56,6 +57,7 @@ describe("cloudRecord", () => {
 		expect(cloudRecord("mini", host, { apiUrl: "https://api" }, 5).relay).toEqual({
 			apiUrl: "https://api",
 			hostId: "h9",
+			runner: "mini",
 			relayUrl: "wss://relay.test",
 		});
 	});

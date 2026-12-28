@@ -14,7 +14,8 @@ export type SshTarget = { user?: string; hostname: string; port?: number };
  * the API that lists it, the host's id there, the relay service that carries its dials (`relayUrl`, from the API's
  * listing; a record written before it existed has none and is looked up again), and the `warden login` account (and
  * org) whose session dials it. `network: "tailnet"` = the runner takes laptops over Tailscale only, as last seen: a dial
- * that finds it changed updates it.
+ * that finds it changed updates it. `runner` is the runner's own name (the local one may differ; an older record has
+ * none). `replaced` is the id this record had before its Mac was enrolled again under the same name.
  */
 export type HostRelay = {
 	apiUrl: string;
@@ -23,6 +24,8 @@ export type HostRelay = {
 	account?: string;
 	organization?: string;
 	network?: "tailnet";
+	runner?: string;
+	replaced?: string;
 };
 
 /**

@@ -20,7 +20,17 @@ afterEach(() => {
 
 type Mint = { status: number; body: Record<string, unknown> };
 
-function setup(o: { mint: Mint; tailscale: string; relay: "direct-only" | "runs"; network?: "tailnet" }) {
+type Setup = {
+	mint: Mint;
+	tailscale: string;
+	relay: "direct-only" | "runs";
+	network?: "tailnet";
+	/** `h1` is no longer a runner here; `GET /v1/hosts` lists these */
+	replaced?: Record<string, unknown>[];
+	organization?: string;
+};
+
+function setup(o: Setup) {
 	const calls: { path: string; auth: string | null; machine: string | null }[] = [];
 	const server = Bun.serve({
 		port: 0,
@@ -32,12 +42,22 @@ function setup(o: { mint: Mint; tailscale: string; relay: "direct-only" | "runs"
 				auth: req.headers.get("authorization"),
 				machine: req.headers.get("x-warden-machine"),
 			});
-			if (pathname.endsWith("/dial")) return s.upgrade(req) ? undefined : new Response(null, { status: 400 });
+			const gone = o.replaced !== undefined && pathname.includes("/h1/");
+			if (pathname === "/v1/hosts") {
+				const relayUrl = `ws://127.0.0.1:${s.port}`;
+				return Response.json((o.replaced ?? []).map((h) => ({ relayUrl, ...h })));
+			}
+			if (pathname.endsWith("/dial")) {
+				return s.upgrade(req, { data: { gone } }) ? undefined : new Response(null, { status: 400 });
+			}
+			if (gone) return Response.json({ success: false, error: "x", code: "HOST_NOT_FOUND" }, { status: 404 });
 			return Response.json(o.mint.body, { status: o.mint.status });
 		},
 		websocket: {
+			data: { gone: false },
 			message: (ws, data) => {
 				if (typeof data !== "string" || !data.includes('"open"')) return;
+				if (ws.data.gone) return void ws.send(JSON.stringify({ t: "error", code: "HOST_UNKNOWN", message: "x" }));
 				const refused = { t: "error", code: "HOST_DIRECT_ONLY", message: "x" };
 				ws.send(JSON.stringify(o.relay === "runs" ? { t: "exit", code: 4 } : refused));
 			},
@@ -58,10 +78,13 @@ function setup(o: { mint: Mint; tailscale: string; relay: "direct-only" | "runs"
 		hostId: "h1",
 		relayUrl: `ws://127.0.0.1:${server.port}`,
 		...(o.network ? { network: o.network } : {}),
+		...(o.organization ? { organization: o.organization } : {}),
 	};
 	putHost(ctx.db, { name: "mini", ssh: { hostname: "relay" }, relay, addedAt: 1 });
 	const run = async () => {
-		const argv = ["__relay-dial", "--api", api, "--host-id", "h1", "--relay-url", relay.relayUrl, "--", "warden", "ls"];
+		const org = o.organization ? ["--organization", o.organization] : [];
+		const pinned = ["--api", api, "--host-id", "h1", "--relay-url", relay.relayUrl, ...org];
+		const argv = ["__relay-dial", ...pinned, "--", "warden", "ls"];
 		const proc = Bun.spawn([process.execPath, CLI, ...argv], {
 			env: {
 				HOME: wardenHome(ctx.env),
@@ -83,7 +106,12 @@ function setup(o: { mint: Mint; tailscale: string; relay: "direct-only" | "runs"
 		]);
 		return { code, text: out + err };
 	};
-	return { calls, run, network: () => getHost(ctx.db, "mini")?.relay?.network };
+	return {
+		calls,
+		run,
+		network: () => getHost(ctx.db, "mini")?.relay?.network,
+		id: () => getHost(ctx.db, "mini")?.relay?.hostId,
+	};
 }
 
 const minted: Mint = {
@@ -124,5 +152,46 @@ describe("warden __relay-dial and Tailscale-only runners", () => {
 		expect((await h.run()).code).toBe(4);
 		expect(h.calls.map((c) => c.path)).toEqual(["/v1/hosts/h1/direct-tickets", "/v1/hosts/h1/dial"]);
 		expect(h.network()).toBeUndefined();
+	}, 20_000);
+});
+
+describe("warden __relay-dial and a runner enrolled again under its name", () => {
+	const again = { id: "h2", name: "mini", status: "online" };
+	const base = { mint: notDirect, tailscale: "exit 1", relay: "runs", organization: "org1" } as const;
+
+	test("runs on the new runner, says so once, and the next command goes straight there", async () => {
+		const h = setup({ ...base, replaced: [again] });
+		const first = await h.run();
+		expect(first.code).toBe(4);
+		expect(first.text).toContain("mini was enrolled again: using the new runner");
+		expect(first.text).not.toContain("relay[no-access]");
+		expect(h.calls.map((c) => c.path)).toEqual(["/v1/hosts/h1/dial", "/v1/hosts", "/v1/hosts/h2/dial"]);
+		expect(h.id()).toBe("h2");
+		h.calls.length = 0;
+		// `run` still passes the old id, as a long-running command would
+		const next = await h.run();
+		expect(next.code).toBe(4);
+		expect(next.text).not.toContain("enrolled again");
+		expect(h.calls.map((c) => c.path)).toEqual(["/v1/hosts/h2/dial"]);
+	}, 20_000);
+
+	test("from the relay to Tailscale only: never dials the new one through the relay", async () => {
+		const h = setup({ ...base, mint: minted, replaced: [{ ...again, network: "tailnet" }] });
+		expect((await h.run()).text).toContain("relay[tailnet-down]");
+		expect(h.calls.map((c) => c.path)).toEqual(["/v1/hosts/h1/dial", "/v1/hosts", "/v1/hosts/h2/direct-tickets"]);
+	}, 20_000);
+
+	test("a Tailscale only runner that was replaced", async () => {
+		const h = setup({ ...base, network: "tailnet", replaced: [again] });
+		expect((await h.run()).code).toBe(4);
+		expect(h.calls.map((c) => c.path)).toEqual(["/v1/hosts/h1/direct-tickets", "/v1/hosts", "/v1/hosts/h2/dial"]);
+	}, 20_000);
+
+	test("access really is gone: the same failure as before", async () => {
+		const h = setup({ ...base, replaced: [{ ...again, name: "studio" }] });
+		const r = await h.run();
+		expect(r.code).toBe(255);
+		expect(r.text).toContain("relay[no-access]: no such runner, or you do not have access");
+		expect(h.id()).toBe("h1");
 	}, 20_000);
 });
