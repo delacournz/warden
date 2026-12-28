@@ -122,7 +122,10 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	};
 	try {
 		const outcome = await runUplink(options);
-		if (restarting) return RESTART_EXIT;
+		// the uplink can end while npm or bun is still replacing the files: launchd kills what this process leaves behind
+		updater.stop();
+		await updater.settled();
+		if (restarting && outcome.kind === "stopped") return RESTART_EXIT;
 		if (blamesVersion(outcome) && (await updater.refused())) return RESTART_EXIT;
 		if (outcome.kind !== "stopped") reportError(ctx, SCOPE, outcome.message);
 		return 0;

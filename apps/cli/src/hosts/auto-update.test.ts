@@ -32,7 +32,7 @@ function rig(o: { record?: Partial<UpdateRecord>; install?: SelfInstall; current
 		checks: 0,
 		applied: [] as string[],
 		applyAnswer: ok(undefined) as Result<void, SelfUpdateFailure>,
-		duringApply: () => {},
+		duringApply: (): void | Promise<void> => {},
 		anyone: false,
 		members: false,
 		commands: { claims: 0, others: 0 },
@@ -64,7 +64,7 @@ function rig(o: { record?: Partial<UpdateRecord>; install?: SelfInstall; current
 		},
 		apply: async (_install, version) => {
 			world.applied.push(version);
-			world.duringApply();
+			await world.duringApply();
 			return world.applyAnswer;
 		},
 		inUse: (who) => (who === "anyone" ? world.anyone || world.members : world.members),
@@ -438,6 +438,12 @@ describe("proving a new version", () => {
 		expect(await plain.updater.refused()).toBe(false);
 	});
 
+	test("a relay that refuses while the update is still going in does not undo it: it never ran", async () => {
+		const r = rig({ record: { pending: { from: "1.0.0", to: "1.1.0", starts: 0 } } });
+		expect(await r.updater.refused()).toBe(false);
+		expect(r.world.applied).toEqual([]);
+	});
+
 	test("a rollback that throws leaves this version running too", async () => {
 		const r = updated(MAX_STARTS);
 		r.world.duringApply = () => {
@@ -452,6 +458,36 @@ describe("proving a new version", () => {
 		r.world.applyAnswer = { success: false, error: { reason: "registry-unreachable", message: "x" } };
 		expect(await r.updater.start()).toBe(false);
 		expect(r.updater.installing()).toBe(false);
+	});
+});
+
+describe("ending the process", () => {
+	test("settled waits for the install that is running, its record included", async () => {
+		const r = rig();
+		const gate = Promise.withResolvers<void>();
+		r.world.duringApply = () => gate.promise;
+		await r.up(true);
+		await r.pass(FIRST_CHECK_MS);
+		r.updater.stop();
+		let over = false;
+		const settled = r.updater.settled().then(() => {
+			over = true;
+		});
+		await r.settle();
+		expect(over).toBe(false);
+		gate.resolve();
+		await settled;
+		expect(r.world.record.pending).toMatchObject({ to: "1.1.0" });
+	});
+
+	test("with no install running it is settled at once, and none starts after stop", async () => {
+		const r = rig();
+		await r.up(true);
+		r.updater.updateNow();
+		r.updater.stop();
+		await r.updater.settled();
+		await r.settle();
+		expect(r.world.applied).toEqual([]);
 	});
 });
 

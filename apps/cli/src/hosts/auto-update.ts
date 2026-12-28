@@ -81,6 +81,8 @@ export type AutoUpdater = {
 	claimed: () => void;
 	/** a new command may not start: the binary is being replaced */
 	installing: () => boolean;
+	/** no install or rollback is running: ending the process during one can leave half of a global install behind */
+	settled: () => Promise<void>;
 	stop: () => void;
 };
 
@@ -93,6 +95,7 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 	let link: UpdateLink | undefined;
 	let sent = "";
 	let nextCheckAt = d.now() + FIRST_CHECK_MS;
+	let replacing: Promise<void> = Promise.resolve();
 	let cancelTick = () => {};
 	let cancelProof = () => {};
 
@@ -164,6 +167,17 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 		return emptying() ? d.inUse("members") : commands.claims > 0 || d.inUse("anyone");
 	};
 
+	/** Run `job`, which replaces the binary, as what {@link AutoUpdater.settled} waits for. */
+	const whole = async <T>(job: () => Promise<T>): Promise<T> => {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		replacing = promise;
+		try {
+			return await job();
+		} finally {
+			resolve();
+		}
+	};
+
 	/** `deps.apply`, where a throw (a full disk, say) is a failed install too: `busy` must never outlive it. */
 	const apply = async (how: SupportedInstall, version: string): AsyncResult<void, SelfUpdateFailure> => {
 		try {
@@ -183,6 +197,7 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 	};
 
 	const install = async (how: SupportedInstall, version: string) => {
+		if (stopped) return;
 		d.hold(d.now() + INSTALL_HOLD_MS);
 		holding = true;
 		// asked again behind the hold: a claim may have come in since
@@ -236,7 +251,8 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 		setHold(wanted && emptying());
 		const version = newer();
 		if (wanted && version !== undefined && d.install.kind !== "unsupported" && !inUse()) {
-			await install(d.install, version);
+			const how = d.install;
+			await whole(() => install(how, version));
 		}
 	};
 
@@ -289,9 +305,13 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 
 	const prove = async () => {
 		if (stopped || record.pending === null) return;
-		if ((await d.relayUp()) && record.pending !== null && (await rollBack())) {
-			d.restart();
-			return;
+		if ((await d.relayUp()) && !stopped && record.pending !== null) {
+			const back = await whole(async () => {
+				const done = await rollBack();
+				if (done) d.restart();
+				return done;
+			});
+			if (back) return;
 		}
 		if (!stopped) cancelProof = d.schedule(() => void prove(), PROVE_MS);
 	};
@@ -323,7 +343,7 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 			cancelProof();
 			save({ pending: null, state: "current", reason: null });
 		},
-		refused: async () => record.pending !== null && (await rollBack()),
+		refused: async () => record.pending?.to === d.current && (await rollBack()),
 		policy: (policy) => {
 			auto = policy.autoUpdate;
 			void step();
@@ -341,6 +361,7 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 			void step();
 		},
 		installing: () => busy,
+		settled: () => replacing,
 		stop: () => {
 			stopped = true;
 			cancelTick();

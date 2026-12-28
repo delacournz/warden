@@ -778,6 +778,7 @@ describe("a runner that updates itself", () => {
 			updateNow: () => calls.push("now"),
 			claimed: () => calls.push("claimed"),
 			installing: () => state.installing,
+			settled: async () => {},
 			stop: () => calls.push("stop"),
 		};
 		return { updater, calls, state };
