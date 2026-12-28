@@ -885,6 +885,22 @@ describe("stopHelper", () => {
 		expect(existsSync(socketPath)).toBe(false);
 		expect(readState(c, UDID).helper).toBeUndefined();
 	});
+
+	test("a helper that outlives its SIGTERM is waited for ≤ 2.5 s in all, not until it exits", async () => {
+		const { c, s, socketPath } = setup();
+		mkdirSync(join(socketPath, ".."), { recursive: true });
+		writeFileSync(socketPath, "");
+		s.alive.add(4242);
+		writeState(c, UDID, { generation: 0, updatedAt: 0, helper: { pid: 4242, socket: socketPath } });
+		const outcome = await stopHelper(c, UDID, {
+			deps: { ...s.deps, kill: (pid, signal) => s.kills.push([pid, signal]) },
+		});
+		expect(outcome).toEqual({ stopped: true, how: "sigterm" });
+		expect(s.kills).toEqual([[4242, "SIGTERM"]]);
+		expect(s.clock.t - 1_000_000).toBeGreaterThan(SHUTDOWN_WAIT_MS);
+		expect(s.clock.t - 1_000_000).toBeLessThanOrEqual(2500);
+		expect(existsSync(socketPath)).toBe(false);
+	});
 });
 
 describe("pid identity before a signal (14-4)", () => {
