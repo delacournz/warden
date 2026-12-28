@@ -1,0 +1,143 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { openStore } from "@delacour/warden-core/store";
+import type { Owner } from "@delacour/warden-core/types";
+import { type TestContext, testContext } from "../testing";
+import { saveEnrollment, writeCredential } from "./enroll-store";
+import { savePolicy } from "./policy";
+import { NO_RECORD, saveUpdateRecord, updatesOffHere } from "./update-record";
+import { describeUpdates, hostAutoUpdate, macInUse, timedFetch, uplinkPreflight } from "./update-run";
+import { hostToken } from "./uplink-run";
+
+const ctxs: TestContext[] = [];
+afterEach(() => {
+	for (const c of ctxs.splice(0)) c.cleanup();
+});
+
+function ctx(enrolled = true): TestContext {
+	const c = testContext([]);
+	ctxs.push(c);
+	if (!enrolled) return c;
+	writeCredential(c.env, "whc_secret");
+	const pin = { hostId: "h1", organizationId: "o1", apiUrl: "https://api.example", relayUrl: "wss://relay.example" };
+	saveEnrollment(c, { ...pin, enrolledAt: 1 });
+	return c;
+}
+
+const member: Owner = { kind: "host", machineId: "m", user: "u", org: "o1" };
+const overSsh: Owner = { kind: "host", machineId: "m", user: "u" };
+
+describe("macInUse", () => {
+	const lease = (owner: Owner, heartbeatAt: number) => ({
+		listLeases: () => [
+			{
+				id: "l1",
+				resource: { kind: "device" as const, platform: "ios" as const, id: "U", name: "iPhone" },
+				owner,
+				acquiredAt: 0,
+				heartbeatAt,
+				ttlMs: 90_000,
+			},
+		],
+		listQueue: () => [],
+	});
+
+	test("a member's held device counts for both; a lapsed one for neither", () => {
+		expect(macInUse(lease(member, 1_000), "members", 2_000)).toBe(true);
+		expect(macInUse(lease(member, 1_000), "anyone", 2_000)).toBe(true);
+		expect(macInUse(lease(member, 1_000), "anyone", 500_000)).toBe(false);
+	});
+
+	test("an ssh laptop or the Mac's own user counts as someone, not as a member", () => {
+		expect(macInUse(lease(overSsh, 1_000), "members", 2_000)).toBe(false);
+		expect(macInUse(lease(overSsh, 1_000), "anyone", 2_000)).toBe(true);
+	});
+});
+
+describe("uplinkPreflight", () => {
+	test("an enrolled Mac passes, and the store is left as it was: not migrated, nothing written", () => {
+		const c = ctx();
+		c.db.db.exec("PRAGMA user_version = 1");
+		expect(uplinkPreflight(c, hostToken)).toBe(0);
+		expect(c.db.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(1);
+	});
+
+	test("not enrolled, or no credential: exit 1, and the credential is never printed", () => {
+		expect(uplinkPreflight(ctx(false), hostToken)).toBe(1);
+		const c = ctx();
+		writeCredential(c.env, "");
+		expect(uplinkPreflight(c, hostToken)).toBe(1);
+		expect(c.stderr.join("\n")).not.toContain("whc_");
+	});
+
+	test("no store at all is a failure, and none is made", async () => {
+		const c = ctx();
+		const env = { ...c.env, WARDEN_HOME: join(c.cwd, "elsewhere") };
+		expect(uplinkPreflight({ ...c, env }, hostToken)).toBe(1);
+		expect(await Bun.file(join(env.WARDEN_HOME, "warden.db")).exists()).toBe(false);
+	});
+});
+
+describe("warden host auto-update", () => {
+	test("off sticks, on clears it, status only reads", () => {
+		const c = ctx();
+		expect(hostAutoUpdate(c, "off", {})).toBe(0);
+		expect(updatesOffHere(c.db)).toBe(true);
+		expect(hostAutoUpdate(c, "status", { json: true })).toBe(0);
+		expect(JSON.parse(c.stdout.at(-1) ?? "{}")).toMatchObject({ here: "off", state: "off-on-host" });
+		expect(hostAutoUpdate(c, "on", {})).toBe(0);
+		expect(updatesOffHere(c.db)).toBe(false);
+	});
+
+	test("off hides an older failure's reason: it is not why nothing happens now", () => {
+		const c = ctx();
+		saveUpdateRecord(c.db, { ...NO_RECORD, state: "failed", reason: "rolled-back", latest: "1.1.0" });
+		hostAutoUpdate(c, "off", { json: true });
+		expect(JSON.parse(c.stdout.at(-1) ?? "{}")).toMatchObject({ state: "off-on-host", reason: null });
+	});
+
+	test("shows the web app's setting", () => {
+		const c = ctx();
+		const limits = { maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false };
+		savePolicy(c.db, { t: "policy", ...limits, autoUpdate: false });
+		hostAutoUpdate(c, "status", { json: true });
+		expect(JSON.parse(c.stdout.at(-1) ?? "{}")).toMatchObject({ here: "on", webApp: false });
+	});
+
+	test("another word, or a Mac that is not a runner: exit 1", () => {
+		expect(hostAutoUpdate(ctx(), "maybe", {})).toBe(1);
+		expect(hostAutoUpdate(ctx(false), "off", {})).toBe(1);
+	});
+});
+
+test("a registry that stalls, before or during its answer, is given up on", async () => {
+	const stalled = new ReadableStream({ start: (body) => body.enqueue(new Uint8Array([123])) });
+	const server = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch: (req) => (req.url.endsWith("/body") ? new Response(stalled) : new Promise<Response>(() => {})),
+	});
+	try {
+		const url = `http://127.0.0.1:${server.port}`;
+		await expect(timedFetch(50)(`${url}/headers`)).rejects.toThrow();
+		const answer = await timedFetch(200)(`${url}/body`);
+		await expect(answer.text()).rejects.toThrow();
+	} finally {
+		await server.stop(true);
+	}
+});
+
+test("the record survives a reopened store", () => {
+	const c = ctx();
+	const record = { ...NO_RECORD, latest: "1.1.0", asked: true, pending: { from: "1.0.0", to: "1.1.0", starts: 2 } };
+	saveUpdateRecord(c.db, record);
+	const again = openStore(join(c.cwd, "warden.db"));
+	expect(JSON.parse(again.getMeta("host_update") ?? "{}")).toEqual(record);
+	again.close();
+});
+
+test("describeUpdates: a waiting version is not promised while the web app has updates off", () => {
+	const waiting = { ...NO_RECORD, state: "waiting" as const, latest: "1.1.0" };
+	expect(describeUpdates(waiting, { offHere: false, policy: true })).toContain("installs when nobody uses");
+	expect(describeUpdates(waiting, { offHere: false, policy: false })).toContain("off in the web app");
+});

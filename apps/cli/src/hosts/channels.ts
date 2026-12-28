@@ -3,6 +3,7 @@ import { hostOwnerFromRelay, sameRelayOwner } from "@delacour/warden-core/types"
 import { relayChannelEnv } from "../commands/host-serve";
 import { clearToSend, isBlocked, type Pace, type SendState, type Sleep } from "./relay-flow";
 import { dataFrames, RELAY_LIMITS, type RelayOwner, STREAM, type Stream } from "./relay-protocol";
+import { commandWord } from "./relay-word";
 import { shellQuote } from "./ssh";
 
 /**
@@ -192,6 +193,10 @@ export type ChannelTableOptions = {
 	drainGraceMs?: number;
 	/** the poll while a channel's output waits for leave to be sent (default `Bun.sleep`) */
 	poll?: Sleep;
+	/** why nothing may start now, whoever asks (this warden is being replaced); undefined = go ahead */
+	closed?: () => string | undefined;
+	/** a command started; `word` as {@link commandWord} */
+	onStart?: (word: string) => void;
 };
 
 export type ChannelTable = {
@@ -199,12 +204,15 @@ export type ChannelTable = {
 	refusal: (owner: RelayOwner | undefined, cmd: readonly string[]) => string | undefined;
 	/** start it; throws what the spawn throws */
 	start: (o: ChannelStart) => Channel;
+	/** what runs now: `claim`s, which may only be waiting for a device, and everything else */
+	commands: () => { claims: number; others: number };
 	/** end every channel */
 	endAll: () => void;
 };
 
 export function createChannelTable(o: ChannelTableOptions): ChannelTable {
 	const live = new Set<Channel>();
+	const claims = new Set<Channel>();
 	const sleep = o.poll ?? Bun.sleep;
 
 	const start = ({ owner, cmd, link, env, onExit }: ChannelStart): Channel => {
@@ -246,6 +254,9 @@ export function createChannelTable(o: ChannelTableOptions): ChannelTable {
 			},
 		};
 		live.add(channel);
+		const word = commandWord(cmd);
+		if (word === "claim") claims.add(channel);
+		o.onStart?.(word);
 		const exited = proc.exited.then((code) => {
 			// a process the command left behind (a served driver) must not hold the channel open
 			proc.kill();
@@ -267,6 +278,7 @@ export function createChannelTable(o: ChannelTableOptions): ChannelTable {
 			// nothing is left to send: a channel told to wait after its last frame would never hear `send: true`
 			ended = true;
 			live.delete(channel);
+			claims.delete(channel);
 			onExit(code);
 		});
 		return channel;
@@ -276,6 +288,8 @@ export function createChannelTable(o: ChannelTableOptions): ChannelTable {
 		refusal: (owner, cmd) => {
 			const problem = openProblem(cmd, owner, o.organizationId);
 			if (problem !== undefined) return problem;
+			const closed = o.closed?.();
+			if (closed !== undefined) return closed;
 			if (live.size >= RELAY_LIMITS.maxChannelsPerHost) {
 				return "refused: this runner has no free channel now, try again shortly";
 			}
@@ -284,9 +298,11 @@ export function createChannelTable(o: ChannelTableOptions): ChannelTable {
 			return `refused: you have ${RELAY_LIMITS.maxChannelsPerUser} channels open on this runner already`;
 		},
 		start,
+		commands: () => ({ claims: claims.size, others: live.size - claims.size }),
 		endAll: () => {
 			for (const channel of live) channel.end();
 			live.clear();
+			claims.clear();
 		},
 	};
 }

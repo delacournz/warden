@@ -5,10 +5,12 @@ import { emit } from "../output";
 import type { DirectState } from "./direct-listen";
 import type { EnrollDeps } from "./enroll";
 import { readEnrollment } from "./enroll-store";
-import { readDirectState, readPolicy, readStatSent } from "./policy";
+import { POLICY_META, readDirectState, readPolicy, readStatSent } from "./policy";
 import { STAT_INTERVAL_MS, STAT_MISSED_OFFLINE } from "./relay-protocol";
 import { describeService, type ServiceState, serviceStatus } from "./service";
 import { type TailnetLookup, tailnetIp } from "./tailscale";
+import { policyAutoUpdate, readUpdateRecord, type UpdateRecord, updatesOffHere } from "./update-record";
+import { describeUpdates } from "./update-run";
 
 /**
  * `warden host doctor` with no name, on an enrolled runner: the enrollment, the uplink (its last stat) and, on macOS,
@@ -106,6 +108,13 @@ export function tailnetCheck(only: boolean, found: TailnetLookup, state: DirectS
 	return { name, ok: true, detail: `Tailscale only, listening on ${found.ip}:${state.port}` };
 }
 
+/** The runner's own updates. Never a failure: a runner on an older version still works. */
+export function updatesCheck(record: UpdateRecord, o: { offHere: boolean; policy: boolean | undefined }): DoctorCheck {
+	const detail = describeUpdates(record, o);
+	const stuck = !o.offHere && (record.state === "failed" || record.state === "unsupported");
+	return stuck ? warning("updates", detail) : { name: "updates", ok: true, detail };
+}
+
 /** The LaunchAgent. Not installed is a supported setup (`enroll --no-service`, the uplink run by hand): a warning. */
 function serviceCheck(state: ServiceState): DoctorCheck {
 	if (state.kind === "running") return { name: "service", ok: true, detail: describeService(state) };
@@ -149,6 +158,8 @@ export async function hostLocalDoctor(
 		checks.push(
 			tailnetCheck(readPolicy(store).network === "tailnet", await tailnetIp(ctx.exec), readDirectState(store))
 		);
+		const updates = { offHere: updatesOffHere(store), policy: policyAutoUpdate(store.getMeta(POLICY_META)) };
+		checks.push(updatesCheck(readUpdateRecord(store), updates));
 	}
 	if ((ctx.os ?? process.platform) === "darwin") {
 		if (enrollment !== undefined) {

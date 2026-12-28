@@ -13,6 +13,7 @@ import {
 	type RelayPolicy,
 	STREAM,
 } from "./relay-protocol";
+import { commandWord } from "./relay-word";
 import { DIRECT_PORT_ENV, isTailnetIp, STREAM_TAILNET_ENV, type TailnetLookup } from "./tailscale";
 
 /**
@@ -81,17 +82,6 @@ export type Direct = {
 	/** the uplink is gone: every dial ends and the door closes */
 	close: () => void;
 };
-
-/**
- * The word the relay audits: the warden command after a leading warden binary, as it reads a relayed `open`. Made to
- * fit the frame, because the relay drops one that does not and the dial would hang.
- */
-export function directWord(cmd: readonly string[]): string {
-	const [first = "", next = ""] = cmd;
-	const isBinary = /(^|\/)warden$/.test(first);
-	const word = !isBinary ? first : next === "" || next.startsWith("-") ? "warden" : next;
-	return word.replace(/\s+/g, "_").slice(0, 64) || "-";
-}
 
 type Phase = "opening" | "checking" | "running" | "over";
 
@@ -206,7 +196,7 @@ export function createDirect(o: DirectDeps): Direct {
 		dial.cmd = cmd;
 		deadline(dial);
 		pause(dial, true);
-		control({ t: "direct-check", id: dial.id, ticket: dial.ticket, word: directWord(cmd) });
+		control({ t: "direct-check", id: dial.id, ticket: dial.ticket, word: commandWord(cmd) });
 	};
 
 	const feed = (dial: Dial, channel: Channel, bytes: Uint8Array) => {

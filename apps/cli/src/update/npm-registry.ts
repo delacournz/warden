@@ -40,12 +40,17 @@ async function getJson(fetch: Fetch, url: string, missing: string): AsyncResult<
 	}
 }
 
-/** Version behind `@delacour/warden`'s `latest` dist-tag. */
-export async function latestNpmVersion(fetch: Fetch, registry: string): AsyncResult<string> {
-	const url = `${registry}/${NPM_PACKAGE}/latest`;
+/** Version behind one of `@delacour/warden`'s dist-tags. */
+export async function npmTagVersion(fetch: Fetch, registry: string, tag: "latest" | "alpha"): AsyncResult<string> {
+	const url = `${registry}/${NPM_PACKAGE}/${tag}`;
 	const body = await getJson(fetch, url, `${NPM_PACKAGE} is not published on ${registry}`);
 	if (!body.success) return body;
 	return typeof body.data.version === "string" ? ok(body.data.version) : err(`no version in ${url}`);
+}
+
+/** Version behind `@delacour/warden`'s `latest` dist-tag. */
+export function latestNpmVersion(fetch: Fetch, registry: string): AsyncResult<string> {
+	return npmTagVersion(fetch, registry, "latest");
 }
 
 /** Tarball URL + integrity of `@delacour/warden-<target>@<version>`. The tarball must be served by `registry` itself. */

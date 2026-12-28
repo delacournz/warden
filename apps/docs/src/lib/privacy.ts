@@ -45,7 +45,7 @@ const MAIL = `[${CONTACT}](mailto:${CONTACT})`;
 const HISTORY = `https://github.com/${gitConfig.user}/${gitConfig.repo}/commits/${gitConfig.branch}/apps/docs/src/lib/privacy.ts`;
 
 export const PRIVACY = {
-	updated: "2026-12-20",
+	updated: "2026-12-28",
 	controller: "Delacour Limited",
 	contact: CONTACT,
 	title: "Privacy policy",
@@ -135,7 +135,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 			{
 				what: "A version check and, if you update, a download: your IP address and the package requested",
 				to: "npm, `registry.npmjs.org`, or whichever registry your package manager uses",
-				why: "`warden update` asks the registry for the latest version and downloads it. The check runs only when you run the command.",
+				why: "`warden update` asks the registry for the latest version and downloads it. The check runs only when you run the command, except on a Mac enrolled as an organization runner: its background service, when it can update itself, checks by itself (a minute after connecting, about every six hours, and when a member claims a device) and installs what it finds. `warden host auto-update off` on that Mac stops it.",
 			},
 			{
 				what: "A download of the simulator helper or the device viewer: your IP address and the release asset requested",
@@ -216,9 +216,9 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "To add the Mac to your organization and size how many devices it can run. The server answers with a host credential, saved on that Mac in `~/.warden/hosts/uplink.token`, readable by you only, and never printed. The code works once and expires after 15 minutes. `warden host unenroll` deletes the credential on the Mac; an organization admin removes the runner in the web app.",
 			},
 			{
-				what: "While an enrolled runner is connected (`warden host uplink`): one outbound connection from the Mac to the relay address it was enrolled with, authenticated with its host credential. When it connects it says the protocol version, the warden version, the operating system, the processor type and what it supports. Then it carries the commands your organization's members send to the runner and their output",
+				what: "While an enrolled runner is connected (`warden host uplink`): one outbound connection from the Mac to the relay address it was enrolled with, authenticated with its host credential. When it connects it says the protocol version, the warden version, the operating system, the processor type and what it supports. Then it carries the commands your organization's members send to the runner and their output, and, when it changes, where the runner's own updates stand: a state, the newest version it found and a fixed reason code when an update failed",
 				to: "Our relay server, hosted by Railway",
-				why: "So members of your organization can use the runner's simulators and emulators without any inbound access to the Mac. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The relay sends back your organization's limits for the runner (device cap, memory and processor ceilings, exclusive use), which the Mac stores and applies to members' claims. A live view's video goes directly between machines (or through the TURN relay above), not through this connection; the screenshot page and `warden ui` calls do go through it.",
+				why: "So members of your organization can use the runner's simulators and emulators without any inbound access to the Mac. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The relay sends back your organization's limits for the runner (device cap, memory and processor ceilings, exclusive use), which the Mac stores and applies to members' claims, and whether the runner may update itself. A live view's video goes directly between machines (or through the TURN relay above), not through this connection; the screenshot page and `warden ui` calls do go through it.",
 			},
 			{
 				what: "Every 15 seconds (give or take 3) while an enrolled runner is connected, a status report of counts and states only: `enforced`, `host` (`totalMemGb`, `perfCores`, `effCores`), `budget` (`memMb`, `cpu`, `maxUnits`), `usage` (`memMb`, `units`, `ios.booted`, `android.booted`), `pressure`, `blocked` (`ios`, `android`), `queue` (`depth`, `byReason`), `measured` (`memUsedPct`, `cpuUsedPct`) and `activeOwners`. No user names, labels, paths, process ids, device ids or lease ids",

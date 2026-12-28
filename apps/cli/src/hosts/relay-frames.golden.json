@@ -375,6 +375,90 @@
 				"code": "HOST_DIRECT_ONLY",
 				"message": "this runner only accepts connections over Tailscale: update warden and join its tailnet"
 			}
+		},
+		{
+			"name": "hello.update-cap",
+			"direction": "host->relay",
+			"json": {
+				"t": "hello",
+				"proto": 2,
+				"version": "0.0.0-example",
+				"os": "darwin",
+				"arch": "arm64",
+				"caps": ["stat", "policy", "direct", "update"]
+			}
+		},
+		{
+			"name": "policy.auto-update",
+			"direction": "relay->host",
+			"json": {
+				"t": "policy",
+				"maxDevices": null,
+				"maxMemPct": null,
+				"maxCpuPct": null,
+				"exclusive": false,
+				"autoUpdate": true
+			}
+		},
+		{
+			"name": "policy.tailnet.auto-update-off",
+			"direction": "relay->host",
+			"json": {
+				"t": "policy",
+				"maxDevices": null,
+				"maxMemPct": null,
+				"maxCpuPct": null,
+				"exclusive": false,
+				"network": "tailnet",
+				"autoUpdate": false
+			}
+		},
+		{
+			"name": "update-now",
+			"direction": "relay->host",
+			"json": {
+				"t": "update-now"
+			}
+		},
+		{
+			"name": "update-state.current",
+			"direction": "host->relay",
+			"json": {
+				"t": "update-state",
+				"state": "current",
+				"latest": "0.0.0",
+				"reason": null
+			}
+		},
+		{
+			"name": "update-state.waiting",
+			"direction": "host->relay",
+			"json": {
+				"t": "update-state",
+				"state": "waiting",
+				"latest": "0.1.0-alpha.20260101000000",
+				"reason": null
+			}
+		},
+		{
+			"name": "update-state.failed",
+			"direction": "host->relay",
+			"json": {
+				"t": "update-state",
+				"state": "failed",
+				"latest": "0.1.0",
+				"reason": "preflight"
+			}
+		},
+		{
+			"name": "update-state.unsupported",
+			"direction": "host->relay",
+			"json": {
+				"t": "update-state",
+				"state": "unsupported",
+				"latest": null,
+				"reason": "install-kind"
+			}
 		}
 	],
 	"data": [
@@ -657,6 +741,38 @@
 		{
 			"name": "direct-closed.missing-exit-code",
 			"text": "{\"t\":\"direct-closed\",\"id\":7,\"durationMs\":1200,\"bytesToHost\":10,\"bytesToLaptop\":2048}"
+		},
+		{
+			"name": "policy.auto-update-string",
+			"text": "{\"t\":\"policy\",\"maxDevices\":null,\"maxMemPct\":null,\"maxCpuPct\":null,\"exclusive\":false,\"autoUpdate\":\"true\"}"
+		},
+		{
+			"name": "policy.auto-update-null",
+			"text": "{\"t\":\"policy\",\"maxDevices\":null,\"maxMemPct\":null,\"maxCpuPct\":null,\"exclusive\":false,\"autoUpdate\":null}"
+		},
+		{
+			"name": "update-state.unknown-state",
+			"text": "{\"t\":\"update-state\",\"state\":\"nope\",\"latest\":null,\"reason\":null}"
+		},
+		{
+			"name": "update-state.unknown-reason",
+			"text": "{\"t\":\"update-state\",\"state\":\"failed\",\"latest\":null,\"reason\":\"/Users/example\"}"
+		},
+		{
+			"name": "update-state.missing-latest",
+			"text": "{\"t\":\"update-state\",\"state\":\"current\",\"reason\":null}"
+		},
+		{
+			"name": "update-state.missing-reason",
+			"text": "{\"t\":\"update-state\",\"state\":\"current\",\"latest\":null}"
+		},
+		{
+			"name": "update-state.latest-not-a-version",
+			"text": "{\"t\":\"update-state\",\"state\":\"waiting\",\"latest\":\"https://example.com/x.tgz\",\"reason\":null}"
+		},
+		{
+			"name": "update-state.latest-too-long",
+			"text": "{\"t\":\"update-state\",\"state\":\"waiting\",\"latest\":\"1.0.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"reason\":null}"
 		}
 	]
 }

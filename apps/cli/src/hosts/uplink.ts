@@ -1,4 +1,5 @@
 import { selfCommand } from "../self-command";
+import type { AutoUpdater } from "./auto-update";
 import { type Channel, type ChannelSpawn, createChannelTable } from "./channels";
 import { createDirect, type DirectOptions } from "./direct-listen";
 import { pacer, type Sleep } from "./relay-flow";
@@ -17,6 +18,7 @@ import {
 	type RelayPolicy,
 	type RelayStat,
 	STREAM,
+	UPDATE_CAP,
 } from "./relay-protocol";
 import { nextStatDelayMs } from "./stat";
 
@@ -114,6 +116,8 @@ export type UplinkOptions = {
 	poll?: Sleep;
 	/** serve laptops over the tailnet when the policy says so (left out: this uplink never does, nor says it can) */
 	direct?: DirectOptions;
+	/** replaces this warden when nobody uses the runner (left out: the uplink does not say it can) */
+	updater?: AutoUpdater;
 	/** aborting closes the uplink (1000) and ends its channels */
 	signal?: AbortSignal;
 };
@@ -141,6 +145,7 @@ function oldRelayProto(text: string): number | undefined {
 /** One uplink connection: hello, stats, policy and channels until it closes. */
 export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 	const channels = new Map<number, Channel>();
+	const { updater } = o;
 	/** one for the socket, which every channel shares */
 	const pace = pacer();
 	const table = createChannelTable({
@@ -150,6 +155,10 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		...(o.spawn ? { spawn: o.spawn } : {}),
 		...(o.drainGraceMs !== undefined ? { drainGraceMs: o.drainGraceMs } : {}),
 		...(o.poll ? { poll: o.poll } : {}),
+		closed: () => (updater?.installing() ? "this runner is updating warden, try again in a minute" : undefined),
+		onStart: (word) => {
+			if (word === "claim") updater?.claimed();
+		},
 	});
 	const schedule = o.schedule ?? realSchedule;
 	const random = o.random ?? Math.random;
@@ -229,9 +238,13 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		else if (frame.t === "policy") {
 			o.onPolicy?.(frame);
 			direct?.policy(frame);
-		} else if (frame.t === "direct-grant" || frame.t === "direct-deny" || frame.t === "direct-end")
-			direct?.frame(frame);
-		else if (frame.t === "hello") o.log?.(`relay speaks protocol ${frame.proto}`);
+			updater?.policy(frame);
+		} else if (frame.t === "update-now") updater?.updateNow();
+		else if (frame.t === "direct-grant" || frame.t === "direct-deny" || frame.t === "direct-end") direct?.frame(frame);
+		else if (frame.t === "hello") {
+			updater?.proven();
+			o.log?.(`relay speaks protocol ${frame.proto}`);
+		}
 	};
 
 	const onText = (text: string) => {
@@ -264,8 +277,9 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 					t: "hello",
 					proto: RELAY_PROTO,
 					...o.hello,
-					caps: direct ? [...HOST_CAPS, DIRECT_CAP] : [...HOST_CAPS],
+					caps: [...HOST_CAPS, ...(direct ? [DIRECT_CAP] : []), ...(updater ? [UPDATE_CAP] : [])],
 				});
+				updater?.connected({ send: control, commands: table.commands });
 				direct?.start();
 				void beat();
 			},
@@ -279,6 +293,7 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 				cancelStat = undefined;
 				o.signal?.removeEventListener("abort", onAbort);
 				direct?.close();
+				updater?.disconnected();
 				table.endAll();
 				channels.clear();
 				resolve(ending ?? { kind: "closed", code });
