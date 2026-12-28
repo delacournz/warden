@@ -265,7 +265,7 @@ describe("streaming", () => {
 		expect(value(await views.frames({ ...ask(token, sessionId), stills: true })).state).toBe("lease_gone");
 	});
 
-	test("says which way an iPhone's app draws itself: once per stream, then only while the view is turned", async () => {
+	test("says which way an iPhone's app draws itself, looking more often while the view is turned", async () => {
 		const { ctx, device, server, time, looks } = setup();
 		leaseFor(ctx);
 		const views = server();
@@ -278,13 +278,17 @@ describe("streaming", () => {
 			return "drawn" in reply ? reply.drawn : undefined;
 		};
 		await poll(false);
-		time.now += 10_000;
+		time.now += 1_000;
 		expect(await poll(false)).toBe("portrait");
 		expect(looks.count).toBe(1);
 		looks.drawn = "landscape";
-		await poll(true);
-		expect(await poll(true)).toBe("landscape");
+		time.now += 1_000;
+		await poll(false);
+		expect(await poll(false)).toBe("landscape");
 		expect(looks.count).toBe(2);
+		time.now += 500;
+		await poll(true);
+		expect(looks.count).toBe(3);
 	});
 
 	test("an explicit keyframe request reaches the encoder", async () => {

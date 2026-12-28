@@ -71,8 +71,8 @@ export type DeviceViews = {
 const WAIT_MS = 1_000;
 /** Base64 characters of video in one reply; a single bigger unit still goes alone. */
 const BATCH_CHARS = 200_000;
-/** How old `drawn` may be before a poll reads it again. */
-const DRAWN_MS = 500;
+/** How old `drawn` may be before a poll reads it again: each look is a screenshot, so an upright view looks less often. */
+const DRAWN_MS = { turned: 500, upright: 2_000 };
 /** The encoder still runs while a view shows stills: keep it as idle as it gets. */
 const STILLS_STREAM = { fps: 1, maxEdge: 160 };
 
@@ -235,13 +235,13 @@ export function createDeviceViews(ctx: CommandContext, deps: DeviceViewDeps): De
 	};
 
 	/**
-	 * What the last look said, while a new look runs beside the poll: on an iPhone once per stream, then again and again
-	 * while the view shows it turned. No picture or touch waits for it.
+	 * What the last look said, while a new look runs beside the poll: on an iPhone again and again, as an agent or the
+	 * app can turn it at any time. No picture or touch waits for it.
 	 */
 	const drawnOf = (stream: Stream, turned: boolean): { drawn?: DisplayOrientation } => {
 		if (stream.device.platform !== "ios") return {};
 		const { drawn, drawnAt } = stream;
-		if (drawnAt === undefined || (turned && ctx.now() - drawnAt >= DRAWN_MS)) {
+		if (drawnAt === undefined || ctx.now() - drawnAt >= (turned ? DRAWN_MS.turned : DRAWN_MS.upright)) {
 			// a look still running is not joined by another
 			stream.drawnAt = Number.POSITIVE_INFINITY;
 			void deps.readDrawn(ctx, stream.device).then((read) => {

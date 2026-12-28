@@ -58,7 +58,7 @@ export type DeviceViewOptions = {
 	video: boolean;
 	show: (picture: Picture) => void;
 	onState: (state: ViewState) => void;
-	/** whether the page shows the phone turned: the server then says which way the app in front draws itself */
+	/** whether the page shows the phone turned: the server then looks more often which way the app in front draws itself */
 	turned?: () => boolean;
 	onDrawn?: (drawn: DisplayOrientation) => void;
 	/** the device did not take an input */

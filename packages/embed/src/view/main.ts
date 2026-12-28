@@ -7,13 +7,13 @@ import {
 	type McpUiHostContext,
 } from "@modelcontextprotocol/ext-apps";
 import { type FramePictures, VIEW_TOOLS, type ViewChoice } from "../device-view";
-import type { DisplayOrientation } from "../geometry";
 import { createPlayer, type Player } from "../player";
 import { createTextBatcher } from "../text-batcher";
 import { classifyTypingKey, TYPING_BUFFER_MS } from "../typing-keys";
 import { createDeviceView, type Picture, type ViewState, type ViewTransport } from "./controller";
 import { replyOf, startOf, type ToolReply } from "./tool-replies";
 import { createTouch, type Placement, placementOf } from "./touch";
+import { createTurn } from "./turn";
 import { wordsFor } from "./words";
 
 const byId = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
@@ -52,14 +52,10 @@ const transport: ViewTransport = {
 };
 
 let state: ViewState = { kind: "connecting" };
-let orientation: DisplayOrientation = "portrait";
-/** which way the iPhone app in front draws itself, while the server says */
-let drawn: DisplayOrientation | undefined;
-/** a new stream's phone may be turned already: its first `drawn` decides, unless the user pressed Rotate before it */
-let adoptTurn = false;
+const turn = createTurn();
 let typing = false;
 let player: Player | undefined;
-let stillTurn = 0;
+let stillOrder = 0;
 let noteTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** the line under the name: a passing remark, else what is always true of this picture */
@@ -72,7 +68,7 @@ const say = (text?: string) => {
 
 const picture = () => ({ width: canvas.width, height: canvas.height });
 /** a device whose frame stays upright while its content turns: the picture is turned to match */
-const turned = () => orientation === "landscape" && canvas.height > canvas.width;
+const turned = () => turn.orientation === "landscape" && canvas.height > canvas.width;
 
 const layout = () => {
 	const { width, height } = picture();
@@ -95,11 +91,11 @@ const playUnits = (pictures: Extract<FramePictures, { kind: "units" }>, fresh: b
 };
 
 const drawStill = async ({ mime, data }: Extract<FramePictures, { kind: "still" }>) => {
-	const turn = ++stillTurn;
+	const order = ++stillOrder;
 	const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 	const bitmap = await createImageBitmap(new Blob([bytes], { type: mime })).catch(() => undefined);
 	if (bitmap === undefined) return;
-	if (turn === stillTurn) {
+	if (order === stillOrder) {
 		canvas.width = bitmap.width;
 		canvas.height = bitmap.height;
 		canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
@@ -130,10 +126,7 @@ const choiceButton = ({ name, platform }: ViewChoice, index: number) => {
 
 const render = (next: ViewState) => {
 	state = next;
-	if (next.kind === "connecting") {
-		drawn = undefined;
-		adoptTurn = true;
-	}
+	if (next.kind === "connecting") turn.restart();
 	root.dataset.state = next.kind;
 	const words = wordsFor(next);
 	notice.hidden = words === undefined;
@@ -169,11 +162,9 @@ const view = createDeviceView({
 	show: ({ fresh, ...pictures }: Picture) =>
 		pictures.kind === "units" ? playUnits(pictures, fresh) : void drawStill(pictures),
 	onState: render,
-	turned: () => orientation === "landscape",
+	turned: () => turn.orientation === "landscape",
 	onDrawn: (way) => {
-		drawn = way;
-		if (adoptTurn && way === "landscape") orientation = way;
-		adoptTurn = false;
+		turn.read(way);
 		layout();
 	},
 	onRefused: (message) => say(message),
@@ -188,7 +179,7 @@ const place = (): Placement | undefined => {
 		device: state.screen,
 		platform: state.platform,
 		turned: turned(),
-		drawn,
+		drawn: turn.drawn,
 	});
 };
 const touch = createTouch({ place, send: (frame) => view.send(frame) });
@@ -234,9 +225,7 @@ document.addEventListener("paste", (event) => {
 
 home.onclick = () => view.send({ type: "goHome" });
 rotate.onclick = () => {
-	orientation = orientation === "portrait" ? "landscape" : "portrait";
-	adoptTurn = false;
-	view.send({ type: "orientation", orientation });
+	view.send({ type: "orientation", orientation: turn.press() });
 	layout();
 };
 type.onclick = () => setTyping(!typing);

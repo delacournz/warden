@@ -110,7 +110,6 @@ export function createPlayer(canvas: CanvasLike, options: PlayerOptions): Result
 	/** The decoder for `unit`, or undefined when it cannot be decoded: a delta after a gap or an error. */
 	const targetFor = (unit: AccessUnit): DecoderLike | undefined => {
 		if (unit.key && unit.codec !== undefined) return decoderFor(unit.codec);
-		if ((decoder?.decodeQueueSize ?? 0) > MAX_DECODE_QUEUE) lost = true;
 		return lost ? undefined : decoder;
 	};
 
@@ -130,6 +129,8 @@ export function createPlayer(canvas: CanvasLike, options: PlayerOptions): Result
 	return ok({
 		push(units) {
 			if (closed) return;
+			// Looked at before the new units go in: a slow call brings many at once, which is no slow decoder.
+			if ((decoder?.decodeQueueSize ?? 0) > MAX_DECODE_QUEUE) lost = true;
 			for (const unit of units) if (unit.seq > last) play(unit);
 		},
 		close() {

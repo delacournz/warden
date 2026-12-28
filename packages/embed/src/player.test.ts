@@ -31,7 +31,10 @@ function setup() {
 					decoder.state = "configured";
 					log.push(`configure ${config.codec}`);
 				},
-				decode: (chunk: { type: string; timestamp: number }) => log.push(`${chunk.type} ${chunk.timestamp}`),
+				decode: (chunk: { type: string; timestamp: number }) => {
+					queued += 1;
+					log.push(`${chunk.type} ${chunk.timestamp}`);
+				},
 				close: () => {
 					decoder.state = "closed";
 					log.push("close");
@@ -82,6 +85,13 @@ describe("player", () => {
 		p.backlog(0);
 		p.player.push([unit(4), unit(5, true), unit(6)]);
 		expect(p.log).toEqual(["configure avc1.640028", "key 1000", "key 5000", "delta 6000"]);
+	});
+
+	test("many units in one push are not a decoder that is behind", () => {
+		const p = setup();
+		p.player.push([unit(1, true), ...Array.from({ length: 30 }, (_, i) => unit(i + 2))]);
+		expect(p.asks).toHaveLength(0);
+		expect(p.log).toHaveLength(32);
 	});
 
 	test("a gap skips to the next key and asks for one, again only after a while", () => {
