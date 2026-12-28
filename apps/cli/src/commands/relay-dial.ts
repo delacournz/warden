@@ -147,10 +147,12 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 		const listed = await api.listHosts();
 		const runners = listed.success ? listed.data : [];
 		const moved = adoptReplacement(ctx.store(), target, { organization: authed.data.organization, runners });
-		if (moved !== undefined) {
+		if (moved !== undefined) process.stderr.write(`${moved.name} was enrolled again: using the new runner\n`);
+		// a command started at the same time may have moved the record first, so there was none left to move
+		const next = moved?.relay ?? replacementOf(ctx.store(), target);
+		if (next !== undefined) {
 			dropTicket(ctx.env, target.hostId);
-			process.stderr.write(`${moved.name} was enrolled again: using the new runner\n`);
-			end = await dial(moved.relay);
+			end = await dial(next);
 		}
 	}
 	if (end.failure !== undefined) process.stderr.write(relayFailureLine(end.failure));

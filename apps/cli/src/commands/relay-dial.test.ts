@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getHost, putHost } from "@delacour/warden-core/hosts/registry";
+import { getHost, type HostRelay, putHost } from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
 import { type TestContext, testContext } from "../testing";
 
@@ -28,6 +28,8 @@ type Setup = {
 	/** `h1` is no longer a runner here; `GET /v1/hosts` lists these */
 	replaced?: Record<string, unknown>[];
 	organization?: string;
+	/** another command moves the saved host to `h2` while this one is asking for the runners */
+	movedMeanwhile?: true;
 };
 
 function setup(o: Setup) {
@@ -45,6 +47,7 @@ function setup(o: Setup) {
 			const gone = o.replaced !== undefined && pathname.includes("/h1/");
 			if (pathname === "/v1/hosts") {
 				const relayUrl = `ws://127.0.0.1:${s.port}`;
+				if (o.movedMeanwhile) save({ ...relay, hostId: "h2", runner: "mini", replaced: "h1" });
 				return Response.json((o.replaced ?? []).map((h) => ({ relayUrl, ...h })));
 			}
 			if (pathname.endsWith("/dial")) {
@@ -73,17 +76,18 @@ function setup(o: Setup) {
 	mkdirSync(bin, { recursive: true });
 	writeFileSync(join(bin, "tailscale"), `#!/bin/sh\n${o.tailscale}\n`);
 	chmodSync(join(bin, "tailscale"), 0o755);
-	const relay = {
+	const relay: HostRelay = {
 		apiUrl: api,
 		hostId: "h1",
 		relayUrl: `ws://127.0.0.1:${server.port}`,
 		...(o.network ? { network: o.network } : {}),
 		...(o.organization ? { organization: o.organization } : {}),
 	};
-	putHost(ctx.db, { name: "mini", ssh: { hostname: "relay" }, relay, addedAt: 1 });
+	const save = (r: HostRelay) => putHost(ctx.db, { name: "mini", ssh: { hostname: "relay" }, relay: r, addedAt: 1 });
+	save(relay);
 	const run = async () => {
 		const org = o.organization ? ["--organization", o.organization] : [];
-		const pinned = ["--api", api, "--host-id", "h1", "--relay-url", relay.relayUrl, ...org];
+		const pinned = ["--api", api, "--host-id", "h1", "--relay-url", `ws://127.0.0.1:${server.port}`, ...org];
 		const argv = ["__relay-dial", ...pinned, "--", "warden", "ls"];
 		const proc = Bun.spawn([process.execPath, CLI, ...argv], {
 			env: {
@@ -185,6 +189,14 @@ describe("warden __relay-dial and a runner enrolled again under its name", () =>
 		const h = setup({ ...base, network: "tailnet", replaced: [again] });
 		expect((await h.run()).code).toBe(4);
 		expect(h.calls.map((c) => c.path)).toEqual(["/v1/hosts/h1/direct-tickets", "/v1/hosts", "/v1/hosts/h2/dial"]);
+	}, 20_000);
+
+	test("another command moved the saved host first: this one runs on the new runner too", async () => {
+		const h = setup({ ...base, replaced: [again], movedMeanwhile: true });
+		const r = await h.run();
+		expect(r.text).not.toContain("relay[no-access]");
+		expect(r.code).toBe(4);
+		expect(h.calls.map((c) => c.path)).toEqual(["/v1/hosts/h1/dial", "/v1/hosts", "/v1/hosts/h2/dial"]);
 	}, 20_000);
 
 	test("access really is gone: the same failure as before", async () => {
