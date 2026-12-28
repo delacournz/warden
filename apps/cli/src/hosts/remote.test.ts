@@ -202,6 +202,12 @@ describe("relay failures from a relayed host", () => {
 	const cases: Array<[Parameters<typeof relayFailureLine>[0], string, number, boolean]> = [
 		[{ kind: "session" }, "your session has expired: run warden login", 13, false],
 		[{ kind: "no-access" }, "no such runner, or you do not have access", 15, false],
+		[
+			{ kind: "stale-record", name: "mini", sameName: "one" },
+			"the runner this host record points to is gone (removed, or you no longer have access), and another runner is now called mini: to use that one, run warden host rm mini, then try again",
+			15,
+			false,
+		],
 		[{ kind: "offline" }, "the runner is offline", 12, false],
 		[{ kind: "paused" }, "the runner is paused by an organization admin", 12, false],
 		[

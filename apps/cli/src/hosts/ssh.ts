@@ -156,7 +156,7 @@ export function shellSplit(line: string): Result<string[]> {
 }
 
 /**
- * A relayed host's stand-in for ssh: `warden __relay-dial --api <url> --host-id <id> [--relay-url <relay>] -- <cmd…>`
+ * A relayed host's stand-in for ssh: `warden __relay-dial --api <url> --host-id <id> --name <host> [--relay-url <relay>] -- <cmd…>`
  * carries the same stdio and exit code over the relay service (255 = the relay failed). Forwards (`-R`, `-t`) have no relay equivalent and are dropped;
  * callers that need one refuse a relayed host first.
  */
@@ -170,6 +170,8 @@ export function relayArgv(host: HostRecord, cmd: readonly string[], dialer: read
 		r.apiUrl,
 		"--host-id",
 		r.hostId,
+		"--name",
+		host.name,
 		...(r.relayUrl !== undefined ? ["--relay-url", r.relayUrl] : []),
 		...(r.network !== undefined ? ["--network", r.network] : []),
 		...(r.account !== undefined ? ["--account", r.account] : []),

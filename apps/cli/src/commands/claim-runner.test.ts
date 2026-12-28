@@ -183,6 +183,26 @@ describe("relay failures a member sees on claim --host", () => {
 		expect(ctx.stderr.join("\n")).toContain("no such runner, or you do not have access");
 	});
 
+	test("the recorded runner is gone: the fix in the message, a hint that does not send them elsewhere, exit 15", async () => {
+		const line = relayFailureLine({ kind: "stale-record", name: "mini", sameName: "one" });
+		const hint = "warden host ls shows your host records and the runners you can use";
+		const text = setup(["ios", "--host", "mini"], [runner("mini")], fails(line));
+		expect(await claimCommand.run(text.ctx)).toBe(15);
+		expect(text.ctx.stderr.join("\n")).toContain("run warden host rm mini, then try again");
+		expect(text.ctx.stderr.join("\n")).toContain(hint);
+		expect(text.argvs).toHaveLength(1);
+
+		const json = setup(["ios", "--host", "mini", "--json"], [runner("mini")], fails(line));
+		expect(await claimCommand.run(json.ctx)).toBe(15);
+		const doc = JSON.parse(json.ctx.stdout.join(""));
+		expectContract("warden.failure", doc);
+		expect(doc.error).toMatchObject({
+			code: "HOST_UNKNOWN",
+			message: expect.stringContaining("run warden host rm mini, then try again"),
+			hint,
+		});
+	});
+
 	test("relay unreachable is retried, then says it is retryable", async () => {
 		const { ctx, argvs } = setup(
 			["ios", "--host", "mini"],

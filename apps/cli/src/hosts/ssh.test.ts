@@ -250,6 +250,8 @@ describe("sshArgv on a relayed host", () => {
 			"https://api.warden.co.nz",
 			"--host-id",
 			"h1",
+			"--name",
+			"mini",
 			"--account",
 			"work",
 			"--organization",
@@ -271,8 +273,8 @@ describe("sshArgv on a relayed host", () => {
 			addedAt: 1,
 		};
 		expect(sshArgv(host, ["warden", "ls"], { home: "/h", dialer: ["/w"] })).toEqual([
-			...["/w", "__relay-dial", "--api", "https://api.test", "--host-id", "h1", "--network", "tailnet"],
-			...["--", "warden", "ls"],
+			...["/w", "__relay-dial", "--api", "https://api.test", "--host-id", "h1", "--name", "mini"],
+			...["--network", "tailnet", "--", "warden", "ls"],
 		]);
 	});
 });

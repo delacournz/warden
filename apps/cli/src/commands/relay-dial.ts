@@ -10,6 +10,7 @@ const FAILED = 255;
 type DialFlags = {
 	api?: string;
 	hostId?: string;
+	name?: string;
 	relayUrl?: string;
 	network?: string;
 	account?: string;
@@ -55,10 +56,11 @@ async function relayUrlFor(
 }
 
 /**
- * `__relay-dial --api <url> --host-id <id> [--relay-url <relay>] [--network tailnet] [--account a] [--organization o] -- <cmd…>`: what
+ * `__relay-dial --api <url> --host-id <id> [--name <host>] [--relay-url <relay>] [--network tailnet] [--account a] [--organization o] -- <cmd…>`: what
  * `sshArgv` runs for a relayed host, with ssh's stdio and exit codes. Takes the relay from argv (not the registry):
  * `host add --cloud` dials before it records the host. The dial goes to `--relay-url` (the runner's relay service),
- * never to `--api`, which is only asked for that address when the record predates it. A runner that takes laptops over
+ * never to `--api`, which is only asked for that address when the record predates it.
+ * `--name` is the local host it is for, so a record whose runner is gone can be named. A runner that takes laptops over
  * Tailscale only (`--network`, or what a local record of it says by now) is dialled there (`hosts/direct-dial.ts`).
  */
 async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): Promise<number> {
@@ -73,6 +75,7 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 		{ ticketSource },
 		{ knownNetwork, learnNetwork },
 		{ LAPTOP_TAILSCALE_BINARIES, tailnetIp },
+		{ explainNoAccess },
 	] = await Promise.all([
 		import("../remote/session"),
 		import("../hosts/relay-dial"),
@@ -81,6 +84,7 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 		import("../hosts/direct-tickets"),
 		import("../hosts/runner-network"),
 		import("../hosts/tailscale"),
+		import("../hosts/stale-record"),
 	]);
 	const pin = {
 		...(flags.account !== undefined ? { account: flags.account } : {}),
@@ -131,7 +135,17 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 				stdin
 			),
 	});
-	if (end.failure !== undefined) process.stderr.write(relayFailureLine(end.failure));
+	if (end.failure === undefined) return end.code;
+	const failure =
+		end.failure.kind === "no-access"
+			? await explainNoAccess(ctx.store(), {
+					name: flags.name,
+					runner,
+					sessionApiUrl: authed.data.apiUrl,
+					listRunners: () => api.listHosts(),
+				})
+			: end.failure;
+	process.stderr.write(relayFailureLine(failure));
 	return end.code;
 }
 
@@ -143,6 +157,7 @@ export const relayDialCommand = defineCommand({
 		cmd
 			.option("--api <url>")
 			.option("--host-id <id>")
+			.option("--name <host>")
 			.option("--relay-url <url>")
 			.option("--network <network>")
 			.option("--account <name>")
