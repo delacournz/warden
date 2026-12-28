@@ -7,6 +7,11 @@
 # runner), so the first claim does not wait for it. Left to the first claim, that claim waits those minutes on a Mac whose
 # CoreSimulator is at its slowest. Empty `profile` = skip it.
 #
+# It is kept in the Actions cache under the e2e action's key and path, so a golden either workflow saved from the default
+# branch serves both: a hit restores and imports in about 40 s. It is saved before the runner goes online, so nothing
+# anyone does on its simulators is in it. A Mac that already has the golden skips the cache. No cache, or a broken one,
+# only costs the build.
+#
 # Before each run (a code works once, for 15 minutes):
 #   1. Web app → Runners → Add runner, not set to Tailscale only (this Mac has no Tailscale). Name it, copy the code.
 #   2. `gh secret set WARDEN_ENROLL_CODE` and paste the code at the prompt: never an argument, never a workflow input.
@@ -146,7 +151,48 @@ jobs:
             exit 1
           fi
 
-      # offline until this is done: `minutes` counts from the moment the runner is online
+      # The golden key of `warden ci cache`, which needs an app project this job has none of: scripts/release/remote-runner.test.ts
+      # holds the two together. No key (every step below that needs one is skipped) = no cache, never a failed job.
+      - name: Key the golden cache
+        id: golden-key
+        if: inputs.profile != ''
+        run: |
+          name="$(warden golden key --profile "$GOLDEN_PROFILE" 2>/dev/null || true)"
+          case "$name" in
+            *[!A-Za-z0-9.-]*) name="" ;;
+            warden-golden-*) ;;
+            *) name="" ;;
+          esac
+          if [ -z "$name" ]; then
+            echo "::warning title=golden not cached::warden golden key failed for $GOLDEN_PROFILE: building it without the cache"
+          elif warden golden ls --json 2>/dev/null | jq -e --arg name "$name" 'any(.[]; .name == $name)' >/dev/null; then
+            echo "$name is already on this Mac"
+          else
+            echo "key=warden-e2e-v1-$RUNNER_OS-$RUNNER_ARCH-$name-a2" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore the golden simulator
+        id: golden-cache
+        if: inputs.profile != '' && steps.golden-key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/warden-goldens
+          key: ${{ steps.golden-key.outputs.key }}
+
+      - name: Import the golden simulator
+        if: inputs.profile != '' && steps.golden-cache.outputs.cache-hit == 'true'
+        run: |
+          rc=0
+          warden golden import ~/warden-goldens --json >"$RUNNER_TEMP/import.json" 2>"$RUNNER_TEMP/import.log" || rc=$?
+          if [ "$rc" -eq 0 ] && jq -e 'any(.[]; .imported)' "$RUNNER_TEMP/import.json" >/dev/null 2>&1; then
+            echo "golden imported from the cache"
+          else
+            echo "::warning title=golden not imported::building it instead. If this repeats, delete the cache entry named in the restore step"
+            { jq -r '.[] | .reason // empty' "$RUNNER_TEMP/import.json" 2>/dev/null || true; tail -n 5 "$RUNNER_TEMP/import.log"; } | scrub
+          fi
+
+      # Reuses an imported golden. Offline until this is done: `minutes` counts from the moment the runner is online
       - name: Build the golden simulator
         if: inputs.profile != ''
         run: |
@@ -158,6 +204,26 @@ jobs:
             tail -n 20 "$RUNNER_TEMP/golden.log" | scrub >&2
             exit 1
           fi
+
+      # `--allow-unsettled`: a hosted runner never settles a golden, and every run would build that same one again
+      - name: Export the golden simulator
+        id: golden-export
+        if: inputs.profile != '' && steps.golden-key.outputs.key != '' && steps.golden-cache.outputs.cache-hit != 'true'
+        run: |
+          if warden golden export ~/warden-goldens --allow-unsettled --profile "$GOLDEN_PROFILE" >"$RUNNER_TEMP/export.log" 2>&1; then
+            echo "exported=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning title=golden not cached::warden golden export failed: the next run builds the golden again"
+            tail -n 5 "$RUNNER_TEMP/export.log" | scrub
+          fi
+
+      - name: Save the golden simulator
+        if: steps.golden-export.outputs.exported == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/warden-goldens
+          key: ${{ steps.golden-key.outputs.key }}
 
       - name: Start the uplink
         run: |
