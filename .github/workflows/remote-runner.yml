@@ -1,0 +1,188 @@
+# A GitHub-hosted Mac as one of your organization's runners for a while: no tailnet, no ssh key, no inbound port. It
+# enrolls with a one-time code (`warden host enroll`) and keeps an outbound link to the relay (`warden host uplink`), so
+# anyone signed in to that organization uses its simulators (`warden claim ios --host <the runner's name>`, `warden ui`,
+# `warden view`). The ssh / tailnet way is remote-host.yml. The first claim of a profile builds its golden simulator on
+# the runner (measured 7 to 10 minutes on a hosted runner).
+#
+# Before each run (a code works once, for 15 minutes):
+#   1. Web app → Runners → Add runner, not set to Tailscale only (this Mac has no Tailscale). Name it, copy the code.
+#   2. `gh secret set WARDEN_ENROLL_CODE` and paste the code at the prompt: never an argument, never a workflow input.
+#   3. Run this workflow within those 15 minutes. `api` is the warden-api that made the code (empty = the hosted one).
+# After each run: remove the runner in the web app (Runners). The job deletes the credential from the runner machine,
+# but only an owner or admin takes the runner out of the organization.
+#
+# This repository's run logs are public. What `host enroll`, `host uplink` and `host doctor` print (host id, organization
+# id, relay address) goes to files under $RUNNER_TEMP that are never echoed whole or uploaded: the log gets pass / fail
+# lines, and error text with ids, addresses and credentials replaced (`scrub`).
+#
+# Needs a warden with `host enroll --no-service` and the runner doctor's `uplink` check: 0.22.0, or an alpha from
+# 0.22.0-alpha.20261223144734 on (checked before the code is spent). Until 0.22.0 is `latest`, `version` defaults to `alpha`.
+#
+# warden is installed under $RUNNER_TEMP with a WARDEN_HOME of its own, so on a Mac of your own (the `runner` input) the
+# job leaves the installed warden, that Mac's own enrollment and its LaunchAgent alone. It still shares that Mac's
+# `warden-*` simulators with the warden already there: meant for a hosted runner.
+name: remote-runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      api:
+        description: "The warden-api that made the enrollment code, https://… (empty = the hosted one)"
+        default: ""
+      minutes:
+        description: "How long to keep the runner up (1 to 120)"
+        default: "60"
+      version:
+        description: "warden to install on the runner: an npm version or dist-tag (`alpha`, `latest`, `0.22.0`)"
+        default: alpha
+      runner:
+        description: "runs-on label for the runner, e.g. xcode-27"
+        default: macos-15
+
+permissions:
+  contents: read
+
+# a code enrolls once: two runs must never race for the same secret
+concurrency:
+  group: remote-runner
+  cancel-in-progress: false
+
+jobs:
+  runner:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 130
+    # bash with -eo pipefail: a failing command in a pipe into `scrub` fails its step
+    defaults:
+      run:
+        shell: bash
+    env:
+      API_URL: ${{ inputs.api }}
+      MINUTES: ${{ inputs.minutes }}
+      WARDEN_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check the inputs
+        env:
+          HAS_CODE: ${{ secrets.WARDEN_ENROLL_CODE != '' }}
+        run: |
+          [ "$HAS_CODE" = true ] || { echo "no WARDEN_ENROLL_CODE secret: make a code (Runners → Add runner), then gh secret set WARDEN_ENROLL_CODE" >&2; exit 1; }
+          case "$WARDEN_VERSION" in ''|*[!A-Za-z0-9.-]*) echo "version must be an npm version or dist-tag" >&2; exit 1;; esac
+          case "$MINUTES" in ''|*[!0-9]*) echo "minutes must be a number from 1 to 120" >&2; exit 1;; esac
+          [ "$MINUTES" -ge 1 ] && [ "$MINUTES" -le 120 ] || { echo "minutes must be a number from 1 to 120" >&2; exit 1; }
+          case "$API_URL" in
+            '') ;;
+            https://*) case "${API_URL#https://}" in ''|*[!A-Za-z0-9.:-]*) echo "api must be https://host[:port]" >&2; exit 1;; esac ;;
+            *) echo "api must be https://host[:port]" >&2; exit 1 ;;
+          esac
+
+      - name: Install warden
+        run: |  # zizmor: ignore[github-env] only the constants $RUNNER_TEMP/warden-home and $RUNNER_TEMP/warden-bin reach the env files
+          mkdir -p "$RUNNER_TEMP/warden-bin" "$RUNNER_TEMP/warden-home"
+          npm install --prefix "$RUNNER_TEMP/warden-cli" "@delacour/warden@$WARDEN_VERSION"
+          ln -s "$RUNNER_TEMP/warden-cli/node_modules/.bin/warden" "$RUNNER_TEMP/warden-bin/warden"
+          # ids, relay addresses, codes and credentials out of text before it reaches this public log
+          cat >"$RUNNER_TEMP/warden-bin/scrub" <<'EOF'
+          #!/bin/sh
+          exec sed -E \
+            -e 's/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/<id>/g' \
+            -e 's#wss?://[^[:space:])"]+#<relay>#g' \
+            -e 's/(whc|wre)_[A-Za-z0-9_-]+/<secret>/g'
+          EOF
+          chmod +x "$RUNNER_TEMP/warden-bin/scrub"
+          echo "WARDEN_HOME=$RUNNER_TEMP/warden-home" >>"$GITHUB_ENV"
+          echo "$RUNNER_TEMP/warden-bin" >>"$GITHUB_PATH"
+          "$RUNNER_TEMP/warden-bin/warden" version
+          # before the code is spent: an older warden would enroll, then fail to start or to report its uplink
+          help="$("$RUNNER_TEMP/warden-bin/warden" host enroll --help 2>&1 || true)"
+          case "$help" in
+            *--no-service*) ;;
+            *) echo "warden $WARDEN_VERSION has no host enroll --no-service: pass version alpha, or 0.22.0 or later" >&2; exit 1 ;;
+          esac
+
+      # first after the install: the code runs out 15 minutes after it was made
+      - name: Enroll
+        env:
+          ENROLL_CODE: ${{ secrets.WARDEN_ENROLL_CODE }}
+        run: |
+          umask 077
+          code_file="$RUNNER_TEMP/enroll.code"
+          printf '%s' "$ENROLL_CODE" >"$code_file"
+          set -- host enroll --token-file "$code_file" --no-service --json
+          [ -z "$API_URL" ] || set -- "$@" --api "$API_URL"
+          rc=0
+          warden "$@" >"$RUNNER_TEMP/enroll.json" 2>"$RUNNER_TEMP/enroll.log" || rc=$?
+          rm -f "$code_file"
+          if [ "$rc" -ne 0 ]; then
+            echo "warden host enroll failed (exit $rc):" >&2
+            why="$(jq -r '.error.message // empty' "$RUNNER_TEMP/enroll.json" 2>/dev/null || true)"
+            [ -n "$why" ] || why="$(tail -n 5 "$RUNNER_TEMP/enroll.log")"
+            printf '%s\n' "$why" | scrub >&2
+            exit 1
+          fi
+          verified="$(jq -r '.verified' "$RUNNER_TEMP/enroll.json")"
+          network="$(jq -r '.network // "any"' "$RUNNER_TEMP/enroll.json")"
+          echo "enrolled: verified=$verified network=$network"
+          if [ "$network" = tailnet ]; then
+            echo "this runner is set to Tailscale only, and this Mac has no Tailscale: remove it in the web app and make a code for a runner any network can reach" >&2
+            exit 1
+          fi
+
+      - name: Fetch the iOS helper
+        run: |
+          if warden doctor --fetch-helper >"$RUNNER_TEMP/doctor.log" 2>&1; then
+            echo "helper ready"
+          else
+            echo "warden doctor --fetch-helper failed:" >&2
+            tail -n 20 "$RUNNER_TEMP/doctor.log" | scrub >&2
+            exit 1
+          fi
+
+      - name: Start the uplink
+        run: |
+          nohup warden host uplink >"$RUNNER_TEMP/uplink.log" 2>&1 &
+          pid=$!
+          echo "$pid" >"$RUNNER_TEMP/uplink.pid"
+          # online = the uplink has sent the relay a stat (its first follows the relay's answer to the credential)
+          online=false
+          for _ in $(seq 45); do
+            kill -0 "$pid" 2>/dev/null || break
+            warden host doctor --json >"$RUNNER_TEMP/doctor.json" 2>/dev/null || true
+            if [ "$(jq -r '[.checks[] | select(.name == "uplink" and .ok and (.warning | not))] | length' "$RUNNER_TEMP/doctor.json" 2>/dev/null)" = 1 ]; then
+              online=true
+              break
+            fi
+            sleep 2
+          done
+          jq -r '.checks[] | "\(if .ok | not then "FAIL" elif .warning then "warn" else "ok  " end) \(.name)"' "$RUNNER_TEMP/doctor.json" 2>/dev/null || true
+          if [ "$online" != true ]; then
+            echo "the uplink did not come online:" >&2
+            tail -n 5 "$RUNNER_TEMP/uplink.log" | scrub >&2
+            exit 1
+          fi
+          echo "::notice title=warden runner::online for $MINUTES min: warden claim ios --host <the runner's name>"
+
+      - name: Keep the runner up
+        run: |
+          pid="$(cat "$RUNNER_TEMP/uplink.pid")"
+          end=$(( $(date +%s) + MINUTES * 60 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            if ! kill -0 "$pid" 2>/dev/null; then
+              # the uplink exits 0 when the relay ends it for good (credential refused or revoked, another uplink took over)
+              echo "the uplink stopped early:" >&2
+              tail -n 5 "$RUNNER_TEMP/uplink.log" | scrub >&2
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "time is up after $MINUTES min"
+
+      - name: Take the runner offline
+        if: always()
+        run: |
+          pid="$(cat "$RUNNER_TEMP/uplink.pid" 2>/dev/null || true)"
+          if [ -n "$pid" ]; then
+            # the npm shim's child is the warden that holds the link
+            pkill -TERM -P "$pid" 2>/dev/null || true
+            kill -TERM "$pid" 2>/dev/null || true
+          fi
+          rm -f "$RUNNER_TEMP/enroll.code" "$RUNNER_TEMP/warden-home/hosts/uplink.token"
+          echo "::notice title=warden runner::offline, credential deleted here. Remove the runner in the web app (Runners): only an owner or admin can."
