@@ -60,6 +60,13 @@ const channels = [];
 process.on("SIGUSR2", () => {
 	console.error("received " + (channels.map((c) => c.received + "/" + c.expected).join(", ") || "nothing"));
 });
+// the uplink's own socket passes on the close code only
+globalThis.WebSocket = class extends WebSocket {
+	constructor(...args) {
+		super(...args);
+		this.addEventListener("close", (e) => console.error("socket closed " + e.code + " " + e.reason));
+	}
+};
 const { serveUplink } = await import(module);
 const empty = () => new ReadableStream({ start: (c) => c.close() });
 const end = await serveUplink({
@@ -141,6 +148,7 @@ function startProcess(script: string, args: string[], o: { echo?: boolean } = {}
 	})();
 	const report = async (): Promise<string> => {
 		if (child.exitCode !== null) return `exited ${child.exitCode} ${err}`.trim();
+		if (child.signalCode !== null) return `ended by ${child.signalCode} ${err}`.trim();
 		const before = err.length;
 		child.kill("SIGUSR2");
 		for (let i = 0; i < 100 && err.length === before; i++) await Bun.sleep(10);
@@ -285,6 +293,25 @@ describe("fake relay uploads", () => {
 		expect(report).toMatch(/channel 1: [1-9]\d* bytes to the runner, 0 to the caller, waiting \(told 1x\), open/);
 		expect(report).toContain("runner: socket paused: true");
 		expect(report).toMatch(/upload 1: running; read \d+ MiB, \d+ bytes unsent, last flow \{"t":"flow","send":false\}/);
+	}, 30_000);
+
+	test("a runner whose socket closed says why", async () => {
+		const server = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+			websocket: { open: (ws) => ws.close(1002, "a bad frame"), message: () => {} },
+		});
+		cleanups.push(() => server.stop(true));
+		const runner = startProcess(SLOW_UPLINK, [`ws://127.0.0.1:${server.port}`, UPLINK]);
+		await runner.ended;
+		expect(await runner.report()).toContain("exited 0 socket closed 1002 a bad frame");
+	}, 30_000);
+
+	test("a process a signal ended is not reported as running", async () => {
+		const child = startProcess('process.kill(process.pid, "SIGKILL"); await Bun.sleep(60_000);', []);
+		await child.ended;
+		expect(await child.report()).toBe("ended by SIGKILL");
 	}, 30_000);
 
 	test("a channel the relay ended says which limit it passed", async () => {
