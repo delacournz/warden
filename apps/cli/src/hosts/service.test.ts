@@ -132,7 +132,7 @@ describe("service lifecycle", () => {
 		expect(readFileSync(paths.plist, "utf8")).toContain("host-uplink.log");
 	});
 
-	test("start bootstraps the plist into the GUI domain; already loaded = kickstart", async () => {
+	test("start bootstraps the plist into the GUI domain", async () => {
 		const calls: string[][] = [];
 		const s = env(
 			fakeExec(
@@ -144,26 +144,47 @@ describe("service lifecycle", () => {
 			)
 		);
 		installService(s, SELF);
-		const started = await startService(s);
-		expect(started.success).toBe(true);
+		expect((await startService(s)).success).toBe(true);
 		expect(calls[0]).toEqual(["launchctl", "bootstrap", "gui/501", servicePaths(s.env).plist]);
 		expect(calls.map((c) => c[1])).toEqual(["bootstrap", "print"]);
+	});
 
-		const again: string[][] = [];
-		const loaded = {
-			...s,
-			exec: fakeExec(
-				[
-					["launchctl bootstrap", { exitCode: 5, stderr: "Bootstrap failed: 5: Input/output error" }],
-					["launchctl print", { stdout: "\tstate = running\n\tpid = 9\n" }],
-					["launchctl kickstart", {}],
-				],
-				again
-			),
+	/** launchd with the job loaded: `bootstrap` is refused until `bootout`, and `exiting` more times after it. */
+	function loadedLaunchd(exiting: number) {
+		const verbs: string[] = [];
+		let loaded = true;
+		let left = exiting;
+		const exec: ServiceEnv["exec"] = async (cmd) => {
+			const verb = cmd[1] ?? "";
+			verbs.push(verb);
+			if (verb === "bootout") loaded = false;
+			if (verb === "bootstrap" && (loaded || left-- > 0)) {
+				return { exitCode: 5, stdout: "", stderr: "Bootstrap failed: 5: Input/output error" };
+			}
+			return { exitCode: 0, stdout: verb === "print" ? "\tstate = running\n\tpid = 9\n" : "", stderr: "" };
 		};
-		expect((await startService(loaded)).success).toBe(true);
-		expect(again.map((c) => c[1])).toEqual(["bootstrap", "print", "kickstart", "print"]);
-		expect(again[2]).toEqual(["launchctl", "kickstart", "-k", `gui/501/${SERVICE_LABEL}`]);
+		return { exec, verbs };
+	}
+
+	test("start of a loaded service boots it out first: a kickstart would keep the plist launchd already read", async () => {
+		const s = env();
+		installService(s, SELF);
+		const { exec, verbs } = loadedLaunchd(2);
+		let waits = 0;
+		const sleep = async () => {
+			waits++;
+		};
+		expect(await startService({ ...s, exec, sleep })).toEqual({ success: true, data: { kind: "running", pid: 9 } });
+		expect(verbs).toEqual(["bootstrap", "print", "bootout", "bootstrap", "bootstrap", "bootstrap", "print"]);
+		expect(waits).toBe(2);
+	});
+
+	test("start says so when the old process never goes away", async () => {
+		const s = env();
+		installService(s, SELF);
+		const { exec } = loadedLaunchd(Number.POSITIVE_INFINITY);
+		const started = await startService({ ...s, exec, sleep: async () => {} });
+		expect(started).toEqual({ success: false, error: expect.stringContaining("bootstrap failed (exit 5)") });
 	});
 
 	test("start waits for the process to come up before saying how it is", async () => {

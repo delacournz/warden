@@ -173,7 +173,27 @@ async function startedStatus(s: ServiceEnv): Promise<ServiceState> {
 	return state;
 }
 
-/** Load the agent into the GUI session (it starts at once: `RunAtLoad`); already loaded = restart it. */
+/** launchd ends a job that ignores SIGTERM after 20 s; only then can its label be loaded again. */
+const REPLACE_POLLS = 125;
+
+/** Boot the loaded agent out and load the plist as it is now, once the old process is gone. */
+async function replaceService(s: ServiceEnv, plist: string): Promise<Result<void>> {
+	const sleep = s.sleep ?? ((ms: number) => Bun.sleep(ms));
+	const stopped = await stopService(s);
+	if (!stopped.success) return stopped;
+	const bootstrap = () => s.exec(["launchctl", "bootstrap", `gui/${s.uid}`, plist]);
+	let boot = await bootstrap();
+	for (let i = 0; i < REPLACE_POLLS && boot.exitCode !== 0; i++) {
+		await sleep(START_POLL_MS);
+		boot = await bootstrap();
+	}
+	return boot.exitCode === 0 ? ok(undefined) : err(launchctlError("bootstrap", boot));
+}
+
+/**
+ * Load the agent into the GUI session (it starts at once: `RunAtLoad`). Already loaded = replace it: `kickstart` restarts
+ * the job launchd holds in memory and never reads a changed plist.
+ */
 export async function startService(s: ServiceEnv): Promise<Result<ServiceState>> {
 	const { plist } = servicePaths(s.env);
 	if (!existsSync(plist)) return err(`no ${SERVICE_LABEL} service installed: run warden host enroll first`);
@@ -181,8 +201,8 @@ export async function startService(s: ServiceEnv): Promise<Result<ServiceState>>
 	if (boot.exitCode !== 0) {
 		const loaded = await s.exec(["launchctl", "print", target(s.uid)]);
 		if (loaded.exitCode !== 0) return err(launchctlError("bootstrap", boot));
-		const kick = await s.exec(["launchctl", "kickstart", "-k", target(s.uid)]);
-		if (kick.exitCode !== 0) return err(launchctlError("kickstart", kick));
+		const replaced = await replaceService(s, plist);
+		if (!replaced.success) return replaced;
 	}
 	return ok(await startedStatus(s));
 }
