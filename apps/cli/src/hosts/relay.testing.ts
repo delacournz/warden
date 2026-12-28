@@ -28,6 +28,8 @@ import {
  * 4. Hard cap: with the backlog over 4 x L, the channel that sends next is ended, whatever it sent.
  * Rules 3 and 4 are applied before a frame is sent, to control frames (`open`, `eof`, `exit`) too; those are not counted.
  *
+ * `flowReport()` says where every channel stands, for a test whose upload stopped or was ended.
+ *
  * It never loses a frame silently: a channel ended by rule 3 or 4, or whose frame `send` reports dropped, fails with a
  * `RELAY` error. (Past its `backpressureLimit` Bun drops the message and only says so in the return value: an upload
  * arrived with a hole in it.)
@@ -48,6 +50,9 @@ const RELEASE_POLL_MS = 20;
 /** which way data goes: a `runner`-bound channel's sender is its dial, a `caller`-bound one's is the uplink */
 type Toward = "runner" | "caller";
 
+/** one channel's part in `flowReport`, kept after it ended */
+type ChannelLog = { bytes: Record<Toward, number>; told: number; eof: boolean; end?: string };
+
 export type FakeRelay = {
 	/** the http base (`GET /v1/hosts`, laptop dials) */
 	url: string;
@@ -62,6 +67,8 @@ export type FakeRelay = {
 	dataFrames: { from: "dial" | "host"; bytes: number }[];
 	/** the command words a Tailscale-only runner asked about, in order */
 	directChecks: string[];
+	/** the bytes queued for the runner, then a line per channel: data forwarded, whether it waits, how it ended */
+	flowReport: () => string;
 	stop: () => void;
 };
 
@@ -140,10 +147,17 @@ export function startFakeRelay(o: {
 	const hardCapBytes = bufferMaxBytes * 4;
 	/** channels told to wait, by the direction of their data, each with the data bytes it forwarded since */
 	const held: Record<Toward, Map<number, number>> = { runner: new Map(), caller: new Map() };
+	const logs = new Map<number, ChannelLog>();
 	const direct = directDials({ user, org: org ?? "org-1" }, (frame) => host?.send(encodeControl(frame)));
 	let nextCh = 1;
 	const targetOf = (ch: number, to: Toward) => (to === "runner" ? host : dialsByCh.get(ch));
+	const endLog = (ch: number, end: string) => {
+		const log = logs.get(ch);
+		if (log !== undefined) log.end ??= end;
+	};
 	const tell = (ch: number, to: Toward, send: boolean) => {
+		const log = logs.get(ch);
+		if (log !== undefined && !send) log.told++;
 		if (to === "runner") dialsByCh.get(ch)?.send(encodeControl({ t: "flow", send }));
 		else host?.send(encodeControl({ t: "flow", ch, send }));
 	};
@@ -167,6 +181,11 @@ export function startFakeRelay(o: {
 	const fail = (ch: number, to: Toward) => {
 		const dial = dialsByCh.get(ch);
 		if (dial === undefined) return;
+		const sent = held[to].get(ch) ?? 0;
+		endLog(
+			ch,
+			`ended by the relay: ${targetOf(ch, to)?.getBufferedAmount() ?? 0} bytes queued, ${sent} sent since told to wait`
+		);
 		dialsByCh.delete(ch);
 		forget(ch);
 		const message = `the fake relay's buffer is full: a frame to the ${to} would have been dropped`;
@@ -190,6 +209,8 @@ export function startFakeRelay(o: {
 		const sentSinceHold = held[to].get(ch);
 		const ignored = backlog > bufferMaxBytes && (sentSinceHold ?? 0) > bufferMaxBytes;
 		if (ignored || backlog > hardCapBytes || target.send(frame) === 0) return fail(ch, to);
+		const log = logs.get(ch);
+		if (log !== undefined && typeof frame !== "string") log.bytes[to] += frame.byteLength;
 		if (sentSinceHold !== undefined && typeof frame !== "string") held[to].set(ch, sentSinceHold + frame.byteLength);
 		if (target.getBufferedAmount() > lowMarkBytes) holdFeeders(ch, to);
 	};
@@ -208,6 +229,7 @@ export function startFakeRelay(o: {
 		}
 		if (c?.t === "exit" && c.ch !== undefined) {
 			forward(c.ch, "caller", JSON.stringify({ t: "exit", code: c.code }));
+			endLog(c.ch, `exit ${c.code}`);
 			dialsByCh.delete(c.ch);
 			forget(c.ch);
 		}
@@ -234,6 +256,7 @@ export function startFakeRelay(o: {
 		const ch = nextCh++;
 		dial.ch = ch;
 		dialsByCh.set(ch, ws);
+		logs.set(ch, { bytes: { runner: 0, caller: 0 }, told: 0, eof: false });
 		const owner = { machineId: dial.machine, user, ...(org !== null ? { org } : {}) };
 		forward(ch, "runner", JSON.stringify({ t: "open", ch, cmd, owner }));
 	};
@@ -247,9 +270,21 @@ export function startFakeRelay(o: {
 		const c = decodeControl(message);
 		if (c?.t === "open") openDial(ws, dial, c.cmd);
 		else if (c?.t === "eof" && dial.ch !== undefined) {
+			const log = logs.get(dial.ch);
+			if (log !== undefined) log.eof = true;
 			forward(dial.ch, "runner", JSON.stringify({ t: "eof", ch: dial.ch }));
 		}
 	};
+	const channelLine = (ch: number, { bytes, told, eof, end }: ChannelLog) => {
+		const waiting = held.runner.has(ch) || held.caller.has(ch) ? "waiting" : "not waiting";
+		const sent = `${bytes.runner} bytes to the runner, ${bytes.caller} to the caller`;
+		return `channel ${ch}: ${sent}, ${waiting} (told ${told}x)${eof ? ", eof" : ""}, ${end ?? "open"}`;
+	};
+	const flowReport = () =>
+		[
+			host === undefined ? "no runner connected" : `${host.getBufferedAmount()} bytes queued for the runner`,
+			...[...logs].map(([ch, log]) => channelLine(ch, log)),
+		].join("\n");
 	const listed = (): Record<string, unknown> => ({
 		id: hostId,
 		name: o.name ?? "mini",
@@ -323,6 +358,7 @@ export function startFakeRelay(o: {
 				if (ws.data.role === "host") host = undefined;
 				// the caller left while its command still ran: the relay ends that channel on the host
 				if (ws.data.role === "dial" && ws.data.ch !== undefined && dialsByCh.delete(ws.data.ch)) {
+					endLog(ws.data.ch, "the caller left");
 					forget(ws.data.ch);
 					host?.send(encodeControl({ t: "exit", ch: ws.data.ch, code: 255 }));
 				}
@@ -337,6 +373,7 @@ export function startFakeRelay(o: {
 		hostFrames,
 		dataFrames,
 		directChecks: direct.checks,
+		flowReport,
 		stop: () => {
 			clearInterval(releasing);
 			server.stop(true);
