@@ -120,3 +120,79 @@ export function nextStatDelayMs(random: () => number): number {
 	const unit = Number.isFinite(r) ? Math.min(Math.max(r, 0), 1) : 0.5;
 	return Math.round(STAT_INTERVAL_MS * (1 + (2 * unit - 1) * STAT_JITTER));
 }
+
+/** How long one beat waits for fresh figures before it repeats the last ones. */
+export const STAT_READ_WAIT_MS = 5_000;
+
+/** Figures older than this are never repeated: the beat waits for the read, as if there were none yet. */
+export const STAT_REPEAT_MAX_AGE_MS = 5 * 60_000;
+
+export type SteadyStatOptions = {
+	now: () => number;
+	/** runs `fn` after `ms`; returns its cancel (default `setTimeout`) */
+	schedule?: (fn: () => void, ms: number) => () => void;
+	log?: (line: string) => void;
+	waitMs?: number;
+	maxAgeMs?: number;
+};
+
+/**
+ * A `stat` source that answers in time whatever its read does. The relay takes a runner offline after
+ * `STAT_MISSED_OFFLINE` beats without a `stat`, which ends every channel on it, and the read lists devices: slow for
+ * most of a minute while CoreSimulator boots a first simulator on a cold Mac. So a beat waits `waitMs` for fresh
+ * figures, then repeats the last ones; the read goes on (one at a time) and its figures are the next ones sent.
+ * No figures yet, or only ones older than `maxAgeMs`: the beat waits for the read, and a failed read rejects.
+ */
+export function steadyStat(read: () => Promise<RelayStat>, o: SteadyStatOptions): () => Promise<RelayStat> {
+	const waitMs = o.waitMs ?? STAT_READ_WAIT_MS;
+	const maxAgeMs = o.maxAgeMs ?? STAT_REPEAT_MAX_AGE_MS;
+	const schedule =
+		o.schedule ??
+		((fn, ms) => {
+			const timer = setTimeout(fn, ms);
+			return () => clearTimeout(timer);
+		});
+	let last: { stat: RelayStat; at: number } | undefined;
+	let running: Promise<RelayStat> | undefined;
+
+	const start = (): Promise<RelayStat> => {
+		const mine = read().then((stat) => {
+			last = { stat, at: o.now() };
+			return stat;
+		});
+		const clear = () => {
+			if (running === mine) running = undefined;
+		};
+		mine.then(clear, clear);
+		return mine;
+	};
+
+	return () => {
+		running ??= start();
+		const current = running;
+		const kept = last;
+		if (kept === undefined || o.now() - kept.at > maxAgeMs) return current;
+		return new Promise<RelayStat>((resolve) => {
+			let answered = false;
+			const repeat = (why: string) => {
+				if (answered) return;
+				answered = true;
+				o.log?.(`stat: ${why}; sent the last figures again`);
+				resolve(kept.stat);
+			};
+			const cancel = schedule(() => repeat(`the figures took over ${Math.round(waitMs / 1000)}s to read`), waitMs);
+			current.then(
+				(stat) => {
+					cancel();
+					if (answered) return;
+					answered = true;
+					resolve(stat);
+				},
+				(e: unknown) => {
+					cancel();
+					repeat(`the figures could not be read (${e instanceof Error ? e.message : String(e)})`);
+				}
+			);
+		});
+	};
+}

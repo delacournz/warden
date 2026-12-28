@@ -7,8 +7,18 @@ import { capacityCommand } from "../commands/capacity";
 import { queueCommand } from "../commands/queue";
 import { fakeSimctl, wardenSim } from "../simctl.testing";
 import { type TestContext, testContext } from "../testing";
-import { decodeControl, encodeControl, STAT_INTERVAL_MS, STAT_JITTER } from "./relay-protocol";
-import { activeOwners, buildStat, type MeasuredUsage, nextStatDelayMs, ownerIdentity, readStatInput } from "./stat";
+import { decodeControl, encodeControl, type RelayStat, STAT_INTERVAL_MS, STAT_JITTER } from "./relay-protocol";
+import {
+	activeOwners,
+	buildStat,
+	type MeasuredUsage,
+	nextStatDelayMs,
+	ownerIdentity,
+	readStatInput,
+	STAT_READ_WAIT_MS,
+	STAT_REPEAT_MAX_AGE_MS,
+	steadyStat,
+} from "./stat";
 
 let ctx: TestContext | undefined;
 afterEach(() => ctx?.cleanup());
@@ -287,5 +297,161 @@ describe("nextStatDelayMs", () => {
 			expect(ms).toBeGreaterThanOrEqual(12_000);
 			expect(ms).toBeLessThanOrEqual(18_000);
 		}
+	});
+});
+
+describe("steadyStat", () => {
+	/** a stat told apart by one count */
+	const figures = (n: number): RelayStat => ({
+		t: "stat",
+		enforced: true,
+		host: { totalMemGb: 64, perfCores: 8, effCores: 4 },
+		budget: { memMb: 40_000, cpu: 4.8, maxUnits: null },
+		usage: { memMb: 0, units: 0, ios: { booted: 0 }, android: { booted: 0 } },
+		pressure: "normal",
+		blocked: { ios: null, android: null },
+		queue: { depth: 0, byReason: {} },
+		measured: { memUsedPct: null, cpuUsedPct: null },
+		activeOwners: n,
+	});
+
+	/** reads the test settles by hand, a clock it moves, and timers it fires */
+	function rig(over: { maxAgeMs?: number } = {}) {
+		const reads: { resolve: (s: RelayStat) => void; reject: (e: Error) => void }[] = [];
+		const timers: { ms: number; fn: () => void; cancelled: boolean }[] = [];
+		const lines: string[] = [];
+		let now = 1_000_000;
+		const stat = steadyStat(
+			() =>
+				new Promise<RelayStat>((resolve, reject) => {
+					reads.push({ resolve, reject });
+				}),
+			{
+				now: () => now,
+				schedule: (fn, ms) => {
+					const t = { ms, fn, cancelled: false };
+					timers.push(t);
+					return () => {
+						t.cancelled = true;
+					};
+				},
+				log: (line) => lines.push(line),
+				...over,
+			}
+		);
+		return {
+			stat,
+			reads,
+			lines,
+			pending: () => timers.filter((t) => !t.cancelled),
+			fire: () => {
+				const t = timers.find((x) => !x.cancelled);
+				if (t === undefined) throw new Error("no timer");
+				t.cancelled = true;
+				t.fn();
+			},
+			advance: (ms: number) => {
+				now += ms;
+			},
+		};
+	}
+	const settled = async <T>(p: Promise<T>): Promise<T | "pending"> => {
+		const pending = Symbol("pending");
+		const first = await Promise.race([p, Bun.sleep(5).then(() => pending)]);
+		return first === pending ? "pending" : (first as T);
+	};
+
+	test("the first figures are waited for, however long: there are none to repeat", async () => {
+		const r = rig();
+		const first = r.stat();
+		expect(r.pending()).toHaveLength(0);
+		expect(await settled(first)).toBe("pending");
+		r.reads[0]?.resolve(figures(1));
+		expect((await first).activeOwners).toBe(1);
+	});
+
+	test("a first read that fails rejects, so that beat is skipped", async () => {
+		const r = rig();
+		const first = r.stat();
+		r.reads[0]?.reject(new Error("no store"));
+		expect(first).rejects.toThrow("no store");
+	});
+
+	test("figures read within the wait are the ones sent, and the wait is cancelled", async () => {
+		const r = rig();
+		const first = r.stat();
+		r.reads[0]?.resolve(figures(1));
+		await first;
+		const second = r.stat();
+		expect(r.pending().map((t) => t.ms)).toEqual([STAT_READ_WAIT_MS]);
+		r.reads[1]?.resolve(figures(2));
+		expect((await second).activeOwners).toBe(2);
+		expect(r.pending()).toHaveLength(0);
+		expect(r.lines).toEqual([]);
+	});
+
+	test("a read slower than the wait repeats the last figures, and only one read runs at a time", async () => {
+		const r = rig();
+		const first = r.stat();
+		r.reads[0]?.resolve(figures(1));
+		await first;
+
+		const second = r.stat();
+		expect(await settled(second)).toBe("pending");
+		r.fire();
+		expect((await second).activeOwners).toBe(1);
+		expect(r.lines).toHaveLength(1);
+
+		// the slow read is still running: the next beat waits on it, it does not start another
+		const third = r.stat();
+		expect(r.reads).toHaveLength(2);
+		r.fire();
+		expect((await third).activeOwners).toBe(1);
+
+		// it lands between beats: its figures are the ones repeated from then on
+		r.reads[1]?.resolve(figures(2));
+		await Bun.sleep(0);
+		const fourth = r.stat();
+		expect(r.reads).toHaveLength(3);
+		r.fire();
+		expect((await fourth).activeOwners).toBe(2);
+	});
+
+	test("a read that fails repeats the last figures", async () => {
+		const r = rig();
+		const first = r.stat();
+		r.reads[0]?.resolve(figures(1));
+		await first;
+		const second = r.stat();
+		r.reads[1]?.reject(new Error("simctl did not finish"));
+		expect((await second).activeOwners).toBe(1);
+		expect(r.pending()).toHaveLength(0);
+		expect(r.lines.join("\n")).toContain("simctl did not finish");
+	});
+
+	test("figures past the age limit are not repeated: the beat waits for the read", async () => {
+		const r = rig();
+		const first = r.stat();
+		r.reads[0]?.resolve(figures(1));
+		await first;
+		r.advance(STAT_REPEAT_MAX_AGE_MS + 1);
+		const second = r.stat();
+		expect(r.pending()).toHaveLength(0);
+		expect(await settled(second)).toBe("pending");
+		r.reads[1]?.resolve(figures(2));
+		expect((await second).activeOwners).toBe(2);
+	});
+
+	test("a slow read that fails after its beat was answered is not reported twice", async () => {
+		const r = rig();
+		const first = r.stat();
+		r.reads[0]?.resolve(figures(1));
+		await first;
+		const second = r.stat();
+		r.fire();
+		await second;
+		r.reads[1]?.reject(new Error("late"));
+		await Bun.sleep(0);
+		expect(r.lines).toHaveLength(1);
 	});
 });
