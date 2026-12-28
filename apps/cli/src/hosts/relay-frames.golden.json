@@ -71,6 +71,52 @@
 			}
 		},
 		{
+			"name": "stat.member-devices",
+			"direction": "host->relay",
+			"json": {
+				"t": "stat",
+				"enforced": true,
+				"host": {
+					"totalMemGb": 36,
+					"perfCores": 10,
+					"effCores": 4
+				},
+				"budget": {
+					"memMb": 27648,
+					"cpu": 6,
+					"maxUnits": null
+				},
+				"usage": {
+					"memMb": 5888,
+					"units": 3,
+					"ios": {
+						"booted": 1
+					},
+					"android": {
+						"booted": 1
+					}
+				},
+				"pressure": "normal",
+				"blocked": {
+					"ios": null,
+					"android": "cpu-budget"
+				},
+				"queue": {
+					"depth": 2,
+					"byReason": {
+						"cpu-budget": 1,
+						"behind-earlier": 1
+					}
+				},
+				"measured": {
+					"memUsedPct": 61.5,
+					"cpuUsedPct": 23
+				},
+				"activeOwners": 2,
+				"memberDevices": 1
+			}
+		},
+		{
 			"name": "stat.cold",
 			"direction": "host->relay",
 			"json": {
@@ -481,6 +527,14 @@
 		{
 			"name": "stat.negative-active-owners",
 			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":-1}"
+		},
+		{
+			"name": "stat.negative-member-devices",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2,\"memberDevices\":-1}"
+		},
+		{
+			"name": "stat.null-member-devices",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2,\"memberDevices\":null}"
 		},
 		{
 			"name": "stat.owner-list",

@@ -105,6 +105,8 @@ export type RelayStat = {
 	measured: { memUsedPct: number | null; cpuUsedPct: number | null };
 	/** a count of active owners on the host, an integer ≥ 0 */
 	activeOwners: number;
+	/** simulators and emulators that members hold here, what `policy.maxDevices` counts; left out by a warden before this key */
+	memberDevices?: number;
 };
 
 /** What the relay lets a host run. null = no limit. */
@@ -442,6 +444,8 @@ function decodeStat(o: object): RelayStat | undefined {
 	const measuredO = obj(o, "measured");
 	const pressure = field(o, "pressure");
 	const activeOwners = count(o, "activeOwners");
+	const memberDevices = count(o, "memberDevices");
+	if (memberDevices === undefined && "memberDevices" in o) return undefined;
 	if (enforced === undefined || activeOwners === undefined || !isPressure(pressure)) return undefined;
 	if (!hostO || !budgetO || !usageO || !blockedO || !queueO || !measuredO) return undefined;
 	const host = decodeStatHost(hostO);
@@ -465,6 +469,7 @@ function decodeStat(o: object): RelayStat | undefined {
 		queue,
 		measured: { memUsedPct, cpuUsedPct },
 		activeOwners,
+		...(memberDevices === undefined ? {} : { memberDevices }),
 	};
 }
 
@@ -617,6 +622,7 @@ function wireShape(frame: RelayControl): RelayControl {
 				queue: { depth: queue.depth, byReason },
 				measured: { memUsedPct: measured.memUsedPct, cpuUsedPct: measured.cpuUsedPct },
 				activeOwners: frame.activeOwners,
+				...(frame.memberDevices === undefined ? {} : { memberDevices: frame.memberDevices }),
 			};
 		}
 		case "policy":

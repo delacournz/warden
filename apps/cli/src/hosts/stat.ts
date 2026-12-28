@@ -14,6 +14,7 @@ import {
 import { queueSummary } from "../commands/queue";
 import type { CommandContext } from "../context";
 import { clampPct, type Measured } from "./measure";
+import { relayDeviceCount } from "./policy";
 import { type RelayStat, STAT_INTERVAL_MS, STAT_JITTER } from "./relay-protocol";
 
 /** What the host measured, 0–100, null = no reading: `createMeasurer().sample().latest` (`measure.ts`). */
@@ -97,6 +98,7 @@ export function buildStat(input: StatInput): RelayStat {
 		queue: { depth: queue.depth, byReason: { ...queue.byReason } },
 		measured: { memUsedPct: clampPct(input.measured.memUsedPct), cpuUsedPct: clampPct(input.measured.cpuUsedPct) },
 		activeOwners: activeOwners(input.leases, input.now, input.pidAlive),
+		memberDevices: relayDeviceCount(input.leases, input.now, input.pidAlive),
 	};
 }
 

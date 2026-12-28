@@ -171,6 +171,7 @@ While it is connected, the runner sends the relay a short status report every 15
 | `queue` | how many claims are waiting, and how many for each reason |
 | `measured` | measured RAM and CPU use, 0–100 % |
 | `activeOwners` | how many different people hold a simulator or emulator there |
+| `memberDevices` | how many simulators and emulators members hold there: what **Max devices** counts |
 
 It never sends user names, labels, paths, process ids, device ids or lease ids. When it connects it also says its protocol version, warden version, operating system and processor type. The relay marks a runner offline when the connection closes, or after four report intervals with nothing.
 
