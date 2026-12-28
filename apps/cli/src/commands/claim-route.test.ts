@@ -262,6 +262,22 @@ describe("no runner set up", () => {
 		expect(s.errText()).toContain(why);
 	});
 
+	test("set up a Mac: a Tailscale only runner is waited for until it can be reached", async () => {
+		const s = setup(["ios"], { ui: { select: ["setup"] } });
+		const states = ["update_required", "no_address", "ready"];
+		let polls = 0;
+		s.ctx.sleep = async () => {
+			expect(s.dials()).toEqual([]);
+			s.server.hosts = [runner("mini", { network: "tailnet", direct: states[polls++] })];
+		};
+		expect(await claimCommand.run(s.ctx)).toBe(0);
+		expect(polls).toBe(3);
+		expect(
+			s.ui.events.some((e) => e.startsWith("spin:") && e.includes("mini: has reported no Tailscale address"))
+		).toBe(true);
+		expect(s.dials()[0]?.join(" ")).toContain("h-mini");
+	});
+
 	test("set up a Mac: a session that ends stops the wait at once", async () => {
 		const s = setup(["ios"], { ui: { select: ["setup"] } });
 		let polls = 0;

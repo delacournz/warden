@@ -253,6 +253,71 @@ describe("warden doctor", () => {
 	});
 });
 
+describe("warden doctor on an ssh host: sshd's remote Unix-socket forwards", () => {
+	const GRANT =
+		'command="/w/warden __host-serve --key SHA256:fp",restrict,port-forwarding ssh-ed25519 AAAAkey warden:m1:me\n';
+
+	function host(sshd: Array<[string, { stdout?: string; exitCode?: number }]>, authorized: string | null = GRANT) {
+		const calls: string[][] = [];
+		const c = setup(["--json"], fakeExec([...sshd, ["", {}]], calls));
+		if (authorized !== null) {
+			mkdirSync(join(c.cwd, ".ssh"), { recursive: true });
+			writeFileSync(join(c.cwd, ".ssh", "authorized_keys"), authorized);
+		}
+		return { c, calls };
+	}
+	const config = (value: string) =>
+		`port 22\nallowtcpforwarding yes\nallowstreamlocalforwarding ${value}\nx11forwarding no\n`;
+
+	test("no warden grant in ~/.ssh/authorized_keys: no row, and sshd is not asked", async () => {
+		for (const authorized of [null, "ssh-ed25519 AAAAother me@laptop\n"]) {
+			const { c, calls } = host([], authorized);
+			await doctorCommand.run(c);
+			expect(byName(c)["sshd-stream-forward"]).toBeUndefined();
+			expect(calls.some((argv) => argv[0]?.endsWith("sshd"))).toBe(false);
+		}
+	});
+
+	test("yes (sshd's default), all or remote is a warning that names the setting; doctor still exits 0", async () => {
+		for (const value of ["yes", "all", "remote"]) {
+			const { c } = host([["/usr/sbin/sshd -G", { stdout: config(value) }]]);
+			expect(await doctorCommand.run(c)).toBe(0);
+			const row = byName(c)["sshd-stream-forward"];
+			expect(row).toMatchObject({ status: "warn", level: "optional" });
+			expect(row?.detail).toContain(`AllowStreamLocalForwarding is ${value}`);
+			expect(row?.detail).toContain("AllowStreamLocalForwarding no");
+		}
+	});
+
+	test("no or local is ok", async () => {
+		for (const value of ["no", "local"]) {
+			const { c } = host([["/usr/sbin/sshd -G", { stdout: config(value) }]]);
+			await doctorCommand.run(c);
+			expect(byName(c)["sshd-stream-forward"]).toMatchObject({
+				status: "ok",
+				detail: `AllowStreamLocalForwarding ${value}`,
+			});
+		}
+	});
+
+	test("an sshd without -G is asked with -T; one that answers neither is a warning to check by hand", async () => {
+		const older = host([
+			["/usr/sbin/sshd -G", { exitCode: 1 }],
+			["/usr/sbin/sshd -T", { stdout: config("no") }],
+		]);
+		await doctorCommand.run(older.c);
+		expect(byName(older.c)["sshd-stream-forward"]?.status).toBe("ok");
+		const unreadable = host([
+			["/usr/sbin/sshd -G", { exitCode: 1 }],
+			["/usr/sbin/sshd -T", { exitCode: 1 }],
+		]);
+		expect(await doctorCommand.run(unreadable.c)).toBe(0);
+		const row = byName(unreadable.c)["sshd-stream-forward"];
+		expect(row?.status).toBe("warn");
+		expect(row?.detail).toContain("could not read sshd's configuration");
+	});
+});
+
 describe("installProbe", () => {
 	test("npm global install → names it and the npm upgrade command", () => {
 		const probe = installProbe(

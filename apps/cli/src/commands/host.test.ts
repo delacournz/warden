@@ -250,6 +250,32 @@ describe("warden host doctor", () => {
 		return { ctx, code: await run(ctx) };
 	}
 
+	test("the host's sshd row becomes an ssh-forwarding check: a warning never fails the doctor, an older host has none", async () => {
+		const withRow = (status: ToolStatus, detail: string) => {
+			const report = JSON.parse(toolReport("ok", "ok", "ok").stdout);
+			report.checks.push({ name: "sshd-stream-forward", level: "optional", status, detail });
+			return { exitCode: 0, stdout: JSON.stringify(report) };
+		};
+		const open = await toolDoctor(
+			withRow("warn", "sshd's AllowStreamLocalForwarding is yes\u001b]0;t\u0007: set it to no")
+		);
+		expect(open.code).toBe(0);
+		expect(checkNamed(open.ctx, "ssh-forwarding")).toMatchObject({
+			ok: true,
+			warning: true,
+			detail: "sshd's AllowStreamLocalForwarding is yes: set it to no",
+		});
+		const closed = await toolDoctor(withRow("ok", "AllowStreamLocalForwarding no"));
+		expect(checkNamed(closed.ctx, "ssh-forwarding")).toMatchObject({
+			ok: true,
+			detail: "AllowStreamLocalForwarding no",
+		});
+		expect(checkNamed(closed.ctx, "ssh-forwarding")?.warning).toBeUndefined();
+		expect(checkNamed((await toolDoctor(toolReport("ok", "ok", "ok"))).ctx, "ssh-forwarding")).toBeUndefined();
+		const text = await toolDoctor(withRow("warn", "sshd's AllowStreamLocalForwarding is yes"), ["doctor", "mac"]);
+		expect(text.ctx.stdout.join("\n")).toContain("warn ssh-forwarding: sshd's AllowStreamLocalForwarding is yes");
+	});
+
 	test("a host with every tool has ok ios and android rows after leases", async () => {
 		const { ctx, code } = await toolDoctor(toolReport("ok", "ok", "ok"));
 		expect(code).toBe(0);
@@ -380,6 +406,41 @@ describe("warden host grant / revoke (on the host)", () => {
 		const text = readFileSync(keys, "utf8");
 		expect(text).not.toContain(first.fingerprint);
 		expect(text).toContain(second.fingerprint);
+	});
+
+	test("--bare-android lets the key listen on 8081 too, and a later grant of the same key keeps that", async () => {
+		const ctx = context([]);
+		const keys = join(ctx.cwd, "authorized_keys");
+		const grant = ["grant", "--key", PUB, "--authorized-keys", keys];
+		ctx.argv = grant;
+		expect(await run(ctx)).toBe(0);
+		expect(readFileSync(keys, "utf8")).not.toContain(":8081");
+		expect(readFileSync(keys, "utf8")).not.toContain("127.0.0.1:*");
+		ctx.argv = [...grant, "--bare-android", "--json"];
+		ctx.stdout.length = 0;
+		expect(await run(ctx)).toBe(0);
+		expect(JSON.parse(ctx.stdout.join(""))).toMatchObject({ bareAndroid: true });
+		expect(readFileSync(keys, "utf8")).toContain('permitlisten="127.0.0.1:8081"');
+		ctx.argv = [...grant, "--replace"];
+		expect(await run(ctx)).toBe(0);
+		expect(readFileSync(keys, "utf8")).toContain('permitlisten="127.0.0.1:8081"');
+		expect(readFileSync(keys, "utf8").trim().split("\n")).toHaveLength(1);
+	});
+
+	test("a grant written before the ports were listed is re-written without its any-port rule", async () => {
+		const ctx = context([]);
+		const keys = join(ctx.cwd, "authorized_keys");
+		const [type, blob, comment] = PUB.split(" ");
+		writeFileSync(
+			keys,
+			`command="/w __host-serve --key SHA256:old",restrict,port-forwarding,permitopen="192.0.2.1:9",permitlisten="127.0.0.1:*" ${type} ${blob} ${comment}\n`
+		);
+		ctx.argv = ["grant", "--key", PUB, "--authorized-keys", keys];
+		expect(await run(ctx)).toBe(0);
+		const text = readFileSync(keys, "utf8");
+		expect(text).not.toContain("127.0.0.1:*");
+		expect(text).not.toContain(":8081");
+		expect(text).toContain('permitlisten="127.0.0.1:8091"');
 	});
 
 	test("re-granting the same key needs no --replace", async () => {

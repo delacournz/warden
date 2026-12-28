@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { authorizedLine, parsePublicKey, TUNNEL_PORTS } from "./keys";
 import { type LoopbackSshd, sshdSkipReason, startLoopbackSshd } from "./sshd.testing";
 
 const started: LoopbackSshd[] = [];
@@ -64,6 +65,41 @@ describe.skipIf(skip !== undefined)("loopback sshd", () => {
 		);
 		const r = await run(sshd.sshArgv(["x"]));
 		expect(r.exitCode).toBe(255);
+	});
+
+	test("a granted key's -R is opened on a tunnel port and refused on any other loopback port", async () => {
+		const sshd = await startLoopbackSshd({ forcedCommand: "true" });
+		started.push(sshd);
+		const granted = await sshd.addClient({
+			line: (publicKey) => {
+				const key = parsePublicKey(publicKey);
+				if (!key.success) throw new Error(key.error);
+				// `echo __host-serve --key x` stands in for the forced warden: it prints and exits
+				return authorizedLine(["echo"], "x", key.data);
+			},
+		});
+		const forward = (port: number) =>
+			run(
+				sshd.sshArgv(["x"], {
+					identity: granted,
+					extra: ["-o", "ExitOnForwardFailure=yes", "-R", `127.0.0.1:${port}:127.0.0.1:9`],
+				})
+			);
+		const outside = await forward(47311);
+		expect(outside.exitCode).toBe(255);
+		expect(await forward(8081).then((r) => r.exitCode)).toBe(255);
+		const free = Array.from({ length: TUNNEL_PORTS.count }, (_, i) => TUNNEL_PORTS.from + i).find((port) => {
+			try {
+				Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } }).stop(true);
+				return true;
+			} catch {
+				return false;
+			}
+		});
+		if (free === undefined) return;
+		const inside = await forward(free);
+		expect(inside.exitCode).toBe(0);
+		expect(inside.stdout.trim()).toBe("__host-serve --key x");
 	});
 
 	test("a second key line can be authorized later; stop removes the pid file", async () => {

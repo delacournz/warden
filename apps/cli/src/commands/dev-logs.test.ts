@@ -49,6 +49,16 @@ describe("warden dev logs", () => {
 		expect(c.stdout.join("\n")).toContain("Unexpected token");
 	});
 
+	test("Metro text is printed without escape sequences other than colour; --json keeps it whole", async () => {
+		const hostile = " LOG  hello\u001b]52;c;aGVsbG8=\u0007\u001b[31m red\u001b[0m\u009b2J\u202e\n";
+		const c = withSession(hostile);
+		expect(await devLogs(c, {}, deps())).toBe(0);
+		expect(c.stdout).toEqual([" LOG  hello red2J"]);
+		const j = withSession(hostile);
+		expect(await devLogs(j, { json: true }, deps())).toBe(0);
+		expect(JSON.parse(j.stdout[0] ?? "").text).toContain("\u202e");
+	});
+
 	test("--json prints one JSON object per line", async () => {
 		const c = withSession(BUNDLE_OK + BUNDLE_SYNTAX_ERROR);
 		expect(await devLogs(c, { json: true, kind: "bundle_failed" }, deps())).toBe(0);

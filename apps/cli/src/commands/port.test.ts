@@ -96,6 +96,38 @@ describe("warden port claim", () => {
 	});
 });
 
+describe("warden port claim for a host caller (the far end of dev --host)", () => {
+	const hosted = (argv: string[]) => {
+		const c = make(argv);
+		c.env.WARDEN_HOST_OWNER = JSON.stringify({ machineId: "m1", user: "me" });
+		return c;
+	};
+
+	test("a port outside the host's tunnel ports is never leased", async () => {
+		const c = hosted([]);
+		const { code } = await run(["claim", "--from", FROM, "--span", "20", "--json"], c);
+		expect(code).toBe(1);
+		expect(ports(c)).toEqual([]);
+		expect(c.stderr.join("\n")).toContain("no free port");
+	});
+
+	test("--from 8081 gets 8081 or a tunnel port, never the ports between", async () => {
+		const c = hosted([]);
+		c.db.insertLease({ resource: { kind: "port", port: 8081 }, owner: other, ttlMs: 60 * 60_000 }, c.now());
+		const { code } = await run(["claim", "--from", "8081", "--json"], c);
+		expect(code).toBe(0);
+		const [port = 0] = ports(c).filter((p) => p !== 8081);
+		expect(port).toBeGreaterThanOrEqual(8091);
+		expect(port).toBeLessThanOrEqual(8122);
+	});
+
+	test("a claim on this machine itself is not held to them", async () => {
+		const { code, c } = await run(["claim", "--from", FROM, "--span", "20"]);
+		expect(code).toBe(0);
+		expect(ports(c)).toHaveLength(1);
+	});
+});
+
 describe("warden port release", () => {
 	test("by port, only own leases unless --force", async () => {
 		const c = make([]);

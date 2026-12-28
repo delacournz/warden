@@ -28,6 +28,41 @@ function entryName(header: Uint8Array): string {
 	return prefix ? `${prefix}/${name}` : name;
 }
 
+/** One key=value pair per record of a pax header body. */
+function paxKeys(body: Uint8Array): string[] {
+	const keys: string[] = [];
+	for (const record of decoder.decode(body).split("\n")) {
+		const match = /^\d+ ([^=]+)=/.exec(record);
+		if (match?.[1] !== undefined) keys.push(match[1]);
+	}
+	return keys;
+}
+
+/**
+ * Why `tar` might not read this header as this reader does, if so. bsdtar reads no data after a directory or a link,
+ * nor (up to 3.7) after a file whose name ends in a slash, so data there is read as headers nobody checked. A pax
+ * global header's records apply to every entry after it. A magic that is neither `ustar\0` nor GNU's `ustar  \0` has
+ * its prefix read by bsdtar and not by GNU tar.
+ */
+function ambiguity(header: Uint8Array, type: string, body: Uint8Array, name: string): string | undefined {
+	const size = body.length;
+	const magic = String.fromCharCode(...header.subarray(257, 265));
+	if (magic.startsWith("ustar") && !magic.startsWith("ustar\0") && magic !== "ustar  \0") {
+		return "has a magic that is neither ustar nor GNU tar";
+	}
+	if (type === "g") {
+		const sets = paxKeys(body).find((key) => key !== "comment");
+		return sets === undefined ? undefined : `is a pax global header that sets ${sets}`;
+	}
+	if (type === "5" && size !== 0) return "is a directory that carries data";
+	if ((type === "1" || type === "2") && size !== 0) return "is a link that carries data";
+	const file = type === "0" || type === "" || type === "7";
+	if (file && (name.endsWith("/") || field(header, 0, 100).endsWith("/"))) {
+		return "is a file whose name ends in a slash";
+	}
+	return undefined;
+}
+
 type Pending = { name?: string; link?: string };
 
 /** An archive this reader cannot follow to its end; `read` turns it into an error result. */
@@ -50,6 +85,13 @@ function takeMeta(name: string, type: string, body: Uint8Array, pending: Pending
 	return type === "x" || type === "L" || type === "K" || type === "g";
 }
 
+function refuseAmbiguous(header: Uint8Array, type: string, body: Uint8Array, pending: Pending): void {
+	const meta = type === "x" || type === "g" || type === "L" || type === "K";
+	const name = (meta ? undefined : pending.name) ?? entryName(header);
+	const why = ambiguity(header, type, body, name);
+	if (why !== undefined) throw new TarFormatError(`tarball entry ${name} ${why}`);
+}
+
 /** An entry's length from its octal size field. Anything else (a GNU base-256 size, stray bytes) is an error. */
 function entrySize(header: Uint8Array): number {
 	const text = field(header, 124, 12).trim();
@@ -62,8 +104,9 @@ function entrySize(header: Uint8Array): number {
  * Every entry of an ustar archive. A pax header's `path=` / `linkpath=` and a GNU long name (`L`) / long link (`K`)
  * apply to the entry after them, as they do when `tar` unpacks it. Throws `TarFormatError` when the archive cannot be
  * followed to its end-of-archive block: a size that is not octal, an entry longer than the archive, no end block.
+ * `strict` (an archive `tar` will unpack) also throws on a header `tar` might read otherwise ({@link ambiguity}).
  */
-function* entries(tar: Uint8Array): Generator<Entry> {
+function* entries(tar: Uint8Array, strict: boolean): Generator<Entry> {
 	let offset = 0;
 	let pending: Pending = {};
 	while (offset + BLOCK <= tar.length) {
@@ -76,6 +119,7 @@ function* entries(tar: Uint8Array): Generator<Entry> {
 			throw new TarFormatError(`tarball entry ${entryName(header)} is longer than the archive`);
 		const body = tar.subarray(start, start + size);
 		offset = start + Math.ceil(size / BLOCK) * BLOCK;
+		if (strict) refuseAmbiguous(header, type, body, pending);
 		if (takeMeta(entryName(header), type, body, pending)) continue;
 		yield { name: pending.name ?? entryName(header), type, link: pending.link ?? field(header, 157, 100), body };
 		pending = {};
@@ -84,11 +128,11 @@ function* entries(tar: Uint8Array): Generator<Entry> {
 }
 
 /** Run `work` over a gzipped archive's entries; not gzip, or an archive `entries` cannot follow, is the error. */
-function read<T>(tgz: Uint8Array, work: (entries: Iterable<Entry>) => Result<T>): Result<T> {
+function read<T>(tgz: Uint8Array, work: (entries: Iterable<Entry>) => Result<T>, strict = false): Result<T> {
 	const tar = gunzip(tgz);
 	if (!tar.success) return tar;
 	try {
-		return work(entries(tar.data));
+		return work(entries(tar.data, strict));
 	} catch (error) {
 		if (error instanceof TarFormatError) return err(error.message);
 		throw error;
@@ -140,11 +184,14 @@ function linkStaysInside(name: string[], target: string): boolean {
 	return ups <= name.length - 1;
 }
 
-/** The link an entry sits below (`a/link/file` below `a/link`), if any. */
-function linkAbove(name: string[], links: ReadonlySet<string>): string | undefined {
+/** One key for every spelling a case-insensitive, normalization-insensitive volume (APFS) stores as the same path. */
+const folded = (name: string[]): string => name.join("/").normalize("NFC").toLowerCase();
+
+/** The link an entry sits below (`a/link/file` below `a/link`, and `A/Link/file` too), if any. `links`: by folded path. */
+function linkAbove(name: string[], links: ReadonlyMap<string, string>): string | undefined {
 	for (let depth = 1; depth < name.length; depth++) {
-		const above = name.slice(0, depth).join("/");
-		if (links.has(above)) return above;
+		const above = links.get(folded(name.slice(0, depth)));
+		if (above !== undefined) return above;
 	}
 	return undefined;
 }
@@ -153,15 +200,16 @@ function linkAbove(name: string[], links: ReadonlySet<string>): string | undefin
  * Ok when a gzipped tarball holds only regular files, directories and symbolic links that stay inside it (a macOS
  * framework's `Versions/Current` layout), each at a relative path with no `..` segment and none below a link: what
  * `tar -x` may then unpack without writing, or pointing, outside its target directory. Hard links, devices and FIFOs
- * are refused, and so is an archive that cannot be read through to its end-of-archive block.
+ * are refused, and so is an archive that cannot be read through to its end-of-archive block, or that holds a header
+ * another `tar` would read differently.
  */
 export function checkPlainTarball(tgz: Uint8Array): Result<void> {
-	return read(tgz, checkEntries);
+	return read(tgz, checkEntries, true);
 }
 
 function checkEntries(all: Iterable<Entry>): Result<void> {
 	const names: string[][] = [];
-	const links = new Set<string>();
+	const links = new Map<string, string>();
 	for (const entry of all) {
 		if (escapes(entry.name)) return err(`tarball entry ${entry.name} is outside the archive root`);
 		const name = segments(entry.name);
@@ -176,7 +224,7 @@ function checkEntries(all: Iterable<Entry>): Result<void> {
 		if (!linkStaysInside(name, entry.link)) {
 			return err(`tarball entry ${entry.name} links outside the archive (${entry.link})`);
 		}
-		links.add(name.join("/"));
+		links.set(folded(name), name.join("/"));
 	}
 	for (const name of names) {
 		const above = linkAbove(name, links);

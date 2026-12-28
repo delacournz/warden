@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
 import { crashFindings } from "@delacour/warden-perf/logs/crash-findings";
 import { parseDuration } from "@delacour/warden-perf/metrics/duration";
 import { clampMaxDuration } from "@delacour/warden-perf/shared/caps";
@@ -320,6 +321,8 @@ function buildPlan(
 	metroUrl: string | undefined,
 	leaseId: string | undefined
 ): PerfPlan {
+	// served to a host caller: the lease it named, which the collector watches
+	const heldLeaseId = ctx.env[HOST_OWNER_ENV] ? opts.lease : undefined;
 	return {
 		version: 1,
 		app: appId,
@@ -333,6 +336,7 @@ function buildPlan(
 		relaunch: opts.relaunch === true,
 		...(metroUrl === undefined ? {} : { metroUrl }),
 		...(leaseId === undefined ? {} : { leaseId }),
+		...(heldLeaseId === undefined ? {} : { heldLeaseId }),
 	};
 }
 
@@ -516,6 +520,11 @@ export type StopOptions = {
 	yes?: boolean;
 	/** the caller is the collector itself: do not signal or wait for it */
 	fromCollector?: boolean;
+	/**
+	 * the device is no longer the caller's (the lease the session was started on ended): read nothing more from it
+	 * (no frames, no crash log) and build no report
+	 */
+	deviceGone?: boolean;
 };
 
 export type StopOutcome = {
@@ -628,18 +637,19 @@ export async function finalizeSession(
 
 	await stopNativeStep(ctx, deps, kit, id, target, opts, warnings);
 
-	if (plan?.frames === true && appId !== undefined && target.platform === "android") {
+	const analyze = opts.analyze !== false && opts.deviceGone !== true;
+	if (opts.deviceGone !== true && plan?.frames === true && appId !== undefined && target.platform === "android") {
 		const frames = await captureSessionFrames(ctx, target.udid, appId, first);
 		if (!frames.success) warnings.push(`frames: ${frames.error.message}`);
 	}
 
-	if (appId !== undefined && opts.analyze !== false) await crashStep(ctx, target, appId, first, warnings);
+	if (appId !== undefined && analyze) await crashStep(ctx, target, appId, first, warnings);
 
 	const stopped =
 		first.status === "running" ? stopSession(ctx, deps.session, id, opts.reason, { signalCollector: false }) : first;
 	await giveBackLease(ctx, id);
 	const session = stopped ?? readSession(ctx, id) ?? first;
-	if (opts.analyze === false) return ok({ session, warnings });
+	if (!analyze) return ok({ session, warnings });
 	const report = writeSessionReport(ctx, session);
 	return ok({ session, report, reportPath: join(sessionDir(ctx, id), "report.md"), warnings });
 }

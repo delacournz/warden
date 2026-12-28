@@ -69,7 +69,7 @@ function attempt(deps: BuildLockDeps, resource: BuildResource): Attempt | undefi
 /** One poll while another owner holds the lock: the wait line the first time, `onWait` every time. */
 function noticeHolder(deps: BuildLockDeps, held: Lease, first: boolean): void {
 	if (first) {
-		const holder = describeOwnerFor(held.owner, ownerViewFor(deps.owner));
+		const holder = describeOwnerFor(held.owner, ownerViewFor(deps.owner, deps.store));
 		deps.log?.(deps.waitLine?.(holder) ?? `another warden (${holder}) is fetching/building this app — waiting`);
 	}
 	deps.onWait?.(held);
@@ -96,7 +96,7 @@ export async function withBuildLock<T>(deps: BuildLockDeps, key: string, fn: () 
 		}
 		if (deps.now() - started >= waitMs) {
 			return err(
-				`timed out waiting for build lock ${key}${got ? ` (held by ${describeOwnerFor(got.lease.owner, ownerViewFor(deps.owner))})` : ""}`
+				`timed out waiting for build lock ${key}${got ? ` (held by ${describeOwnerFor(got.lease.owner, ownerViewFor(deps.owner, deps.store))})` : ""}`
 			);
 		}
 		if (got) {

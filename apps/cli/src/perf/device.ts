@@ -117,9 +117,9 @@ function liveLease(ctx: CommandContext, deps: PerfDeviceDeps, platform: Platform
 	return lease && isLeaseAlive(lease, ctx.now(), deps.pidAlive) ? lease : undefined;
 }
 
-function holderOf(lease: Lease | undefined, owner: Owner): string | undefined {
+function holderOf(ctx: CommandContext, lease: Lease | undefined, owner: Owner): string | undefined {
 	if (lease === undefined || sameOwner(lease.owner, owner)) return undefined;
-	return `${describeOwnerFor(lease.owner, ownerViewFor(owner))}${lease.label ? ` (${lease.label})` : ""}`;
+	return `${describeOwnerFor(lease.owner, ownerViewFor(owner, ctx.store()))}${lease.label ? ` (${lease.label})` : ""}`;
 }
 
 /** Booted devices that are warden's (known to the store), optionally of one platform. */
@@ -143,7 +143,7 @@ async function candidatesOf(
 ): Promise<PerfCandidate[]> {
 	return Promise.all(
 		devices.map(async (d) => {
-			const holder = holderOf(liveLease(ctx, deps, d.platform, d.id), owner);
+			const holder = holderOf(ctx, liveLease(ctx, deps, d.platform, d.id), owner);
 			const app = await deps.foregroundApp(ctx, d).catch(() => undefined);
 			return {
 				udid: d.id,
@@ -299,12 +299,14 @@ export async function resolvePerfDevice(
 	const device = findKnownDevice(ctx, picked.data);
 	if (device === undefined) return fail(deviceUnknownError(picked.data.id));
 	const lease = liveLease(ctx, deps, device.platform, device.id);
-	const holder = holderOf(lease, owner);
+	const holder = holderOf(ctx, lease, owner);
 	const base = {
 		udid: device.id,
 		platform: device.platform,
 		name: device.name,
-		...(lease !== undefined && holder !== undefined ? { holder, holderTag: ownerTag(lease.owner) } : {}),
+		...(lease !== undefined && holder !== undefined
+			? { holder, holderTag: ownerTag(lease.owner, ctx.store().ownerTagSalt()) }
+			: {}),
 		source: picked.data.source,
 		mode,
 	} as const;

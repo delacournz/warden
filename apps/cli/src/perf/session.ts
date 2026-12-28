@@ -256,10 +256,9 @@ export function runningSessionFor(ctx: SessionHost, udid: string): PerfSession |
 function holderFor(ctx: SessionHost, target: PerfSession["target"], view: OwnerView): string | null {
 	const { holderTag } = target;
 	if (holderTag === undefined) return null;
-	const lease = ctx
-		.store()
-		.listLeases()
-		.find((l) => ownerTag(l.owner) === holderTag);
+	const store = ctx.store();
+	const salt = store.ownerTagSalt();
+	const lease = store.listLeases().find((l) => ownerTag(l.owner, salt) === holderTag);
 	return lease === undefined ? `other ${holderTag}` : describeOwnerFor(lease.owner, view);
 }
 
@@ -279,7 +278,7 @@ export function createSession(ctx: SessionHost, deps: SessionDeps, input: NewSes
 				success: false,
 				error: uiError("session_active", `perf session ${live.id} is already running on ${udid}`, {
 					hint: "warden perf start --join attaches read-only to it; warden perf stop ends it",
-					details: { sessionId: live.id, owner: holderFor(ctx, live.target, ownerViewOf(ctx.env)) },
+					details: { sessionId: live.id, owner: holderFor(ctx, live.target, ownerViewOf(ctx.env, ctx.store())) },
 				}),
 			};
 		}

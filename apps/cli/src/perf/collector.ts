@@ -3,6 +3,7 @@ import type { OwnerView } from "@delacour/warden-core/owner-view";
 import type { Capturer } from "@delacour/warden-perf/shared/session.schema";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { UiError } from "../agent-ui/output";
+import { leaseWatch } from "../commands/driver-serve";
 import type { CommandContext } from "../context";
 import { errorMessage } from "../hooks/json";
 import { untilCap } from "./auto-stop";
@@ -32,8 +33,11 @@ export type CollectorDeps = {
 	logs: LogDeps;
 	/** abort-aware sleep */
 	sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
-	/** run the stop path after the session hit its cap (`perf stop`'s own, minus waiting for a collector) */
-	finalize?: (id: string) => Promise<unknown>;
+	/**
+	 * run the stop path (`perf stop`'s own, minus waiting for a collector) after the session hit its cap
+	 * (`max-duration`) or the lease it was started on ended (`device-released`)
+	 */
+	finalize?: (id: string, reason: "max-duration" | "device-released") => Promise<unknown>;
 	log: (line: string) => void;
 };
 
@@ -72,6 +76,8 @@ type Env = {
 	startMs: number;
 	maxDurationMs: number;
 	signal: AbortSignal;
+	/** whether the lease the session was started on is still held (always, with none); a no also aborts `signal` */
+	held: () => boolean;
 	set: Sink;
 	dir: string;
 };
@@ -92,7 +98,7 @@ async function metricsTask(e: Env): Promise<void> {
 		return;
 	}
 	e.set("metrics", { state: "running", out: join(e.dir, SAMPLES_FILE) });
-	while (!e.signal.aborted) {
+	while (!e.signal.aborted && e.held()) {
 		await ticker.data.tick();
 		await e.deps.sleep(COLLECT_METRICS_INTERVAL_MS, e.signal);
 	}
@@ -100,6 +106,7 @@ async function metricsTask(e: Env): Promise<void> {
 }
 
 async function logsTask(e: Env): Promise<void> {
+	if (!e.held()) return;
 	const out = join(e.dir, "logs", "device.log");
 	e.set("logs", { state: "running", out });
 	const done = await runLogCapture(
@@ -108,7 +115,8 @@ async function logsTask(e: Env): Promise<void> {
 		{ id: e.plan.app },
 		out,
 		e.signal,
-		e.deps.logs
+		e.deps.logs,
+		e.held
 	);
 	if (!done.success) e.deps.log(`logs: ${done.error.message}`);
 	e.set("logs", { state: done.success ? "stopped" : "failed" });
@@ -136,7 +144,7 @@ async function attach(e: Env) {
  * The collector's log is a file in the session's directory, which is sent to whoever holds the device later: it names
  * no owner, wherever the session was started.
  */
-const LOG_VIEW: OwnerView = { kind: "remote" };
+const logView = (e: Env): OwnerView => ({ kind: "remote", salts: e.ctx.store() });
 
 type Cdp = Parameters<typeof startReactCapture>[0];
 
@@ -148,7 +156,7 @@ async function startReact(
 ): Promise<number | undefined> {
 	const started = await startReactCapture(cdp, { owner });
 	if (!started.success) {
-		e.deps.log(`react: ${viewReactError(started.error, LOG_VIEW).message}`);
+		e.deps.log(`react: ${viewReactError(started.error, logView(e)).message}`);
 		e.set("react", { state: "failed" });
 		return undefined;
 	}
@@ -189,7 +197,7 @@ async function stopReact(
 		owner,
 		hostWallMs,
 	});
-	if (!stopped.success) e.deps.log(`react: ${viewReactError(stopped.error, LOG_VIEW).message}`);
+	if (!stopped.success) e.deps.log(`react: ${viewReactError(stopped.error, logView(e)).message}`);
 	e.set("react", { state: stopped.success ? "stopped" : "failed" });
 }
 
@@ -230,13 +238,16 @@ async function guarded(name: string, e: Env, work: (e: Env) => Promise<void>): P
 	}
 }
 
-export type CollectOutcome = "capped" | "ended" | "missing" | "aborted";
+/** `lease-lost` = the lease a host caller started the session on was released, expired or replaced. */
+export type CollectOutcome = "capped" | "ended" | "missing" | "aborted" | "lease-lost";
 
 /**
  * The detached `perf-collect --session <id>` body: host the session's long-lived captures (metrics every second, logs,
  * the Hermes CPU profile and React profile over one inspector socket) until the session's cap, a stop (`signal`)
  * or the session ending. Each capture flushes its files on the way out. When the cap ended it, run the same stop path
- * as `perf stop` (`deps.finalize`) so the report still lands.
+ * as `perf stop` (`deps.finalize`) so the report still lands. A session a host caller started (`plan.heldLeaseId`)
+ * also ends once that lease is gone, asked before every sample and log line and each second: the device may be
+ * somebody else's from then on.
  */
 export async function runSessionCollector(
 	ctx: CommandContext,
@@ -253,6 +264,13 @@ export async function runSessionCollector(
 	external.addEventListener("abort", forward, { once: true });
 	if (external.aborted) inner.abort();
 	const set = capturerSink(ctx, id);
+	// the lease's id names one owner's hold: whoever claims the device next gets another
+	const lease = plan.heldLeaseId === undefined ? undefined : leaseWatch(ctx, plan.heldLeaseId, { anyOwner: true });
+	const held = (): boolean => {
+		if (lease === undefined || lease.held()) return true;
+		inner.abort();
+		return false;
+	};
 	const target: PerfTarget = {
 		udid: session.device.udid,
 		platform: session.device.platform,
@@ -271,6 +289,7 @@ export async function runSessionCollector(
 		startMs: session.startedAt.wallMs,
 		maxDurationMs: session.maxDurationMs,
 		signal: inner.signal,
+		held,
 		set,
 		dir: sessionDir(ctx, id),
 	};
@@ -278,10 +297,18 @@ export async function runSessionCollector(
 	if (plan.metrics) tasks.push(guarded("metrics", env, metricsTask));
 	if (plan.logs) tasks.push(guarded("logs", env, logsTask));
 	if (plan.js || plan.react) tasks.push(guarded("devtools", env, cdpTask));
-	const outcome = await untilCap(ctx, id, { sleep: (ms) => deps.sleep(ms, inner.signal), signal: inner.signal });
+	const waited = await untilCap(ctx, id, {
+		sleep: async (ms) => {
+			if (held()) await deps.sleep(ms, inner.signal);
+		},
+		signal: inner.signal,
+	});
+	const outcome: CollectOutcome =
+		waited === "aborted" && !external.aborted && lease?.lost() !== undefined ? "lease-lost" : waited;
 	inner.abort();
 	await Promise.allSettled(tasks);
 	external.removeEventListener("abort", forward);
-	if (outcome === "capped" && deps.finalize !== undefined) await deps.finalize(id);
+	if (outcome === "capped") await deps.finalize?.(id, "max-duration");
+	if (outcome === "lease-lost") await deps.finalize?.(id, "device-released");
 	return ok(outcome);
 }

@@ -46,12 +46,24 @@ function truncate(text: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-function quote(text: string, max: number): string {
-	return JSON.stringify(truncate(text, max));
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the characters a terminal acts on are what is matched
+const TERMINAL_CONTROL = /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * `text` as a JSON string with no character a terminal acts on left raw: JSON escapes C0; DEL, C1 (U+009B is CSI
+ * where C1 is honoured), the line separators and bidi overrides and isolates are written `\uXXXX` too.
+ */
+function jsonQuoted(text: string): string {
+	return JSON.stringify(text).replace(TERMINAL_CONTROL, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+function quote(text: string, max: number): string {
+	return jsonQuoted(truncate(text, max));
+}
+
+/** Bare when it is printable ASCII with no space or quote; anything else is quoted (and escaped, {@link jsonQuoted}). */
 function identifierToken(id: string): string {
-	return /^[^\s"]+$/.test(id) ? id : JSON.stringify(id);
+	return /^[\x21\x23-\x7e]+$/.test(id) ? id : jsonQuoted(id);
 }
 
 function stateWords(entry: NodeEntry): string[] {
