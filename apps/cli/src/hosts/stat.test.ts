@@ -14,6 +14,7 @@ import {
 	type MeasuredUsage,
 	nextStatDelayMs,
 	ownerIdentity,
+	readStat,
 	readStatInput,
 	STAT_READ_WAIT_MS,
 	STAT_REPEAT_MAX_AGE_MS,
@@ -297,6 +298,60 @@ describe("nextStatDelayMs", () => {
 			expect(ms).toBeGreaterThanOrEqual(12_000);
 			expect(ms).toBeLessThanOrEqual(18_000);
 		}
+	});
+});
+
+describe("readStat", () => {
+	/** the listing was killed at its time limit: the same "no answer" as the timer firing first */
+	const NO_ANSWER: [string, { exitCode: number }] = ["xcrun simctl list devices available -j", { exitCode: 143 }];
+	const booted = [wardenSim(1, "Booted"), wardenSim(2, "Booted")];
+	const read = (c: TestContext) => readStat(c, resolveOwner(c), NO_READING, () => true);
+
+	test("the figures of a host whose listings answer", async () => {
+		ctx = testContext([], { now: () => NOW, exec: fakeSimctl(booted) });
+		const stat = await read(ctx);
+		expect(stat.success && stat.data.usage.ios.booted).toBe(2);
+	});
+
+	test("a device listing that got no answer is an error, not a host with nothing booted", async () => {
+		ctx = testContext([], { now: () => NOW, exec: fakeSimctl(booted, [], [NO_ANSWER]) });
+		const stat = await read(ctx);
+		expect(stat.success).toBe(false);
+		expect(!stat.success && stat.error).toContain("ios device listing got no answer");
+	});
+
+	test("a platform with no toolchain is still a platform with no devices", async () => {
+		const noXcode: [string, { exitCode: number; stderr: string }] = [
+			"xcrun simctl list devices available -j",
+			{ exitCode: 72, stderr: 'xcrun: error: unable to find utility "simctl"' },
+		];
+		ctx = testContext([], { now: () => NOW, exec: fakeSimctl(booted, [], [noXcode]) });
+		const stat = await read(ctx);
+		expect(stat.success && stat.data.usage.ios.booted).toBe(0);
+	});
+
+	test("behind steadyStat, the last figures are sent again while the listing gets no answer", async () => {
+		let answers = true;
+		const good = fakeSimctl(booted);
+		const silent = fakeSimctl(booted, [], [NO_ANSWER]);
+		const c = testContext([], { now: () => NOW, exec: (cmd, opts) => (answers ? good : silent)(cmd, opts) });
+		ctx = c;
+		const lines: string[] = [];
+		const stat = steadyStat(
+			async () => {
+				const r = await read(c);
+				if (!r.success) throw new Error(r.error);
+				return r.data;
+			},
+			{ now: () => NOW, log: (line) => lines.push(line) }
+		);
+		expect((await stat()).usage.ios.booted).toBe(2);
+		answers = false;
+		expect((await stat()).usage.ios.booted).toBe(2);
+		expect(lines.join("\n")).toContain("ios device listing got no answer");
+		answers = true;
+		expect((await stat()).usage.ios.booted).toBe(2);
+		expect(lines).toHaveLength(1);
 	});
 });
 

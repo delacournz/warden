@@ -2,6 +2,7 @@ import { hostBudget } from "@delacour/warden-core/capacity";
 import { isLeaseAlive, type PidAlive } from "@delacour/warden-core/liveness";
 import type { WaitReason } from "@delacour/warden-core/queue";
 import type { Lease, Owner, Resource } from "@delacour/warden-core/types";
+import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import {
 	budgetReport,
 	type CapacityInputs,
@@ -112,6 +113,23 @@ export async function readStatInput(
 }
 
 /**
+ * One `stat` from the host as it is now, or why there is none. A device listing that ran out of time is an error:
+ * its devices are unknown, and a `stat` built without them would report a busy host as one with nothing booted.
+ * A platform with no toolchain is not an error, it has no devices.
+ */
+export async function readStat(
+	ctx: CommandContext,
+	owner: Owner,
+	measured: MeasuredUsage,
+	pidAlive: PidAlive
+): AsyncResult<RelayStat> {
+	const input = await readStatInput(ctx, owner, measured, pidAlive);
+	const { unanswered } = input.capacity;
+	if (unanswered.length > 0) return err(`the ${unanswered.join(" and ")} device listing got no answer in time`);
+	return ok(buildStat(input));
+}
+
+/**
  * Milliseconds until the next `stat`: `STAT_INTERVAL_MS` ± `STAT_JITTER`, so hosts do not report in step.
  * `random` is `Math.random`-like; a value outside [0, 1) is clamped into it.
  */
@@ -141,6 +159,7 @@ export type SteadyStatOptions = {
  * `STAT_MISSED_OFFLINE` beats without a `stat`, which ends every channel on it, and the read lists devices: slow for
  * most of a minute while CoreSimulator boots a first simulator on a cold Mac. So a beat waits `waitMs` for fresh
  * figures, then repeats the last ones; the read goes on (one at a time) and its figures are the next ones sent.
+ * A read that fails (a listing with no answer, see {@link readStat}) repeats them too.
  * No figures yet, or only ones older than `maxAgeMs`: the beat waits for the read, and a failed read rejects.
  */
 export function steadyStat(read: () => Promise<RelayStat>, o: SteadyStatOptions): () => Promise<RelayStat> {
