@@ -59,13 +59,16 @@ export function servicePaths(env: Record<string, string | undefined>): ServicePa
  * The environment the agent gets. launchd starts agents with a bare `PATH`, so the enrolling shell's `PATH` (xcrun,
  * adb, the Android SDK) and the few settings that locate tools or warden's own home are copied. Never a token.
  */
-const SERVICE_ENV_KEYS = [...TOOL_ENV, "WARDEN_HOME", DIRECT_PORT_ENV] as const;
+const SERVICE_ENV_KEYS = [...TOOL_ENV, "WARDEN_HOME", DIRECT_PORT_ENV, "WARDEN_NPM_REGISTRY"] as const;
+
+/** `https://user:password@host`: a login in a file anyone on the Mac can read. */
+const URL_WITH_LOGIN = /^[a-z]+:\/\/[^/]*@/i;
 
 function serviceEnvironment(env: Record<string, string | undefined>): Array<[string, string]> {
 	const picked: Array<[string, string]> = [];
 	for (const key of SERVICE_ENV_KEYS) {
 		const value = key === "WARDEN_HOME" ? wardenHome(env) : env[key];
-		if (value !== undefined && value !== "") picked.push([key, value]);
+		if (value !== undefined && value !== "" && !URL_WITH_LOGIN.test(value)) picked.push([key, value]);
 	}
 	return picked;
 }

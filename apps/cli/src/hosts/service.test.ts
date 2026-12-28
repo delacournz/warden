@@ -69,6 +69,16 @@ describe("servicePlist", () => {
 		expect(xml).toContain("<key>JAVA_HOME</key>\n\t\t<string>/jdk</string>");
 	});
 
+	test("passes the npm registry on, for the runner's own updates, but never one that carries a login", () => {
+		const s = env();
+		const plist = (url: string) =>
+			servicePlist({ self: SELF, paths: servicePaths(s.env), env: { ...s.env, WARDEN_NPM_REGISTRY: url } });
+		expect(plist("https://npm.example.test")).toContain(
+			"<key>WARDEN_NPM_REGISTRY</key>\n\t\t<string>https://npm.example.test</string>"
+		);
+		expect(plist("https://me:secret@npm.example.test")).not.toContain("secret");
+	});
+
 	test("escapes XML and never copies a token from the environment", () => {
 		const s = env();
 		const xml = servicePlist({
