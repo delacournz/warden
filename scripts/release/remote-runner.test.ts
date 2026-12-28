@@ -168,3 +168,50 @@ describe("remote-runner.yml golden cache order", () => {
 		expect(save.if).toBe("steps.golden-export.outputs.exported == 'true'");
 	});
 });
+
+describe("remote-runner.yml golden steps per profile", () => {
+	const GOLDEN_STEPS = [
+		"Key the golden cache",
+		"Restore the golden simulator",
+		"Import the golden simulator",
+		"Build the golden simulator",
+		"Export the golden simulator",
+		"Save the golden simulator",
+	];
+
+	/** An `if` of `a == 'x' && b != 'y'` clauses; a value nothing set is empty, as on Actions. */
+	function holds(condition: string, values: Record<string, string>): boolean {
+		return condition.split(" && ").every((clause) => {
+			const [, name, operator, literal] = /^([\w.-]+) (==|!=) '([^']*)'$/.exec(clause) ?? [];
+			if (!name) throw new Error(`cannot evaluate ${clause}`);
+			return ((values[name] ?? "") === literal) === (operator === "==");
+		});
+	}
+
+	/** The golden steps that run on a cache miss, when each step that runs sets its outputs and a skipped one sets none. */
+	function stepsRun(profile: string): string[] {
+		const outputs: Record<string, Record<string, string>> = {
+			"golden-key": { key: "some-key" },
+			"golden-cache": { "cache-hit": "false" },
+			"golden-export": { exported: "true" },
+		};
+		const values: Record<string, string> = { "inputs.profile": profile };
+		return GOLDEN_STEPS.filter((name) => {
+			const step = stepNamed(name);
+			if (!holds(step.if ?? "", values)) return false;
+			for (const [key, value] of Object.entries(outputs[step.id ?? ""] ?? {})) {
+				values[`steps.${step.id}.outputs.${key}`] = value;
+			}
+			return true;
+		});
+	}
+
+	test("`none` or an empty profile skips the build and every cache step", () => {
+		expect(stepsRun("none")).toEqual([]);
+		expect(stepsRun("")).toEqual([]);
+	});
+
+	test("a profile with no cached golden runs all of them but the import", () => {
+		expect(stepsRun("iphone-17")).toEqual(GOLDEN_STEPS.filter((name) => name !== "Import the golden simulator"));
+	});
+});
