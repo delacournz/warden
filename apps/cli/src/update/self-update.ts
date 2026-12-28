@@ -17,7 +17,14 @@ import { NPM_PACKAGE, releaseTarget } from "../npm/platforms";
 import type { BuildInfo } from "./build-info";
 import { installBinary } from "./install-binary";
 import { recordInstallOrigin } from "./install-origin";
-import { downloadNpmBinary, type Fetch, npmRegistry, npmTagVersion, platformDist } from "./npm-registry";
+import {
+	downloadNpmBinary,
+	type Fetch,
+	latestNpmVersion,
+	npmRegistry,
+	npmTagVersion,
+	platformDist,
+} from "./npm-registry";
 import { detectPackageInstall } from "./package-install";
 import { compareVersions, parseVersion } from "./version";
 
@@ -87,10 +94,11 @@ export function detectSelfInstall(o: { execPath: string; channel: BuildInfo["cha
  * is newer, so an alpha runner moves on to the release it was a preview of.
  */
 export async function newestForChannel(fetch: Fetch, registry: string, current: string): AsyncResult<string> {
-	const latest = await npmTagVersion(fetch, registry, "latest");
+	const latest = await latestNpmVersion(fetch, registry);
 	if (!latest.success) return latest;
-	const alpha = parseVersion(current)?.pre[0] === "alpha" ? await npmTagVersion(fetch, registry, "alpha") : latest;
-	const newest = alpha.success && compareVersions(alpha.data, latest.data) > 0 ? alpha.data : latest.data;
+	const alpha = parseVersion(current)?.pre[0] === "alpha" ? await npmTagVersion(fetch, registry, "alpha") : ok(null);
+	if (!alpha.success) return alpha;
+	const newest = alpha.data !== null && compareVersions(alpha.data, latest.data) > 0 ? alpha.data : latest.data;
 	return parseVersion(newest) === undefined ? err(`${registry} gave a version that is not one`) : ok(newest);
 }
 

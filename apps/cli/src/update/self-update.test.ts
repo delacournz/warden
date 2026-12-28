@@ -60,6 +60,12 @@ describe("newestForChannel", () => {
 		expect(isUpdateVersion(later)).toBe(true);
 	});
 
+	test("an alpha lookup that fails is no answer, not an older one", async () => {
+		const fetch: Fetch = async (url) =>
+			url.endsWith("/alpha") ? new Response("", { status: 503 }) : Response.json({ version: "0.3.0" });
+		expect((await newestForChannel(fetch, R, "0.4.0-alpha.1")).success).toBe(false);
+	});
+
 	test("an alpha build whose tag is gone falls back to latest", async () => {
 		const got = await newestForChannel(tags({ latest: "0.4.0" }), R, "0.4.0-alpha.1");
 		expect(got).toEqual({ success: true, data: "0.4.0" });

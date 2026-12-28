@@ -28,10 +28,11 @@ function message(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-async function getJson(fetch: Fetch, url: string, missing: string): AsyncResult<Record<string, unknown>> {
+/** `null` = the registry says there is no such thing (404) */
+async function getJsonOrNull(fetch: Fetch, url: string): AsyncResult<Record<string, unknown> | null> {
 	try {
 		const response = await fetch(url);
-		if (response.status === 404) return err(missing);
+		if (response.status === 404) return ok(null);
 		if (!response.ok) return err(`GET ${url} → HTTP ${response.status}`);
 		const body: unknown = await response.json();
 		return isRecord(body) ? ok(body) : err(`unexpected response from ${url}`);
@@ -40,17 +41,30 @@ async function getJson(fetch: Fetch, url: string, missing: string): AsyncResult<
 	}
 }
 
-/** Version behind one of `@delacour/warden`'s dist-tags. */
-export async function npmTagVersion(fetch: Fetch, registry: string, tag: "latest" | "alpha"): AsyncResult<string> {
-	const url = `${registry}/${NPM_PACKAGE}/${tag}`;
-	const body = await getJson(fetch, url, `${NPM_PACKAGE} is not published on ${registry}`);
+async function getJson(fetch: Fetch, url: string, missing: string): AsyncResult<Record<string, unknown>> {
+	const body = await getJsonOrNull(fetch, url);
 	if (!body.success) return body;
+	return body.data === null ? err(missing) : ok(body.data);
+}
+
+/** Version behind one of `@delacour/warden`'s dist-tags; `null` when there is no such tag. */
+export async function npmTagVersion(
+	fetch: Fetch,
+	registry: string,
+	tag: "latest" | "alpha"
+): AsyncResult<string | null> {
+	const url = `${registry}/${NPM_PACKAGE}/${tag}`;
+	const body = await getJsonOrNull(fetch, url);
+	if (!body.success) return body;
+	if (body.data === null) return ok(null);
 	return typeof body.data.version === "string" ? ok(body.data.version) : err(`no version in ${url}`);
 }
 
 /** Version behind `@delacour/warden`'s `latest` dist-tag. */
-export function latestNpmVersion(fetch: Fetch, registry: string): AsyncResult<string> {
-	return npmTagVersion(fetch, registry, "latest");
+export async function latestNpmVersion(fetch: Fetch, registry: string): AsyncResult<string> {
+	const latest = await npmTagVersion(fetch, registry, "latest");
+	if (!latest.success) return latest;
+	return latest.data === null ? err(`${NPM_PACKAGE} is not published on ${registry}`) : ok(latest.data);
 }
 
 /** Tarball URL + integrity of `@delacour/warden-<target>@<version>`. The tarball must be served by `registry` itself. */
