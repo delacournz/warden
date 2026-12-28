@@ -65,7 +65,7 @@ export const DEFAULT_GOLDEN_TIMING: GoldenTiming = {
  * A small CI runner (3 cores on GitHub's hosted Macs) never settles a golden, so it always pays the whole wait. Clones
  * of one capped at 90 s booted and launched an app as fast as clones of one that waited 300 s (golden-settle.yml).
  */
-const SMALL_CI = { maxCores: 4, settleMaxMs: 90_000 };
+const SMALL_CI = { maxCores: 3, settleMaxMs: 90_000 };
 
 /** Waiters on the golden lock retry this often: clones hold it for seconds, not the builds' minutes (16-6). */
 export const GOLDEN_LOCK_POLL_MS = 200;

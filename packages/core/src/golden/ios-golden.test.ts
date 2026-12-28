@@ -122,6 +122,8 @@ describe("ensureGolden", () => {
 			return /not settled after (\d+)s/.exec(logs.join("\n"))?.[1];
 		};
 		expect(await waited({ CI: "true" }, 3)).toBe("90");
+		// only 3 cores were measured: a runner of 4 may settle after the 90 s
+		expect(await waited({ CI: "true" }, 4)).toBe("300");
 		expect(await waited({ CI: "true" }, 8)).toBe("300");
 		expect(await waited({}, 3)).toBe("300");
 		expect(await waited({ CI: "true" }, 3, { settleMaxMs: 30_000 })).toBe("30");
