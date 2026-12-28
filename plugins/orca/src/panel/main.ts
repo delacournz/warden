@@ -1,7 +1,7 @@
 import type { JsonValue, OrcaFrame } from "../orca-api";
 import { CHANGED_EVENT, type CloseResult, type OpenResult, REQUESTS, type Snapshot } from "../protocol";
 import { createPanel } from "./render";
-import { type ActionKind, type Busy, toView } from "./view-model";
+import { type ActionKind, type Busy, errorsAfter, toView } from "./view-model";
 
 declare const orca: OrcaFrame;
 
@@ -37,6 +37,7 @@ async function refresh(): Promise<void> {
 		next = { kind: "problem", problem: { code: "warden-failed", message: messageOf(error) } };
 	}
 	if (current !== latest) return;
+	errors = errorsAfter(errors, snapshot, next);
 	snapshot = next;
 	draw();
 }

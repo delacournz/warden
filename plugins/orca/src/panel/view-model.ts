@@ -153,6 +153,22 @@ export function spokenOf({ message, cards }: View): string {
 	return [message?.title, message?.detail, ...statuses].filter(Boolean).join(" ");
 }
 
+const openIn = (snapshot: Snapshot | undefined): string[] =>
+	snapshot?.kind === "ready"
+		? snapshot.devices.filter(({ tab }) => tab.kind === "open").map(({ leaseId }) => leaseId)
+		: [];
+
+/** The errors that still hold: a device that has opened since, after a slow attach, has nothing left to report. */
+export function errorsAfter(
+	errors: ViewState["errors"],
+	before: Snapshot | undefined,
+	after: Snapshot
+): Record<string, string> {
+	const wasOpen = openIn(before);
+	const opened = openIn(after).filter((leaseId) => !wasOpen.includes(leaseId));
+	return Object.fromEntries(Object.entries(errors).filter(([leaseId]) => !opened.includes(leaseId)));
+}
+
 /** Everything the panel shows, as data. */
 export function toView({ snapshot, now, busy, errors }: ViewState): View {
 	if (!snapshot) return { message: { title: "Loading…" }, cards: [], ended: [] };

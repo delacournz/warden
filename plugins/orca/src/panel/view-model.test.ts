@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DeviceCard, EndedDevice, Snapshot } from "../protocol";
-import { timeLeft, toView, type ViewState } from "./view-model";
+import { errorsAfter, timeLeft, toView, type ViewState } from "./view-model";
 
 const NOW = 1_800_000_000_000;
 const card = (over: Partial<DeviceCard> = {}): DeviceCard => ({
@@ -143,6 +143,15 @@ describe("cards", () => {
 		]);
 		expect(shown[1]?.status).toEqual({ tone: "bad", text: "refused" });
 	});
+});
+
+test("an open that worked after all drops its error; a failed detach keeps its own", () => {
+	const closed = ready([card()]);
+	const open = ready([card({ tab: { kind: "open", input: "ready" } })]);
+	const errors = { l_1: "no answer within 60000 ms" };
+	expect(errorsAfter(errors, closed, closed)).toEqual(errors);
+	expect(errorsAfter(errors, closed, open)).toEqual({});
+	expect(errorsAfter(errors, open, open)).toEqual(errors);
 });
 
 describe("ended", () => {
