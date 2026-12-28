@@ -64,7 +64,9 @@ describe("packPerfSession → unpackInto", () => {
 		const fakeRoot = join(laptop.cwd, "fake");
 		mkdirSync(join(fakeRoot, "keep"), { recursive: true });
 		writeFileSync(join(fakeRoot, "keep", "evil.txt"), "x\n");
-		const tar = Bun.spawn(["tar", "-c", "-f", "-", "-C", fakeRoot, "keep"], { stdout: "pipe" }).stdout;
+		// no `._keep` entry ahead of `keep` for the extended attributes macOS may set
+		const env = { ...process.env, COPYFILE_DISABLE: "1" };
+		const tar = Bun.spawn(["tar", "-c", "-f", "-", "-C", fakeRoot, "keep"], { stdout: "pipe", env }).stdout;
 		const r = await unpackInto(out, ID, tar);
 		expect(!r.success && r.error).toContain(`the archive holds keep, not ${ID}`);
 		expect(readFileSync(join(sibling, "precious.txt"), "utf8")).toBe("mine\n");

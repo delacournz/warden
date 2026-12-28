@@ -69,7 +69,7 @@ warden host ls                        # your hosts, then your organization's run
 
 `--host <name>` looks the name up among your organization's runners the first time, records it on this laptop, and uses it from then on with no lookup. A host you added over ssh with the same name wins; to reach the runner too, record it under another name with `warden host add <other-name> --cloud --host-id <id>` (the id is in `warden host ls --json`) and use `--host <other-name>`. With no runner by that exact name, the claim exits 15 (`HOST_UNKNOWN`) and lists the runners you can use. Not signed in, it exits 15 with `no host named <name>; to look among your organization's runners: …`, saying why (run `warden login`).
 
-`--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, or whose last report says the platform cannot take another device. Of the rest it prefers runners below their device cap, with the most free device slots first, then the lowest measured RAM use, then by name. A runner whose booted devices already reach its cap is not skipped, because the cap counts only members' devices and the report counts every booted one: it comes after every runner below its cap (ranked by its free CPU budget, then RAM, then name), and the runner itself decides, holding the claim at its cap as [below](#limits-the-owner-sets). A runner that has not reported yet is usable but tried last. With none usable it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
+`--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, or whose last report says the platform cannot take another device, and runners set to [Tailscale only](#keep-a-runner-on-your-tailnet) that have reported no Tailscale address. Of the rest it prefers runners below their device cap, with the most free device slots first, then the lowest measured RAM use, then by name. A runner whose booted devices already reach its cap is not skipped, because the cap counts only members' devices and the report counts every booted one: it comes after every runner below its cap (ranked by its free CPU budget, then RAM, then name), and the runner itself decides, holding the claim at its cap as [below](#limits-the-owner-sets). A runner that has not reported yet is usable but tried last. With none usable it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
 
 On Linux and in WSL2, `warden claim ios` does this without `--host`, because iOS simulators only run on a Mac. If you are not signed in, a terminal offers to sign you in and then finishes the claim. If your organization has no runner yet, it offers these ways on:
 
@@ -107,12 +107,28 @@ By default a member's commands reach the runner through warden's relay. If the M
 
 The relay still decides who may connect, and the runner still reports its status to it, so the Mac needs its connection to the relay too. While that is down, nobody can use the runner.
 
-1. On the Mac, update `warden` and connect Tailscale. `warden host doctor` shows whether Tailscale is up.
-2. Let your laptops reach it in your tailnet's access rules (below).
-3. On the runner's page in the web app, an owner or admin turns on **Tailscale only**. Commands running at that moment end.
-4. On each laptop, update `warden` and connect Tailscale. Nothing else changes: `--host <name>` finds the way by itself.
+Before either way below, let your laptops reach the Mac in your tailnet's [access rules](#tailnet-access-rules). On each laptop, update `warden` and connect Tailscale. Nothing else changes there: `--host <name>` finds the way by itself.
 
-`warden host doctor <name>` on a laptop then checks the path. `warden host ls` shows `tailscale` for the runner.
+### A new runner
+
+1. On the Mac, install `warden` and connect Tailscale.
+2. In the web app, an owner or admin turns on **Tailscale only** while adding the runner, then creates the code.
+3. On the Mac, run the command the web app shows. There is no extra flag: the choice belongs to the code.
+
+The runner is Tailscale only from the moment it is enrolled, so no command ever reaches it through the relay unless an admin turns the setting off later.
+
+If Tailscale is not connected on the Mac, it is enrolled all the same, and `warden host enroll` warns that nobody can use it yet. Connect Tailscale and the runner becomes reachable by itself, usually within 30 seconds. You do not need a new code. A `warden` on the Mac that is too old for Tailscale only also enrolls, and stays unreachable until you update it.
+
+To make this the starting choice for every new runner, an owner or admin turns on **New runners are Tailscale only** where runners are added in the web app. You can still change it for each runner. Runners you already have, and codes already made, do not change.
+
+### A runner you already have
+
+1. On the Mac, update `warden` and connect Tailscale. `warden host doctor` shows whether Tailscale is up.
+2. On the runner's page in the web app, an owner or admin turns on **Tailscale only**. Commands running at that moment end. The switch unlocks once the runner has reported that it is on a tailnet.
+
+Turning it off there sends members back through the relay.
+
+### Tailnet access rules
 
 If your tailnet limits who can reach what, add a grant for the runner. This one lets every member of the tailnet reach the Macs tagged `warden-runner`:
 
@@ -133,6 +149,10 @@ If your tailnet limits who can reach what, add a grant for the runner. This one 
 - **UDP 49152-65535** carries live video. macOS picks a free port in that range for each stream. Without it commands work, but `warden view` falls back to screenshots.
 
 Reaching the port is not enough to run anything: each connection also needs a ticket that the runner checks with the relay.
+
+### Check the path
+
+`warden host ls` shows `tailscale` for the runner, and `warden host doctor <name>` on a laptop checks the path.
 
 When two machines cannot connect directly, Tailscale passes the traffic through one of its own DERP relays. It stays end-to-end encrypted but is slower, and it is Tailscale's relay, not warden's. `warden host doctor <name>` says which path you have.
 
@@ -170,7 +190,7 @@ What a member sees on the laptop, and what an owner finds on the Mac. A member g
 | `cannot reach the relay (…): check the network and try again (retryable)` (exit 12) | This laptop could not connect to the relay. A claim tries three times | Check the network |
 | `the relay: the connection to the runner is too slow for this transfer` (exit 12) | The relay ended a transfer because the receiver was too far behind, for example a big app build over a slow link | Update `warden` on this Mac and on the runner: the CLI waits when the relay asks (it needs a relay that asks). Still failing: push one large build at a time, or reach the runner over ssh |
 | `Tailscale is not connected on this computer, …` (exit 12) | The runner is set to Tailscale only and this laptop is not on a tailnet | Open Tailscale, or run `tailscale up` |
-| `the runner only accepts connections over Tailscale and is not connected to it: …` (exit 12) | Tailscale is off or signed out on the runner | On the Mac: connect Tailscale, then `warden host doctor` |
+| `the runner only accepts connections over Tailscale and has reported no Tailscale address: …` (exit 12) | Tailscale is off or signed out on the runner, or its `warden` is too old for Tailscale only | On the Mac: connect Tailscale, update `warden`, then `warden host doctor` |
 | `cannot reach the runner over Tailscale: …` (exit 12) | Nothing answered at the runner's tailnet address: it is on another tailnet, or access rules block the port | Allow your laptops the port in the message in your [tailnet's access rules](#keep-a-runner-on-your-tailnet) |
 | `the runner: it stopped answering before the command ended: try again` (exit 12) | The runner is set to Tailscale only and vanished while a command ran: the Mac went to sleep or lost its network. The laptop gives up after about two minutes without an answer. The command may have run | Check the Mac is awake and online, then run it again |
 | `the relay: this runner only accepts connections over Tailscale: update warden and join its tailnet` (exit 12) | The runner is set to Tailscale only and this laptop's warden is too old to dial it there | Update `warden` on this laptop, and connect Tailscale |
