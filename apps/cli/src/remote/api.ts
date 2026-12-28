@@ -15,6 +15,7 @@ import type {
 	Organization,
 	RelayHost,
 	RelayHostCapacity,
+	RelayHostDirect,
 	RelayHostPolicy,
 	RelayHostStatus,
 	RemoteConnectionState,
@@ -313,6 +314,7 @@ function parseDeviceCode(b: unknown): DeviceCode | undefined {
 }
 
 const RELAY_HOST_STATUSES: readonly RelayHostStatus[] = ["pending", "online", "offline", "paused"];
+const RELAY_HOST_DIRECT: readonly RelayHostDirect[] = ["ready", "update_required", "no_address"];
 
 /** The last `stat`, checked the way the relay codec checks the frame; anything malformed is "no stat yet". */
 function parseCapacity(value: unknown): RelayHostCapacity | undefined {
@@ -341,6 +343,7 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 	const version = str(value.version);
 	const capacity = parseCapacity(value.capacity);
 	const policy = parsePolicy(value.policy);
+	const direct = oneOf(RELAY_HOST_DIRECT, value.direct);
 	return {
 		id,
 		name,
@@ -349,6 +352,7 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 		...(capacity !== undefined ? { capacity } : {}),
 		...(policy !== undefined ? { policy } : {}),
 		...(value.network === "tailnet" ? { network: value.network } : {}),
+		...(direct !== undefined ? { direct } : {}),
 		...(version !== undefined ? { version } : {}),
 		...(typeof expiresAt === "number" ? { expiresAt } : {}),
 	};

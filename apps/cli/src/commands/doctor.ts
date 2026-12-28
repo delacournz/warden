@@ -23,6 +23,7 @@ import { describePackageInstall, detectPackageInstall, upgradeCommand } from "..
 import { type HelperDeps, helperChecks, realHelperDeps, streamPublisherChecks } from "./doctor-helper";
 import type { LeaseDoctorDeps } from "./doctor-leases";
 import { physicalChecks } from "./doctor-physical";
+import { sshdChecks } from "./doctor-sshd";
 import { xcodeChecks } from "./doctor-xcode";
 
 export type CheckStatus = "ok" | "warn" | "fail";
@@ -208,7 +209,7 @@ export function ccacheProject(cwd: string): Probe {
 export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHelperDeps()): Promise<DoctorCheck[]> {
 	const home = ctx.env.HOME ?? "";
 	const { adb, emulator } = androidTools(ctx.env);
-	const [simctl, adbProbe, emulatorProbe, ccache, simHelper, xcode, physical] = await Promise.all([
+	const [simctl, adbProbe, emulatorProbe, ccache, simHelper, xcode, physical, sshd] = await Promise.all([
 		tool(ctx, ["xcrun", "simctl", "help"], "xcrun simctl not available (install Xcode) — iOS disabled"),
 		tool(ctx, [adb, "version"], `${adb} not found (set ANDROID_HOME) — Android disabled`),
 		tool(ctx, [emulator, "-version"], `${emulator} not found (set ANDROID_HOME) — Android disabled`),
@@ -220,6 +221,7 @@ export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHe
 		helperChecks(ctx, helper),
 		xcodeChecks(ctx.exec, ctx.env),
 		physicalChecks(ctx),
+		sshdChecks(ctx),
 	]);
 	return [
 		check("home", "core", homeWritable(wardenHome(ctx.env))),
@@ -244,6 +246,7 @@ export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHe
 		check("rule", "optional", ruleProbe(home)),
 		check("stale-leases", "optional", staleLeases(ctx)),
 		...physical,
+		...sshd,
 	];
 }
 

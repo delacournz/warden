@@ -11,13 +11,18 @@ import { followPid, type LogStream, type SpawnLines } from "@delacour/warden-per
 import { redact } from "@delacour/warden-perf/logs/redact";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { reportError, UI_EXIT, type UiError, uiError } from "../agent-ui/output";
+import { LEASE_CHECK_MS, servedLeaseWatch } from "../commands/driver-serve";
 import type { CommandContext } from "../context";
+import { sanitizeEntry } from "../dev-tui/ansi";
 import { errorMessage } from "../hooks/json";
 import { resolveApp } from "./app";
 import { appPid, iosAppBundle } from "./app-process";
 import { resolvePerfDevice } from "./device";
 import { withPerfOptions } from "./options";
 import { type PerfDeps, type PerfOptionValues, runPerf } from "./run";
+
+/** One entry of plain output: the app's text through the terminal sanitiser (`--json` keeps it whole). */
+const plainEntry = (entry: LogEntry): string => sanitizeEntry(formatEntry(entry));
 
 /** Lines `warden perf logs` prints when `--lines` is not given. */
 export const DEFAULT_LOG_LINES = 200;
@@ -32,6 +37,8 @@ export type LogDeps = {
 	sleep: (ms: number) => Promise<void>;
 	/** Ctrl-C as an abort signal; `dispose` unhooks it */
 	interrupt: () => { signal: AbortSignal; dispose: () => void };
+	/** how often a follow served to a host caller checks its lease again (default `LEASE_CHECK_MS`) */
+	leaseCheckMs?: number;
 };
 
 /** Run `argv` and hand stdout to `onLine` line by line. A binary that cannot start ends with exit 127. */
@@ -177,7 +184,7 @@ export async function streamAppLogs(
 
 /**
  * Collector entry point: append the app's redacted logs to `outFile` (`<session>/logs/device.log`) until `signal`
- * aborts. Returns how many lines were written.
+ * aborts; a line for which `keep` says no is left out. Returns how many lines were written.
  */
 export async function runLogCapture(
 	ctx: CommandContext,
@@ -185,7 +192,8 @@ export async function runLogCapture(
 	app: { id: string },
 	outFile: string,
 	signal: AbortSignal,
-	deps: LogDeps = defaultLogDeps
+	deps: LogDeps = defaultLogDeps,
+	keep: () => boolean = () => true
 ): Promise<Result<{ lines: number }, UiError>> {
 	mkdirSync(dirname(outFile), { recursive: true });
 	let lines = 0;
@@ -196,6 +204,7 @@ export async function runLogCapture(
 		{
 			signal,
 			onLine: (line) => {
+				if (!keep()) return;
 				lines++;
 				appendFileSync(outFile, `${line}\n`);
 			},
@@ -287,7 +296,8 @@ export type PerfLogsOptions = PerfOptionValues & LogFlags & { follow?: true };
 
 /**
  * `warden perf logs`: the app's recent device logs (redacted), or with `--follow` a live stream (NDJSON under
- * `--json`; Ctrl-C exits 130). An `observe` op: needs no lease.
+ * `--json`; Ctrl-C exits 130). An `observe` op: needs no lease. A `--follow` served to a host caller ends
+ * `LEASE_LOST` (exit 11) once the caller's `--lease` is released, expired or another owner's.
  */
 export async function perfLogs(
 	ctx: CommandContext,
@@ -306,7 +316,7 @@ export async function perfLogs(
 		const { entries, truncated } = read.data;
 		const info = { udid: target.udid, platform: target.platform, name: target.name };
 		const text =
-			entries.length === 0 ? ctx.ui.color.dim(`no log lines from ${app.data.id}`) : entries.map(formatEntry).join("\n");
+			entries.length === 0 ? ctx.ui.color.dim(`no log lines from ${app.data.id}`) : entries.map(plainEntry).join("\n");
 		return ok({
 			device: info,
 			result: { app: app.data.id, count: entries.length, truncated, entries },
@@ -337,24 +347,42 @@ async function followLogs(
 		if (flags.data.sinceDurationMs !== undefined) filter.sinceMs = naiveNow - flags.data.sinceDurationMs;
 		const year = new Date(naiveNow).getUTCFullYear();
 		const interrupt = logDeps.interrupt();
+		// served to a host caller: the stream ends with the caller's lease, asked per line and on a timer when silent
+		const lease = servedLeaseWatch(ctx, opts.lease);
+		const ended = new AbortController();
+		const stillHeld = (): boolean => {
+			if (lease === undefined || lease.held()) return true;
+			ended.abort();
+			return false;
+		};
+		const leaseTimer = lease === undefined ? undefined : setInterval(stillHeld, logDeps.leaseCheckMs ?? LEASE_CHECK_MS);
+		const leaseLost = () => {
+			const lost = lease?.lost();
+			return lost === undefined ? undefined : uiError("LEASE_LOST", `${lost}: the log stream is closed`);
+		};
 		try {
+			if (!stillHeld()) return reportError(ctx, report, leaseLost() ?? uiError("LEASE_LOST", "lease lost"), info);
 			const done = await streamAppLogs(
 				ctx,
 				target.data,
 				app.data,
 				{
-					signal: interrupt.signal,
+					signal: AbortSignal.any([interrupt.signal, ended.signal]),
 					onLine: (raw) => {
+						if (!stillHeld()) return;
 						const entry = parseLogLine(target.data.platform, raw, year);
 						if (entry === undefined || !matchesFilter(entry, filter)) return;
-						ctx.out(json ? JSON.stringify(entry) : formatEntry(entry));
+						ctx.out(json ? JSON.stringify(entry) : plainEntry(entry));
 					},
 				},
 				logDeps
 			);
+			const lost = leaseLost();
+			if (lost !== undefined) return reportError(ctx, report, lost, info);
 			if (!done.success) return reportError(ctx, report, done.error, info);
 			return interrupt.signal.aborted ? UI_EXIT.interrupted : UI_EXIT.ok;
 		} finally {
+			clearInterval(leaseTimer);
 			interrupt.dispose();
 		}
 	} catch (error) {

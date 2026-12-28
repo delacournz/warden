@@ -118,7 +118,8 @@ export function perfReact(
 				sleep: js.sleep,
 				now: ctx.now,
 			});
-			if (!captured.success) return { success: false, error: reactUiError(captured.error, ownerViewOf(ctx.env)) };
+			if (!captured.success)
+				return { success: false, error: reactUiError(captured.error, ownerViewOf(ctx.env, ctx.store())) };
 			return ok(stoppedSuccess(ctx, target, app, out, captured.data));
 		} finally {
 			session.close();
@@ -139,7 +140,8 @@ export function perfReactStart(
 		const { session, app } = connected.data;
 		try {
 			const started = await startReactCapture(session, { owner: await reactOwner(ctx), force: opts.takeOver === true });
-			if (!started.success) return { success: false, error: reactUiError(started.error, ownerViewOf(ctx.env)) };
+			if (!started.success)
+				return { success: false, error: reactUiError(started.error, ownerViewOf(ctx.env, ctx.store())) };
 			const next = ["warden perf react stop   (after the interaction; max 5m before the marker goes stale)"];
 			const s = started.data;
 			return ok({
@@ -178,7 +180,8 @@ export function perfReactStop(
 				owner: await reactOwner(ctx),
 				force: opts.takeOver === true,
 			});
-			if (!stopped.success) return { success: false, error: reactUiError(stopped.error, ownerViewOf(ctx.env)) };
+			if (!stopped.success)
+				return { success: false, error: reactUiError(stopped.error, ownerViewOf(ctx.env, ctx.store())) };
 			return ok(stoppedSuccess(ctx, target, app, out, stopped.data));
 		} finally {
 			session.close();

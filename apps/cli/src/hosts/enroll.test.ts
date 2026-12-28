@@ -155,7 +155,10 @@ describe("warden host enroll", () => {
 			tokenFile,
 			verified: true,
 			service: { kind: "running", pid: 77 },
+			network: "any",
+			tailscale: null,
 		});
+		expect(launchctl.some((c) => c.join(" ").includes("tailscale"))).toBe(false);
 		expect(printed(ctx)).not.toContain(CODE);
 		expect(printed(ctx)).not.toContain(CREDENTIAL);
 		expect(ctx.db.getMeta(ENROLLMENT_META)).not.toContain(CREDENTIAL);
@@ -436,6 +439,91 @@ describe("the swapped credential is checked with the relay before enrollment suc
 		const refused = Object.assign(new Error("Unable to connect"), { code: "ConnectionRefused" });
 		expect(await failing(refused)).not.toContain("may be spent");
 	});
+});
+
+describe("a runner enrolled as Tailscale only", () => {
+	const ADDRESS = "100.101.102.103";
+	const status = (state: string) => ({
+		stdout: JSON.stringify({ BackendState: state, TailscaleIPs: [ADDRESS, "fd7a:115c:a1e0::1"] }),
+	});
+	const NOT_CONNECTED = "nobody can use it until you connect Tailscale";
+
+	async function enroll(
+		tailscale: Parameters<typeof fakeExec>[0][number][1] | undefined,
+		o: { flags?: string[]; network?: unknown } = {}
+	) {
+		const calls: string[][] = [];
+		const ctx = context(["enroll", "--api", API, ...(o.flags ?? [])], {
+			stdin: CODE,
+			fetch: fakeApi(200, { ...REPLY, network: "network" in o ? o.network : "tailnet" }),
+			exec: fakeExec(
+				[
+					["launchctl print", { stdout: "\tstate = running\n\tpid = 77\n" }],
+					["launchctl", {}],
+					...(tailscale === undefined ? [] : [["tailscale status", tailscale] as [string, typeof tailscale]]),
+				],
+				calls
+			),
+		});
+		expect(await run(ctx)).toBe(0);
+		return { ctx, calls, text: printed(ctx), lookups: calls.filter((c) => /tailscale/i.test(c[0] ?? "")) };
+	}
+
+	test("Tailscale up: says members reach it over the tailnet, never the address", async () => {
+		const r = await enroll(status("Running"));
+		expect(r.text).toContain("Tailscale only: members reach this Mac over your tailnet");
+		expect(r.text).not.toContain(NOT_CONNECTED);
+		expect(r.text).not.toContain(ADDRESS);
+	});
+
+	test.each([
+		["disconnected", status("Stopped")],
+		["not installed", undefined],
+	])("Tailscale %s: still enrolled, with a warning that nobody can use it yet", async (_what, tailscale) => {
+		const r = await enroll(tailscale);
+		expect(r.text).toContain(NOT_CONNECTED);
+		expect(r.text).not.toContain("members reach this Mac over your tailnet");
+		expect(r.text).not.toContain(ADDRESS);
+		expect(readEnrollment(r.ctx)?.hostId).toBe("host_1");
+		expect(existsSync(servicePaths(r.ctx.env).plist)).toBe(true);
+	});
+
+	test("Tailscale does not answer: says how to check, claims nothing", async () => {
+		const r = await enroll({ exitCode: 143 });
+		expect(r.text).toContain("could not check Tailscale");
+		expect(r.text).toContain("warden host doctor");
+		expect(r.text).not.toContain(NOT_CONNECTED);
+	});
+
+	test.each([
+		["up", status("Running")],
+		["down", status("Stopped")],
+		["not-installed", undefined],
+		["unknown", { exitCode: 143 }],
+	] as const)("--json: tailscale is %s, one document, no address, nothing new in the pin", async (kind, tailscale) => {
+		const r = await enroll(tailscale, { flags: ["--json"] });
+		expect(JSON.parse(r.ctx.stdout.join(""))).toMatchObject({ network: "tailnet", tailscale: kind });
+		expect(r.text).not.toContain(ADDRESS);
+		expect(r.ctx.db.getMeta(ENROLLMENT_META)).not.toContain("tailnet");
+	});
+
+	test("the lookup comes after the service starts, and with --no-service too", async () => {
+		const { calls } = await enroll(status("Running"));
+		const at = (word: string) => calls.findIndex((c) => c.includes(word));
+		expect(at("bootstrap")).toBeGreaterThan(-1);
+		expect(at("status")).toBeGreaterThan(at("bootstrap"));
+		expect((await enroll(undefined, { flags: ["--no-service"] })).text).toContain(NOT_CONNECTED);
+	});
+
+	test.each([["any"], [undefined], [null], [7], ["mesh"]])(
+		"network %j: through the relay, Tailscale never asked about",
+		async (network) => {
+			const r = await enroll(status("Running"), { flags: ["--json"], network });
+			expect(JSON.parse(r.ctx.stdout.join(""))).toMatchObject({ network: "any", tailscale: null });
+			expect(r.lookups).toEqual([]);
+			expect(r.text).not.toContain("Tailscale");
+		}
+	);
 });
 
 describe("which warden-api the code goes to", () => {

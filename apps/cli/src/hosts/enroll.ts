@@ -28,6 +28,7 @@ import {
 	stopService,
 	uninstallService,
 } from "./service";
+import { type TailnetLookup, tailnetIp } from "./tailscale";
 import type { Connect } from "./uplink";
 
 /**
@@ -168,7 +169,14 @@ async function readCode(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDep
 	return ok(code);
 }
 
-type EnrollReply = { hostId: string; credential: string; organizationId: string; relayUrl: string };
+type EnrollReply = {
+	hostId: string;
+	credential: string;
+	organizationId: string;
+	relayUrl: string;
+	/** `tailnet` = Tailscale only, as the code was made. Anything else, or left out by an older API, is `any`. */
+	network: "any" | "tailnet";
+};
 
 const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 
@@ -187,7 +195,8 @@ function parseReply(value: unknown): Result<EnrollReply> {
 	if (typeof relayUrl !== "string") return bad;
 	const relay = validateRelayUrl(relayUrl);
 	if (!relay.success) return err(`warden-api sent a relay address warden will not use: ${relay.error}`);
-	return ok({ hostId, credential, organizationId, relayUrl: relay.data });
+	const network = Reflect.get(value, "network") === "tailnet" ? "tailnet" : "any";
+	return ok({ hostId, credential, organizationId, relayUrl: relay.data, network });
 }
 
 /** Why the API refused: `error` in warden-api's own replies, `message` in better-auth's and proxies'. */
@@ -253,8 +262,11 @@ async function requestEnroll(ctx: CommandContext, api: string, code: string): Pr
 	return reply.success ? reply : err(`${reply.error}. The code is spent: ${START_OVER}`);
 }
 
+/** How members reach this runner; `tailscale` = this Mac's own Tailscale now, never its address. */
+type EnrolledNetwork = { network: "any"; tailscale: null } | { network: "tailnet"; tailscale: TailnetLookup["kind"] };
+
 /** `verified`: the relay accepted the new credential during enrollment; false = it could not be asked. */
-export type EnrollDoc = Enrollment & { verified: boolean; service: ServiceState | null };
+export type EnrollDoc = Enrollment & { verified: boolean; service: ServiceState | null } & EnrolledNetwork;
 
 /** Why enrollment cannot start here, before any code is read. */
 function enrollBlocker(ctx: CommandContext, flags: EnrollFlags): string | undefined {
@@ -295,6 +307,31 @@ function enrolledNotes(ctx: CommandContext, service: ServiceState | null, tokenF
 	note(ctx, `logs: ${servicePaths(ctx.env).stdout}; check it with warden host doctor`);
 }
 
+async function enrolledNetwork(ctx: CommandContext, network: EnrollReply["network"]): Promise<EnrolledNetwork> {
+	if (network === "any") return { network, tailscale: null };
+	return { network, tailscale: (await tailnetIp(ctx.exec)).kind };
+}
+
+/** A Tailscale only runner with no Tailscale is enrolled all the same (the code is spent), so this only ever warns. */
+function networkNotes(ctx: CommandContext, enrolled: EnrolledNetwork, json: boolean): void {
+	if (enrolled.network === "any") return;
+	switch (enrolled.tailscale) {
+		case "up":
+			if (!json) success(ctx, "Tailscale only: members reach this Mac over your tailnet");
+			return;
+		case "down":
+		case "not-installed":
+			warn(
+				ctx,
+				"this runner is Tailscale only, and Tailscale is not connected here: nobody can use it until you connect Tailscale"
+			);
+			return;
+		case "unknown":
+			warn(ctx, "this runner is Tailscale only, but warden could not check Tailscale here: run warden host doctor");
+			return;
+	}
+}
+
 export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDeps = {}): Promise<number> {
 	const blocked = enrollBlocker(ctx, flags);
 	if (blocked !== undefined) return fail(ctx, SCOPE, blocked);
@@ -306,7 +343,7 @@ export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: 
 	const reply = await requestEnroll(ctx, api.data, code.data);
 	if (!reply.success) return fail(ctx, SCOPE, redact(reply.error, [code.data]));
 
-	const { credential, ...ids } = reply.data;
+	const { credential, network, ...ids } = reply.data;
 	const tokenFile = writeCredential(ctx.env, credential);
 	saveEnrollment(ctx, { ...ids, apiUrl: api.data, enrolledAt: ctx.now() });
 
@@ -339,11 +376,14 @@ export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: 
 		}
 		service = started.data;
 	}
-	const doc: EnrollDoc = { ...ids, apiUrl: api.data, tokenFile, verified: verdict.kind === "accepted", service };
+	const enrolled = await enrolledNetwork(ctx, network);
+	const verified = verdict.kind === "accepted";
+	const doc: EnrollDoc = { ...ids, apiUrl: api.data, tokenFile, verified, service, ...enrolled };
 	const text = `enrolled as host ${ids.hostId} in org ${ids.organizationId} (relay ${ids.relayUrl})`;
 	emit(ctx, flags.json === true, doc, text, { scope: SCOPE, detail: ids.hostId });
-	if (flags.json !== true && verdict.kind === "accepted") success(ctx, "the relay accepted this runner's credential");
+	if (flags.json !== true && verified) success(ctx, "the relay accepted this runner's credential");
 	if (flags.json !== true) enrolledNotes(ctx, service, tokenFile);
+	networkNotes(ctx, enrolled, flags.json === true);
 	return 0;
 }
 

@@ -96,7 +96,7 @@ export function queueSummary(entries: readonly { reason?: WaitReason }[]): {
 
 /** `warden queue`: claims waiting for host capacity, head first. */
 function queue(ctx: CommandContext, json: boolean): number {
-	const rows = queueRows(ctx.store().listQueue(), ctx.now(), ownerViewOf(ctx.env));
+	const rows = queueRows(ctx.store().listQueue(), ctx.now(), ownerViewOf(ctx.env, ctx.store()));
 	const { color } = ctx.ui;
 	const enforced = capacityEnabled(ctx.env);
 	const note = color.dim(

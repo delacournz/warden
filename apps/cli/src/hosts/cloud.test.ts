@@ -42,6 +42,15 @@ describe("cloudRecord", () => {
 		});
 	});
 
+	test("whether it can be dialled right now is not recorded", () => {
+		const host: RelayHost = { id: "h9", name: "mini", status: "online", network: "tailnet", direct: "ready" };
+		expect(cloudRecord("mini", host, { apiUrl: "https://api" }, 5).relay).toEqual({
+			apiUrl: "https://api",
+			hostId: "h9",
+			network: "tailnet",
+		});
+	});
+
 	test("keeps the runner's relay URL (the dial goes there, never to the API)", () => {
 		const host: RelayHost = { id: "h9", name: "mini", status: "online", relayUrl: "wss://relay.test" };
 		expect(cloudRecord("mini", host, { apiUrl: "https://api" }, 5).relay).toEqual({
@@ -115,6 +124,31 @@ describe("--host auto", () => {
 		expect(picked.kind === "picked" && picked.host.name).toBe("ok");
 		const android = pickAutoRunner(list, "android");
 		expect(android.kind === "picked" && android.host.name).toBe("full");
+	});
+
+	test("a Tailscale only runner that cannot be reached is skipped, and says why", () => {
+		const free = stat({});
+		const list = [
+			runner("off-tailnet", { network: "tailnet", direct: "no_address", capacity: free }),
+			runner("silent", { network: "tailnet", direct: "update_required", capacity: free }),
+			runner("busy", { network: "tailnet", direct: "ready", capacity: stat({ units: 4 }) }),
+		];
+		const picked = pickAutoRunner(list, "ios");
+		expect(picked.kind === "picked" && picked.ranked.map((h) => h.name)).toEqual(["busy"]);
+		expect(pickAutoRunner(list.slice(0, 2), "ios")).toEqual({
+			kind: "none",
+			reasons: [
+				{ name: "off-tailnet", why: "has reported no Tailscale address (warden host doctor on it says why)" },
+				{ name: "silent", why: "has not reported Tailscale yet (if this lasts, update warden on it)" },
+			],
+		});
+	});
+
+	test("direct says nothing about a relayed runner, one from an older API, or one that is offline", () => {
+		expect(unusableWhy(runner("relayed", { direct: "no_address" }), "ios")).toBeUndefined();
+		expect(unusableWhy(runner("older", { network: "tailnet" }), "ios")).toBeUndefined();
+		const off = runner("off", { status: "offline", network: "tailnet", direct: "no_address" });
+		expect(unusableWhy(off, "ios")).toBe("offline");
 	});
 
 	test("most free slots, then the lowest RAM %, then the name; no stat yet is usable but last", () => {

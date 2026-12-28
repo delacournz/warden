@@ -8,6 +8,7 @@ import {
 	type OwnerView,
 	ownerLocationFor,
 	ownerViewFor,
+	type TagSalts,
 } from "@delacour/warden-core/owner-view";
 import { type ReclaimMode, resolveReclaim } from "@delacour/warden-core/reclaim";
 import { ownerKey, type Store, wardenHome } from "@delacour/warden-core/store";
@@ -86,12 +87,12 @@ export function blockMessage(id: string, platform: Platform, owner: Owner, view:
 }
 
 /** Message for `device_busy`: who holds the device, the holding pid and the lease label. */
-export function busyMessage(lease: Lease): string {
+export function busyMessage(lease: Lease, salts: TagSalts): string {
 	const name = lease.resource.kind === "device" ? lease.resource.name : undefined;
 	const id = lease.resource.kind === "device" ? lease.resource.id : lease.id;
 	const holder = [`pid ${lease.pid}`, lease.label].filter((part): part is string => Boolean(part)).join(", ");
 	const device = name && name !== id ? `${name} (${id})` : id;
-	return `device ${device} is in use by ${describeOwnerFor(lease.owner, ownerViewFor(lease.owner))} (${holder}); re-run with --force to drive it anyway`;
+	return `device ${device} is in use by ${describeOwnerFor(lease.owner, ownerViewFor(lease.owner, salts))} (${holder}); re-run with --force to drive it anyway`;
 }
 
 /** An own lease another live process holds: its pid is set, is not the caller's liveness pid, and is alive. */
@@ -118,14 +119,14 @@ export function ensureCallerLease(
 		const existing = store.findLeaseByResource(probe);
 		if (existing && sameOwner(existing.owner, owner)) return ownLease(store, existing, opts);
 		if (existing && isLeaseAlive(existing, opts.now, opts.pidAlive))
-			return foreignLease(existing, id, platform, owner, opts);
+			return foreignLease(store, existing, id, platform, owner, opts);
 		if (!opts.claim) {
 			return {
 				success: false,
 				error: {
 					code: "device_not_leased",
 					message: existing
-						? `device ${id} has a stale lease (${describeOwnerFor(existing.owner, ownerViewFor(owner))})`
+						? `device ${id} has a stale lease (${describeOwnerFor(existing.owner, ownerViewFor(owner, store))})`
 						: `device ${id} is not leased`,
 				},
 			};
@@ -146,13 +147,14 @@ export function ensureCallerLease(
  * local caller may borrow or is told the lease id; a remote caller (`__host-serve`) sees the holder as `other <hash>`.
  */
 function foreignLease(
+	store: Store,
 	existing: Lease,
 	id: string,
 	platform: Platform,
 	caller: Owner,
 	opts: EnsureLeaseOptions
 ): Result<CallerLease, DeviceLeaseError> {
-	const view = ownerViewFor(caller);
+	const view = ownerViewFor(caller, store);
 	const userHeld = existing.owner.kind === "user" && view.kind === "local";
 	if (userHeld && opts.borrow) return ok({ lease: existing, action: "borrowed" });
 	return {
@@ -173,7 +175,7 @@ function ownLease(store: Store, existing: Lease, opts: EnsureLeaseOptions): Resu
 	const held = heldByOtherProcess(existing, opts);
 	if (held && existing.shared) return ok({ lease: existing, action: "attached" });
 	if (opts.exclusive && held) {
-		return { success: false, error: { code: "device_busy", message: busyMessage(existing) } };
+		return { success: false, error: { code: "device_busy", message: busyMessage(existing, store) } };
 	}
 	store.heartbeat([existing.id], opts.now);
 	return ok({ lease: { ...existing, heartbeatAt: opts.now }, action: "own" });

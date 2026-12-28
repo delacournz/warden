@@ -18,9 +18,11 @@ import {
 	createIosProvider,
 	deleteSim,
 	type IosCloneStrategy,
+	isTimedOutError,
 	parseSimctlDevices,
 	parseSimctlDeviceTypes,
 	parseSimctlRuntimes,
+	timedOutError,
 } from "./ios";
 import { SIMCTL_DEVICES_JSON, SIMCTL_DEVICETYPES_JSON, SIMCTL_RUNTIMES_JSON, simctlDevicesJson } from "./ios.fixture";
 import type { DeviceProvider } from "./provider.types";
@@ -1269,5 +1271,17 @@ describe("checkIosRuntime", () => {
 		if (found.success) return;
 		expect(found.error).toContain('iOS runtime "27.0" is not installed');
 		expect(found.error).toContain("installed: iOS-26-5, iOS-26-3, iOS-26-1");
+	});
+});
+
+describe("isTimedOutError", () => {
+	test("a command that ran out of time, and nothing else", () => {
+		expect(isTimedOutError(timedOutError(["xcrun", "simctl", "list", "devices", "available", "-j"], 30_000))).toBe(
+			true
+		);
+		expect(isTimedOutError('`xcrun simctl list devices available -j` exited 72: unable to find utility "simctl"')).toBe(
+			false
+		);
+		expect(isTimedOutError("`adb devices -l` exited 127")).toBe(false);
 	});
 });

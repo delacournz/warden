@@ -157,7 +157,42 @@ describe("safeUnpack", () => {
 			entries: [...APP, { type: "dir", name: "Example.app/d/", body: "x".repeat(600) }],
 			why: "directory",
 		},
+		{
+			what: "a file whose name ends in a slash (a tar that reads it as a directory reads its data as headers)",
+			entries: [
+				...APP,
+				{
+					type: "file",
+					name: "Example.app/d/",
+					body: new TextDecoder("latin1").decode(
+						tarOf([{ type: "symlink", name: "Example.app/evil", target: "/etc" }]).subarray(0, 512)
+					),
+				},
+			],
+			why: "ends in a slash",
+		},
+		{
+			what: "a long name ending in a slash on a file",
+			entries: [...APP, { type: "longname", name: "Example.app/d/" }, { type: "file", name: "x", body: "data" }],
+			why: "ends in a slash",
+		},
+		{
+			what: "a magic that is neither ustar nor GNU (tars disagree on whether its prefix counts)",
+			entries: [...APP, { type: "file", name: "evil", body: "x", magic: "ustarX", prefix: "Example.app/../.." }],
+			why: "not a tar archive",
+		},
+		{
+			what: "a ustar prefix that climbs out",
+			entries: [...APP, { type: "file", name: "evil", body: "x", prefix: "Example.app/../.." }],
+			why: "..",
+		},
 	];
+
+	test("a GNU-format header's prefix bytes are not part of its name", async () => {
+		const r = await run([...APP, { type: "file", name: "Example.app/ok", body: "x", magic: "ustar  \0", prefix: "1" }]);
+		expect(r.result).toEqual(ok(r.final));
+		expect(readFileSync(join(r.final, "ok"), "utf8")).toBe("x");
+	});
 
 	for (const { what, entries, why } of refusals) {
 		test(`refused, nothing left: ${what}`, async () => {
