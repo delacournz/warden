@@ -5,7 +5,8 @@
 #
 # The golden simulator of `profile` is built before the runner goes online (measured 7 to 10 minutes on a hosted
 # runner), so the first claim does not wait for it. Left to the first claim, that claim waits those minutes on a Mac whose
-# CoreSimulator is at its slowest. Empty `profile` = skip it.
+# CoreSimulator is at its slowest. `profile` `none` = skip it (an empty value does not: `gh workflow run -f profile=`
+# arrives as the default).
 #
 # Before each run (a code works once, for 15 minutes):
 #   1. Web app → Runners → Add runner, not set to Tailscale only (this Mac has no Tailscale). Name it, copy the code.
@@ -42,7 +43,7 @@ on:
         description: "runs-on label for the runner, e.g. xcode-27"
         default: macos-15
       profile:
-        description: "iOS profile whose golden simulator is built before the runner goes online (empty = none)"
+        description: "iOS profile whose golden simulator is built before the runner goes online (`none` = build nothing)"
         default: iphone-17
 
 permissions:
@@ -148,7 +149,7 @@ jobs:
 
       # offline until this is done: `minutes` counts from the moment the runner is online
       - name: Build the golden simulator
-        if: inputs.profile != ''
+        if: inputs.profile != 'none' && inputs.profile != ''
         run: |
           start="$(date +%s)"
           if warden golden ensure --profile "$GOLDEN_PROFILE" >"$RUNNER_TEMP/golden.log" 2>&1; then
