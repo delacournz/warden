@@ -10,6 +10,7 @@ import {
 import { simctlDevicesJson } from "@delacour/warden-core/providers/ios.fixture";
 import { DEFAULT_SLIM_PROFILE, desiredLabels } from "@delacour/warden-core/sims/slim.profile";
 import { allowAutoGc, autoGcConsidered, autoGcOrder } from "../autogc.testing";
+import { CAPACITY_ADMISSION_ENABLED } from "../capacity-switch";
 import { expectContract } from "../contracts/contracts.testing";
 import { fakeSimctl, OWNER_ENV, wardenSim } from "../simctl.testing";
 import { fakeExec, type ScriptedUi, scriptedUi, type TestContext, testContext } from "../testing";
@@ -153,68 +154,81 @@ describe("warden claim", () => {
 		expect(c.stderr.join("\n")).not.toContain("NO_DEVICE:");
 	});
 
-	test("a full host queues: the progress line is on stderr and --json stdout is the failure envelope", async () => {
-		const c = setup(
-			["ios", "--json", "--no-wait", "--priority", "high"],
-			fakeSimctl([wardenSim(1, "Booted"), wardenSim(2)])
-		);
-		c.env = { ...c.env, WARDEN_CAPACITY: "on", WARDEN_CAPACITY_MAX: "1" };
-		c.db.insertLease(
-			{
-				resource: { kind: "device", platform: "ios", id: "U1", name: "warden-iphone-17-1" },
-				owner: { kind: "agent", sessionId: "other", cwd: "/" },
-				ttlMs: 60_000,
-			},
-			c.now()
-		);
-		expect(await claimCommand.run(c)).toBe(7);
-		expect(c.stdout).toHaveLength(1);
-		expect(JSON.parse(c.stdout[0] ?? "")).toMatchObject({
-			ok: false,
-			command: "claim",
-			error: { code: "NO_CAPACITY", capacityReason: "cpu-budget", hint: expect.stringContaining("warden capacity") },
-		});
-		expectContract("warden.failure", JSON.parse(c.stdout[0] ?? ""), { name: "no-capacity" });
-		// withSpinner routes ctx.err progress through spinner.log, which the real UI writes to stderr
-		expect((c.ui as ScriptedUi).events.join("\n")).toMatch(/log: warden: queued #1 of 1 \(high\) — no room, /);
-		expect(c.db.listQueue()).toEqual([]);
-	});
+	test.skipIf(!CAPACITY_ADMISSION_ENABLED)(
+		"a full host queues: the progress line is on stderr and --json stdout is the failure envelope",
+		async () => {
+			const c = setup(
+				["ios", "--json", "--no-wait", "--priority", "high"],
+				fakeSimctl([wardenSim(1, "Booted"), wardenSim(2)])
+			);
+			c.env = { ...c.env, WARDEN_CAPACITY: "on", WARDEN_CAPACITY_MAX: "1" };
+			c.db.insertLease(
+				{
+					resource: { kind: "device", platform: "ios", id: "U1", name: "warden-iphone-17-1" },
+					owner: { kind: "agent", sessionId: "other", cwd: "/" },
+					ttlMs: 60_000,
+				},
+				c.now()
+			);
+			expect(await claimCommand.run(c)).toBe(7);
+			expect(c.stdout).toHaveLength(1);
+			expect(JSON.parse(c.stdout[0] ?? "")).toMatchObject({
+				ok: false,
+				command: "claim",
+				error: { code: "NO_CAPACITY", capacityReason: "cpu-budget", hint: expect.stringContaining("warden capacity") },
+			});
+			expectContract("warden.failure", JSON.parse(c.stdout[0] ?? ""), { name: "no-capacity" });
+			// withSpinner routes ctx.err progress through spinner.log, which the real UI writes to stderr
+			expect((c.ui as ScriptedUi).events.join("\n")).toMatch(/log: warden: queued #1 of 1 \(high\) — no room, /);
+			expect(c.db.listQueue()).toEqual([]);
+		}
+	);
 
-	test("by default a claim never queues on host specs, even with WARDEN_CAPACITY_MAX set", async () => {
-		const c = setup(["ios", "--json", "--no-wait"], fakeSimctl([wardenSim(1, "Booted"), wardenSim(2)]));
-		c.env = { ...c.env, WARDEN_CAPACITY_MAX: "1" };
-		c.db.insertLease(
-			{
-				resource: { kind: "device", platform: "ios", id: "U1", name: "warden-iphone-17-1" },
-				owner: { kind: "agent", sessionId: "other", cwd: "/" },
-				ttlMs: 60_000,
-			},
-			c.now()
-		);
-		expect(await claimCommand.run(c)).toBe(0);
-		expect((c.ui as ScriptedUi).events.join("\n")).not.toContain("queued #");
-	});
+	test.each([undefined, "on"])(
+		"a claim never queues on host specs, even with WARDEN_CAPACITY_MAX set (WARDEN_CAPACITY=%s)",
+		async (value) => {
+			expect(CAPACITY_ADMISSION_ENABLED).toBe(false);
+			const c = setup(["ios", "--json", "--no-wait"], fakeSimctl([wardenSim(1, "Booted"), wardenSim(2)]));
+			c.env = { ...c.env, WARDEN_CAPACITY: value, WARDEN_CAPACITY_MAX: "1" };
+			c.db.insertLease(
+				{
+					resource: { kind: "device", platform: "ios", id: "U1", name: "warden-iphone-17-1" },
+					owner: { kind: "agent", sessionId: "other", cwd: "/" },
+					ttlMs: 60_000,
+				},
+				c.now()
+			);
+			expect(await claimCommand.run(c)).toBe(0);
+			expect((c.ui as ScriptedUi).events.join("\n")).not.toContain("queued #");
+		}
+	);
 
-	test("by default a claim on a low-memory host boots at once; opted in, with a device already up, it has no room", async () => {
+	test("by default a claim on a low-memory host boots at once", async () => {
 		const tiny = { totalMem: 4 * 1024 ** 3, perfCores: 2, effCores: 0, os: "darwin" } as const;
 		const c = setup(["ios", "--json", "--no-wait"], fakeSimctl([wardenSim(1)]));
 		c.hostFacts = async () => tiny;
 		expect(await claimCommand.run(c)).toBe(0);
-		ctx?.cleanup();
-		const d = setup(["ios", "--json", "--no-wait"], fakeSimctl([wardenSim(1, "Booted"), wardenSim(2)]));
-		d.hostFacts = async () => tiny;
-		d.env = { ...d.env, WARDEN_CAPACITY: "on" };
-		d.db.insertLease(
-			{
-				resource: { kind: "device", platform: "ios", id: "U1", name: "warden-iphone-17-1" },
-				owner: { kind: "agent", sessionId: "other", cwd: "/" },
-				ttlMs: 60_000,
-			},
-			d.now()
-		);
-		expect(await claimCommand.run(d)).toBe(7);
-		expect(JSON.parse(d.stdout.join("\n")).error.capacityReason).toBe("ram-budget");
 	});
+
+	test.skipIf(!CAPACITY_ADMISSION_ENABLED)(
+		"opted in, a low-memory host with a device already up has no room",
+		async () => {
+			const tiny = { totalMem: 4 * 1024 ** 3, perfCores: 2, effCores: 0, os: "darwin" } as const;
+			const d = setup(["ios", "--json", "--no-wait"], fakeSimctl([wardenSim(1, "Booted"), wardenSim(2)]));
+			d.hostFacts = async () => tiny;
+			d.env = { ...d.env, WARDEN_CAPACITY: "on" };
+			d.db.insertLease(
+				{
+					resource: { kind: "device", platform: "ios", id: "U1", name: "warden-iphone-17-1" },
+					owner: { kind: "agent", sessionId: "other", cwd: "/" },
+					ttlMs: 60_000,
+				},
+				d.now()
+			);
+			expect(await claimCommand.run(d)).toBe(7);
+			expect(JSON.parse(d.stdout.join("\n")).error.capacityReason).toBe("ram-budget");
+		}
+	);
 
 	test("bad flags → exit 1", async () => {
 		const c = setup(["tvos"]);

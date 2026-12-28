@@ -69,7 +69,7 @@ warden host ls                        # your hosts, then your organization's run
 
 `--host <name>` looks the name up among your organization's runners the first time, records it on this laptop, and uses it from then on with no lookup. A host you added over ssh with the same name wins; to reach the runner too, record it under another name with `warden host add <other-name> --cloud --host-id <id>` (the id is in `warden host ls --json`) and use `--host <other-name>`. With no runner by that exact name, the claim exits 15 (`HOST_UNKNOWN`) and lists the runners you can use. Not signed in, it exits 15 with `no host named <name>; to look among your organization's runners: …`, saying why (run `warden login`).
 
-`--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, or whose last report says the platform cannot take another device, and runners set to [Tailscale only](#keep-a-runner-on-your-tailnet) that have reported no Tailscale address. Of the rest it prefers runners below their device cap, with the most free device slots first, then the lowest measured RAM use, then by name. A runner whose booted devices already reach its cap is not skipped, because the cap counts only members' devices and the report counts every booted one: it comes after every runner below its cap (ranked by its free CPU budget, then RAM, then name), and the runner itself decides, holding the claim at its cap as [below](#limits-the-owner-sets). A runner that has not reported yet is usable but tried last. With none usable it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
+`--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, or that enforce a capacity budget (an older warden) and last reported no room for the platform, and runners set to [Tailscale only](#keep-a-runner-on-your-tailnet) that have reported no Tailscale address. Of the rest it prefers runners below their device cap, with the most free device slots first, then the lowest measured RAM use, then by name. A runner whose booted devices already reach its cap is not skipped, because the cap counts only members' devices and the report counts every booted one: it comes after every runner below its cap (ranked by its free CPU budget, then RAM, then name), and the runner itself decides, holding the claim at its cap as [below](#limits-the-owner-sets). A runner that has not reported yet is usable but tried last. With none usable it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
 
 On Linux and in WSL2, `warden claim ios` does this without `--host`, because iOS simulators only run on a Mac. If you are not signed in, a terminal offers to sign you in and then finishes the claim. If your organization has no runner yet, it offers these ways on:
 
@@ -97,9 +97,9 @@ On the runner's page in the web app, an owner or admin sets limits for that runn
 | **Pause** | The relay refuses new commands and ends running ones; the runner stays connected. Members see `the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls` (exit 12). |
 | **Restrict to members** | Only the members chosen can use the runner. Everyone else, and anyone removed while connected, sees `no such runner, or you do not have access` (exit 15); a removed member's running commands end. |
 
-While a device cap, a RAM or CPU ceiling, or exclusive use is set, a member's `golden ensure` is refused (exit 2, `this runner has runner limits set, so golden images are built on it by its owner only: claim a device instead`), since building a golden image boots a device outside any lease. A member's claim on such a runner also starts no background `gc`.
+While a device cap, a RAM or CPU ceiling, or exclusive use is set, a member's `golden ensure` is refused (exit 2, `this runner has runner limits set, so golden images are built on it by its owner only: claim a device instead`), since building a golden image boots a device outside any lease. For the same reason the background `gc` a member's claim starts on such a runner is `gc --no-boot`: it shuts down devices idle for 20 minutes and boots none.
 
-Members' commands also always run with the runner's [capacity budget](/docs/sims/capacity) enforced, whatever the Mac's own setting is. So even with no limits set, a member's claim can queue when the Mac's memory or cores are fully booked.
+The runner's [capacity budget](/docs/sims/capacity) holds no claims in this version of warden. With no limits set, members can boot as many devices as they ask for, so set **Max devices** on a Mac that must not be overbooked. It counts the devices members hold, not the ones left booted after a release: those stay up until `warden gc` finds them idle for 20 minutes. Background `gc` runs with claims, so schedule `warden gc` on a runner that sits unused for long.
 
 ## Updates
 
@@ -182,7 +182,7 @@ While it is connected, the runner sends the relay a short status report every 15
 
 | Field | What it holds |
 |---|---|
-| `enforced` | whether the capacity budget gates claims |
+| `enforced` | whether the capacity budget gates claims: `false` in this version |
 | `host` | total memory (`totalMemGb`) and performance and efficiency core counts |
 | `budget` | the memory, CPU and device-unit budget (`memMb`, `cpu`, `maxUnits`) |
 | `usage` | memory and units in use, and how many iOS and Android devices are booted |

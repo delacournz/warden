@@ -128,9 +128,13 @@ async function relayAdmissionFor(ctx: CommandContext, owner: Owner): Promise<Rel
 	return relayAdmission({ store: ctx.store(), owner, pidAlive: processAlive });
 }
 
-/** The background gc, except for a relay caller on a runner with limits: gc can boot devices (Android snapshot builds, the warm pool) outside any lease. */
+/**
+ * The background gc. For a relay caller on a runner with limits it is the pass that boots nothing: a full one can boot
+ * devices (Android snapshot builds, the warm pool) the limits never saw. Idle devices still go down, which the device
+ * cap does not see to: it counts leases, not booted devices.
+ */
 function afterClaimGc(ctx: CommandContext, relay: RelayAdmission | undefined): void {
-	if (relay === undefined || !relay.limited()) maybeAutoGc(ctx);
+	maybeAutoGc(ctx, undefined, undefined, { noBoot: relay?.limited() === true });
 }
 
 /** A failed claim's exit: 2 for the runner policy's refusal (`exclusive`), else the claim error's own code. */

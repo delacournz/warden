@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { PRIORITY, type WaitReason } from "@delacour/warden-core/queue";
 import type { Owner } from "@delacour/warden-core/types";
+import { CAPACITY_ADMISSION_ENABLED } from "../capacity-switch";
 import { type TestContext, testContext } from "../testing";
 import { queueCommand } from "./queue";
 
@@ -32,7 +33,23 @@ describe("warden queue", () => {
 		expect(ctx.stdout.join("\n")).toContain("queue empty");
 	});
 
-	test("says whether capacity limits are enforced", async () => {
+	test("says capacity limits are not enforced, whatever WARDEN_CAPACITY is, while admission is switched off", async () => {
+		expect(CAPACITY_ADMISSION_ENABLED).toBe(false);
+		for (const value of [undefined, "on"]) {
+			ctx?.cleanup();
+			ctx = testContext([]);
+			ctx.env = { ...ctx.env, WARDEN_CAPACITY: value };
+			expect(await queueCommand.run(ctx)).toBe(0);
+			expect(ctx.stdout.join("\n")).toContain("capacity limits not enforced");
+			ctx.cleanup();
+			ctx = testContext(["--json"]);
+			ctx.env = { ...ctx.env, WARDEN_CAPACITY: value };
+			expect(await queueCommand.run(ctx)).toBe(0);
+			expect(JSON.parse(ctx.stdout.join("\n")).enforced).toBe(false);
+		}
+	});
+
+	test.skipIf(!CAPACITY_ADMISSION_ENABLED)("says whether capacity limits are enforced", async () => {
 		ctx = testContext([]);
 		expect(await queueCommand.run(ctx)).toBe(0);
 		expect(ctx.stdout.join("\n")).toContain("capacity limits not enforced");
@@ -175,7 +192,7 @@ describe("warden queue: output pinned (the stat refactor keeps it byte-identical
 		  1  normal                         4m   ios       iphone-17  1      agent abc  salient/cowrie@main           <pid>
 		  2  low              ram-budget    5m   ios       iphone-17  1      agent abc  salient/cowrie@main  nightly  <pid>
 		  -  interactive +10  device-limit  10m  ios       iphone-17  1      agent abc  salient/cowrie@main           <pid>
-		  capacity limits not enforced (WARDEN_CAPACITY=on to enforce)"
+		  capacity limits not enforced (turned off in this version of warden, WARDEN_CAPACITY=on is ignored)"
 		`);
 	});
 });

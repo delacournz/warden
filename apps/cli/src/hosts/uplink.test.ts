@@ -332,13 +332,13 @@ describe("policy", () => {
 
 describe("open", () => {
 	test("spawns __host-serve with the owner (org kept) and the relay channel env laid over last", async () => {
-		const h = harness({ env: { PATH: "/bin", WARDEN_CAPACITY: "off", WARDEN_HOST_TOKEN: "x" } });
+		const h = harness({ env: { PATH: "/bin", WARDEN_CAPACITY: "on", WARDEN_HOST_TOKEN: "x" } });
 		h.open();
 		open(h, 1);
 		await flush();
 		const [proc] = h.stub.procs;
 		expect(proc?.argv).toEqual(["/w", "__host-serve", "--relay-owner", JSON.stringify(alice)]);
-		expect(proc?.env.WARDEN_CAPACITY).toBe("on");
+		expect(proc?.env.WARDEN_CAPACITY).toBe("off");
 		expect(proc?.env.SSH_ORIGINAL_COMMAND).toBe("ls --json");
 		expect(proc?.env[HOST_OWNER_ENV]).toBeUndefined();
 	});
@@ -566,8 +566,8 @@ describe("channel lifetime", () => {
 
 describe("channelCommand", () => {
 	test("the relay env wins over the uplink's own WARDEN_CAPACITY", () => {
-		const run = channelCommand(["/w"], { WARDEN_CAPACITY: "0" }, alice, ["claim", "ios"]);
-		expect(run.env.WARDEN_CAPACITY).toBe("on");
+		const run = channelCommand(["/w"], { WARDEN_CAPACITY: "1" }, alice, ["claim", "ios"]);
+		expect(run.env.WARDEN_CAPACITY).toBe("off");
 		expect(run.argv.at(-1)).toBe(JSON.stringify(alice));
 	});
 });

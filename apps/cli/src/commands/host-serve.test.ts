@@ -378,15 +378,15 @@ describe("warden __host-serve: perf sessions are the caller's", () => {
 	});
 });
 
-describe("warden __host-serve: relay channels always enforce capacity", () => {
-	test("a channel the relay opened runs with WARDEN_CAPACITY=on, whatever the host's env says", async () => {
+describe("warden __host-serve: the capacity setting of relay channels", () => {
+	test("a channel the relay opened runs with WARDEN_CAPACITY=off while admission is switched off, whatever the host's env says", async () => {
 		const relayed = setup("warden claim ios --json", { grant: false });
 		relayed.ctx.argv = ["--relay-owner", '{"machineId":"m9","user":"me@x.nz"}'];
-		relayed.ctx.env.WARDEN_CAPACITY = "off";
+		relayed.ctx.env.WARDEN_CAPACITY = "on";
 		expect(await relayed.run()).toBe(0);
-		expect(relayed.spawned[0]?.env.WARDEN_CAPACITY).toBe("on");
-		expect(RELAY_CHANNEL_ENV).toEqual({ WARDEN_CAPACITY: "on" });
-		expect(relayChannelEnv({ A: "1", WARDEN_CAPACITY: "0" })).toEqual({ A: "1", WARDEN_CAPACITY: "on" });
+		expect(relayed.spawned[0]?.env.WARDEN_CAPACITY).toBe("off");
+		expect(RELAY_CHANNEL_ENV).toEqual({ WARDEN_CAPACITY: "off" });
+		expect(relayChannelEnv({ A: "1", WARDEN_CAPACITY: "1" })).toEqual({ A: "1", WARDEN_CAPACITY: "off" });
 	});
 
 	test("an ssh session keeps the host's own setting", async () => {

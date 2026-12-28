@@ -209,7 +209,7 @@ describe("a dial", () => {
 		]);
 		expect(proc.env).toMatchObject({
 			SSH_ORIGINAL_COMMAND: "warden claim ios",
-			WARDEN_CAPACITY: "on",
+			WARDEN_CAPACITY: "off",
 			WARDEN_STREAM_TAILNET: IP,
 		});
 		expect(proc.stdin).toEqual(["early "]);

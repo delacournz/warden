@@ -107,7 +107,8 @@ export function unusableWhy(h: RelayHost, platform: Platform): string | undefine
 	if (h.status === "paused") return "paused by an organization admin";
 	const unreachable = unreachableWhy(h);
 	if (unreachable !== undefined) return unreachable;
-	const blocked = h.capacity?.blocked[platform];
+	// `blocked` is reported either way: a runner that does not enforce its budget still takes the claim
+	const blocked = h.capacity?.enforced ? h.capacity.blocked[platform] : undefined;
 	if (blocked !== null && blocked !== undefined) return `at capacity for ${platform} (${blocked})`;
 	return undefined;
 }

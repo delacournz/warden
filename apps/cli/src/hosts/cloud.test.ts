@@ -68,9 +68,10 @@ function stat(over: {
 	maxUnits?: number | null;
 	mem?: number | null;
 	blockedIos?: "ram-budget" | null;
+	enforced?: boolean;
 }): RelayHostCapacity {
 	return {
-		enforced: true,
+		enforced: over.enforced ?? true,
 		host: { totalMemGb: 32, perfCores: 8, effCores: 4 },
 		budget: { memMb: 20_000, cpu: over.cpu ?? 4.8, maxUnits: over.maxUnits ?? null },
 		usage: { memMb: 1000, units: over.units ?? 0, ios: { booted: over.booted ?? 0 }, android: { booted: 0 } },
@@ -124,6 +125,12 @@ describe("--host auto", () => {
 		expect(picked.kind === "picked" && picked.host.name).toBe("ok");
 		const android = pickAutoRunner(list, "android");
 		expect(android.kind === "picked" && android.host.name).toBe("full");
+	});
+
+	test("a runner that does not enforce its budget is usable whatever it reports as blocked", () => {
+		const full = runner("full", { capacity: stat({ blockedIos: "ram-budget", enforced: false }) });
+		expect(unusableWhy(full, "ios")).toBeUndefined();
+		expect(pickAutoRunner([full], "ios")).toMatchObject({ kind: "picked", host: { name: "full" } });
 	});
 
 	test("a Tailscale only runner that cannot be reached is skipped, and says why", () => {
