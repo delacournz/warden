@@ -76,7 +76,8 @@ jobs:
           case "$WARDEN_VERSION" in ''|*[!A-Za-z0-9.-]*) echo "version must be an npm version or dist-tag" >&2; exit 1;; esac
           case "$MINUTES" in ''|*[!0-9]*) echo "minutes must be a number from 1 to 120" >&2; exit 1;; esac
           [ "$MINUTES" -ge 1 ] && [ "$MINUTES" -le 120 ] || { echo "minutes must be a number from 1 to 120" >&2; exit 1; }
-          case "$GOLDEN_PROFILE" in *[!A-Za-z0-9.+-]*) echo "profile must be a profile name such as iphone-17" >&2; exit 1;; esac
+          # no `+`: a `+bio` claim clones the plain profile's image, and `golden ensure` knows no `+bio` profile
+          case "$GOLDEN_PROFILE" in *[!A-Za-z0-9.-]*) echo "profile must be a plain profile name such as iphone-17" >&2; exit 1;; esac
           case "$API_URL" in
             '') ;;
             https://*) case "${API_URL#https://}" in ''|*[!A-Za-z0-9.:-]*) echo "api must be https://host[:port]" >&2; exit 1;; esac ;;
