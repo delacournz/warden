@@ -1,3 +1,4 @@
+import { compareVersions } from "../update/version";
 import {
 	decodeControl,
 	isUpdateVersion,
@@ -54,6 +55,22 @@ export const NO_RECORD: UpdateRecord = {
 	retryAt: null,
 };
 
+/** Whether `latest` is worth installing over `current`: newer, and not a version that was rolled back. */
+export function newerThan(record: UpdateRecord, current: string): string | undefined {
+	const { latest, bad } = record;
+	return latest === null || latest === bad || compareVersions(latest, current) <= 0 ? undefined : latest;
+}
+
+/** Where updates stand by what is known, with nothing running and nothing turned off. */
+export function standing(
+	record: UpdateRecord,
+	current: string
+): { state: "waiting" | "current" | "failed"; reason: UpdateReason | null } {
+	if (newerThan(record, current) !== undefined) return { state: "waiting", reason: null };
+	const rolledBack = record.bad !== null && record.latest === record.bad;
+	return rolledBack ? { state: "failed", reason: "rolled-back" } : { state: "current", reason: null };
+}
+
 type MetaReader = { getMeta(key: string): string | undefined };
 type MetaStore = MetaReader & { setMeta(key: string, value: string): void; deleteMeta(key: string): void };
 
@@ -99,6 +116,13 @@ export function readUpdateRecord(store: MetaReader): UpdateRecord {
 		failures: num(o, "failures") ?? 0,
 		retryAt: num(o, "retryAt"),
 	};
+}
+
+/** The record as it is now: once turned on again, "off" is only what the service wrote before it looks again. */
+export function currentUpdateRecord(store: MetaReader, current: string): UpdateRecord {
+	const record = readUpdateRecord(store);
+	const stale = record.state === "off-on-host" && !updatesOffHere(store);
+	return stale ? { ...record, ...standing(record, current) } : record;
 }
 
 export function saveUpdateRecord(store: MetaStore, record: UpdateRecord): void {

@@ -2,6 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import type { CommandContext } from "../context";
 import { emit } from "../output";
+import { currentBuild } from "../update/build-info";
 import type { DirectState } from "./direct-listen";
 import type { EnrollDeps } from "./enroll";
 import { readEnrollment } from "./enroll-store";
@@ -9,7 +10,7 @@ import { POLICY_META, readDirectState, readPolicy, readStatSent } from "./policy
 import { STAT_INTERVAL_MS, STAT_MISSED_OFFLINE } from "./relay-protocol";
 import { describeService, type ServiceState, serviceStatus } from "./service";
 import { type TailnetLookup, tailnetIp } from "./tailscale";
-import { policyAutoUpdate, readUpdateRecord, type UpdateRecord, updatesOffHere } from "./update-record";
+import { currentUpdateRecord, policyAutoUpdate, type UpdateRecord, updatesOffHere } from "./update-record";
 import { describeUpdates } from "./update-run";
 
 /**
@@ -159,7 +160,7 @@ export async function hostLocalDoctor(
 			tailnetCheck(readPolicy(store).network === "tailnet", await tailnetIp(ctx.exec), readDirectState(store))
 		);
 		const updates = { offHere: updatesOffHere(store), policy: policyAutoUpdate(store.getMeta(POLICY_META)) };
-		checks.push(updatesCheck(readUpdateRecord(store), updates));
+		checks.push(updatesCheck(currentUpdateRecord(store, currentBuild().version), updates));
 	}
 	if ((ctx.os ?? process.platform) === "darwin") {
 		if (enrollment !== undefined) {

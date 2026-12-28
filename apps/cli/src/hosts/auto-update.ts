@@ -1,8 +1,7 @@
 import type { AsyncResult, Result } from "@delacour/warden-types/result";
 import type { SelfInstall, SelfUpdateFailure, SupportedInstall } from "../update/self-update";
-import { compareVersions } from "../update/version";
 import type { RelayPolicy, UpdateReason, UpdateState, UpdateStateFrame } from "./relay-protocol";
-import type { UpdateRecord } from "./update-record";
+import { newerThan, standing, type UpdateRecord } from "./update-record";
 
 /**
  * When a runner updates itself. One updater lives as long as the uplink process, across redials. It looks for a newer
@@ -132,11 +131,7 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 		holding = on;
 	};
 
-	const newer = (): string | undefined => {
-		const { latest, bad } = record;
-		if (latest === null || latest === bad || compareVersions(latest, d.current) <= 0) return undefined;
-		return latest;
-	};
+	const newer = () => newerThan(record, d.current);
 
 	/** Look for the newest version. False = no answer, and that is all there is to say for now. */
 	const check = async (): Promise<boolean> => {
@@ -230,9 +225,8 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 	const settled = (): { state: UpdateState; reason: UpdateReason | null } | undefined => {
 		if (d.install.kind === "unsupported") return { state: "unsupported", reason: d.install.reason };
 		if (d.offHere()) return { state: "off-on-host", reason: null };
-		if (newer() !== undefined) return undefined;
-		const rolledBack = record.bad !== null && record.latest === record.bad;
-		return rolledBack ? { state: "failed", reason: "rolled-back" } : { state: "current", reason: null };
+		const now = standing(record, d.current);
+		return now.state === "waiting" ? undefined : now;
 	};
 
 	/** Decide once, from what is known now. */

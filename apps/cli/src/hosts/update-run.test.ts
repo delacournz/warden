@@ -114,6 +114,21 @@ describe("warden host auto-update", () => {
 		expect(JSON.parse(c.stdout.at(-1) ?? "{}")).toMatchObject({ state: "off-on-host", reason: null });
 	});
 
+	test("on after an off says where updates stand now, before the service has looked again", () => {
+		const status = (latest: string | null, bad: string | null = null) => {
+			const c = ctx();
+			saveUpdateRecord(c.db, { ...NO_RECORD, state: "off-on-host", latest, bad, checkedAt: 1 });
+			expect(hostAutoUpdate(c, "on", { json: true })).toBe(0);
+			expect(hostAutoUpdate(c, "status", {})).toBe(0);
+			return { doc: JSON.parse(c.stdout[0] ?? "{}"), text: c.stdout.at(-1) };
+		};
+		const ready = status("99.0.0");
+		expect(ready.doc).toMatchObject({ here: "on", state: "waiting", latest: "99.0.0", reason: null });
+		expect(ready.text).toContain("99.0.0 is ready");
+		expect(status("0.0.1").doc).toMatchObject({ state: "current" });
+		expect(status("99.0.0", "99.0.0").doc).toMatchObject({ state: "failed", reason: "rolled-back" });
+	});
+
 	test("shows the web app's setting", () => {
 		const c = ctx();
 		const limits = { maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false };

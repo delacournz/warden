@@ -17,6 +17,7 @@ import { isRelayOwner, POLICY_META } from "./policy";
 import type { UpdateReason } from "./relay-protocol";
 import { SERVICE_LABEL } from "./service";
 import {
+	currentUpdateRecord,
 	policyAutoUpdate,
 	readUpdateRecord,
 	saveUpdateRecord,
@@ -192,7 +193,8 @@ export function hostAutoUpdate(ctx: CommandContext, action: string, flags: { jso
 	if (action !== "status") setUpdatesOffHere(store, action === "off");
 	const offHere = updatesOffHere(store);
 	const policy = policyAutoUpdate(store.getMeta(POLICY_META));
-	const { state, latest, reason, checkedAt } = readUpdateRecord(store);
+	const record = currentUpdateRecord(store, currentBuild().version);
+	const { state, latest, reason, checkedAt } = record;
 	emit(
 		ctx,
 		flags.json === true,
@@ -204,7 +206,7 @@ export function hostAutoUpdate(ctx: CommandContext, action: string, flags: { jso
 			reason: offHere ? null : reason,
 			checkedAt,
 		},
-		describeUpdates(readUpdateRecord(store), { offHere, policy })
+		describeUpdates(record, { offHere, policy })
 	);
 	return 0;
 }
