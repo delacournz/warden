@@ -34,6 +34,7 @@ import {
 	wardenArgv,
 	wardenJson,
 } from "../hosts/remote";
+import { dropReplacedNote } from "../hosts/runner-replaced";
 import { ensureLaptopKey, laptopKeyPath, setupHost, type UploadFile } from "../hosts/setup";
 import { formatSshTarget, hostKnownHosts, parseSshTarget } from "../hosts/ssh";
 import { tailnetPath } from "../hosts/tailscale";
@@ -301,6 +302,7 @@ function rm(ctx: CommandContext, name: string, opts: { json?: true }): number {
 	}
 	const hostId = getHost(ctx.store(), name)?.relay?.hostId;
 	if (!deleteHost(ctx.store(), name)) return reportClaimFailure(ctx, SCOPE, `HOST_UNKNOWN: no host named ${name}`);
+	dropReplacedNote(ctx.store(), name);
 	rmSync(hostKnownHosts(wardenHome(ctx.env), name), { force: true });
 	if (hostId !== undefined) dropTicket(ctx.env, hostId);
 	emit(ctx, opts.json === true, { removed: name }, `removed ${name}`);

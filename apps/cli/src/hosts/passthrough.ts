@@ -8,6 +8,7 @@ import { reportClaimFailure } from "../physical-lock";
 import { type HostLease, hostLeases } from "./claim";
 import { parseRelayFailureLine } from "./relay-dial";
 import { hostTransportFailure, lookupHost, reportHostFailure, wardenArgv } from "./remote";
+import { showReplacedNote } from "./runner-replaced";
 import { sshArgv } from "./ssh";
 
 /**
@@ -200,6 +201,7 @@ export async function runPassthrough(
 		holdRelayLines: host.data.relay !== undefined,
 		filterStdout: !args.includes("--json"),
 	});
+	if (host.data.relay !== undefined) showReplacedNote(ctx, hostName);
 	const failure = hostTransportFailure(host.data, ran.exitCode, ran.stderr, 1);
 	return failure === undefined ? ran.exitCode : reportHostFailure(ctx, "host run", failure);
 }

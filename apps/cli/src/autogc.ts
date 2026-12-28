@@ -6,6 +6,7 @@ import { type PidAlive, processAlive } from "@delacour/warden-core/liveness";
 import { ephemeralEnabled } from "@delacour/warden-core/shutdown-policy";
 import { warmEnabled } from "@delacour/warden-core/warm-pool";
 import type { CommandContext } from "./context";
+import { DETACHED_ENV } from "./detached";
 import { goldenPruneDue } from "./golden-prune";
 
 /** Background `warden gc` is considered at most this often, machine-wide. */
@@ -36,7 +37,7 @@ export function backgroundAllowed(env: Record<string, string | undefined>): bool
 export function spawnDetached(cmd: string[], env: Record<string, string | undefined>): void {
 	const [bin, ...args] = cmd;
 	if (!bin) return;
-	const child = spawn(bin, args, { detached: true, stdio: "ignore", env });
+	const child = spawn(bin, args, { detached: true, stdio: "ignore", env: { ...env, [DETACHED_ENV]: "1" } });
 	child.on("error", () => {
 		// the binary vanished or cannot run: nothing to reap now, the next interval tries again
 	});

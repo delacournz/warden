@@ -3,6 +3,7 @@ import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import type { Owner } from "@delacour/warden-core/types";
 import { type TestContext, testContext } from "../testing";
 import { passthroughArgs, passthroughSpawn, relayLineFilter, remoteTextFilter, runPassthrough } from "./passthrough";
+import { adoptReplacement } from "./runner-replaced";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -100,6 +101,21 @@ describe("runPassthrough", () => {
 		expect(down).toBe(12);
 		expect(ctx.stderr.join("\n")).toContain("ssh could not reach the host");
 		expect(await runPassthrough(ctx, "nope", ["golden", "ls"], {})).toBe(15);
+	});
+
+	test("a relayed host that moved to a new runner during the command: said once it ends", async () => {
+		const { ctx } = context();
+		const relay = { apiUrl: "https://api.warden.test", hostId: "h-old", organization: "org1" };
+		putHost(ctx.db, { name: "mini", ssh: { hostname: "relay" }, relay, addedAt: 2 });
+		const again = { id: "h-mini", name: "mini", status: "online" as const, relayUrl: "wss://relay.warden.test" };
+		const code = await runPassthrough(ctx, "mini", ["golden", "ls"], {
+			spawn: async () => {
+				adoptReplacement(ctx.db, relay, { organization: "org1", runners: [again] });
+				return { exitCode: 0, stderr: "" };
+			},
+		});
+		expect(code).toBe(0);
+		expect(ctx.stderr).toEqual(["mini was enrolled again: using the new runner"]);
 	});
 
 	test("a relayed host: the dial's relay[<kind>] line is held back from the terminal (one formatted line only)", async () => {

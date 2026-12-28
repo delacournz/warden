@@ -3,7 +3,16 @@ import { getHost, type HostRecord, putHost } from "@delacour/warden-core/hosts/r
 import { type FakeServer, fakeServer } from "../remote/api.testing";
 import { fakeExec, type TestContext, testContext } from "../testing";
 import { relayFailureLine } from "./relay-dial";
-import { hostArch, isRetryableHostFailure, reportHostFailure, resolveAutoHost, resolveHost, runOnHost } from "./remote";
+import {
+	hostArch,
+	isRetryableHostFailure,
+	lookupHost,
+	reportHostFailure,
+	resolveAutoHost,
+	resolveHost,
+	runOnHost,
+} from "./remote";
+import { adoptReplacement } from "./runner-replaced";
 
 let ctx: TestContext | undefined;
 afterEach(() => ctx?.cleanup());
@@ -275,6 +284,51 @@ function context(stdout: string, exitCode = 0): { ctx: TestContext; calls: strin
 	ctxs.push(ctx);
 	return { ctx, calls };
 }
+
+describe("a runner enrolled again while its output was captured", () => {
+	const relay = { apiUrl: "https://api.warden.test", hostId: "h-old", organization: "org1" };
+	const host: HostRecord = { name: "mini", ssh: { hostname: "relay" }, relay, addedAt: 1 };
+	const line = "mini was enrolled again: using the new runner";
+	const move = (c: TestContext) =>
+		adoptReplacement(c.store(), relay, {
+			organization: "org1",
+			runners: [{ id: "h-mini", name: "mini", status: "online", relayUrl: RUNNER.relayUrl }],
+		});
+	const dialling = (env: Record<string, string> = {}) => {
+		const c: TestContext = testContext([], {
+			exec: async () => {
+				move(c);
+				return { exitCode: 0, stdout: "{}", stderr: "" };
+			},
+		});
+		c.env = { ...c.env, ...env };
+		putHost(c.store(), host);
+		ctx = c;
+		return c;
+	};
+
+	test("the command whose dial moved the host says so, on stderr", async () => {
+		const c = dialling();
+		expect((await runOnHost(c, host, ["warden", "ls"])).success).toBe(true);
+		expect(c.stderr).toEqual([line]);
+		expect(c.stdout).toEqual([]);
+	});
+
+	const nextCommands: [string, (c: TestContext) => Promise<unknown>][] = [
+		["lookupHost", async (c) => lookupHost(c, "mini")],
+		["resolveHost", (c) => resolveHost(c, "mini")],
+	];
+	test.each(nextCommands)("moved by a detached command: the next one says so (%s)", async (_, next) => {
+		const c = dialling({ WARDEN_DETACHED: "1" });
+		await runOnHost(c, host, ["warden", "heartbeat"]);
+		await next(c);
+		expect(c.stderr).toEqual([]);
+		c.env = { ...c.env, WARDEN_DETACHED: undefined };
+		await next(c);
+		await next(c);
+		expect(c.stderr).toEqual([line]);
+	});
+});
 
 describe("hostArch", () => {
 	test("reads `arch` from the host's `warden version --json`", async () => {

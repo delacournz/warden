@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getHost, type HostRelay, putHost } from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
+import { showReplacedNote } from "../hosts/runner-replaced";
 import { type TestContext, testContext } from "../testing";
 
 /**
@@ -114,6 +115,12 @@ function setup(o: Setup) {
 		calls,
 		run,
 		network: () => getHost(ctx.db, "mini")?.relay?.network,
+		/** what the next command on the host would say about it */
+		note: () => {
+			const from = ctx.stderr.length;
+			showReplacedNote(ctx, "mini");
+			return ctx.stderr.slice(from);
+		},
 		id: () => getHost(ctx.db, "mini")?.relay?.hostId,
 	};
 }
@@ -163,11 +170,13 @@ describe("warden __relay-dial and a runner enrolled again under its name", () =>
 	const again = { id: "h2", name: "mini", status: "online" };
 	const base = { mint: notDirect, tailscale: "exit 1", relay: "runs", organization: "org1" } as const;
 
-	test("runs on the new runner, says so once, and the next command goes straight there", async () => {
+	test("runs on the new runner, leaves the note for the command that shows it, and the next command goes straight there", async () => {
 		const h = setup({ ...base, replaced: [again] });
 		const first = await h.run();
 		expect(first.code).toBe(4);
-		expect(first.text).toContain("mini was enrolled again: using the new runner");
+		// its stderr may be captured and dropped, so the parent says it (`showReplacedNote`)
+		expect(first.text).not.toContain("enrolled again");
+		expect(h.note()).toEqual(["mini was enrolled again: using the new runner"]);
 		expect(first.text).not.toContain("relay[no-access]");
 		expect(h.calls.map((c) => c.path)).toEqual(["/v1/hosts/h1/dial", "/v1/hosts", "/v1/hosts/h2/dial"]);
 		expect(h.id()).toBe("h2");
@@ -175,7 +184,7 @@ describe("warden __relay-dial and a runner enrolled again under its name", () =>
 		// `run` still passes the old id, as a long-running command would
 		const next = await h.run();
 		expect(next.code).toBe(4);
-		expect(next.text).not.toContain("enrolled again");
+		expect(h.note()).toEqual([]);
 		expect(h.calls.map((c) => c.path)).toEqual(["/v1/hosts/h2/dial"]);
 	}, 20_000);
 

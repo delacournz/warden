@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { getHost, type HostRelay, putHost } from "@delacour/warden-core/hosts/registry";
 import type { RelayHost } from "../remote/api.types";
 import { type TestContext, testContext } from "../testing";
-import { adoptReplacement, replacementOf } from "./runner-replaced";
+import { adoptReplacement, dropReplacedNote, replacementOf, showReplacedNote } from "./runner-replaced";
 
 let c: TestContext;
 beforeEach(() => {
@@ -59,6 +59,40 @@ describe("a runner enrolled again under its name", () => {
 		expect(adopt([{ ...again, id: "h3", name: "desk" }])).toBeUndefined();
 		expect(adopt([again])?.name).toBe("desk");
 		expect(getHost(c.db, "desk")?.relay?.hostId).toBe("h2");
+	});
+
+	describe("saying so", () => {
+		const line = (name: string) => `${name} was enrolled again: using the new runner`;
+
+		test("the next command on the host says it once, for each local name that moved", () => {
+			put("desk", { ...pin, runner: "mini" });
+			put("mini", pin);
+			adopt([again]);
+			showReplacedNote(c, "mini");
+			showReplacedNote(c, "mini");
+			expect(c.stderr).toEqual([line("mini")]);
+			showReplacedNote(c, "desk");
+			expect(c.stderr).toEqual([line("mini"), line("desk")]);
+		});
+
+		test("a detached command has nobody to say it to: it is left for the next one", () => {
+			put("mini", pin);
+			adopt([again]);
+			showReplacedNote({ ...c, env: { ...c.env, WARDEN_DETACHED: "1" } }, "mini");
+			expect(c.stderr).toEqual([]);
+			showReplacedNote(c, "mini");
+			expect(c.stderr).toEqual([line("mini")]);
+		});
+
+		test("nothing to say when nothing moved, or once the host was removed", () => {
+			put("mini", pin);
+			adopt([{ ...again, name: "studio" }]);
+			showReplacedNote(c, "mini");
+			adopt([again]);
+			dropReplacedNote(c.db, "mini");
+			showReplacedNote(c, "mini");
+			expect(c.stderr).toEqual([]);
+		});
 	});
 
 	const kept: [string, RelayHost[], string | undefined][] = [

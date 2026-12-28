@@ -13,6 +13,7 @@ import { currentBuild } from "../update/build-info";
 import { AUTO_HOST, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
 import { dialUrl, parseRelayFailureLine, RELAY_FAILED, type RelayFailureKind, relayKindOfCopy } from "./relay-dial";
 import { learnNetwork } from "./runner-network";
+import { showReplacedNote } from "./runner-replaced";
 import { classifySshFailure, sshArgv } from "./ssh";
 
 /**
@@ -103,9 +104,10 @@ export function reportHostFailure(ctx: CommandContext, scope: string, error: str
 	return CLAIM_ERRORS[relayed.code].exit;
 }
 
-/** The host named `name`, or `HOST_UNKNOWN`. */
+/** The host named `name`, or `HOST_UNKNOWN`. Says first if a background command moved it to a new runner. */
 export function lookupHost(ctx: CommandContext, name: string): Result<HostRecord> {
 	const host = getHost(ctx.store(), name);
+	if (host?.relay !== undefined) showReplacedNote(ctx, name);
 	return host ? ok(host) : err(claimError({ code: "HOST_UNKNOWN" }, `no host named ${name}`));
 }
 
@@ -152,6 +154,7 @@ export async function runOnHost(
 		...(opts.onLine ? { onLine: opts.onLine } : {}),
 		...(opts.signal ? { signal: opts.signal } : {}),
 	});
+	if (host.relay !== undefined) showReplacedNote(ctx, host.name);
 	const failure = hostTransportFailure(host, result.exitCode, result.stderr);
 	return failure !== undefined ? err(failure) : ok(result);
 }
@@ -286,6 +289,7 @@ function runnerList(runners: readonly RelayHost[]): string {
  */
 export async function resolveHost(ctx: CommandContext, name: string): Promise<Result<ResolvedHost>> {
 	const local = getHost(ctx.store(), name);
+	if (local?.relay !== undefined) showReplacedNote(ctx, name);
 	if (local !== undefined) return ok({ host: local });
 	const unknown = (why: string) => err(claimError({ code: "HOST_UNKNOWN" }, `no host named ${name}; ${why}`));
 	const authed = await signedIn(ctx);

@@ -63,7 +63,7 @@ async function relayUrlFor(
  * never to `--api`, which is only asked for that address when the record predates it. A runner that takes laptops over
  * Tailscale only (`--network`, or what a local record of it says by now) is dialled there (`hosts/direct-dial.ts`).
  * A runner that is gone, with its name enrolled again in the same organization, is dialled as the new one, once and only
- * while nothing was sent or printed (`hosts/runner-replaced.ts`).
+ * while nothing was sent or printed; the command that started this one says so (`hosts/runner-replaced.ts`).
  */
 async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): Promise<number> {
 	if (flags.api === undefined || flags.hostId === undefined) {
@@ -147,7 +147,6 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 		const listed = await api.listHosts();
 		const runners = listed.success ? listed.data : [];
 		const moved = adoptReplacement(ctx.store(), target, { organization: authed.data.organization, runners });
-		if (moved !== undefined) process.stderr.write(`${moved.name} was enrolled again: using the new runner\n`);
 		// a command started at the same time may have moved the record first, so there was none left to move
 		const next = moved?.relay ?? replacementOf(ctx.store(), target);
 		if (next !== undefined) {

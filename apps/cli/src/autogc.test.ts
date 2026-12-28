@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fakeApp } from "@delacour/warden-core/builds/builds.testing";
 import { storeArtifact } from "@delacour/warden-core/builds/cache";
 import { DEFAULT_IDLE_MS } from "@delacour/warden-core/config.defaults";
 import { markAndroidSnapshotPending } from "@delacour/warden-core/golden/android-snapshot-pending";
 import type { Owner } from "@delacour/warden-core/types";
-import { AUTO_GC_INTERVAL_MS, EPHEMERAL_SWEPT_META_KEY, maybeAutoGc, niceCommand } from "./autogc";
+import { AUTO_GC_INTERVAL_MS, EPHEMERAL_SWEPT_META_KEY, maybeAutoGc, niceCommand, spawnDetached } from "./autogc";
+import { isDetached } from "./detached";
 import { GOLDEN_PRUNE_INTERVAL_MS, GOLDEN_PRUNED_META_KEY } from "./golden-prune";
 import { type TestContext, testContext } from "./testing";
 
@@ -224,6 +227,20 @@ describe("maybeAutoGc", () => {
 		const spawned: string[][] = [];
 		maybeAutoGc(ctx, ["warden"], (cmd) => spawned.push(cmd), { nice: [] });
 		expect(spawned).toEqual([["warden", "gc", "--quiet"]]);
+	});
+});
+
+describe("spawnDetached", () => {
+	test("the worker knows that nobody sees its output", async () => {
+		ctx = testContext([]);
+		const file = join(ctx.cwd, "detached");
+		spawnDetached(
+			["/bin/sh", "-c", `printf %s "$WARDEN_DETACHED" > "${file}.part" && mv "${file}.part" "${file}"`],
+			{}
+		);
+		while (!existsSync(file)) await Bun.sleep(5);
+		expect(isDetached({ WARDEN_DETACHED: readFileSync(file, "utf8") })).toBe(true);
+		expect(isDetached({})).toBe(false);
 	});
 });
 
