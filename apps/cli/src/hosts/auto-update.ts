@@ -222,7 +222,8 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 		d.log(`the update to ${version} failed (${done.error.reason}): ${done.error.message}`);
 		const failures = record.failures + 1;
 		const wait = RETRY_MS[Math.min(failures, RETRY_MS.length) - 1] ?? HOUR_MS;
-		report("failed", done.error.reason, { asked: false, failures, retryAt: d.now() + wait });
+		// the wait starts over: a version that cannot be installed here must not hold members' claims at every retry
+		report("failed", done.error.reason, { asked: false, failures, retryAt: d.now() + wait, waitingSince: null });
 	};
 
 	/** Why there is nothing to install, or undefined when there is. */

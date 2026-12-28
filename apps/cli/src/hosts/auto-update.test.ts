@@ -343,6 +343,20 @@ describe("a failed update", () => {
 		expect(r.world.restarts).toBe(0);
 	});
 
+	test("a retry on a runner in use waits its own day before it holds claims", async () => {
+		const r = rig({ record: { waitingSince: 1_000_000 - HOLD_AFTER_MS } });
+		r.world.applyAnswer = fails;
+		await r.up(true);
+		await r.pass(FIRST_CHECK_MS);
+		expect(r.world.sent.at(-1)).toMatchObject({ state: "failed" });
+		r.world.members = true;
+		await r.pass(2 * HOUR);
+		expect(r.world.sent.at(-1)).toMatchObject({ state: "waiting" });
+		expect(r.held()).toBe(false);
+		await r.pass(HOLD_AFTER_MS);
+		expect(r.held()).toBe(true);
+	});
+
 	test("an install that throws is a failed one: the runner takes commands again and tries later", async () => {
 		const r = rig();
 		r.world.duringApply = () => {
