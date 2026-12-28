@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
+import { isLeaseAlive, type PidAlive, processAlive } from "@delacour/warden-core/liveness";
 import { openStore, type Store, wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
@@ -47,11 +47,12 @@ export function timedFetch(ms: number): Fetch {
 export function macInUse(
 	store: Pick<Store, "listLeases" | "listQueue">,
 	who: "anyone" | "members",
-	now: number
+	now: number,
+	pidAlive: PidAlive
 ): boolean {
-	const live = store.listLeases().filter((lease) => isLeaseAlive(lease, now, processAlive));
+	const live = store.listLeases().filter((lease) => isLeaseAlive(lease, now, pidAlive));
 	if (who === "members") return live.some((lease) => isRelayOwner(lease.owner));
-	return live.length > 0 || store.listQueue().some((row) => row.pid === undefined || processAlive(row.pid));
+	return live.length > 0 || store.listQueue().some((row) => row.pid === undefined || pidAlive(row.pid));
 }
 
 /** Only the LaunchAgent starts warden again after it exits, so an uplink run by hand never replaces itself. */
@@ -94,7 +95,7 @@ export function uplinkUpdater(ctx: CommandContext, o: { relayUrl: string; restar
 			return registry.success ? newestForChannel(timedFetch(LOOKUP_TIMEOUT_MS), registry.data, current) : registry;
 		},
 		apply: (install, version) => installVersion(deps, install, version),
-		inUse: (who) => macInUse(store, who, ctx.now()),
+		inUse: (who) => macInUse(store, who, ctx.now(), processAlive),
 		offHere: () => updatesOffHere(store),
 		read: () => readUpdateRecord(store),
 		save: (record) => saveUpdateRecord(store, record),

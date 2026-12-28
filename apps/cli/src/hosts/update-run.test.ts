@@ -44,15 +44,46 @@ describe("macInUse", () => {
 		listQueue: () => [],
 	});
 
+	const gone = () => false;
+
+	test("a lapsed lease still counts while its process lives, and a queued claim until its process is gone", () => {
+		const lapsed = lease(member, 0)
+			.listLeases()
+			.map((l) => ({ ...l, pid: 7 }));
+		const held = { listLeases: () => lapsed, listQueue: () => [] };
+		expect(macInUse(held, "members", 500_000, (pid) => pid === 7)).toBe(true);
+		expect(macInUse(held, "members", 500_000, gone)).toBe(false);
+		const queued = (pid?: number) => ({
+			listLeases: () => [],
+			listQueue: () => [
+				{
+					id: "q1",
+					platform: "ios" as const,
+					profile: "p",
+					units: 1,
+					priority: 0,
+					enqueuedAt: 1,
+					heartbeatAt: 1,
+					owner: member,
+					...(pid === undefined ? {} : { pid }),
+				},
+			],
+		});
+		expect(macInUse(queued(7), "anyone", 2_000, (pid) => pid === 7)).toBe(true);
+		expect(macInUse(queued(7), "anyone", 2_000, gone)).toBe(false);
+		expect(macInUse(queued(), "anyone", 2_000, gone)).toBe(true);
+		expect(macInUse(queued(7), "members", 2_000, (pid) => pid === 7)).toBe(false);
+	});
+
 	test("a member's held device counts for both; a lapsed one for neither", () => {
-		expect(macInUse(lease(member, 1_000), "members", 2_000)).toBe(true);
-		expect(macInUse(lease(member, 1_000), "anyone", 2_000)).toBe(true);
-		expect(macInUse(lease(member, 1_000), "anyone", 500_000)).toBe(false);
+		expect(macInUse(lease(member, 1_000), "members", 2_000, gone)).toBe(true);
+		expect(macInUse(lease(member, 1_000), "anyone", 2_000, gone)).toBe(true);
+		expect(macInUse(lease(member, 1_000), "anyone", 500_000, gone)).toBe(false);
 	});
 
 	test("an ssh laptop or the Mac's own user counts as someone, not as a member", () => {
-		expect(macInUse(lease(overSsh, 1_000), "members", 2_000)).toBe(false);
-		expect(macInUse(lease(overSsh, 1_000), "anyone", 2_000)).toBe(true);
+		expect(macInUse(lease(overSsh, 1_000), "members", 2_000, gone)).toBe(false);
+		expect(macInUse(lease(overSsh, 1_000), "anyone", 2_000, gone)).toBe(true);
 	});
 });
 
