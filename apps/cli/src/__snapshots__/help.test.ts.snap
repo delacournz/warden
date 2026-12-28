@@ -5189,6 +5189,7 @@ run one command on a relayed host through the relay, like ssh would (internal)
 Options:
   --api <url>
   --host-id <id>
+  --name <host>
   --relay-url <url>
   --network <network>
   --account <name>

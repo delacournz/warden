@@ -1,4 +1,6 @@
+import { shellQuote } from "@delacour/warden-core/shell-words";
 import { err, ok, type Result } from "@delacour/warden-types/result";
+import type { AuthPin } from "../remote/context";
 import { validateRelayUrl } from "./enroll-store";
 import { clearToSend, pacer, type Sleep } from "./relay-flow";
 import {
@@ -57,12 +59,20 @@ export function dialUrl(relayUrl: string, hostId: string): Result<string> {
 	return ok(`${base.data}/v1/hosts/${encodeURIComponent(hostId)}/dial`);
 }
 
+/**
+ * `sameName`: how many of the organization's runners are called `name` now. `under`: the record's own account and
+ * organization, when a command here would not use them.
+ */
+type StaleRecord = { kind: "stale-record"; name: string; sameName: "none" | "one" | "several"; under?: AuthPin };
+
 /** Why a dial did not run its command. Every kind has one fixed line of copy (`relayFailureCopy`). */
 export type RelayFailure =
 	| { kind: "offline" }
 	| { kind: "paused" }
 	/** unknown, another org's, revoked and not permitted look the same at the relay, on purpose */
 	| { kind: "no-access" }
+	/** `no-access`, and the local record `name` points to a runner that is gone (`stale-record.ts`) */
+	| StaleRecord
 	| { kind: "session" }
 	| { kind: "expired" }
 	| { kind: "unreachable"; where: string }
@@ -88,6 +98,7 @@ const KINDS: readonly RelayFailureKind[] = [
 	"offline",
 	"paused",
 	"no-access",
+	"stale-record",
 	"session",
 	"expired",
 	"unreachable",
@@ -145,6 +156,31 @@ export function relayFailureOfFrame(text: string): RelayFailure | undefined {
 	return { kind: "relay", message: typeof message === "string" && message !== "" ? message : UNDESCRIBED };
 }
 
+const RECORD_GONE = "the runner this host record points to is gone (removed, or you no longer have access)";
+
+/** The environment that makes one command use `pin`. */
+function pinEnv(pin: AuthPin): string {
+	return [
+		...(pin.account !== undefined ? [`WARDEN_ACCOUNT=${shellQuote(pin.account)}`] : []),
+		...(pin.organizationId !== undefined ? [`WARDEN_ORG=${shellQuote(pin.organizationId)}`] : []),
+	].join(" ");
+}
+
+function staleRecordCopy({ name, sameName, under }: StaleRecord): string {
+	const word = shellQuote(name);
+	const env = under === undefined ? "" : pinEnv(under);
+	const again = env === "" ? "" : ` with ${env} set (this record's organization is not the one in use here)`;
+	const warden = env === "" ? "warden" : `${env} warden`;
+	switch (sameName) {
+		case "one":
+			return `${RECORD_GONE}, and another runner is now called ${name}: to use that one, run warden host rm ${word}, then try again${again}`;
+		case "none":
+			return `${RECORD_GONE}: run warden host rm ${word} to forget it, then pick another with warden host ls`;
+		case "several":
+			return `${RECORD_GONE}, and several runners are now called ${name}: pick one with ${warden} host add ${word} --cloud --host-id <id> (ids: ${warden} host ls --json)`;
+	}
+}
+
 /** The one line a member reads for each failure. */
 export function relayFailureCopy(f: RelayFailure): string {
 	switch (f.kind) {
@@ -154,6 +190,8 @@ export function relayFailureCopy(f: RelayFailure): string {
 			return "the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls";
 		case "no-access":
 			return "no such runner, or you do not have access";
+		case "stale-record":
+			return staleRecordCopy(f);
 		case "session":
 			return "your session has expired: run warden login";
 		case "expired":
@@ -190,6 +228,7 @@ const COPY_STARTS: ReadonlyArray<[RelayFailureKind, string]> = [
 	["offline", relayFailureCopy({ kind: "offline" })],
 	["paused", relayFailureCopy({ kind: "paused" })],
 	["no-access", relayFailureCopy({ kind: "no-access" })],
+	["stale-record", RECORD_GONE],
 	["session", relayFailureCopy({ kind: "session" })],
 	["expired", relayFailureCopy({ kind: "expired" })],
 	["unreachable", "cannot reach the relay ("],
