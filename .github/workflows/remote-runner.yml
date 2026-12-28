@@ -15,8 +15,12 @@
 # id, relay address) goes to files under $RUNNER_TEMP that are never echoed whole or uploaded: the log gets pass / fail
 # lines, and error text with ids, addresses and credentials replaced (`scrub`).
 #
+# Needs a warden with `host enroll --no-service` and the runner doctor's `uplink` check: 0.22.0, or an alpha from
+# 0.22.0-alpha.20261223144734 on (checked before the code is spent). Until 0.22.0 is `latest`, `version` defaults to `alpha`.
+#
 # warden is installed under $RUNNER_TEMP with a WARDEN_HOME of its own, so on a Mac of your own (the `runner` input) the
-# job leaves the installed warden, that Mac's own enrollment and its LaunchAgent alone.
+# job leaves the installed warden, that Mac's own enrollment and its LaunchAgent alone. It still shares that Mac's
+# `warden-*` simulators with the warden already there: meant for a hosted runner.
 name: remote-runner
 
 on:
@@ -29,8 +33,8 @@ on:
         description: "How long to keep the runner up (1 to 120)"
         default: "60"
       version:
-        description: "warden to install on the runner: an npm version or dist-tag (`latest`, `alpha`, `0.22.0`)"
-        default: latest
+        description: "warden to install on the runner: an npm version or dist-tag (`alpha`, `latest`, `0.22.0`)"
+        default: alpha
       runner:
         description: "runs-on label for the runner, e.g. xcode-27"
         default: macos-15
@@ -47,6 +51,10 @@ jobs:
   runner:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 130
+    # bash with -eo pipefail: a failing command in a pipe into `scrub` fails its step
+    defaults:
+      run:
+        shell: bash
     env:
       API_URL: ${{ inputs.api }}
       MINUTES: ${{ inputs.minutes }}
@@ -83,6 +91,12 @@ jobs:
           echo "WARDEN_HOME=$RUNNER_TEMP/warden-home" >>"$GITHUB_ENV"
           echo "$RUNNER_TEMP/warden-bin" >>"$GITHUB_PATH"
           "$RUNNER_TEMP/warden-bin/warden" version
+          # before the code is spent: an older warden would enroll, then fail to start or to report its uplink
+          help="$("$RUNNER_TEMP/warden-bin/warden" host enroll --help 2>&1 || true)"
+          case "$help" in
+            *--no-service*) ;;
+            *) echo "warden $WARDEN_VERSION has no host enroll --no-service: pass version alpha, or 0.22.0 or later" >&2; exit 1 ;;
+          esac
 
       # first after the install: the code runs out 15 minutes after it was made
       - name: Enroll
@@ -113,7 +127,14 @@ jobs:
           fi
 
       - name: Fetch the iOS helper
-        run: warden doctor --fetch-helper
+        run: |
+          if warden doctor --fetch-helper >"$RUNNER_TEMP/doctor.log" 2>&1; then
+            echo "helper ready"
+          else
+            echo "warden doctor --fetch-helper failed:" >&2
+            tail -n 20 "$RUNNER_TEMP/doctor.log" | scrub >&2
+            exit 1
+          fi
 
       - name: Start the uplink
         run: |
