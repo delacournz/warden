@@ -702,7 +702,7 @@ runs:
         if [ "$ARCHIVED" = true ]; then echo "exported=true" >> "$GITHUB_OUTPUT"; exit 0; fi
         profile_args=()
         if [ -n "$PROFILE" ]; then profile_args=(--profile "$PROFILE"); fi
-        # A small runner never settles a golden (a 3-core one stays at 150-200 % CPU past the 300 s wait), and every
+        # A small runner never settles a golden (a 3-core one stays at 150-200 % CPU past even a 300 s wait), and every
         # run there would build that same unsettled golden again: caching it saves those minutes.
         if warden golden export ~/warden-goldens --allow-unsettled ${profile_args[@]+"${profile_args[@]}"}; then
           echo "exported=true" >> "$GITHUB_OUTPUT"
