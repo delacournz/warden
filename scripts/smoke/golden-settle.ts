@@ -35,6 +35,7 @@ const CPU_SAMPLES = 6;
 const CPU_INTERVAL_MS = 10_000;
 const BOOT_TIMEOUT_MS = 10 * 60_000;
 const LAUNCH_TIMEOUT_MS = 3 * 60_000;
+const SHUTDOWN_TIMEOUT_MS = 5 * 60_000;
 
 function wholeNumber(value: string | undefined): number | undefined {
 	return value !== undefined && /^\d+$/.test(value) ? Number(value) : undefined;
@@ -129,6 +130,8 @@ async function measureClones(deps: GoldenDeps, args: Args): AsyncResult<CloneRun
 		const clone = await cloneFromGolden(deps, args.profile, undefined, `warden-golden-settle-clone-${i}`);
 		if (!clone.success) return clone;
 		const run = await measureClone(deps, clone.data.udid);
+		// fully down before the next clone boots: `discard` alone stops waiting after 60 s
+		await simctl(deps, ["shutdown", clone.data.udid], SHUTDOWN_TIMEOUT_MS);
 		await discard(deps, clone.data.udid);
 		if (!run.success) return run;
 		runs.push(run.data);

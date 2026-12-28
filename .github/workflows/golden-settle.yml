@@ -1,5 +1,5 @@
-# How long is a golden simulator's settle wait worth on a hosted runner? No hosted build has ever settled inside the 300 s
-# cap, so each pays all of it. Every job builds one golden on a fresh runner with one cap, then times clones of it
+# How long is a golden simulator's settle wait worth on a hosted runner? None measured there settled inside 300 s, so
+# warden caps the wait at 90 s on a small CI runner. Every job builds one golden on a fresh runner with one cap, then times clones of it
 # (scripts/smoke/golden-settle.ts); compare the rows in the run summary. By hand, and on pull requests that change the
 # measurement itself. Gates nothing.
 name: golden-settle
