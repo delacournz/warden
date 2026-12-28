@@ -1,0 +1,58 @@
+# How long is a golden simulator's settle wait worth on a hosted runner? No hosted build has ever settled inside the 300 s
+# cap, so each pays all of it. Every job builds one golden on a fresh runner with one cap, then times clones of it
+# (scripts/smoke/golden-settle.ts); compare the rows in the run summary. By hand, and on pull requests that change the
+# measurement itself. Gates nothing.
+name: golden-settle
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: runs-on label (empty = the repo variable WARDEN_E2E_RUNNER, else xcode-27)
+        type: string
+        default: ""
+  pull_request:
+    branches: [develop]
+    paths:
+      - scripts/smoke/golden-settle.ts
+      - .github/workflows/golden-settle.yml
+
+permissions:
+  contents: read
+  # bun install pulls @delacournz/* from GitHub Packages with the job token.
+  packages: read
+
+concurrency:
+  group: golden-settle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  settle:
+    name: cap ${{ matrix.cap }} s (${{ matrix.run }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ inputs.runner || vars.WARDEN_E2E_RUNNER || 'xcode-27' }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        cap: [300, 90, 30]
+        run: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        env:
+          # Same rule as the job's `if`: a pull request from a fork never gets the token.
+          NPM_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
+        run: bun install --frozen-lockfile
+
+      - name: Measure
+        env:
+          CAP: ${{ matrix.cap }}
+        run: bun scripts/smoke/golden-settle.ts --cap "$CAP" --clones 2

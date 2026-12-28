@@ -273,7 +273,7 @@ async function simCpuFromPs(deps: GoldenDeps, udid: string): Promise<number | un
  * is booted (Shutdown or missing = stopped) → CPU from `ps` by the udid on `launchd_sim`'s command line.
  * A booted device with no `launchd_sim` visible reads as 0 % (settled): nothing to wait for.
  */
-async function simCpu(deps: GoldenDeps, udid: string): Promise<number | undefined> {
+export async function simCpu(deps: GoldenDeps, udid: string): Promise<number | undefined> {
 	const list = await run(deps, ["launchctl", "list"]);
 	const row = list.success
 		? list.data
