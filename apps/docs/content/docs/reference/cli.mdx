@@ -807,9 +807,13 @@ On the runner Mac: stop and remove the uplink LaunchAgent and delete the credent
 
 On the runner Mac: the uplink LaunchAgent (`~/Library/LaunchAgents/nz.co.warden.host-uplink.plist`, logs in `$WARDEN_HOME/logs/host-uplink.log`). `status` exits 1 unless it is running; `start` rewrites it from the enrollment and starts it; `stop` stops it until the next login or `start`. `--json`: `{ plist, state }`.
 
+### `warden host auto-update [on | off | status]`
+
+On the runner Mac: whether the background service may replace warden with a newer release when nobody uses the runner ([Updates](/docs/sims/hosts#updates)). On by default. `off` here beats the web app's switch and its **Update now**. No argument is `status`. `--json`: `{ here, webApp, state, latest, reason, checkedAt }`; `webApp` is `null` until the relay has said, `state` is `current | waiting | installing | failed | unsupported | off-on-host`. Not a runner: exit 1.
+
 ### `warden host uplink`
 
-On an enrolled runner Mac: keep the outbound connection to the relay that members' commands arrive through. The LaunchAgent runs it; run it by hand only with `--no-service`. `--token-file <file>` (default: the credential `host enroll` saved). Not enrolled, a credential the relay refused or revoked, another uplink for this runner taking over, or a hosted session ending: one line saying why and exit 0, so launchd does not restart it.
+On an enrolled runner Mac: keep the outbound connection to the relay that members' commands arrive through. The LaunchAgent runs it; run it by hand only with `--no-service`. `--token-file <file>` (default: the credential `host enroll` saved). Not enrolled, a credential the relay refused or revoked, another uplink for this runner taking over, or a hosted session ending: one line saying why and exit 0, so launchd does not restart it. After it has installed a newer warden it exits 75, so launchd starts the new version.
 
 ### `warden host ls`
 
@@ -821,7 +825,7 @@ On a laptop, signed in: record one of your organization's runners under a local 
 
 ### `warden host doctor [name]`
 
-With a name: check that host (reachable, key accepted, same warden version, lease drift there, its `ios` and `android` tools: a missing one warns, without failing; for a runner set to Tailscale only, whether the path is direct or through a DERP relay); a runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns), Tailscale (fails only on a runner set to Tailscale only that laptops cannot reach) and, on macOS, the LaunchAgent running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for sleep, automatic login off and Remote Login on. `--json`.
+With a name: check that host (reachable, key accepted, same warden version for a host you reach over ssh, lease drift there, its `ios` and `android` tools: a missing one warns, without failing; for a runner set to Tailscale only, whether the path is direct or through a DERP relay). An organization runner updates itself, so another version there passes and both are shown. A runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns), Tailscale (fails only on a runner set to Tailscale only that laptops cannot reach) and, on macOS, the LaunchAgent running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for an update that failed or a warden that cannot [update itself](/docs/sims/hosts#updates), sleep, automatic login off and Remote Login on. `--json`.
 
 ## Setup
 

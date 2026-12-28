@@ -4,7 +4,8 @@ import { fakeExec, type TestContext, testContext } from "../testing";
 import { saveEnrollment, writeCredential } from "./enroll-store";
 import { saveStatSent } from "./policy";
 import { installService } from "./service";
-import { autoLoginCheck, remoteLoginCheck, sleepCheck, tailnetCheck } from "./service-doctor";
+import { autoLoginCheck, remoteLoginCheck, sleepCheck, tailnetCheck, updatesCheck } from "./service-doctor";
+import { NO_RECORD } from "./update-record";
 
 const PMSET_SLEEPS = `System-wide power settings:
 Currently in use:
@@ -221,7 +222,7 @@ describe("warden host doctor (no name)", () => {
 		saveStatSent(ctx.store(), ctx.now() - 1_000);
 		expect(await createHostCommand(deps).run(ctx)).toBe(0);
 		const doc = JSON.parse(ctx.stdout.join(""));
-		expect(doc.checks.map((c: { name: string }) => c.name)).toEqual(["enrollment", "uplink", "tailnet"]);
+		expect(doc.checks.map((c: { name: string }) => c.name)).toEqual(["enrollment", "uplink", "tailnet", "updates"]);
 	});
 
 	test("service not running fails the doctor", async () => {
@@ -244,5 +245,36 @@ describe("warden host doctor (no name)", () => {
 		ctxs.push(ctx);
 		expect(await createHostCommand(deps).run(ctx)).toBe(1);
 		expect([...ctx.stdout, ...ctx.stderr].join("\n")).toContain("warden host enroll");
+	});
+});
+
+describe("the runner's own updates", () => {
+	const here = { offHere: false, policy: true };
+
+	test("up to date, waiting and turned off are fine", () => {
+		expect(updatesCheck({ ...NO_RECORD, checkedAt: 1 }, here)).toEqual({
+			name: "updates",
+			ok: true,
+			detail: "on, up to date",
+		});
+		const waiting = updatesCheck({ ...NO_RECORD, state: "waiting", latest: "9.9.9" }, here);
+		expect(waiting).toEqual({ name: "updates", ok: true, detail: expect.stringContaining("9.9.9 is ready") });
+		const off = updatesCheck({ ...NO_RECORD, state: "failed", reason: "install" }, { ...here, offHere: true });
+		expect(off).toEqual({ name: "updates", ok: true, detail: expect.stringContaining("off on this Mac") });
+	});
+
+	test("a failed update, or an install that cannot update itself, warns and never fails", () => {
+		const failed = updatesCheck({ ...NO_RECORD, state: "failed", reason: "integrity" }, here);
+		expect(failed).toMatchObject({
+			ok: true,
+			warning: true,
+			detail: expect.stringContaining("the last update failed"),
+		});
+		const unsupported = updatesCheck({ ...NO_RECORD, state: "unsupported", reason: "install-kind" }, here);
+		expect(unsupported).toMatchObject({
+			ok: true,
+			warning: true,
+			detail: expect.stringContaining("run warden update"),
+		});
 	});
 });

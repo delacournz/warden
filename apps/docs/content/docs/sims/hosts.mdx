@@ -47,7 +47,7 @@ warden host service start    # rewrites the LaunchAgent from the enrollment and 
 warden host doctor           # no name: this runner
 ```
 
-`warden host doctor` with no name checks the enrollment and the credential file's mode, the uplink (when it last sent a status report: more than 60 seconds ago fails, since the relay then shows the runner offline; none yet is a warning), and on macOS that the LaunchAgent is running. Any of those failing exits 1. A LaunchAgent that is not installed is only a warning, because a runner enrolled with `--no-service` runs `warden host uplink` by hand. It also warns, without failing, about what takes a runner offline unseen: the Mac goes to sleep, automatic login is off (after a restart nobody is logged in, so the service cannot start), and Remote Login is on (an enrolled runner needs no inbound ssh).
+`warden host doctor` with no name checks the enrollment and the credential file's mode, the uplink (when it last sent a status report: more than 60 seconds ago fails, since the relay then shows the runner offline; none yet is a warning), and on macOS that the LaunchAgent is running. Any of those failing exits 1. A LaunchAgent that is not installed is only a warning, because a runner enrolled with `--no-service` runs `warden host uplink` by hand. It says where the runner's own [updates](#updates) stand, and warns, without failing, when the last one failed. It also warns about what takes a runner offline unseen: the Mac goes to sleep, automatic login is off (after a restart nobody is logged in, so the service cannot start), and Remote Login is on (an enrolled runner needs no inbound ssh).
 
 To take the Mac out, run `warden host unenroll` on it. That stops and removes the service and deletes the credential and the enrollment record, **on this Mac only**: the runner stays listed in the web app until an owner or admin removes it there.
 
@@ -100,6 +100,26 @@ On the runner's page in the web app, an owner or admin sets limits for that runn
 While a device cap, a RAM or CPU ceiling, or exclusive use is set, a member's `golden ensure` is refused (exit 2, `this runner has runner limits set, so golden images are built on it by its owner only: claim a device instead`), since building a golden image boots a device outside any lease. A member's claim on such a runner also starts no background `gc`.
 
 Members' commands also always run with the runner's [capacity budget](/docs/sims/capacity) enforced, whatever the Mac's own setting is. So even with no limits set, a member's claim can queue when the Mac's memory or cores are fully booked.
+
+## Updates
+
+A runner keeps its own warden up to date. It looks for a new release a minute after it connects, about every six hours, and when a member claims a device (at most once an hour). It installs one when nobody is using the Mac: no device held, no claim waiting, no command running. Then the service restarts, which takes the runner offline for a few seconds.
+
+It never ends a running command or takes a device from someone. If the runner has been in use for 24 hours since the new version was found, members' new claims wait, with `this runner is about to update warden`, until the devices already held are released. A claim still waiting when the service restarts ends with an offline error: run it again.
+
+A runner on an alpha build follows alphas, and moves to the release when that is newer. Any other runner follows releases only.
+
+On the runner's page in the web app, an owner or admin can turn automatic updates off, or press **Update now**. On the Mac itself:
+
+```bash
+warden host auto-update         # what it is doing
+warden host auto-update off     # never update by itself: beats the web app, Update now included
+warden host auto-update on
+```
+
+- **What can update itself.** The background service, with warden installed by `npm i -g`, `bun add -g` or as the standalone binary, in a directory your user can write to. A pnpm install, a build from source, or `warden host uplink` run by hand cannot: run `warden update` there.
+- **A bad release.** The new version is downloaded, checked against npm's sha512 and started once before anything is replaced. If it then crashes, or cannot reach the relay while the relay is up, the runner puts the previous version back and skips the bad one. An install that fails is tried again after 1, 6 and then every 24 hours.
+- **A runner on an older warden** that has no updater needs one last update by hand: `warden update`, then `warden host service start`.
 
 ## Keep a runner on your tailnet
 
@@ -217,6 +237,7 @@ The service stops for good after any message on the Mac above (so launchd does n
 - **The relay checks who you are.** A member's command reaches the runner only with a valid `warden login` session, in the runner's organization, with access to that runner. The runner checks again that the organization matches the one it enrolled in.
 - **Commands are limited to an allow-list.** A member can claim, heartbeat, release and list their own leases, drive and stream the devices they hold, send an app build, and run the `warden host run` commands below. Each command takes only the flags on its list; anything else exits 2 with `refused: …`. Nothing is run through a shell. The list covers warden's commands, not the app a member installs: that app runs as the runner's macOS user ([what access to a host is worth](#what-access-to-a-host-is-worth)).
 - **Each member's leases are theirs.** On the runner, an owner is the member, on their laptop, in their organization. No warden command lets a member release, drive or read another member's device or perf session, and messages show other people as a short hash, never by name.
+- **warden's servers cannot choose what is installed.** They can only say whether to update, and when. The runner itself picks the version from the npm registry, never an older one, and `warden host auto-update off` on the Mac overrules them.
 - **Uploads are checked and capped.** An app build is accepted only as a plain archive of files and directories (no links), up to 4 GiB and 100,000 entries, and kept only if its contents match the hash the laptop sent.
 - **The credential is the Mac's only secret.** It lives in a 0600 file, is never printed, and an owner or admin can revoke it from the web app at any time, which stops the runner.
 - **Activity is recorded.** An owner or admin sees the runner's activity in the web app: enrollments, limit and access changes, pauses, and each command a member ran (its name, how long it took and the bytes each way; not its arguments).
@@ -400,7 +421,7 @@ Manage grants on the host itself: `warden host grants`, `warden host revoke --ke
 |---|---|---|
 | `HOST_UNREACHABLE` | 12 | `warden host doctor <name>`; check the network, Remote Login, the proxy or jump host |
 | `HOST_AUTH` | 13 | run `warden host setup <name>` again, or re-pin a changed host key with `host add --host-key` |
-| `HOST_VERSION_SKEW` | 14 | `warden host setup <name>` installs this version |
+| `HOST_VERSION_SKEW` | 14 | `warden host setup <name>` installs this version. Only for hosts over ssh: an organization runner [updates itself](#updates) |
 | `HOST_UNKNOWN` | 15 | `warden host ls` |
 
 For a runner's errors, see [When something goes wrong](#when-something-goes-wrong).

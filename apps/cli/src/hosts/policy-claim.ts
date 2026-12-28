@@ -2,6 +2,7 @@ import type { AdmissionVerdict, AdmissionView } from "@delacour/warden-core/clai
 import type { PidAlive } from "@delacour/warden-core/liveness";
 import type { Owner } from "@delacour/warden-core/types";
 import { hasLimits, policyAdmission, readMeasured, readPolicy } from "./policy";
+import { updateHeld } from "./update-record";
 
 type MetaReader = { getMeta(key: string): string | undefined };
 
@@ -30,6 +31,7 @@ export function relayAdmission(input: { store: MetaReader; owner: Owner; pidAliv
 				owner,
 				view,
 				pidAlive,
+				updating: updateHeld(store, view.now),
 			});
 			if (verdict?.kind === "refuse") refusal = verdict.message;
 			return verdict;

@@ -19,6 +19,7 @@ import {
 	STAT_MISSED_OFFLINE,
 	STREAM,
 	type Stream,
+	UPDATE_CAP,
 } from "./relay-protocol";
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
@@ -161,6 +162,8 @@ describe("golden frames (copied verbatim by the server)", () => {
 			"open",
 			"policy",
 			"stat",
+			"update-now",
+			"update-state",
 		]);
 		expect(golden.data.length).toBeGreaterThanOrEqual(3);
 		expect(golden.invalid.length).toBeGreaterThanOrEqual(10);
@@ -216,6 +219,31 @@ describe("tailnet-only runners", () => {
 	test("extra keys on a direct frame never reach the wire", () => {
 		const wide = { t: "direct-ready" as const, addr: null, hostname: "a-mac" };
 		expect(encodeControl(wide)).toBe('{"t":"direct-ready","addr":null}');
+	});
+});
+
+describe("runners that update themselves", () => {
+	test("a policy from a relay that does not manage updates leaves autoUpdate out", () => {
+		const policy: RelayControl = { t: "policy", maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false };
+		expect(encodeControl(policy)).toBe(
+			'{"t":"policy","maxDevices":null,"maxMemPct":null,"maxCpuPct":null,"exclusive":false}'
+		);
+	});
+
+	test("update-now can carry no version, URL or command: extra keys are dropped", () => {
+		const text = '{"t":"update-now","version":"9.9.9","registry":"https://example.com"}';
+		expect(decodeControl(text)).toStrictEqual({ t: "update-now" });
+		const wide = { t: "update-now" as const, version: "9.9.9" };
+		expect(encodeControl(wide)).toBe('{"t":"update-now"}');
+	});
+
+	test("extra keys on an update-state never reach the wire", () => {
+		const wide = { t: "update-state" as const, state: "failed" as const, latest: null, reason: null, path: "/x" };
+		expect(encodeControl(wide)).toBe('{"t":"update-state","state":"failed","latest":null,"reason":null}');
+	});
+
+	test("the cap is its own word", () => {
+		expect(UPDATE_CAP).toBe("update");
 	});
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
+import type { AutoUpdater, UpdateLink } from "./auto-update";
 import {
 	decodeControl,
 	decodeData,
@@ -14,6 +15,7 @@ import {
 	type RelayPolicy,
 	type RelayStat,
 	STREAM,
+	UPDATE_CAP,
 } from "./relay-protocol";
 import {
 	bunChannel,
@@ -658,6 +660,50 @@ describe("runUplink", () => {
 		expect(slept[1]).toBeGreaterThan(slept[0] ?? 0);
 	});
 
+	test("a stop during the wait to redial ends the run at once", async () => {
+		const sock = fakeSocket();
+		const stop = new AbortController();
+		const waiting = Promise.withResolvers<void>();
+		const run = runUplink({
+			...harness().options,
+			connect: () => sock.socket,
+			sleep: () => {
+				waiting.resolve();
+				return new Promise<void>(() => undefined);
+			},
+			signal: stop.signal,
+		});
+		sock.relayClose(1006);
+		await waiting.promise;
+		stop.abort();
+		expect(await run).toEqual({ kind: "stopped" });
+	});
+
+	test("a stop does not wait for a relay that never answers the close; frames after it are ignored", async () => {
+		const sock = fakeSocket();
+		const stop = new AbortController();
+		const h = harness({ signal: stop.signal, connect: () => ({ ...sock.socket, close: () => undefined }) });
+		sock.open();
+		await flush();
+		stop.abort();
+		const grace = h.clock.pending().at(-1);
+		expect(grace?.ms).toBe(2_000);
+		grace?.fn();
+		expect(await h.done).toEqual({ kind: "closed", code: 1000 });
+		sock.control({ t: "open", ch: 5, cmd: ["ls"], owner: alice });
+		expect(h.stub.procs).toHaveLength(0);
+	});
+
+	test("a relay that answers the close leaves no timer behind", async () => {
+		const stop = new AbortController();
+		const h = harness({ signal: stop.signal });
+		h.open();
+		await flush();
+		stop.abort();
+		await h.done;
+		expect(h.clock.pending()).toEqual([]);
+	});
+
 	test("proto 1 relay ends the run", async () => {
 		const sock = fakeSocket();
 		const run = runUplink({ ...harness().options, connect: () => sock.socket, sleep: async () => undefined });
@@ -757,5 +803,72 @@ describe("output and the relay's flow control", () => {
 		await flush();
 		expect(h.stub.procs).toHaveLength(3);
 		h.relayClose(1000);
+	});
+});
+
+describe("a runner that updates itself", () => {
+	function fakeUpdater() {
+		const calls: string[] = [];
+		const state = { link: undefined as UpdateLink | undefined, installing: false };
+		const updater: AutoUpdater = {
+			start: async () => false,
+			connected: (link) => {
+				state.link = link;
+			},
+			disconnected: () => calls.push("disconnected"),
+			proven: () => calls.push("proven"),
+			refused: async () => false,
+			policy: (policy) => calls.push(`policy ${policy.autoUpdate}`),
+			updateNow: () => calls.push("now"),
+			claimed: () => calls.push("claimed"),
+			installing: () => state.installing,
+			settled: async () => {},
+			stop: () => calls.push("stop"),
+		};
+		return { updater, calls, state };
+	}
+
+	test("lists the cap, hands the updater what the relay says, and sends its state", async () => {
+		const { updater, calls, state } = fakeUpdater();
+		const h = harness({ updater });
+		h.open();
+		await flush();
+		const hello = h.controls()[0];
+		expect(hello?.t === "hello" && hello.caps).toContain(UPDATE_CAP);
+		h.control({ t: "hello", proto: 2, version: "0", os: "linux", arch: "x64", caps: [] });
+		const limits = { maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false };
+		h.control({ t: "policy", ...limits, autoUpdate: true });
+		h.control({ t: "update-now" });
+		state.link?.send({ t: "update-state", state: "current", latest: null, reason: null });
+		expect(h.controls().at(-1)).toEqual({ t: "update-state", state: "current", latest: null, reason: null });
+		h.relayClose(1006);
+		await h.done;
+		expect(calls).toEqual(["proven", "policy true", "now", "disconnected"]);
+	});
+
+	test("counts claims apart from other commands, and tells the updater of a claim", async () => {
+		const { updater, calls, state } = fakeUpdater();
+		const h = harness({ updater });
+		h.open();
+		await flush();
+		open(h, 1, ["claim", "ios"]);
+		open(h, 2, ["ls", "--json"]);
+		expect(state.link?.commands()).toEqual({ claims: 1, others: 1 });
+		expect(calls).toEqual(["claimed"]);
+		h.relayClose(1006);
+		await h.done;
+		expect(state.link?.commands()).toEqual({ claims: 0, others: 0 });
+	});
+
+	test("starts nothing while warden is being replaced", async () => {
+		const { updater, state } = fakeUpdater();
+		const h = harness({ updater });
+		h.open();
+		await flush();
+		state.installing = true;
+		open(h, 1);
+		await flush();
+		expect(h.stderrOn(1)).toContain("this runner is updating warden, try again in a minute");
+		expect(h.controls().at(-1)).toEqual({ t: "exit", ch: 1, code: 2 });
 	});
 });

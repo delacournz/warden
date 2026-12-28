@@ -157,7 +157,7 @@ function ceilingHold(policy: HostPolicy, measured: Measured | undefined): Admiss
  * pass. `exclusive` refuses at once while another person holds a device here or has a claim queued ahead of this
  * one (no name, no count). `maxDevices` holds the claim (`NO_CAPACITY[cpu-budget]` when `--wait` runs out); a cap
  * of 0 holds even on an empty host. The RAM/CPU ceilings hold new boots (`memory-pressure` / `host-load`), never
- * a claim that only reuses booted devices.
+ * a claim that only reuses booted devices. `updating` holds every claim until the new version runs.
  */
 export function policyAdmission(input: {
 	policy: HostPolicy;
@@ -165,8 +165,14 @@ export function policyAdmission(input: {
 	owner: Owner;
 	view: AdmissionView;
 	pidAlive: PidAlive;
+	/** the runner is emptying to update itself (`update-record.ts`) */
+	updating?: boolean;
 }): AdmissionVerdict | undefined {
 	const { policy, owner, view, pidAlive } = input;
+	if (input.updating) {
+		// an older laptop or relay drops a reason it does not know, so this borrows the closest one
+		return { kind: "hold", reason: "cpu-budget", message: "this runner is about to update warden" };
+	}
 	if (policy.exclusive) {
 		const me = personOf(owner);
 		const holds = view.leases.some((l) => liveLocalDevice(l, view.now, pidAlive) && personOf(l.owner) !== me);

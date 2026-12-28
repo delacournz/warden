@@ -10,12 +10,13 @@ import { currentBuild } from "../update/build-info";
 import { readEnrollment, validateRelayUrl } from "./enroll-store";
 import { createMeasurer } from "./measure";
 import { saveDirectState, saveMeasured, savePolicy, saveStatSent } from "./policy";
-import type { RelayStat } from "./relay-protocol";
+import { RELAY_CLOSE, type RelayStat } from "./relay-protocol";
 import { readStat, steadyStat } from "./stat";
 import { DIRECT_PORT, DIRECT_PORT_ENV, directPort, STREAM_TAILNET_ENV, tailnetIp } from "./tailscale";
-import { runUplink, type UplinkOptions } from "./uplink";
+import { RESTART_EXIT, uplinkPreflight, uplinkUpdater } from "./update-run";
+import { runUplink, type UplinkOptions, type UplinkOutcome } from "./uplink";
 
-export type UplinkFlags = { tokenFile?: string };
+export type UplinkFlags = { tokenFile?: string; preflight?: true };
 
 const SCOPE = "host uplink";
 
@@ -63,13 +64,20 @@ export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
 	};
 }
 
+/** A relay that will not talk to this version, or take its credential: right after an update, the update's doing. */
+function blamesVersion(outcome: UplinkOutcome): boolean {
+	return outcome.kind === "old-relay" || (outcome.kind === "final" && outcome.code === RELAY_CLOSE.tokenRefused);
+}
+
 /**
  * `warden host uplink`: hold the uplink (redialling) until Ctrl-C / SIGTERM or the relay ends it for good. A final
  * close (credential refused or revoked, replaced by another uplink, session over) or a relay too old exits 0 with
  * the reason on stderr, so the LaunchAgent (`KeepAlive` → `SuccessfulExit: false`) does not restart it into the
- * same refusal; a crash exits non-zero and is restarted.
+ * same refusal; a crash exits non-zero and is restarted. So does an update ({@link RESTART_EXIT}): launchd then starts
+ * the version that was installed.
  */
 export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promise<number> {
+	if (flags.preflight) return uplinkPreflight(ctx, hostToken);
 	const target = uplinkTarget(ctx, flags);
 	if (!target.success) {
 		// exit 0: a restart cannot fix a missing enrollment or credential, so the LaunchAgent (SuccessfulExit false) stops here
@@ -77,6 +85,15 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 		return 0;
 	}
 	const stop = new AbortController();
+	let restarting = false;
+	const updater = uplinkUpdater(ctx, {
+		relayUrl: target.data.relayUrl,
+		restart: () => {
+			restarting = true;
+			stop.abort();
+		},
+	});
+	if (await updater.start()) return RESTART_EXIT;
 	const onSignal = () => stop.abort();
 	process.on("SIGINT", onSignal);
 	process.on("SIGTERM", onSignal);
@@ -99,14 +116,21 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 			lookup: () => tailnetIp(ctx.exec),
 			onState: (state) => saveDirectState(ctx.store(), state),
 		},
+		updater,
 		signal: stop.signal,
 		log: (line) => note(ctx, `${SCOPE}: ${line}`),
 	};
 	try {
 		const outcome = await runUplink(options);
+		// the uplink can end while npm or bun is still replacing the files: launchd kills what this process leaves behind
+		updater.stop();
+		await updater.settled();
+		if (restarting && outcome.kind === "stopped") return RESTART_EXIT;
+		if (blamesVersion(outcome) && (await updater.refused())) return RESTART_EXIT;
 		if (outcome.kind !== "stopped") reportError(ctx, SCOPE, outcome.message);
 		return 0;
 	} finally {
+		updater.stop();
 		process.off("SIGINT", onSignal);
 		process.off("SIGTERM", onSignal);
 	}
