@@ -133,7 +133,7 @@ function queue(ctx: CommandContext, json: boolean): number {
 export const queueCommand = defineCommand({
 	name: "queue",
 	group: "Lease",
-	summary: "claims waiting for host capacity or a free device, head first (position, priority, reason, age, owner)",
+	summary: "claims waiting for a free device or a runner's limits, head first (position, priority, reason, age, owner)",
 	register: (cmd, ctx, done) => {
 		cmd.option("--json", "machine-readable output").action((opts) => done(queue(ctx, opts.json === true)));
 	},

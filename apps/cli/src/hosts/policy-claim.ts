@@ -10,7 +10,7 @@ export type RelayAdmission = {
 	admission: (view: AdmissionView) => AdmissionVerdict | undefined;
 	/** the message of the refusal that ended the claim (`exclusive`), so the command can exit 2; undefined = none */
 	refused: () => string | undefined;
-	/** true while the stored policy sets any limit: the claim then starts no background `gc` (it can boot devices) */
+	/** true while the stored policy sets any limit: the claim then starts the background `gc` that boots nothing */
 	limited: () => boolean;
 };
 

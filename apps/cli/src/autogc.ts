@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { cacheCap, cacheTotal } from "@delacour/warden-core/builds/prune";
 import { DEFAULT_IDLE_MS } from "@delacour/warden-core/config.defaults";
 import { androidSnapshotsDue } from "@delacour/warden-core/golden/android-snapshot-pending";
+import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
 import { type PidAlive, processAlive } from "@delacour/warden-core/liveness";
 import { ephemeralEnabled } from "@delacour/warden-core/shutdown-policy";
 import { warmEnabled } from "@delacour/warden-core/warm-pool";
@@ -12,6 +13,8 @@ import { goldenPruneDue } from "./golden-prune";
 export const AUTO_GC_INTERVAL_MS = 10 * 60_000;
 /** store meta key holding when auto-gc was last considered (the throttle) */
 export const AUTO_GC_META_KEY = "auto_gc_checked_at";
+/** the same for the pass that boots nothing (`noBoot`): members' claims must not put off the full one */
+export const AUTO_GC_NO_BOOT_META_KEY = "auto_gc_no_boot_checked_at";
 /** store meta key `warden gc` stamps after an ephemeral sim sweep; absent = sims an older warden left may be on disk */
 export const EPHEMERAL_SWEPT_META_KEY = "ephemeral_swept_at";
 /** The background pass yields to the run that started it. */
@@ -54,20 +57,26 @@ export function spawnDetached(cmd: string[], env: Record<string, string | undefi
  * ~100 MB). This is what reaps sims left behind by sessions that died without a SessionEnd: their
  * leases go stale, gc shuts them down. `WARDEN_AUTO_GC=0` disables. The child gets the context's
  * env, so it gcs the same `WARDEN_HOME`.
+ *
+ * `noBoot`: `gc --no-boot`, for a relay caller on a runner with limits. It has its own throttle, and it runs as this
+ * Mac instead of as the caller: the leases gc takes while it shuts a device down must not count towards the caller's
+ * device cap, or make an exclusive runner look in use.
  */
 export function maybeAutoGc(
 	ctx: CommandContext,
 	self: string[] = selfCommand(),
-	run: (cmd: string[]) => void = (cmd) => spawnDetached(cmd, { ...process.env, ...ctx.env }),
-	opts: { nice?: string[]; pidAlive?: PidAlive } = {}
+	run: (cmd: string[], env: Record<string, string | undefined>) => void = spawnDetached,
+	opts: { nice?: string[]; pidAlive?: PidAlive; noBoot?: boolean } = {}
 ): void {
 	if (ctx.env.WARDEN_AUTO_GC === "0" || !backgroundAllowed(ctx.env)) return;
 	const store = ctx.store();
 	const now = ctx.now();
+	const noBoot = opts.noBoot === true;
+	const throttle = noBoot ? AUTO_GC_NO_BOOT_META_KEY : AUTO_GC_META_KEY;
 	const due = store.transaction(() => {
-		const last = Number(store.getMeta(AUTO_GC_META_KEY) ?? 0);
+		const last = Number(store.getMeta(throttle) ?? 0);
 		if (now - last < AUTO_GC_INTERVAL_MS) return false;
-		store.setMeta(AUTO_GC_META_KEY, String(now));
+		store.setMeta(throttle, String(now));
 		return true;
 	});
 	if (!due) return;
@@ -76,13 +85,15 @@ export function maybeAutoGc(
 		work.staleLeases === 0 &&
 		work.idleDevices === 0 &&
 		!cacheOverCap(ctx) &&
-		!androidSnapshotsDue(store, ctx.env, now) &&
+		(noBoot || !androidSnapshotsDue(store, ctx.env, now)) &&
 		!(ephemeralEnabled(ctx.env) && store.getMeta(EPHEMERAL_SWEPT_META_KEY) === undefined) &&
 		!goldenPruneDue(store, ctx.env, now) &&
-		!warmEnabled(ctx.env)
+		(noBoot || !warmEnabled(ctx.env))
 	)
 		return;
-	run([...(opts.nice ?? niceCommand()), ...self, "gc", "--quiet"]);
+	const env = { ...process.env, ...ctx.env };
+	if (noBoot) delete env[HOST_OWNER_ENV];
+	run([...(opts.nice ?? niceCommand()), ...self, "gc", "--quiet", ...(noBoot ? ["--no-boot"] : [])], env);
 }
 
 /** The build cache is over the cap gc would prune it to; a bad `WARDEN_MAX_CACHE_SIZE` (gc skips the prune) is not. */
