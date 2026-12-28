@@ -1,5 +1,6 @@
 import { shellQuote } from "@delacour/warden-core/shell-words";
 import { err, ok, type Result } from "@delacour/warden-types/result";
+import type { AuthPin } from "../remote/context";
 import { validateRelayUrl } from "./enroll-store";
 import { clearToSend, pacer, type Sleep } from "./relay-flow";
 import {
@@ -58,8 +59,11 @@ export function dialUrl(relayUrl: string, hostId: string): Result<string> {
 	return ok(`${base.data}/v1/hosts/${encodeURIComponent(hostId)}/dial`);
 }
 
-/** `sameName`: how many of the organization's runners are called `name` now. */
-type StaleRecord = { kind: "stale-record"; name: string; sameName: "none" | "one" | "several" };
+/**
+ * `sameName`: how many of the organization's runners are called `name` now. `under`: the record's own account and
+ * organization, when a command here would not use them.
+ */
+type StaleRecord = { kind: "stale-record"; name: string; sameName: "none" | "one" | "several"; under?: AuthPin };
 
 /** Why a dial did not run its command. Every kind has one fixed line of copy (`relayFailureCopy`). */
 export type RelayFailure =
@@ -154,15 +158,26 @@ export function relayFailureOfFrame(text: string): RelayFailure | undefined {
 
 const RECORD_GONE = "the runner this host record points to is gone (removed, or you no longer have access)";
 
-function staleRecordCopy({ name, sameName }: StaleRecord): string {
+/** The environment that makes one command use `pin`. */
+function pinEnv(pin: AuthPin): string {
+	return [
+		...(pin.account !== undefined ? [`WARDEN_ACCOUNT=${shellQuote(pin.account)}`] : []),
+		...(pin.organizationId !== undefined ? [`WARDEN_ORG=${shellQuote(pin.organizationId)}`] : []),
+	].join(" ");
+}
+
+function staleRecordCopy({ name, sameName, under }: StaleRecord): string {
 	const word = shellQuote(name);
+	const env = under === undefined ? "" : pinEnv(under);
+	const again = env === "" ? "" : ` with ${env} set (this record's organization is not the one in use here)`;
+	const warden = env === "" ? "warden" : `${env} warden`;
 	switch (sameName) {
 		case "one":
-			return `${RECORD_GONE}, and another runner is now called ${name}: to use that one, run warden host rm ${word}, then try again`;
+			return `${RECORD_GONE}, and another runner is now called ${name}: to use that one, run warden host rm ${word}, then try again${again}`;
 		case "none":
 			return `${RECORD_GONE}: run warden host rm ${word} to forget it, then pick another with warden host ls`;
 		case "several":
-			return `${RECORD_GONE}, and several runners are now called ${name}: pick one with warden host add ${word} --cloud --host-id <id> (ids: warden host ls --json)`;
+			return `${RECORD_GONE}, and several runners are now called ${name}: pick one with ${warden} host add ${word} --cloud --host-id <id> (ids: ${warden} host ls --json)`;
 	}
 }
 

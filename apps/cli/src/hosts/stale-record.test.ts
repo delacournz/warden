@@ -30,6 +30,8 @@ function setup(runners: Array<{ id: string; name: string }>, more: Partial<Input
 			name: "mini",
 			runner: { apiUrl: API, hostId: "h-old" },
 			sessionApiUrl: API,
+			pinned: {},
+			active: {},
 			listRunners: async () => {
 				calls++;
 				return ok(runners);
@@ -58,6 +60,21 @@ describe("explainNoAccess: the runner a host record points to is gone", () => {
 			{ id: "h-b", name: "mini" },
 		]);
 		expect(await explain()).toEqual({ kind: "stale-record", name: "mini", sameName: "several" });
+	});
+
+	test("the record is for another account or organization than the one in use: says which, so the fix looks there", async () => {
+		const { explain } = setup([{ id: "h-new", name: "mini" }]);
+		const pinned = { account: "work", organizationId: "o1" };
+		const stale = { kind: "stale-record", name: "mini", sameName: "one" } as const;
+		expect(await explain({ pinned, active: pinned })).toEqual(stale);
+		for (const active of [
+			{ account: "work", organizationId: "o2" },
+			{ account: "home", organizationId: "o1" },
+			{},
+			undefined,
+		]) {
+			expect(await explain({ pinned, active })).toEqual({ ...stale, under: pinned });
+		}
 	});
 
 	test("two local names for one runner: the one that was used is named", async () => {

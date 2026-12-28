@@ -68,7 +68,7 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 		return fail({ kind: "relay", message: "--api and --host-id are required" });
 	}
 	const [
-		{ authContext, authedApi },
+		{ authContext, authedApi, pinOf },
 		{ dialThroughRelay, dialUrl, relayFailureLine, StdinFeed, RELAY_FAILED },
 		{ laptopMachineId },
 		{ dialDirect, dialRunner },
@@ -136,15 +136,18 @@ async function relayDial(ctx: CommandContext, flags: DialFlags, cmd: string[]): 
 			),
 	});
 	if (end.failure === undefined) return end.code;
-	const failure =
-		end.failure.kind === "no-access"
-			? await explainNoAccess(ctx.store(), {
-					name: flags.name,
-					runner,
-					sessionApiUrl: authed.data.apiUrl,
-					listRunners: () => api.listHosts(),
-				})
-			: end.failure;
+	let { failure } = end;
+	if (failure.kind === "no-access") {
+		const active = authedApi(ctx);
+		failure = await explainNoAccess(ctx.store(), {
+			name: flags.name,
+			runner,
+			sessionApiUrl: authed.data.apiUrl,
+			pinned: pinOf(authed.data),
+			active: active.success ? pinOf(active.data) : undefined,
+			listRunners: () => api.listHosts(),
+		});
+	}
 	process.stderr.write(relayFailureLine(failure));
 	return end.code;
 }

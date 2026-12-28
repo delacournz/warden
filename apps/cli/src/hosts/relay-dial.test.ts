@@ -178,6 +178,19 @@ describe("relay failures", () => {
 		expect(copy("several")).toBe(
 			`${gone}, and several runners are now called mini: pick one with warden host add mini --cloud --host-id <id> (ids: warden host ls --json)`
 		);
+		const under = (sameName: "one" | "several") =>
+			relayFailureCopy({
+				kind: "stale-record",
+				name: "mini",
+				sameName,
+				under: { account: "work", organizationId: "o1" },
+			});
+		expect(under("one")).toEndWith(
+			"run warden host rm mini, then try again with WARDEN_ACCOUNT=work WARDEN_ORG=o1 set (this record's organization is not the one in use here)"
+		);
+		expect(under("several")).toEndWith(
+			"pick one with WARDEN_ACCOUNT=work WARDEN_ORG=o1 warden host add mini --cloud --host-id <id> (ids: WARDEN_ACCOUNT=work WARDEN_ORG=o1 warden host ls --json)"
+		);
 		expect(copy("none", "my mac")).toContain("warden host rm 'my mac' to");
 	});
 
