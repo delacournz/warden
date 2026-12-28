@@ -1,8 +1,11 @@
 # A GitHub-hosted Mac as one of your organization's runners for a while: no tailnet, no ssh key, no inbound port. It
 # enrolls with a one-time code (`warden host enroll`) and keeps an outbound link to the relay (`warden host uplink`), so
 # anyone signed in to that organization uses its simulators (`warden claim ios --host <the runner's name>`, `warden ui`,
-# `warden view`). The ssh / tailnet way is remote-host.yml. The first claim of a profile builds its golden simulator on
-# the runner (measured 7 to 10 minutes on a hosted runner).
+# `warden view`). The ssh / tailnet way is remote-host.yml.
+#
+# The golden simulator of `profile` is built before the runner goes online (measured 7 to 10 minutes on a hosted
+# runner), so the first claim takes seconds. Left to the first claim, that claim waits those minutes on a Mac whose
+# CoreSimulator is at its slowest. Empty `profile` = skip it.
 #
 # Before each run (a code works once, for 15 minutes):
 #   1. Web app → Runners → Add runner, not set to Tailscale only (this Mac has no Tailscale). Name it, copy the code.
@@ -38,6 +41,9 @@ on:
       runner:
         description: "runs-on label for the runner, e.g. xcode-27"
         default: macos-15
+      profile:
+        description: "iOS profile whose golden simulator is built before the runner goes online (empty = none)"
+        default: iphone-17
 
 permissions:
   contents: read
@@ -59,6 +65,7 @@ jobs:
       API_URL: ${{ inputs.api }}
       MINUTES: ${{ inputs.minutes }}
       WARDEN_VERSION: ${{ inputs.version }}
+      GOLDEN_PROFILE: ${{ inputs.profile }}
     steps:
       - name: Check the inputs
         env:
@@ -68,6 +75,7 @@ jobs:
           case "$WARDEN_VERSION" in ''|*[!A-Za-z0-9.-]*) echo "version must be an npm version or dist-tag" >&2; exit 1;; esac
           case "$MINUTES" in ''|*[!0-9]*) echo "minutes must be a number from 1 to 120" >&2; exit 1;; esac
           [ "$MINUTES" -ge 1 ] && [ "$MINUTES" -le 120 ] || { echo "minutes must be a number from 1 to 120" >&2; exit 1; }
+          case "$GOLDEN_PROFILE" in *[!A-Za-z0-9.+-]*) echo "profile must be a profile name such as iphone-17" >&2; exit 1;; esac
           case "$API_URL" in
             '') ;;
             https://*) case "${API_URL#https://}" in ''|*[!A-Za-z0-9.:-]*) echo "api must be https://host[:port]" >&2; exit 1;; esac ;;
@@ -133,6 +141,19 @@ jobs:
           else
             echo "warden doctor --fetch-helper failed:" >&2
             tail -n 20 "$RUNNER_TEMP/doctor.log" | scrub >&2
+            exit 1
+          fi
+
+      # offline until this is done: `minutes` counts from the moment the runner is online
+      - name: Build the golden simulator
+        if: inputs.profile != ''
+        run: |
+          start="$(date +%s)"
+          if warden golden ensure --profile "$GOLDEN_PROFILE" >"$RUNNER_TEMP/golden.log" 2>&1; then
+            echo "golden for $GOLDEN_PROFILE ready after $(( $(date +%s) - start )) s"
+          else
+            echo "warden golden ensure --profile $GOLDEN_PROFILE failed after $(( $(date +%s) - start )) s:" >&2
+            tail -n 20 "$RUNNER_TEMP/golden.log" | scrub >&2
             exit 1
           fi
 
