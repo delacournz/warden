@@ -13,7 +13,9 @@ let world: {
 	attached: Map<string, string>;
 	saved: SavedState | undefined;
 	input: TabInput;
-	refuse: { attach?: boolean; detach?: boolean };
+	refuse: { attach?: boolean; detach?: boolean; list?: boolean };
+	/** Orca answers no attach; it finishes when the test says so. */
+	slow: boolean;
 	calls: string[];
 	changes: number;
 };
@@ -35,7 +37,8 @@ const deps: DevicesDeps = {
 	orca: {
 		attach: async ({ deviceId, workspacePath }) => {
 			world.calls.push(`attach ${deviceId} ${workspacePath}`);
-			if (world.refuse.attach) return refusal;
+			if (world.slow) return { ...refusal, unanswered: true };
+			if (world.refuse.attach) return { ...refusal, unanswered: false };
 			world.attached.set(workspacePath, deviceId);
 			return ok(null);
 		},
@@ -45,7 +48,8 @@ const deps: DevicesDeps = {
 			for (const [path, id] of world.attached) if (id === deviceId) world.attached.delete(path);
 			return ok(null);
 		},
-		attachedDevices: async (path) => ok([...(world.attached.has(path) ? [world.attached.get(path) ?? ""] : [])]),
+		attachedDevices: async (path) =>
+			world.refuse.list ? refusal : ok([...(world.attached.has(path) ? [world.attached.get(path) ?? ""] : [])]),
 	},
 	readInput: async () => world.input,
 	load: async () => world.saved,
@@ -75,6 +79,7 @@ beforeEach(() => {
 		saved: undefined,
 		input: "ready",
 		refuse: {},
+		slow: false,
 		calls: [],
 		changes: 0,
 	};
@@ -128,6 +133,21 @@ describe("snapshot", () => {
 	});
 });
 
+test("an open device keeps its card, and its Detach, when Orca stops reporting its agent", async () => {
+	await open();
+	sessions.a = [];
+	try {
+		expect((await snapshot()).devices).toMatchObject([
+			{ leaseId: "l_1", matchedBy: "opened", tab: { kind: "open", input: "ready" } },
+		]);
+		expect(await tabs("b")).toEqual([]);
+		expect((await devices.close({ leaseId: "l_1", workspaceId: "a" })).success).toBe(true);
+		expect(await tabs()).toEqual([]);
+	} finally {
+		sessions.a = ["s1"];
+	}
+});
+
 describe("open", () => {
 	test("attaches the device to the workspace", async () => {
 		expect(await open()).toEqual({ success: true, data: { input: "ready" } });
@@ -173,6 +193,41 @@ describe("open", () => {
 		expect(await open()).toEqual(refusal);
 		expect(await tabs()).toEqual(["l_1 closed"]);
 		expect(devices.watching()).toBe(false);
+	});
+
+	test("an attach that finishes after the wait is still detached when its lease ends", async () => {
+		world.slow = true;
+		expect(await open()).toEqual(refusal);
+		expect(await tabs()).toEqual(["l_1 closed"]);
+		world.attached.set("/w/a", "UDID-1");
+		world.now += 5_000;
+		await devices.check();
+		expect(await tabs()).toEqual(["l_1 open"]);
+		world.leases = [];
+		await devices.check();
+		expect(world.attached.size).toBe(0);
+	});
+
+	test("a slow attach leaves the device it should replace watched, and the next one leaves the slow one watched", async () => {
+		world.leases = [
+			lease(),
+			lease({ leaseId: "l_2", deviceId: "UDID-2" }),
+			lease({ leaseId: "l_3", deviceId: "UDID-3" }),
+		];
+		await open("l_1");
+		world.slow = true;
+		await open("l_2");
+		expect(await tabs()).toEqual(["l_1 open", "l_2 closed", "l_3 closed"]);
+		world.slow = false;
+		await open("l_3");
+		expect(await tabs()).toEqual(["l_1 closed", "l_2 closed", "l_3 open"]);
+		expect(world.saved?.open.map((device) => device.leaseId)).toEqual(["l_2", "l_3"]);
+	});
+
+	test("a refused attach whose outcome cannot be read stays watched", async () => {
+		world.refuse = { attach: true, list: true };
+		expect(await open()).toEqual(refusal);
+		expect(devices.watching()).toBe(true);
 	});
 
 	test("is remembered before Orca is asked, so a crash while attaching still ends in a detach", async () => {

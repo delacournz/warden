@@ -1,6 +1,6 @@
 import type { JsonValue, OrcaFrame } from "../orca-api";
 import { CHANGED_EVENT, type CloseResult, type OpenResult, REQUESTS, type Snapshot } from "../protocol";
-import { render } from "./render";
+import { createPanel } from "./render";
 import { type ActionKind, type Busy, toView } from "./view-model";
 
 declare const orca: OrcaFrame;
@@ -11,23 +11,17 @@ const TICK_MS = 1_000;
 const ACTION_TIMEOUT_MS = 90_000;
 
 const root = document.getElementById("root");
+const spoken = document.getElementById("spoken");
+const show = root && spoken ? createPanel({ root, spoken }, (kind, leaseId) => void act(kind, leaseId)) : undefined;
 let workspaceId: string | undefined;
 let snapshot: Snapshot | undefined;
 let busy: Busy | undefined;
 let errors: Record<string, string> = {};
 let latest = 0;
-let drawn = "";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Redraws only when something visible changed, so a click never lands on a button that was just replaced. */
-function draw(): void {
-	const view = toView({ snapshot, now: Date.now(), busy, errors });
-	const key = JSON.stringify(view);
-	if (!root || key === drawn) return;
-	drawn = key;
-	render(root, view, (kind, leaseId) => void act(kind, leaseId));
-}
+const draw = () => show?.(toView({ snapshot, now: Date.now(), busy, errors }));
 
 /** The worker answers these requests with the types in `protocol.ts`; both are built from it together. */
 const ask = async <T>(name: string, input: JsonValue, timeoutMs = 15_000): Promise<T> =>

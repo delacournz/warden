@@ -27,7 +27,7 @@ Undo with `orca plugin dev unload plugins/orca/dist/plugin`. The plugin runs wit
 - **View only while Xcode's Device Hub is open.** Device Hub (Xcode 27) takes over input for every booted simulator, so taps in Orca's tab do nothing. The panel says so; quit Device Hub and press **Check again**. Quitting it can shut simulators down.
 - After a lease ends Orca keeps the empty emulator tab. Opening that tab later lets Orca attach a device by its own settings (by default the last one used), leased or not. Close it when you are done.
 - After `orca plugin restart` the panel or the next workspace switch starts the plugin again; until then nothing is open to watch.
-- Devices on another Mac and real iPhones are listed but cannot be opened: Orca's tab shows local simulators, emulators and Android devices.
+- Devices on another Mac, warden cloud devices and real iPhones are listed but cannot be opened: Orca's tab shows local simulators, emulators and Android devices.
 - An agent whose session id Orca does not report stays hidden. For agents warden does not recognise, set `WARDEN_SESSION_ID` to the id Orca knows, or their leases count by folder.
 - Leases are cooperative, not a security boundary: Orca's own device picker can still open any device.
 

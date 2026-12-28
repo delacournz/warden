@@ -7,6 +7,14 @@ body {
 	color: var(--orca-foreground);
 	background: var(--orca-background);
 }
+.spoken {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
 p,
 ul,
 h2 {

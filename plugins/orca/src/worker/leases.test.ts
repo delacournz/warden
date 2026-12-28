@@ -46,6 +46,11 @@ describe("parseLeases", () => {
 		});
 	});
 
+	test("a warden cloud device is on warden cloud, not on this Mac", () => {
+		const resource = { ...device, kind: "remote-device", id: "dev_1", name: "iPhone 17", account: "me" };
+		expect(parse(raw({ resource }))).toMatchObject({ data: [{ deviceId: "dev_1", host: "warden cloud" }] });
+	});
+
 	test("owners without a session keep only their folder", () => {
 		const user = { kind: "user", pid: 7, cwd: "/w/app" };
 		const ci = { kind: "ci", runId: "9" };

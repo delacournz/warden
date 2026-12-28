@@ -45,13 +45,19 @@ describe("createOrcaCli", () => {
 			expect(await cli({ attach: { ...refused, code } }).attach(target)).toEqual({
 				success: false,
 				error: { code: "orca-failed", message: "Mobile Emulator is disabled." },
+				unanswered: false,
 			});
 		}
 	});
 
 	test("an attach that connected nothing is a failure", async () => {
 		const answer = json({ ok: true, result: { attached: false } });
-		expect((await cli({ attach: answer }).attach(target)).success).toBe(false);
+		expect(await cli({ attach: answer }).attach(target)).toMatchObject({ success: false, unanswered: false });
+	});
+
+	test("an attach killed before it answered may still finish in Orca", async () => {
+		const killed = { code: 124, stderr: "no answer within 60000 ms" };
+		expect(await cli({ attach: killed }).attach(target)).toMatchObject({ success: false, unanswered: true });
 	});
 
 	test("the devices a workspace has attached", async () => {
@@ -70,6 +76,6 @@ describe("createOrcaCli", () => {
 
 	test("without an orca CLI", async () => {
 		const orca = createOrcaCli({ exec: fakeExec({}), env: {}, orca: () => undefined });
-		expect(await orca.attach(target)).toMatchObject({ error: { code: "no-orca" } });
+		expect(await orca.attach(target)).toMatchObject({ error: { code: "no-orca" }, unanswered: false });
 	});
 });

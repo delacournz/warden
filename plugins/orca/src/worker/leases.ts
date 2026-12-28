@@ -18,7 +18,7 @@ export type AgentLease = {
 	deviceId: string;
 	name: string;
 	label?: string;
-	/** Set when the device is on another Mac. */
+	/** Set when the device is not on this Mac: the other Mac, or warden cloud. */
 	host?: string;
 	physical: boolean;
 	owner: LeaseOwner;
@@ -26,7 +26,8 @@ export type AgentLease = {
 };
 
 const LIST_TIMEOUT_MS = 10_000;
-const DEVICE_KINDS = ["device", "host-device"];
+const DEVICE_KINDS = ["device", "host-device", "remote-device"] as const;
+const isDeviceKind = (kind: string) => DEVICE_KINDS.some((known) => known === kind);
 
 const listSchema = z.object({
 	leases: z.array(z.looseObject({ state: z.string(), resource: z.looseObject({ kind: z.string() }) })),
@@ -35,7 +36,7 @@ const listSchema = z.object({
 const leaseSchema = z.object({
 	id: z.string(),
 	resource: z.object({
-		kind: z.enum(["device", "host-device"]),
+		kind: z.enum(DEVICE_KINDS),
 		platform: z.enum(["ios", "android"]),
 		id: z.string(),
 		name: z.string(),
@@ -65,15 +66,27 @@ function expiryOf(lease: z.infer<typeof leaseSchema>): Expiry {
 	};
 }
 
+function hostOf(resource: z.infer<typeof leaseSchema>["resource"]): string | undefined {
+	switch (resource.kind) {
+		case "device":
+			return undefined;
+		case "host-device":
+			return resource.host ?? "another Mac";
+		case "remote-device":
+			return "warden cloud";
+	}
+}
+
 function toLease(raw: z.infer<typeof leaseSchema>): AgentLease {
 	const { resource } = raw;
+	const host = hostOf(resource);
 	return {
 		leaseId: raw.id,
 		platform: resource.platform,
 		deviceId: resource.id,
 		name: resource.name,
 		...(raw.label ? { label: raw.label } : {}),
-		...(resource.kind === "host-device" ? { host: resource.host ?? "another Mac" } : {}),
+		...(host ? { host } : {}),
 		physical: resource.physical !== undefined,
 		owner: ownerOf(raw.owner),
 		expiry: expiryOf(raw),
@@ -92,7 +105,7 @@ function parseJson(text: string): unknown {
 export function parseLeases(stdout: string): Result<AgentLease[]> {
 	const list = listSchema.safeParse(parseJson(stdout));
 	if (!list.success) return { success: false, error: "warden ls did not print a lease list" };
-	const devices = list.data.leases.filter((l) => l.state === "alive" && DEVICE_KINDS.includes(l.resource.kind));
+	const devices = list.data.leases.filter((l) => l.state === "alive" && isDeviceKind(l.resource.kind));
 	const parsed = z.array(leaseSchema).safeParse(devices);
 	if (!parsed.success) return { success: false, error: "warden ls printed a device lease this plugin cannot read" };
 	return ok(parsed.data.map(toLease));

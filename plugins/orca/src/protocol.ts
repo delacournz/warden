@@ -7,8 +7,11 @@ export type Platform = "ios" | "android";
 /** When a lease ends on its own. `held`: a running command keeps it, so there is no countdown. */
 export type Expiry = { kind: "at"; at: number } | { kind: "held" };
 
-/** How a lease was tied to the workspace: its agent's session id, or the folder it was claimed in. */
-export type MatchedBy = "session" | "cwd";
+/**
+ * How a lease was tied to the workspace: its agent's session id, or the folder it was claimed in. `opened`: Orca no
+ * longer reports its agent, but the device is still in this workspace's tab.
+ */
+export type MatchedBy = "session" | "cwd" | "opened";
 
 /** Whether taps in Orca's tab reach the device. `device-hub`: Xcode's Device Hub holds the simulator's input. */
 export type TabInput = "ready" | "device-hub";

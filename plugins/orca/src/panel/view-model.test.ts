@@ -127,6 +127,13 @@ describe("cards", () => {
 		expect(cards(ready([card({ matchedBy: "cwd" })]))[0]?.about).toBe("iOS · matched by folder");
 	});
 
+	test("one whose agent is gone can only be detached", () => {
+		const left = card({ matchedBy: "opened", tab: { kind: "open", input: "device-hub" } });
+		const [shown] = cards(ready([left]));
+		expect(shown?.about).toBe("iOS · its agent is gone");
+		expect(shown?.actions.map((action) => action.label)).toEqual(["Detach"]);
+	});
+
 	test("while one request runs every button waits, and a refusal stays on its card", () => {
 		const two = ready([card(), card({ leaseId: "l_2" })]);
 		const shown = cards(two, { busy: { leaseId: "l_1", kind: "open" }, errors: { l_2: "refused" } });

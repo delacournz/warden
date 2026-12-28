@@ -75,7 +75,7 @@ export function createDevices(deps: DevicesDeps): Devices {
 	let loaded: Promise<void> | undefined;
 	let failures = 0;
 	let tabsCheckedAt = 0;
-	/** Lease ids whose tab the person closed in Orca. Still watched: Orca can attach the device again by itself. */
+	/** Lease ids whose device is not in the tab: closed in Orca, or its attach went unanswered. Still watched: it can appear by itself. */
 	const closedInOrca = new Set<string>();
 
 	/** Changes run one at a time, so a check cannot detach what an open is attaching. */
@@ -118,7 +118,15 @@ export function createDevices(deps: DevicesDeps): Devices {
 		return matchLeases(leases, { path: workspace.path, allPaths, sessionIds }, deps.realpath);
 	}
 
-	function tabOf(lease: MatchedLease, workspaceId: string): DeviceTab {
+	/** Leases still in the workspace's tab though nothing ties them to it any more: only the panel can detach them. */
+	function leftInTab(leases: readonly AgentLease[], matched: readonly MatchedLease[], workspaceId: string) {
+		return leases.flatMap((lease): MatchedLease[] => {
+			if (matched.some((other) => other.leaseId === lease.leaseId)) return [];
+			return tabOf(lease, workspaceId).kind === "open" ? [{ ...lease, matchedBy: "opened" }] : [];
+		});
+	}
+
+	function tabOf(lease: AgentLease, workspaceId: string): DeviceTab {
 		const reason = unsupportedReason(lease);
 		if (reason) return { kind: "unsupported", reason };
 		const open = state.open.find((device) => device.leaseId === lease.leaseId && device.workspaceId === workspaceId);
@@ -234,6 +242,18 @@ export function createDevices(deps: DevicesDeps): Devices {
 		return lease ? ok({ lease, workspace: scope.data.workspace }) : NOT_LEASED;
 	}
 
+	/** Only a refusal means the device will not show up: a slow attach goes on in Orca, and must end with its lease. */
+	async function attachFailed(device: OpenDevice, before: OpenDevice[], unanswered: boolean): Promise<void> {
+		const { leaseId, deviceId, workspacePath } = device;
+		const rest = before.filter((other) => other.leaseId !== leaseId);
+		const now = await deps.orca.attachedDevices(workspacePath);
+		const inTab = now.success ? now.data.includes(deviceId) : undefined;
+		if (inTab === false && !unanswered) return update({ ...state, open: rest });
+		// Not known to be in the tab, unless it already was before this attach.
+		if (!inTab && rest.length === before.length) closedInOrca.add(leaseId);
+		await update({ ...state, open: [...rest, device] });
+	}
+
 	async function open(input: DeviceInput): Promise<OpenResult> {
 		const found = await leaseFor(input);
 		if (!found.success) return found;
@@ -244,18 +264,20 @@ export function createDevices(deps: DevicesDeps): Devices {
 		}
 
 		const before = state.open;
-		const others = before.filter((device) => device.workspaceId !== workspace.id);
 		const { leaseId, deviceId, platform, name, expiry } = lease;
+		// A device that is not in the tab is not replaced by this one, so it stays watched.
+		const others = before.filter(
+			(device) =>
+				device.leaseId !== leaseId && (device.workspaceId !== workspace.id || closedInOrca.has(device.leaseId))
+		);
 		const target = { deviceId, workspacePath: workspace.path };
 		const opened = { leaseId, platform, name, expiry, workspaceId: workspace.id, ...target, input: "ready" as const };
 		// Saved first: if the worker dies while Orca attaches, the next one still knows to detach.
 		await update({ ...state, open: [...others, opened] });
 		const attached = await deps.orca.attach(target);
 		if (!attached.success) {
-			const now = await deps.orca.attachedDevices(workspace.path);
-			const stillThere = now.success && now.data.includes(deviceId);
-			if (!stillThere) await update({ ...state, open: before.filter((device) => device.leaseId !== leaseId) });
-			return attached;
+			await attachFailed(opened, before, attached.unanswered);
+			return { success: false, error: attached.error };
 		}
 
 		closedInOrca.delete(leaseId);
@@ -283,7 +305,8 @@ export function createDevices(deps: DevicesDeps): Devices {
 		}
 		const listed = await deps.listLeases({ fresh: false });
 		if (!listed.success) return { kind: "problem", problem: listed.error };
-		const devices = (await match(listed.data, scope.data)).map(
+		const matched = await match(listed.data, scope.data);
+		const devices = [...matched, ...leftInTab(listed.data, matched, workspace.id)].map(
 			(lease): DeviceCard => ({
 				leaseId: lease.leaseId,
 				name: lease.name,

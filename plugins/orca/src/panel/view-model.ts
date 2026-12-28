@@ -69,6 +69,7 @@ function about(card: DeviceCard): string {
 		card.label,
 		card.host && `on ${card.host}`,
 		card.matchedBy === "cwd" && "matched by folder",
+		card.matchedBy === "opened" && "its agent is gone",
 	]
 		.filter(Boolean)
 		.join(" · ");
@@ -94,7 +95,7 @@ function statusOf({ tab, host }: DeviceCard, error: string | undefined): Status 
 	}
 }
 
-function actionsOf({ tab, leaseId }: DeviceCard, someOpen: boolean, busy: Busy | undefined): Action[] {
+function actionsOf({ tab, leaseId, matchedBy }: DeviceCard, someOpen: boolean, busy: Busy | undefined): Action[] {
 	const action = (kind: ActionKind, label: string, doing: string): Action => ({
 		kind,
 		label: busy?.leaseId === leaseId && busy.kind === kind ? doing : label,
@@ -107,7 +108,10 @@ function actionsOf({ tab, leaseId }: DeviceCard, someOpen: boolean, busy: Busy |
 			return [action("open", someOpen ? "Open instead" : "Open", "Opening…")];
 		case "open": {
 			const detach = action("close", "Detach", "Detaching…");
-			return tab.input === "device-hub" ? [action("open", "Check again", "Checking…"), detach] : [detach];
+			// Opening again needs a lease that is still this workspace's.
+			return tab.input === "device-hub" && matchedBy !== "opened"
+				? [action("open", "Check again", "Checking…"), detach]
+				: [detach];
 		}
 	}
 }
@@ -132,6 +136,21 @@ function noticeFor(devices: readonly DeviceCard[]): string | undefined {
 	const open = showable.find((device) => device.tab.kind === "open");
 	const effect = open ? `Opening another replaces ${open.name} in the emulator tab.` : "Opening another replaces it.";
 	return `A workspace shows one device at a time. ${effect}`;
+}
+
+/** What a view looks like apart from its clocks, which tick in place: while this is the same, no button is replaced. */
+export function layoutOf({ cards, ended, ...rest }: View): string {
+	return JSON.stringify({
+		...rest,
+		cards: cards.map(({ time: _, ...card }) => card),
+		ended: ended.map(({ text: _, ...device }) => device),
+	});
+}
+
+/** What a screen reader hears when it changes: messages and statuses, never the countdown. */
+export function spokenOf({ message, cards }: View): string {
+	const statuses = cards.flatMap(({ name, status }) => (status ? [`${name}: ${status.text}`] : []));
+	return [message?.title, message?.detail, ...statuses].filter(Boolean).join(" ");
 }
 
 /** Everything the panel shows, as data. */

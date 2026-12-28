@@ -250,6 +250,7 @@
       },
       "devDependencies": {
         "@delacour/warden-tsconfig": "workspace:*",
+        "happy-dom": "^21.0.4",
         "typescript": "^5.9.3",
       },
     },

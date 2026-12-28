@@ -10,10 +10,12 @@ const ATTACH_TIMEOUT_MS = 60_000;
 const TIMEOUT_MS = 15_000;
 
 export type TabTarget = { deviceId: string; workspacePath: string };
+/** `unanswered`: Orca was asked and gave no answer. It does not cancel an attach, so the device can still show up. */
+export type AttachResult = { success: true; data: null } | { success: false; error: DeviceError; unanswered: boolean };
 
 /** `orca emulator`, limited to what this plugin may do: no `--focus`, and never `shutdown`. */
 export type OrcaCli = {
-	attach(target: TabTarget): AsyncResult<null, DeviceError>;
+	attach(target: TabTarget): Promise<AttachResult>;
 	/** Stops Orca's helper for the device. The device stays booted; one that is not attached, or gone, is fine. */
 	detach(target: TabTarget): AsyncResult<null, DeviceError>;
 	attachedDevices(workspacePath: string): AsyncResult<string[], DeviceError>;
@@ -46,10 +48,11 @@ function parseJson(text: string): unknown {
 	}
 }
 
-type Failure = { success: false; error: DeviceError; orcaCode?: string };
-const failed = (message: string, orcaCode?: string): Failure => ({
+type Failure = { success: false; error: DeviceError; unanswered: boolean; orcaCode?: string };
+const failed = (message: string, unanswered: boolean, orcaCode?: string): Failure => ({
 	success: false,
 	error: { code: "orca-failed", message },
+	unanswered,
 	...(orcaCode ? { orcaCode } : {}),
 });
 
@@ -65,13 +68,16 @@ export function createOrcaCli(deps: {
 		timeoutMs: number
 	): Promise<{ success: true; data: T } | Failure> {
 		const orca = deps.orca();
-		if (!orca) return { success: false, error: { code: "no-orca", message: "The orca CLI was not found." } };
+		if (!orca) {
+			return { success: false, error: { code: "no-orca", message: "The orca CLI was not found." }, unanswered: false };
+		}
 		const { stdout, stderr } = await deps.exec([orca, "emulator", ...args, "--json"], { env: deps.env, timeoutMs });
 		const answer = parseJson(stdout);
 		const parsed = schema.safeParse(answer);
 		if (parsed.success) return ok(parsed.data);
 		const refusal = refusalSchema.safeParse(answer).data?.error;
-		return refusal ? failed(refusal.message, refusal.code) : failed(stderr.trim() || `orca emulator ${args[0]} failed`);
+		if (refusal) return failed(refusal.message, false, refusal.code);
+		return failed(stderr.trim() || `orca emulator ${args[0]} failed`, answer === undefined);
 	}
 
 	const done = (result: { success: true } | Failure) =>
@@ -79,8 +85,10 @@ export function createOrcaCli(deps: {
 	const at = (workspacePath: string) => ["--worktree", `path:${workspacePath}`];
 
 	return {
-		attach: async ({ deviceId, workspacePath }) =>
-			done(await run(["attach", deviceId, ...at(workspacePath)], attachSchema, ATTACH_TIMEOUT_MS)),
+		attach: async ({ deviceId, workspacePath }) => {
+			const result = await run(["attach", deviceId, ...at(workspacePath)], attachSchema, ATTACH_TIMEOUT_MS);
+			return result.success ? ok(null) : { success: false, error: result.error, unanswered: result.unanswered };
+		},
 		detach: async ({ deviceId, workspacePath }) =>
 			done(await run(["kill", "--device", deviceId, ...at(workspacePath)], okSchema, TIMEOUT_MS)),
 		attachedDevices: async (workspacePath) => {
