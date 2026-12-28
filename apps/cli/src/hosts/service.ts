@@ -80,7 +80,7 @@ function xml(text: string): string {
 const str = (value: string, indent: string) => `${indent}<string>${xml(value)}</string>`;
 
 /**
- * Seconds from SIGTERM to SIGKILL. The uplink exits at once unless an update is being installed, which it finishes first;
+ * Seconds from SIGTERM to SIGKILL. The uplink exits within seconds unless an update is being installed, which it finishes first;
  * launchd's default (about 5 s for an agent) would cut the package manager off halfway.
  */
 const EXIT_TIMEOUT_S = 120;

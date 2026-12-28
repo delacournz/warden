@@ -126,6 +126,9 @@ export function uplinkUrl(relayUrl: string): string {
 	return `${relayUrl.replace(/\/+$/, "")}/v1/hosts/uplink`;
 }
 
+/** How long a stopped uplink waits for the relay to answer its close. */
+const STOP_GRACE_MS = 2_000;
+
 /** How one connection ended: the relay's close code, or a relay too old to talk to. */
 export type UplinkEnd = { kind: "closed"; code: number } | { kind: "old-relay"; proto: number };
 
@@ -266,11 +269,32 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		void channels.get(data.ch)?.write(data.payload);
 	};
 
-	const onAbort = () => socket.close(1000, "stopped");
-	o.signal?.addEventListener("abort", onAbort, { once: true });
 	return new Promise((resolve) => {
+		let done = false;
+		let cancelGrace: (() => void) | undefined;
+		const finish = (code: number) => {
+			if (done) return;
+			done = true;
+			open = false;
+			cancelGrace?.();
+			cancelStat?.();
+			cancelStat = undefined;
+			o.signal?.removeEventListener("abort", onAbort);
+			direct?.close();
+			updater?.disconnected();
+			table.endAll();
+			channels.clear();
+			resolve(ending ?? { kind: "closed", code });
+		};
+		const onAbort = () => {
+			// before `close`, which may answer at once; a relay that is gone never does
+			cancelGrace = schedule(() => finish(1000), STOP_GRACE_MS);
+			socket.close(1000, "stopped");
+		};
+		o.signal?.addEventListener("abort", onAbort, { once: true });
 		socket.on({
 			open: () => {
+				if (done) return;
 				open = true;
 				o.log?.(`uplink to ${new URL(o.relayUrl).host} open`);
 				control({
@@ -284,20 +308,11 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 				void beat();
 			},
 			message: (data) => {
+				if (done) return;
 				if (typeof data === "string") onText(data);
 				else onBinary(data);
 			},
-			close: (code) => {
-				open = false;
-				cancelStat?.();
-				cancelStat = undefined;
-				o.signal?.removeEventListener("abort", onAbort);
-				direct?.close();
-				updater?.disconnected();
-				table.endAll();
-				channels.clear();
-				resolve(ending ?? { kind: "closed", code });
-			},
+			close: finish,
 		});
 	});
 }
@@ -329,6 +344,14 @@ const MAX_DELAY_MS = 30_000;
 /** up this long, the next drop starts the backoff over */
 const STABLE_MS = 60_000;
 
+/** Resolves when `signal` aborts; never without one. */
+function aborted(signal: AbortSignal | undefined): Promise<void> {
+	return new Promise((resolve) => {
+		if (signal?.aborted) resolve();
+		else signal?.addEventListener("abort", () => resolve(), { once: true });
+	});
+}
+
 /**
  * Redial until aborted, a final close code or a relay too old to talk to. Backoff doubles from 1 s to 30 s, each
  * wait jittered ±25 % (never above 30 s), so runners that dropped together do not redial together.
@@ -340,6 +363,7 @@ export async function runUplink(
 	const random = o.random ?? Math.random;
 	const stopped = () => o.signal?.aborted === true;
 	const now = o.now ?? Date.now;
+	const stop = aborted(o.signal);
 	let delay = FIRST_DELAY_MS;
 	for (;;) {
 		const started = now();
@@ -359,7 +383,7 @@ export async function runUplink(
 		const r = Math.min(Math.max(random(), 0), 1);
 		const wait = Math.min(MAX_DELAY_MS, Math.round(delay * (0.75 + 0.5 * r)));
 		o.log?.(`uplink dropped (${end.code}); again in ${Math.round(wait / 1000)}s`);
-		await sleep(wait);
+		await Promise.race([sleep(wait), stop]);
 		if (stopped()) return { kind: "stopped" };
 		delay = Math.min(delay * 2, MAX_DELAY_MS);
 	}

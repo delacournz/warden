@@ -660,6 +660,50 @@ describe("runUplink", () => {
 		expect(slept[1]).toBeGreaterThan(slept[0] ?? 0);
 	});
 
+	test("a stop during the wait to redial ends the run at once", async () => {
+		const sock = fakeSocket();
+		const stop = new AbortController();
+		const waiting = Promise.withResolvers<void>();
+		const run = runUplink({
+			...harness().options,
+			connect: () => sock.socket,
+			sleep: () => {
+				waiting.resolve();
+				return new Promise<void>(() => undefined);
+			},
+			signal: stop.signal,
+		});
+		sock.relayClose(1006);
+		await waiting.promise;
+		stop.abort();
+		expect(await run).toEqual({ kind: "stopped" });
+	});
+
+	test("a stop does not wait for a relay that never answers the close; frames after it are ignored", async () => {
+		const sock = fakeSocket();
+		const stop = new AbortController();
+		const h = harness({ signal: stop.signal, connect: () => ({ ...sock.socket, close: () => undefined }) });
+		sock.open();
+		await flush();
+		stop.abort();
+		const grace = h.clock.pending().at(-1);
+		expect(grace?.ms).toBe(2_000);
+		grace?.fn();
+		expect(await h.done).toEqual({ kind: "closed", code: 1000 });
+		sock.control({ t: "open", ch: 5, cmd: ["ls"], owner: alice });
+		expect(h.stub.procs).toHaveLength(0);
+	});
+
+	test("a relay that answers the close leaves no timer behind", async () => {
+		const stop = new AbortController();
+		const h = harness({ signal: stop.signal });
+		h.open();
+		await flush();
+		stop.abort();
+		await h.done;
+		expect(h.clock.pending()).toEqual([]);
+	});
+
 	test("proto 1 relay ends the run", async () => {
 		const sock = fakeSocket();
 		const run = runUplink({ ...harness().options, connect: () => sock.socket, sleep: async () => undefined });
