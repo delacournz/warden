@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getHost, putHost } from "@delacour/warden-core/hosts/registry";
+import { getHost, type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
+import { startFakeHostsApi, startFakeRelay } from "../hosts/relay.testing";
+import { sshArgv } from "../hosts/ssh";
 import { type TestContext, testContext } from "../testing";
 
 /**
@@ -124,5 +126,79 @@ describe("warden __relay-dial and Tailscale-only runners", () => {
 		expect((await h.run()).code).toBe(4);
 		expect(h.calls.map((c) => c.path)).toEqual(["/v1/hosts/h1/direct-tickets", "/v1/hosts/h1/dial"]);
 		expect(h.network()).toBeUndefined();
+	}, 20_000);
+});
+
+describe("warden __relay-dial and a host record whose runner is gone", () => {
+	const listed = (id: string, name: string) => ({
+		id,
+		name,
+		status: "online",
+		policy: { maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false },
+		version: null,
+	});
+
+	/** `warden ls` on `mini`, recorded for `h-old`, on a relay that only knows `h-new`; `argv` is what a claim runs. */
+	async function dialGone(o: { runners: unknown[]; relayUrl: boolean; organization?: string; activeOrg?: string }) {
+		const relay = startFakeRelay({ hostToken: "host-token", userToken: "user-token", hostId: "h-new" });
+		const api = startFakeHostsApi({ userToken: "user-token", hosts: () => o.runners });
+		const ctx = testContext([]);
+		cleanups.push(() => {
+			relay.stop();
+			api.stop();
+			ctx.cleanup();
+		});
+		const host: HostRecord = {
+			name: "mini",
+			ssh: { hostname: "relay" },
+			relay: {
+				apiUrl: api.url,
+				hostId: "h-old",
+				...(o.relayUrl ? { relayUrl: relay.relayUrl } : {}),
+				...(o.organization ? { organization: o.organization } : {}),
+			},
+			addedAt: 1,
+		};
+		putHost(ctx.db, host);
+		const home = wardenHome(ctx.env);
+		const proc = Bun.spawn(sshArgv(host, ["warden", "ls"], { home, dialer: [process.execPath, CLI] }), {
+			env: {
+				HOME: home,
+				WARDEN_HOME: home,
+				PATH: "/usr/bin:/bin",
+				WARDEN_API_URL: api.url,
+				WARDEN_TOKEN: "user-token",
+				...(o.activeOrg ? { WARDEN_ORG: o.activeOrg } : {}),
+				WARDEN_TELEMETRY_DISABLED: "1",
+				DO_NOT_TRACK: "1",
+			},
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const [code, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+		return { code, stderr, dials: relay.dials, kept: getHost(ctx.db, "mini")?.relay?.hostId };
+	}
+
+	for (const relayUrl of [true, false]) {
+		test(`a new runner has the name (record ${relayUrl ? "with" : "without"} a relay address): the cause and the fix, nothing dialled or moved`, async () => {
+			const r = await dialGone({ runners: [listed("h-new", "mini")], relayUrl });
+			expect(r.code).toBe(255);
+			expect(r.stderr).toStartWith("relay[stale-record]: the runner this host record points to is gone");
+			expect(r.stderr).toContain("run warden host rm mini, then try again");
+			expect(r.dials).toEqual([]);
+			expect(r.kept).toBe("h-old");
+		}, 20_000);
+	}
+
+	test("a record of another organization than the one in use: the retry is told which", async () => {
+		const o = { runners: [listed("h-new", "mini")], relayUrl: true, organization: "org-1" };
+		expect((await dialGone({ ...o, activeOrg: "org-2" })).stderr).toContain("try again with WARDEN_ORG=org-1 set");
+		expect((await dialGone({ ...o, activeOrg: "org-1" })).stderr).not.toContain("WARDEN_ORG");
+	}, 20_000);
+
+	test("the runner is still listed: the plain no-access line", async () => {
+		const r = await dialGone({ runners: [listed("h-old", "mini")], relayUrl: true });
+		expect(r.stderr).toBe("relay[no-access]: no such runner, or you do not have access\n");
 	}, 20_000);
 });

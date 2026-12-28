@@ -5,7 +5,8 @@
 #
 # The golden simulator of `profile` is built before the runner goes online (measured 7 to 10 minutes on a hosted
 # runner), so the first claim does not wait for it. Left to the first claim, that claim waits those minutes on a Mac whose
-# CoreSimulator is at its slowest. Empty `profile` = skip it.
+# CoreSimulator is at its slowest. `profile` `none` = skip it (an empty value does not: `gh workflow run -f profile=`
+# arrives as the default).
 #
 # It is kept in the Actions cache under the e2e action's key and path, so a golden either workflow saved from the default
 # branch serves both: a hit restores and imports in about 40 s. It is saved before the runner goes online, so nothing
@@ -47,7 +48,7 @@ on:
         description: "runs-on label for the runner, e.g. xcode-27"
         default: macos-15
       profile:
-        description: "iOS profile whose golden simulator is built before the runner goes online (empty = none)"
+        description: "iOS profile whose golden simulator is built before the runner goes online (`none` = build nothing)"
         default: iphone-17
 
 permissions:
@@ -155,7 +156,7 @@ jobs:
       # holds the two together. No key (every step below that needs one is skipped) = no cache, never a failed job.
       - name: Key the golden cache
         id: golden-key
-        if: inputs.profile != ''
+        if: inputs.profile != 'none' && inputs.profile != ''
         run: |
           name="$(warden golden key --profile "$GOLDEN_PROFILE" 2>/dev/null || true)"
           case "$name" in
@@ -194,7 +195,7 @@ jobs:
 
       # Reuses an imported golden. Offline until this is done: `minutes` counts from the moment the runner is online
       - name: Build the golden simulator
-        if: inputs.profile != ''
+        if: inputs.profile != 'none' && inputs.profile != ''
         run: |
           start="$(date +%s)"
           if warden golden ensure --profile "$GOLDEN_PROFILE" >"$RUNNER_TEMP/golden.log" 2>&1; then

@@ -185,6 +185,7 @@ What a member sees on the laptop, and what an owner finds on the Mac. A member g
 | `the runner is offline: start it again on that Mac (warden host service start), or pick another with warden host ls` (exit 12) | The runner's service is not connected to the relay: the Mac is asleep, off, logged out, or the service stopped | On the Mac: `warden host doctor`, then `warden host service start`. Or `--host auto` |
 | `the runner is paused by an organization admin: …` (exit 12) | An owner or admin paused it | Ask them to resume it, or pick another runner |
 | `no such runner, or you do not have access` (exit 15) | No runner by that name in your organization, it was removed, or you are not one of the members allowed to use it. These look the same on purpose | `warden host ls` for the ones you can use; ask an owner or admin for access |
+| `the runner this host record points to is gone (removed, or you no longer have access)…` (exit 15) | This laptop recorded a runner that has since been removed. A runner enrolled again under the same name is a new one, and warden does not switch to it on its own | `warden host rm <name>`, then run the command again. When several runners share the name: `warden host add <name> --cloud --host-id <id>`. If the runner still exists, ask an owner or admin for access |
 | `your session has expired: run warden login` (exit 13) | Your `warden login` session ended | `warden login` |
 | `the relay is restarting (1012): try again in a moment (retryable)` (exit 12) | warden's relay restarted. warden already dialled once more after 3 seconds, unless the command had printed output or been sent input. You also see this when the runner had not reconnected by that second try | Run it again |
 | `cannot reach the relay (…): check the network and try again (retryable)` (exit 12) | This laptop could not connect to the relay. A claim tries three times | Check the network |
@@ -221,7 +222,7 @@ The service stops for good after any message on the Mac above (so launchd does n
 
 ## Cost and license
 
-The runner itself is free: warden does not charge for enrolling or using your own Mac. Live video that warden relays for you (when two machines find no direct path) is billed per GB from your organization's credit (see [pricing](/pricing)). You are responsible for the Apple license terms that cover the Mac and the software on it; the **Exclusive** limit is there if you need the runner used by one person at a time.
+The runner itself is free: warden does not charge for enrolling or using your own Mac. Its live video is free too, including when warden relays it because two machines find no direct path. You are responsible for the Apple license terms that cover the Mac and the software on it; the **Exclusive** limit is there if you need the runner used by one person at a time.
 
 ## Add a host over ssh
 
