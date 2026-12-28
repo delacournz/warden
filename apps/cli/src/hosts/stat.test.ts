@@ -206,6 +206,31 @@ describe("buildStat", () => {
 	});
 });
 
+describe("memberDevices", () => {
+	test("the devices members hold, as the device cap counts them: not this Mac's own, an ssh laptop's or an ended lease", async () => {
+		ctx = fakeHost(["--json"]);
+		const input = await readStatInput(ctx, resolveOwner(ctx), NO_READING, () => true);
+		const held = (id: string, owner: Owner, heartbeatAt = NOW): Lease => ({
+			id,
+			resource: { kind: "device", platform: "ios", id, name: id },
+			owner,
+			acquiredAt: heartbeatAt,
+			heartbeatAt,
+			ttlMs: 60_000,
+		});
+		const member = hostOwnerFromRelay({ machineId: "m1", user: "user-a", org: "org-1" });
+		const leases = [
+			held("a", member),
+			held("b", agent),
+			held("c", { kind: "host", machineId: "m2", user: "user-b" }),
+			held("d", member, NOW - 10 * 60_000),
+		];
+		const stat = buildStat({ ...input, leases, pidAlive: () => false });
+		expect(stat.memberDevices).toBe(1);
+		expect(buildStat({ ...input, leases: [] }).memberDevices).toBe(0);
+	});
+});
+
 describe("activeOwners", () => {
 	const device = (id: string): Resource => ({ kind: "device", platform: "ios", id, name: id });
 	const lease = (owner: Owner, resource: Resource, heartbeatAt = NOW): Lease => ({
