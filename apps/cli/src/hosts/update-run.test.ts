@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStore } from "@delacour/warden-core/store";
 import type { Owner } from "@delacour/warden-core/types";
@@ -55,11 +57,27 @@ describe("macInUse", () => {
 });
 
 describe("uplinkPreflight", () => {
-	test("an enrolled Mac passes, and the store is left as it was: not migrated, nothing written", () => {
+	const storeVersion = (c: TestContext) =>
+		c.db.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+
+	test("an enrolled Mac passes", () => {
+		expect(uplinkPreflight(ctx(), hostToken)).toBe(0);
+	});
+
+	test("a store this version cannot migrate fails, on a copy: the running version's own is left as it was", () => {
 		const c = ctx();
+		// the tables of the newest schema are there already, so migrating from 1 fails
 		c.db.db.exec("PRAGMA user_version = 1");
-		expect(uplinkPreflight(c, hostToken)).toBe(0);
-		expect(c.db.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(1);
+		expect(uplinkPreflight(c, hostToken)).toBe(1);
+		expect(c.stderr.join("\n")).toContain("preflight");
+		expect(storeVersion(c)).toBe(1);
+	});
+
+	test("leaves no copy of the store behind", () => {
+		const left = () => readdirSync(tmpdir()).filter((name) => name.startsWith("warden-preflight-"));
+		const before = left();
+		uplinkPreflight(ctx(), hostToken);
+		expect(left()).toEqual(before);
 	});
 
 	test("not enrolled, or no credential: exit 1, and the credential is never printed", () => {

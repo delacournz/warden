@@ -1,7 +1,9 @@
 import { Database } from "bun:sqlite";
+import { mkdtempSync, rmdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
-import { type Store, wardenHome } from "@delacour/warden-core/store";
+import { openStore, type Store, wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { sanitizeLine } from "../dev-tui/ansi";
@@ -103,9 +105,25 @@ export function uplinkUpdater(ctx: CommandContext, o: { relayUrl: string; restar
 }
 
 /**
+ * Open (and so migrate) a copy of the store with this version. One that cannot would crash before the uplink counts its
+ * start, over and over, where no rollback reaches it.
+ */
+function tryMigration(db: Database): void {
+	const dir = mkdtempSync(join(tmpdir(), "warden-preflight-"));
+	const copy = join(dir, "warden.db");
+	try {
+		db.query("VACUUM INTO ?").run(copy);
+		openStore(copy).close();
+	} finally {
+		for (const suffix of ["", "-wal", "-shm"]) rmSync(`${copy}${suffix}`, { force: true });
+		rmdirSync(dir);
+	}
+}
+
+/**
  * `warden host uplink --preflight`, hidden: what a new version is asked before it replaces the running one. Can it
- * start here, read this Mac's enrollment and its credential? It reads the store read-only, since opening it as usual
- * migrates it under the running version, and never dials: a second uplink would close the live one.
+ * start here, read this Mac's enrollment and its credential, and migrate its store? The store itself is only read, since
+ * opening it as usual migrates it under the running version. It never dials: a second uplink would close the live one.
  */
 export function uplinkPreflight(ctx: CommandContext, token: (file: string) => Result<string>): number {
 	const checked = ((): Result<void> => {
@@ -118,7 +136,9 @@ export function uplinkPreflight(ctx: CommandContext, token: (file: string) => Re
 			const relay = validateRelayUrl(enrollment.relayUrl);
 			if (!relay.success) return relay;
 			const credential = token(enrollment.tokenFile);
-			return credential.success ? ok(undefined) : credential;
+			if (!credential.success) return credential;
+			tryMigration(db);
+			return ok(undefined);
 		} catch (e) {
 			return err(e instanceof Error ? e.message : String(e));
 		} finally {
