@@ -207,11 +207,15 @@ export async function startService(s: ServiceEnv): Promise<Result<ServiceState>>
 	return ok(await startedStatus(s));
 }
 
+/** `bootout`'s "Operation now in progress": launchd has taken the job out and is still ending its process. */
+const BOOTOUT_IN_PROGRESS = 36;
+
 /** Boot the agent out of the GUI session. It comes back at the next login while the plist stays installed. */
 export async function stopService(s: ServiceEnv): Promise<Result<ServiceState>> {
 	const out = await s.exec(["launchctl", "bootout", target(s.uid)]);
 	const notLoaded = out.exitCode === 3 || out.exitCode === 113 || /No such process|Could not find/i.test(out.stderr);
-	if (out.exitCode !== 0 && !notLoaded) return err(launchctlError("bootout", out));
+	if (out.exitCode !== 0 && out.exitCode !== BOOTOUT_IN_PROGRESS && !notLoaded)
+		return err(launchctlError("bootout", out));
 	return ok(existsSync(servicePaths(s.env).plist) ? { kind: "not-loaded" } : { kind: "not-installed" });
 }
 

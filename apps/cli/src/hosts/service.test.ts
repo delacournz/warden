@@ -150,14 +150,17 @@ describe("service lifecycle", () => {
 	});
 
 	/** launchd with the job loaded: `bootstrap` is refused until `bootout`, and `exiting` more times after it. */
-	function loadedLaunchd(exiting: number) {
+	function loadedLaunchd(exiting: number, bootoutExit = 0) {
 		const verbs: string[] = [];
 		let loaded = true;
 		let left = exiting;
 		const exec: ServiceEnv["exec"] = async (cmd) => {
 			const verb = cmd[1] ?? "";
 			verbs.push(verb);
-			if (verb === "bootout") loaded = false;
+			if (verb === "bootout") {
+				loaded = false;
+				return { exitCode: bootoutExit, stdout: "", stderr: "" };
+			}
 			if (verb === "bootstrap" && (loaded || left-- > 0)) {
 				return { exitCode: 5, stdout: "", stderr: "Bootstrap failed: 5: Input/output error" };
 			}
@@ -177,6 +180,18 @@ describe("service lifecycle", () => {
 		expect(await startService({ ...s, exec, sleep })).toEqual({ success: true, data: { kind: "running", pid: 9 } });
 		expect(verbs).toEqual(["bootstrap", "print", "bootout", "bootstrap", "bootstrap", "bootstrap", "print"]);
 		expect(waits).toBe(2);
+	});
+
+	test("bootout exits 36 while the old process is still ending: start waits for it, stop is done", async () => {
+		const s = env();
+		installService(s, SELF);
+		const { exec, verbs } = loadedLaunchd(3, 36);
+		expect(await startService({ ...s, exec, sleep: async () => {} })).toEqual({
+			success: true,
+			data: { kind: "running", pid: 9 },
+		});
+		expect(verbs.filter((verb) => verb === "bootstrap")).toHaveLength(5);
+		expect(await stopService({ ...s, exec })).toEqual({ success: true, data: { kind: "not-loaded" } });
 	});
 
 	test("start says so when the old process never goes away", async () => {
