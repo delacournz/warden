@@ -43,7 +43,7 @@ Example GitHub Actions workflow (macOS runner, userspace tailscaled, `TS_AUTHKEY
 | `<mac> is stopping: getting another Warden Mac` | nobody named the host: one other Mac is asked for and waited for, once. Nothing to do |
 | `<mac>: this Warden Mac is stopping and takes no new claims: …`, exit 7 | you named it: use `--host auto` |
 | `<mac> did not start: <why>`, exit 7 | the server's reason; claim again once, then tell the person |
-| exit 7 with the runners' reasons and the server's words | Warden Macs are not offered to this organization now |
+| exit 7 with the runners' reasons and the server's words | Warden Macs are not offered to this organization now (`--host auto` / `cloud`). `ios --remote` leases a hosted simulator instead (cloud.md) |
 
 `cloud` and `auto` are reserved: `host add` refuses them.
 
@@ -53,7 +53,7 @@ Example GitHub Actions workflow (macOS runner, userspace tailscaled, `TS_AUTHKEY
 |---|---|---|
 | not signed in | exit 15 `HOST_UNKNOWN`; the hint says `warden login` and names hosts already added | offers to sign in, then claims |
 | signed in, in no organization | exit 15 `HOST_UNKNOWN`; the hint says `warden org create <name>` | the same |
-| the organization has no runner you can use, and no Warden Mac to be had | exit 7 `NO_CAPACITY` (`capacityReason` `no-runner`); the hint has the add-runner link, `--host <name>` for each Mac already added over ssh, and, when the server has no Warden Macs and the organization can rent a hosted simulator, `--remote` with its price | a menu: use a Mac already added over ssh, set up a Mac (opens the page, prints the steps, waits up to 20 min for the runner saying why it still waits, then claims) or rent a hosted simulator |
+| the organization has no runner you can use, and no Warden Mac to be had | exit 7 `NO_CAPACITY` (`capacityReason` `no-runner`); the hint has the add-runner link, `--host <name>` for each Mac already added over ssh, and, when the organization can rent a hosted simulator, `--remote` with its price | a menu: use a Mac already added over ssh, set up a Mac (opens the page, prints the steps, waits up to 20 min for the runner saying why it still waits, then claims) or rent a hosted simulator |
 | runners exist, none can take it | exit 7, why for each runner | the same |
 
 A repeated `--idempotency-key` goes back to the runner that holds its lease (also with `--host auto`, `--host cloud` and `ios --remote`: no other Mac is started), so it never leases a second device while the first is held. A hosted simulator is offered only for one device, and never started unless a person picks it. As an agent, pass the hint on and ask.

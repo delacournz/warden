@@ -463,12 +463,74 @@ describe("no Mac to be had", () => {
 		});
 	}
 
-	test("not offered on Linux at a terminal: setting up a runner is still on the menu, renting is not", async () => {
-		const s = setup(["ios"], { os: "linux", ui: { select: [undefined] } });
-		s.server.acquire = [refusal(409, "POOL_DISABLED")];
-		expect(await s.run()).toBe(1);
-		expect(s.offered).toEqual(["Set up a Mac as a runner"]);
-	});
+	const NOT_HAD = [
+		["404", []],
+		["REMOTE_NOT_READY", [refusal(409, "REMOTE_NOT_READY")]],
+		["POOL_DISABLED", [refusal(409, "POOL_DISABLED")]],
+		["MACS_UNAVAILABLE", [refusal(503, "MACS_UNAVAILABLE")]],
+		["RELAY_NOT_CONFIGURED", [refusal(503, "RELAY_NOT_CONFIGURED")]],
+	] as const;
+	const FALLBACK = "no Warden Mac is available: using a hosted simulator";
+
+	for (const [code, acquire] of NOT_HAD) {
+		const world = (flags: string[], opts: Opts = {}) => {
+			const s = setup(["ios", ...flags], opts);
+			s.server.acquire = [...acquire];
+			return s;
+		};
+
+		test(`${code}, --remote: the hosted simulator, today's JSON, one line on stderr`, async () => {
+			for (const hosts of [[], [runnerRow("mini", { status: "offline" })]]) {
+				const s = world(["--remote", "--json", "--profile", "iphone-17"]);
+				s.server.hosts = hosts;
+				expect(await s.run()).toBe(0);
+				expect(JSON.parse(s.ctx.stdout.join(""))).toEqual({
+					leases: [
+						{
+							leaseId: expect.any(String),
+							remote: true,
+							remoteId: "rd1",
+							platform: "ios",
+							name: "iphone-17",
+							action: "remote",
+						},
+					],
+					remoteIds: ["rd1"],
+					via: "session",
+				});
+				expect(s.ctx.stderr.filter((l) => l.includes("Warden Mac"))).toEqual([expect.stringContaining(FALLBACK)]);
+				expect(s.dialled).toEqual([]);
+			}
+		});
+
+		test(`${code}, --remote: no credit for the hosted simulator exits 1 as today`, async () => {
+			const s = world(["--remote", "--json"]);
+			s.server.createError = refusal(402, "CREDITS_EXHAUSTED", { billingUrl: BILLING });
+			expect(await s.run()).toBe(1);
+			expect(s.failure()).toMatchObject({ code: "credits_exhausted", billingUrl: BILLING });
+		});
+
+		test(`${code}, --host cloud: fails with exit 7 and leases nothing`, async () => {
+			const s = world(["--host", "cloud", "--json"]);
+			expect(await s.run()).toBe(7);
+			expect(s.failure().message).toContain(code === "404" ? "no Warden Macs" : `the server says ${code}`);
+			expect(s.err()).not.toContain(FALLBACK);
+			expect(s.server.devices.size).toBe(0);
+		});
+
+		test(`${code}, no flag on Linux: the menu and the hint offer to rent one`, async () => {
+			const menu = world([], { os: "linux", ui: { select: [undefined] } });
+			expect(await menu.run()).toBe(1);
+			expect(menu.offered).toEqual(["Set up a Mac as a runner", "Rent a hosted simulator now"]);
+			const picked = world([], { os: "linux", ui: { select: ["remote"] } });
+			expect(await picked.run()).toBe(0);
+			expect(picked.server.devices.size).toBe(1);
+			const agent = world(["--json"], { os: "linux" });
+			expect(await agent.run()).toBe(7);
+			expect(agent.failure().hint).toContain("warden claim ios --remote");
+			expect(agent.server.devices.size).toBe(0);
+		});
+	}
 });
 
 test("cloud is a reserved host name", async () => {

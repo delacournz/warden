@@ -77,7 +77,7 @@ On Linux and in WSL2, `warden claim ios` does this without `--host`, because iOS
 
 - **Use a Mac you added over ssh**, one entry for each.
 - **Set up a Mac as a runner.** warden opens the page that makes the enrollment code, prints the steps for the Mac and waits up to 20 minutes for the runner to come online, then claims on it. Only an owner or admin can make the code.
-- **Rent a hosted simulator now**, on a server that has no Warden Macs, when your organization can start one. The price is shown first, and nothing is rented unless you pick it.
+- **Rent a hosted simulator now**, when your organization can start one. The price is shown first, and nothing is rented unless you pick it.
 
 With `--json` or without a terminal it never asks: it exits 15 (not signed in) or 7 (no runner), and the hint says what to do. `warden ui open --claim` with nothing leased claims the same way, and never asks. `run`, `batch`, `e2e` and `dev` still need `--host`.
 

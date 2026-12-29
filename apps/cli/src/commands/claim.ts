@@ -107,7 +107,7 @@ function viewConflict(opts: ClaimOpts, routed: boolean, remoteIos: boolean): str
 }
 
 /**
- * `claim ios --remote`: as `--host auto`. Only a server with no Warden Macs at all still leases a hosted device for it.
+ * `claim ios --remote`: as `--host auto`. Where no Warden Mac is offered it leases a hosted simulator, as it did before there were any.
  */
 async function remoteIosRoute(ctx: CommandContext, waitMs: number | undefined): Promise<Route> {
 	const [{ acquireHost, replaceMac }, { reportAutoHostFailure }] = await Promise.all([
@@ -119,7 +119,10 @@ async function remoteIosRoute(ctx: CommandContext, waitMs: number | undefined): 
 		if (got.data.note !== undefined) note(ctx, got.data.note);
 		return { kind: "host", name: got.data.host.name, picked: { replace: replaceMac(ctx, { waitMs }) } };
 	}
-	if (got.error.macs === "absent") return { kind: "remote" };
+	if (got.error.notOffered) {
+		note(ctx, "no Warden Mac is available: using a hosted simulator");
+		return { kind: "remote" };
+	}
 	return { kind: "failed", code: reportAutoHostFailure(ctx, "claim", got.error) };
 }
 

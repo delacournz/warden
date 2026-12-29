@@ -26,8 +26,11 @@ import { acquireMac, type MacError } from "./warden-mac";
  * first. Every command that claims on a host comes through here, so they all pick, wait and fail alike.
  */
 
-/** `absent`: this server has no Warden Macs, so whatever a claim did before they existed is still its answer. */
-export type AcquireError = AutoHostError & { macs?: "absent" };
+/**
+ * `notOffered`: no Warden Mac is to be had here (the server has none, or not for this organization now), so whatever a
+ * claim did before they existed is still its answer.
+ */
+export type AcquireError = AutoHostError & { notOffered?: true };
 
 export type AcquireOptions = {
 	/** how long a Warden Mac may take to start (`--wait`, 0 for `--no-wait`); undefined = `MAC_WAIT_MS` */
@@ -51,8 +54,6 @@ function macFailure({ kind, message, billingUrl }: MacError): AcquireError {
 			return { message, why: "mac", ...link };
 		case "session":
 			return { message, why: "session", code: "HOST_UNKNOWN" };
-		case "absent":
-			return { message, why: "mac", code: "NO_CAPACITY", macs: "absent" };
 		default:
 			return { message, why: "mac", code: "NO_CAPACITY" };
 	}
@@ -101,8 +102,8 @@ async function autoHost(
 	const mac = await acquireMac(ctx, authed.data, waitMs);
 	if (!mac.success) {
 		if (!leavesItToRunners(mac.error.kind)) return failed(macFailure(mac.error));
-		if (mac.error.kind === "absent") return failed({ ...own.error, macs: "absent" });
-		return failed({ ...own.error, message: `${message}; ${mac.error.message}` });
+		const said = mac.error.kind === "absent" ? message : `${message}; ${mac.error.message}`;
+		return failed({ ...own.error, message: said, notOffered: true });
 	}
 	const recorded = await recordMac(ctx, mac.data, authed.data);
 	return recorded.success ? recorded : failed({ message: recorded.error, why: "unusable" });

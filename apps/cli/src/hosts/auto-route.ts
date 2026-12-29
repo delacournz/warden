@@ -14,7 +14,7 @@ import { type AutoHostError, type ResolvedHost, reportAutoHostFailure, resolveAu
 /**
  * `warden claim ios` on a machine that cannot run iOS simulators (Linux, WSL2, Windows): the claim goes to one of the
  * organization's runners with no `--host`, else to a Warden Mac. What is missing is offered at a terminal (sign in, set
- * up a runner, rent a hosted simulator where there are no Warden Macs) and the claim then carries on; without one it is
+ * up a runner, rent a hosted simulator where no Warden Mac is to be had) and the claim then carries on; without one it is
  * a coded failure whose hint names the ways on.
  */
 
@@ -91,7 +91,7 @@ async function routeSignedIn(ctx: CommandContext, ask: boolean, opts: RouteOpts)
 		return unknownRunner(ctx, `${NEEDS_MAC}, and you are in no organization yet`, [create, ...sshHostHint(ctx)]);
 	}
 	if (found.error.why !== "no-runners") return failedRoute(ctx, found.error);
-	const options = await setupOptions(ctx, opts.count, found.error.macs === "absent");
+	const options = await setupOptions(ctx, opts.count, found.error.notOffered === true);
 	if (!ask) return reportNoRunner(ctx, options);
 	const hosts = sshHosts(ctx).map((name) => ({ value: `host:${name}` as const, name }));
 	const choices: Choice<"setup" | "remote" | `host:${string}`>[] = [
