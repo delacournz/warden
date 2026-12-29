@@ -44,6 +44,7 @@ With `--json`, stdout holds exactly one JSON document, success or failure, and e
 | the boot queue and host budget | `warden capacity` · `warden queue` |
 | a device on your organization's runner Mac | `warden claim ios --host auto` · `warden host ls` ([guide](/docs/sims/hosts)) |
 | sign in to warden cloud | `warden login` ([guide](/docs/sims/remote#log-in)) |
+| which account and organization this directory uses | `warden whoami` · `warden account` |
 | switch organization | `warden org use <org>` · `warden org link <org>` |
 | make this Mac a runner | `warden host enroll` (a code from the web app) |
 | a dev client per worktree | `warden dev` ([guide](/docs/sims/dev)) |
@@ -808,6 +809,24 @@ Sign in through the browser: warden prints a code and opens the approval page, t
 | `--org <org>` | default organization for this login, slug or id, instead of being asked |
 | `--no-browser` | print the approval link instead of opening it |
 | `--json` | `{ account, apiUrl, user, organization, profiles, machine }`; the code and link go to stderr |
+
+### `warden logout`
+
+Forget a saved login and end its session on the server. With no flag it is the account this directory uses. `--account <name>` picks another and `--all` is every account; pass one or the other, not both. Accounts saved by one `warden login` share a session, so it is ended only when the last of them goes. If the server cannot be reached, the login is still forgotten here and the output says the session was not ended. Nothing to log out of: exit 0. `--json`: `{ loggedOut, revoked, kept, accounts }`; `kept` is `true` when another account still uses the session.
+
+### `warden whoami`
+
+The account this directory uses and why (a link, `WARDEN_ACCOUNT` or the default), its organization, whether hosted devices are ready for it, the prepaid balance and trial, and the warden-api it talks to. It asks the server, so it exits 1 when you are not logged in, the session has expired or the server cannot be reached. A balance that cannot be read is left out (`billing` is `null` with `--json`).
+
+### `warden account`
+
+The logins saved on this machine. Every subcommand takes `--json`.
+
+| Command | |
+|---|---|
+| `warden account list` | every saved account with its email, number of directory links and warden-api; `*` marks the default, `>` the one this directory uses. Plain `warden account` does the same |
+| `warden account default <name>` | make an account the default, used where no link or `WARDEN_ACCOUNT` applies |
+| `warden account rm <name>` | the same as `warden logout --account <name>`. Removing the default makes the first one left, by name, the default |
 
 ### `warden org`
 
