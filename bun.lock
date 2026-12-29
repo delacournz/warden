@@ -302,7 +302,9 @@
       "name": "@delacour/warden-smoke",
       "version": "0.1.0",
       "devDependencies": {
+        "@delacour/warden-core": "workspace:*",
         "@delacour/warden-tsconfig": "workspace:*",
+        "@delacour/warden-types": "workspace:*",
         "typescript": "^5.9.3",
       },
     },
