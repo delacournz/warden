@@ -210,6 +210,8 @@ Options:
   --mine            select every lease held by this owner
   --label <label>   with --mine: only leases whose label equals this
   --session <id>    select every lease held by this agent session
+  --all             release every lease on this machine, whoever holds it (only
+                    where nobody else is working, e.g. a runner at boot)
   --shutdown        also shut down devices warden created (or the lease owner
                     booted); the default for a host's device
   --no-shutdown     leave a host's device running for a quick re-claim
