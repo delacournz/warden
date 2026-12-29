@@ -54,7 +54,7 @@ A bare agent `warden claim` expires after 5 min and nothing refreshes it. `warde
 warden heartbeat <leaseId>     # or --mine, --udid <udid…>, --label <l>, --session <id>
 ```
 
-A lease is alive while its pid is alive or its heartbeat is within the TTL. A restart of the machine ends every lease taken before it: `warden ls` shows it `stale` (`--json`: `endedByReboot: true`), a heartbeat does not renew it, and the next claim takes its device. See [Liveness](/docs/getting-started/concepts#liveness).
+A lease is alive while its pid is alive or its heartbeat is within the TTL. A restart of the machine ends the leases taken before it: `warden ls` shows it `stale` (`--json`: `endedByReboot: true`), a heartbeat does not renew it, and the next claim takes its device. A lease on another host's device or a hosted device is not ended, because that device kept running: renew or release it as usual. See [Liveness](/docs/getting-started/concepts#liveness).
 
 ## See who holds what
 
@@ -109,7 +109,7 @@ After booting or reusing an iOS sim, `warden claim` checks that `simctl spawn <u
 warden gc                      # stale leases, idle warden devices (20m), build cache
 ```
 
-`warden gc` reclaims stale leases (pid dead and heartbeat expired, or taken before the machine restarted) and shuts down unleased warden devices idle for `--idle` (default `20m`). It never deletes devices; `warden sims prune` frees sim disk. It then prunes the build cache down to `--max-cache-size`. Background auto-gc runs it with `--quiet`. Details: [CLI reference](/docs/reference/cli#warden-gc).
+`warden gc` reclaims stale leases (pid dead and heartbeat expired, or ended by a restart of the machine) and shuts down unleased warden devices idle for `--idle` (default `20m`). It never deletes devices; `warden sims prune` frees sim disk. It then prunes the build cache down to `--max-cache-size`. Background auto-gc runs it with `--quiet`. Details: [CLI reference](/docs/reference/cli#warden-gc).
 
 <Cards>
   <Card title="Scripts & batches" href="/docs/sims/scripts" description="Claim for a command, release on exit." />

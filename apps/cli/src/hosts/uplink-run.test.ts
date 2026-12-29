@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Store } from "@delacour/warden-core/store";
-import type { Owner } from "@delacour/warden-core/types";
+import type { Owner, Resource } from "@delacour/warden-core/types";
 import { type TestContext, testContext } from "../testing";
 import { saveEnrollment, uplinkTokenPath } from "./enroll-store";
 import { clearEarlierBoots, hostToken, uplinkHost, uplinkTarget } from "./uplink-run";
@@ -126,6 +126,23 @@ describe("a runner starting after a reboot", () => {
 				.sort()
 		).toEqual([running.id, quiet.id].sort());
 		expect(c.stderr.join("\n")).toContain("cleared 2 leases from before this machine restarted");
+	});
+
+	test("keeps its leases on other machines' devices: those did not restart", () => {
+		const c = ctx();
+		const take = (resource: Resource) => before(c).insertLease({ resource, owner, ttlMs: 60_000 }, c.now()).id;
+		const kept = [
+			take({ kind: "host-device", host: "mac", remoteLeaseId: "R1", platform: "ios", id: "U1", name: "iphone-1" }),
+			take({ kind: "remote-device", platform: "ios", id: "rd1", name: "iphone-17" }),
+		];
+		take({ kind: "device", platform: "ios", id: "U2", name: "warden-iphone-2" });
+		expect(clearEarlierBoots(c)).toBe(1);
+		expect(
+			c.db
+				.listLeases()
+				.map((l) => l.id)
+				.sort()
+		).toEqual(kept.sort());
 	});
 
 	test("nothing to clear: says so", () => {

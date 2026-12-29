@@ -16,8 +16,16 @@ import {
 import { isLeaseAlive, type PidAlive } from "./liveness";
 import { ensurePrivateDir, restrictFile } from "./private-fs";
 import { isWaitReason, type WaitReason } from "./queue";
-import type { HostOwner, Lease, Owner, Platform, QueueEntry, Resource } from "./types";
-import { resourceKey } from "./types";
+import {
+	type HostOwner,
+	isElsewhere,
+	type Lease,
+	type Owner,
+	type Platform,
+	type QueueEntry,
+	type Resource,
+	resourceKey,
+} from "./types";
 
 export { wardenHome };
 
@@ -417,7 +425,9 @@ function toLease(row: LeaseRow, bootId: () => BootId | undefined): Lease {
 	if (row.heartbeat_ms !== null) lease.heartbeatMs = row.heartbeat_ms;
 	if (row.shared) lease.shared = true;
 	if (row.claim_id !== null) lease.claimId = row.claim_id;
-	if (row.boot_id !== null && fromEarlierBoot(row.boot_id, bootId())) lease.endedByReboot = true;
+	if (row.boot_id !== null && !isElsewhere(lease.resource) && fromEarlierBoot(row.boot_id, bootId())) {
+		lease.endedByReboot = true;
+	}
 	return lease;
 }
 
@@ -700,8 +710,8 @@ export class Store {
 	}
 
 	/**
-	 * Delete only the leases of earlier boots, returning their ids. A lease of this boot stays even when it has expired:
-	 * its device may still be up, and `warden gc` needs the lease to know it may shut it down.
+	 * Delete only the leases a restart ended (`endedByReboot`), returning their ids. A lease of this boot stays even when
+	 * it has expired: its device may still be up, and `warden gc` needs the lease to know it may shut it down.
 	 */
 	reclaimEarlierBoots(now: number): string[] {
 		return this.reclaim(now, (l) => l.endedByReboot === true);

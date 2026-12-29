@@ -15,7 +15,7 @@ import {
 	Store,
 	wardenHome,
 } from "./store";
-import { type Owner, type QueueEntry, sameOwner } from "./types";
+import { type Owner, type QueueEntry, type Resource, sameOwner } from "./types";
 
 let dir: string;
 let store: Store;
@@ -843,6 +843,28 @@ describe("leases and reboots", () => {
 		expect(inBoot(BOOT_B).reclaimEarlierBoots(1_000)).toEqual([earlier.id]);
 		const kept = inBoot(BOOT_B).listLeases();
 		expect(kept.map((l) => l.id).sort()).toEqual([expired.id, old.id].sort());
+	});
+
+	test("a lease on another machine's device outlives this one's restart, on the TTL and pid rules alone", () => {
+		const elsewhere: Resource[] = [
+			{ kind: "host-device", host: "mac", remoteLeaseId: "R1", platform: "ios", id: "U1", name: "warden-iphone-1" },
+			{ kind: "remote-device", platform: "ios", id: "rd1", name: "iphone-17" },
+		];
+		const ids = elsewhere.map((resource) => inBoot(BOOT_A).insertLease({ resource, owner, ttlMs: 60_000 }, 1_000).id);
+		const local: Resource[] = [
+			{ kind: "device", platform: "ios", id: "U2", name: "warden-iphone-2" },
+			{ kind: "port", port: 1 },
+			{ kind: "build", key: "k1" },
+		];
+		const ended = local.map((resource) => inBoot(BOOT_A).insertLease({ resource, owner, ttlMs: 60_000 }, 1_000).id);
+		const after = inBoot(BOOT_B);
+		for (const id of ids) expect(after.getLease(id)?.endedByReboot).toBeUndefined();
+		for (const id of ended) expect(after.getLease(id)?.endedByReboot).toBe(true);
+		expect(after.reclaimEarlierBoots(1_000).sort()).toEqual([...ended].sort());
+		expect(after.reclaimStale(61_000, dead)).toEqual([]);
+		expect(after.heartbeat(ids, 50_000)).toBe(2);
+		expect(after.reclaimStale(110_000, dead)).toEqual([]);
+		expect(after.reclaimStale(110_001, dead).sort()).toEqual([...ids].sort());
 	});
 
 	test("a database from before boot_id upgrades: its leases still read, with no boot identity", () => {

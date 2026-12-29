@@ -8,8 +8,8 @@ export const LOST_HEARTBEATS = 3;
 /**
  * Lease alive = pid alive || heartbeat within ttl. A supervised lease (pid + `heartbeatMs`, held by a
  * heartbeating `run` / `dev` / `batch` / `e2e`) whose pid is dead is alive only within
- * `LOST_HEARTBEATS` periods of its last heartbeat (and the ttl). A lease of an earlier boot is dead at
- * once (its pid may since be another process). Pure: pid check injected.
+ * `LOST_HEARTBEATS` periods of its last heartbeat (and the ttl). A lease this machine's restart ended is dead
+ * at once (its pid may since be another process). Pure: pid check injected.
  */
 export function isLeaseAlive(lease: Lease, now: number, pidAlive: PidAlive): boolean {
 	if (lease.endedByReboot) return false;

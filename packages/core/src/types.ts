@@ -62,6 +62,14 @@ export type HostDeviceResource = {
 };
 export type Resource = DeviceResource | PortResource | BuildResource | RemoteDeviceResource | HostDeviceResource;
 
+/**
+ * A device that is not on this machine (another host's, or a hosted one). It keeps running when this machine restarts,
+ * so its lease must too: dropping the row here would leave the far side held, or billed, until its own timeout.
+ */
+export function isElsewhere(resource: Resource): boolean {
+	return resource.kind === "host-device" || resource.kind === "remote-device";
+}
+
 export type AgentOwner = { kind: "agent"; sessionId: string; cwd: string; repo?: string; worktree?: string };
 export type UserOwner = { kind: "user"; pid: number; tty?: string; cwd: string; repo?: string; worktree?: string };
 export type CiOwner = { kind: "ci"; runId: string };
@@ -106,7 +114,8 @@ export type Lease = {
 	claimId?: string;
 	/**
 	 * Taken in an earlier boot of this machine (set by the store as it reads the row, never stored): nothing the lease
-	 * protected survived, so it is dead whatever its heartbeat and pid say.
+	 * protected survived, so it is dead whatever its heartbeat and pid say. Never set on a device elsewhere
+	 * (`isElsewhere`).
 	 */
 	endedByReboot?: true;
 };

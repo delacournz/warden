@@ -67,7 +67,7 @@ export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
 /**
  * Clear the leases of earlier boots before the runner takes a claim, so its devices read free from the first one, and
  * log how many. Leases of this boot stay, expired ones too: a runner its supervisor restarts on a live machine must
- * not pull a simulator from under running work. Returns how many went.
+ * not pull a simulator from under running work. So do leases on devices elsewhere, which did not restart. Returns how many went.
  */
 export function clearEarlierBoots(ctx: CommandContext): number {
 	const cleared = ctx.store().reclaimEarlierBoots(ctx.now()).length;
