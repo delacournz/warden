@@ -93,13 +93,15 @@ describe("device log window service", () => {
 		// like `bunExec`: a command is killed at its limit
 		fake.deps.exec = async (cmd, opts) => {
 			if (!cmd.includes("show")) return run(cmd, opts);
-			await Bun.sleep(opts?.timeoutMs ?? 60_000);
+			limit = opts?.timeoutMs ?? 60_000;
+			await Bun.sleep(limit);
 			return { exitCode: 143, stdout: "", stderr: "" };
 		};
 		const wait = 400;
-		const started = performance.now();
+		let limit = Number.POSITIVE_INFINITY;
 		const answered = await service(fake).window({ ...request, timeoutMs: wait });
-		expect(performance.now() - started).toBeLessThan(wait);
+		// The limit and not the time it took: on a busy machine the clock says more about the machine.
+		expect(limit).toBeLessThan(wait);
 		if (!answered.success) throw new Error(answered.error.message);
 		expect(answered.data.reports.map((r) => r.name)).toEqual(["Example-1.ips"]);
 		expect(answered.data.log).toBeUndefined();
