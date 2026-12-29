@@ -58,8 +58,9 @@ describe("liveInput", () => {
 		const t = target();
 		let rotation: 0 | 90 | 180 | 270 = 90;
 		const upright = { width: 400, height: 900, scale: 2 };
-		const screen = () => ({ ...upright, rotation });
-		const input = liveInput({ driver: t.driver, live: t.live, screen, log: () => undefined });
+		const turned = () => ({ ...upright, rotation });
+		const screen = turned();
+		const input = liveInput({ driver: t.driver, live: t.live, screen, turned, log: () => undefined });
 		await input.apply('{"type":"touch","phase":"down","x":100,"y":300}');
 		rotation = 0;
 		await input.apply('{"type":"touch","phase":"move","x":100,"y":310}');

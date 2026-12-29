@@ -106,8 +106,9 @@ type InputDeps = {
 	/** where `screenshot` replies go (`__device-stream` writes each as a stdout line) */
 	reply?: (line: ScreenshotLine) => void;
 	live: LiveTouch | undefined;
-	/** A function where the screen can turn: asked at a press, then kept until the last finger is up. */
-	screen: TouchScreen | (() => TouchScreen);
+	screen: TouchScreen;
+	/** `screen` as it is turned now, where it can turn: asked at a press, then kept until the last finger is up. */
+	turned?: () => TouchScreen;
 	log: (line: string) => void;
 	/**
 	 * A frame that was not applied, back to the viewer (`__device-stream` writes an `input-error` line). `message`
@@ -191,9 +192,7 @@ export function liveInput(deps: InputDeps): LiveInput {
 	const held = new Set<TouchPointer>();
 	let current: TouchScreen | undefined;
 	const screenNow = (): TouchScreen => {
-		if (current === undefined || held.size === 0) {
-			current = typeof deps.screen === "function" ? deps.screen() : deps.screen;
-		}
+		if (current === undefined || held.size === 0) current = deps.turned?.() ?? deps.screen;
 		return current;
 	};
 	let warnedNoTouch = false;

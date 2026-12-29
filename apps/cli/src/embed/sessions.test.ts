@@ -462,6 +462,19 @@ describe("embed sessions: the newest viewer wins", () => {
 	});
 });
 
+test("an Android display that is turned gets upright points turned with it, from the first press on", async () => {
+	const ctx = context();
+	const device = fakeDevice();
+	ctx.exec = async (argv) => {
+		const asked = argv.join(" ").includes("mCurrentRotation");
+		return { exitCode: 0, stdout: asked ? "mCurrentRotation=ROTATION_90" : "", stderr: "" };
+	};
+	const sessions = sessionsOf(ctx, device.deps);
+	const { sessionId, screen } = await openOk(sessions, leaseFor(ctx, { platform: "android", id: "emulator-5554" }).id);
+	await sessions.input({ sessionId, frame: JSON.stringify({ type: "touch", phase: "down", x: 100, y: 200 }) });
+	expect(device.touches).toEqual([`down ${200 * 3},${(screen.width - 100) * 3}`]);
+});
+
 describe("embed sessions: input", () => {
 	const down = '{"type":"touch","phase":"down","x":5,"y":6}';
 
@@ -554,17 +567,4 @@ test("a landscape iPhone app's points reach it: they run past the upright screen
 	expect(x).toBeGreaterThan(screen.width);
 	await sessions.input({ sessionId, frame: JSON.stringify({ type: "touch", phase: "down", x, y: 20 }) });
 	expect(device.touches).toEqual([`down ${x},20`]);
-});
-
-test("an Android display that is turned gets upright points turned with it, from the first press on", async () => {
-	const ctx = context();
-	const device = fakeDevice();
-	ctx.exec = async (argv) => {
-		const asked = argv.join(" ").includes("mCurrentRotation");
-		return { exitCode: 0, stdout: asked ? "mCurrentRotation=ROTATION_90" : "", stderr: "" };
-	};
-	const sessions = sessionsOf(ctx, device.deps);
-	const { sessionId, screen } = await openOk(sessions, leaseFor(ctx, { platform: "android", id: "emulator-5554" }).id);
-	await sessions.input({ sessionId, frame: JSON.stringify({ type: "touch", phase: "down", x: 100, y: 200 }) });
-	expect(device.touches).toEqual([`down ${200 * 3},${(screen.width - 100) * 3}`]);
 });
