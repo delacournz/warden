@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { type BootId, currentBootId, fromEarlierBoot } from "./boot-id";
 import { wardenHome } from "./home";
 import {
 	type EventFilter,
@@ -254,6 +255,8 @@ export const MIGRATIONS: readonly string[] = [
 	UPDATE lease_events SET owner_key = (SELECT l.owner_key FROM leases l WHERE l.id = lease_events.lease_id)
 	WHERE owner_key LIKE 'host:%' AND owner_key NOT LIKE 'host:[%'
 		AND lease_id IN (SELECT id FROM leases WHERE json_extract(owner, '$.kind') = 'host');`,
+	// the boot a lease was taken or last renewed in (`boot-id.ts`); NULL = written by an older warden
+	`ALTER TABLE leases ADD COLUMN boot_id TEXT;`,
 ];
 
 /** A queued claim that has not refreshed within this long is dead (its waiter polls every few seconds). */
@@ -342,6 +345,7 @@ type LeaseRow = {
 	heartbeat_ms: number | null;
 	shared: number | null;
 	claim_id: string | null;
+	boot_id: string | null;
 };
 
 type GrantedRow = {
@@ -398,7 +402,7 @@ type DeviceRow = {
 	persistent_at: number | null;
 };
 
-function toLease(row: LeaseRow): Lease {
+function toLease(row: LeaseRow, bootId: () => BootId | undefined): Lease {
 	const lease: Lease = {
 		id: row.id,
 		resource: JSON.parse(row.resource) as Resource,
@@ -413,6 +417,7 @@ function toLease(row: LeaseRow): Lease {
 	if (row.heartbeat_ms !== null) lease.heartbeatMs = row.heartbeat_ms;
 	if (row.shared) lease.shared = true;
 	if (row.claim_id !== null) lease.claimId = row.claim_id;
+	if (row.boot_id !== null && fromEarlierBoot(row.boot_id, bootId())) lease.endedByReboot = true;
 	return lease;
 }
 
@@ -443,10 +448,15 @@ export function newLeaseId(): string {
  */
 export class Store {
 	readonly db: Database;
+	private readonly bootId: () => BootId | undefined;
 
-	constructor(db: Database) {
+	/** `bootId`: the boot this process runs in; asked only when a lease is written or a stamped one is read. */
+	constructor(db: Database, bootId: () => BootId | undefined = currentBootId) {
 		this.db = db;
+		this.bootId = bootId;
 	}
+
+	private readonly lease = (row: LeaseRow): Lease => toLease(row, this.bootId);
 
 	close(): void {
 		this.db.close();
@@ -474,8 +484,8 @@ export class Store {
 		if (input.claimId !== undefined) lease.claimId = input.claimId;
 		this.db
 			.query(
-				`INSERT INTO leases (id, resource_key, resource, owner_key, owner, label, acquired_at, heartbeat_at, ttl_ms, pid, booted_by_owner, shared, claim_id)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+				`INSERT INTO leases (id, resource_key, resource, owner_key, owner, label, acquired_at, heartbeat_at, ttl_ms, pid, booted_by_owner, shared, claim_id, boot_id)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 			)
 			.run(
 				lease.id,
@@ -490,7 +500,8 @@ export class Store {
 				lease.pid ?? null,
 				lease.bootedByOwner ? 1 : null,
 				lease.shared ? 1 : null,
-				lease.claimId ?? null
+				lease.claimId ?? null,
+				this.bootId() ?? null
 			);
 		return lease;
 	}
@@ -541,25 +552,25 @@ export class Store {
 
 	getLease(id: string): Lease | undefined {
 		const row = this.db.query<LeaseRow, [string]>("SELECT * FROM leases WHERE id = ?").get(id);
-		return row ? toLease(row) : undefined;
+		return row ? this.lease(row) : undefined;
 	}
 
 	listLeases(): Lease[] {
-		return this.db.query<LeaseRow, []>("SELECT * FROM leases ORDER BY acquired_at, id").all().map(toLease);
+		return this.db.query<LeaseRow, []>("SELECT * FROM leases ORDER BY acquired_at, id").all().map(this.lease);
 	}
 
 	listLeasesByOwner(owner: Owner): Lease[] {
 		return this.db
 			.query<LeaseRow, [string]>("SELECT * FROM leases WHERE owner_key = ? ORDER BY acquired_at, id")
 			.all(ownerKey(owner))
-			.map(toLease);
+			.map(this.lease);
 	}
 
 	findLeaseByResource(resource: Resource): Lease | undefined {
 		const row = this.db
 			.query<LeaseRow, [string]>("SELECT * FROM leases WHERE resource_key = ?")
 			.get(resourceKey(resource));
-		return row ? toLease(row) : undefined;
+		return row ? this.lease(row) : undefined;
 	}
 
 	/**
@@ -667,21 +678,39 @@ export class Store {
 	/**
 	 * Stamp `heartbeat_at = now` on `ids`; returns how many leases were updated (fewer than `ids` = some
 	 * were released). `periodMs` (the holder's heartbeat interval) marks them supervised: with a pid,
-	 * a dead pid makes them stale after `LOST_HEARTBEATS` periods instead of the TTL.
+	 * a dead pid makes them stale after `LOST_HEARTBEATS` periods instead of the TTL. A lease of an earlier boot is not
+	 * renewed (nor counted): a holder on another machine must not bring back a device that went down with this one.
 	 */
 	heartbeat(ids: readonly string[], now: number, periodMs?: number): number {
 		if (ids.length === 0) return 0;
 		const stmt = this.db.query(
-			"UPDATE leases SET heartbeat_at = ?, heartbeat_ms = COALESCE(?, heartbeat_ms) WHERE id = ?"
+			"UPDATE leases SET heartbeat_at = ?, heartbeat_ms = COALESCE(?, heartbeat_ms), boot_id = COALESCE(?, boot_id) WHERE id = ?"
 		);
-		return this.transaction(() => ids.reduce((n, id) => n + stmt.run(now, periodMs ?? null, id).changes, 0));
+		return this.transaction(() =>
+			ids.reduce((n, id) => {
+				if (this.getLease(id)?.endedByReboot) return n;
+				return n + stmt.run(now, periodMs ?? null, this.bootId() ?? null, id).changes;
+			}, 0)
+		);
 	}
 
-	/** Delete leases that are not alive (`isLeaseAlive`: pid dead AND heartbeat expired). Returns reclaimed ids. */
+	/** Delete leases that are not alive (`isLeaseAlive`: an earlier boot's, or pid dead AND heartbeat expired). Returns reclaimed ids. */
 	reclaimStale(now: number, pidAlive: PidAlive): string[] {
+		return this.reclaim(now, (l) => !isLeaseAlive(l, now, pidAlive));
+	}
+
+	/**
+	 * Delete only the leases of earlier boots, returning their ids. A lease of this boot stays even when it has expired:
+	 * its device may still be up, and `warden gc` needs the lease to know it may shut it down.
+	 */
+	reclaimEarlierBoots(now: number): string[] {
+		return this.reclaim(now, (l) => l.endedByReboot === true);
+	}
+
+	private reclaim(now: number, dead: (lease: Lease) => boolean): string[] {
 		return this.transaction(() => {
 			const stale = this.listLeases()
-				.filter((l) => !isLeaseAlive(l, now, pidAlive))
+				.filter(dead)
 				.map((l) => l.id);
 			this.deleteLeases(stale, { type: "expired", now });
 			return stale;

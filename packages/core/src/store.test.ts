@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { getInstall, listBuilds, recordInstall } from "./builds/cache";
+import { isLeaseAlive } from "./liveness";
 import {
 	HOST_OWNER_KEY_MIGRATION,
 	MIGRATIONS,
@@ -11,7 +12,7 @@ import {
 	ownerKey,
 	ownerTag,
 	QUEUE_TTL_MS,
-	type Store,
+	Store,
 	wardenHome,
 } from "./store";
 import { type Owner, type QueueEntry, sameOwner } from "./types";
@@ -772,3 +773,109 @@ describe("ownerKey and ownerTag", () => {
 		}
 	});
 });
+
+describe("leases and reboots", () => {
+	const BOOT_A = "bootsession:aaaaaaaa-0000-0000-0000-000000000000";
+	const BOOT_B = "bootsession:bbbbbbbb-0000-0000-0000-000000000000";
+	const dead = () => false;
+	const port = (n: number) => ({ resource: { kind: "port", port: n } as const, owner, ttlMs: 60_000 });
+	/** the same database as a process of boot `id` sees it */
+	const inBoot = (id: string | undefined) => new Store(store.db, () => id);
+
+	test("a lease from another boot is dead at once, whatever its heartbeat and pid say", () => {
+		const lease = inBoot(BOOT_A).insertLease({ ...port(1), pid: 42 }, 1_000);
+		expect(isLeaseAlive(lease, 1_000, dead)).toBe(true);
+		const after = inBoot(BOOT_B);
+		const [seen] = after.listLeases();
+		expect(seen?.endedByReboot).toBe(true);
+		expect(seen && isLeaseAlive(seen, 1_000, () => true)).toBe(false);
+		expect(after.gcWork(1_000, 60_000, () => true).staleLeases).toBe(1);
+		expect(after.reclaimStale(1_000, () => true)).toEqual([lease.id]);
+		expect(after.listLeases()).toEqual([]);
+	});
+
+	test("the same boot keeps today's rules, even for a lease stamped seconds before the corrected boot time", () => {
+		const boot = inBoot(BOOT_A);
+		// the clock ran 8 s behind when the lease was taken, then was corrected
+		const lease = boot.insertLease(port(1), 992_000);
+		const [seen] = boot.listLeases();
+		expect(seen).toEqual(lease);
+		expect(seen && "endedByReboot" in seen).toBe(false);
+		expect(boot.reclaimStale(1_000_000, dead)).toEqual([]);
+		expect(boot.reclaimStale(992_000 + 60_001, dead)).toEqual([lease.id]);
+	});
+
+	test("on boot times alone, a clock corrected by 8 s keeps the lease alive", () => {
+		inBoot("boottime:1000000").insertLease(port(1), 1_000_500);
+		expect(inBoot("boottime:1008000").reclaimStale(1_008_500, dead)).toEqual([]);
+		expect(inBoot("boottime:1500000").reclaimStale(1_008_500, dead)).toHaveLength(1);
+	});
+
+	test("no boot identity on the lease (an older warden's), or none readable now: today's rules", () => {
+		const old = inBoot(undefined).insertLease(port(1), 1_000);
+		const stamped = inBoot(BOOT_A).insertLease(port(2), 1_000);
+		expect(inBoot(BOOT_B).getLease(old.id)?.endedByReboot).toBeUndefined();
+		expect(inBoot(undefined).getLease(stamped.id)?.endedByReboot).toBeUndefined();
+		expect(inBoot(BOOT_B).reclaimStale(61_000, dead)).toEqual([stamped.id]);
+		expect(inBoot(BOOT_B).reclaimStale(61_001, dead)).toEqual([old.id]);
+	});
+
+	test("a heartbeat never brings a lease back from an earlier boot; it stamps one that has no identity", () => {
+		const ended = inBoot(BOOT_A).insertLease(port(1), 1_000);
+		const old = inBoot(undefined).insertLease(port(2), 1_000);
+		expect(inBoot(BOOT_B).heartbeat([ended.id, old.id], 5_000)).toBe(1);
+		expect(inBoot(BOOT_B).getLease(ended.id)).toMatchObject({ heartbeatAt: 1_000, endedByReboot: true });
+		expect(inBoot(BOOT_B).getLease(old.id)?.endedByReboot).toBeUndefined();
+		// renewed in boot B, so it ends with boot B
+		expect(inBoot(BOOT_A).getLease(old.id)?.endedByReboot).toBe(true);
+	});
+
+	test("a heartbeat with no readable identity keeps the recorded one", () => {
+		const lease = inBoot(BOOT_A).insertLease(port(1), 1_000);
+		expect(inBoot(undefined).heartbeat([lease.id], 2_000)).toBe(1);
+		expect(inBoot(BOOT_B).getLease(lease.id)?.endedByReboot).toBe(true);
+	});
+
+	test("reclaimEarlierBoots drops only earlier boots' leases, not expired ones of this boot", () => {
+		const earlier = inBoot(BOOT_A).insertLease(port(1), 1_000);
+		const expired = inBoot(BOOT_B).insertLease({ ...port(2), ttlMs: 1 }, 0);
+		const old = inBoot(undefined).insertLease({ ...port(3), ttlMs: 1 }, 0);
+		expect(inBoot(BOOT_B).reclaimEarlierBoots(1_000)).toEqual([earlier.id]);
+		const kept = inBoot(BOOT_B).listLeases();
+		expect(kept.map((l) => l.id).sort()).toEqual([expired.id, old.id].sort());
+	});
+
+	test("a database from before boot_id upgrades: its leases still read, with no boot identity", () => {
+		const old = join(dir, "old-boot.db");
+		const db = new Database(old, { create: true });
+		const before = MIGRATIONS.findIndex((sql) => sql.includes("ADD COLUMN boot_id"));
+		expect(before).toBeGreaterThan(0);
+		for (const sql of MIGRATIONS.slice(0, before)) db.exec(sql);
+		db.exec(`PRAGMA user_version = ${before}`);
+		db.exec(OLD_INSERT);
+		db.close();
+		const migrated = openStore(old);
+		expect(migrated.getLease("l_old")).toEqual({
+			id: "l_old",
+			resource: { kind: "port", port: 1 },
+			owner,
+			acquiredAt: 0,
+			heartbeatAt: 0,
+			ttlMs: 60_000,
+			pid: 7,
+		});
+		expect(migrated.reclaimStale(59_000, dead)).toEqual([]);
+		migrated.close();
+	});
+
+	test("an older warden's statements still work on the new schema", () => {
+		store.db.exec(OLD_INSERT);
+		store.db.exec("UPDATE leases SET heartbeat_at = 5, heartbeat_ms = COALESCE(NULL, heartbeat_ms) WHERE id = 'l_old'");
+		expect(store.getLease("l_old")).toMatchObject({ id: "l_old", heartbeatAt: 5 });
+		expect(store.getLease("l_old")?.endedByReboot).toBeUndefined();
+	});
+});
+
+/** How a warden from before `boot_id` inserts a lease. */
+const OLD_INSERT = `INSERT INTO leases (id, resource_key, resource, owner_key, owner, label, acquired_at, heartbeat_at, ttl_ms, pid, booted_by_owner, shared, claim_id)
+	VALUES ('l_old', 'port:1', '{"kind":"port","port":1}', 'agent:s1', '{"kind":"agent","sessionId":"s1","cwd":"/tmp"}', NULL, 0, 0, 60000, 7, NULL, NULL, NULL)`;

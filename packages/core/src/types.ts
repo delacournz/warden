@@ -104,6 +104,11 @@ export type Lease = {
 	 * claims, not devices. Absent on leases an older binary wrote (each counts as its own claim).
 	 */
 	claimId?: string;
+	/**
+	 * Taken in an earlier boot of this machine (set by the store as it reads the row, never stored): nothing the lease
+	 * protected survived, so it is dead whatever its heartbeat and pid say.
+	 */
+	endedByReboot?: true;
 };
 
 export type DeviceState = "booted" | "shutdown" | "booting";

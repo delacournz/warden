@@ -12,7 +12,7 @@ import {
 	type LeaseFinding,
 } from "./lease-doctor";
 import { instanceId, MARKER_FILE, type MarkerFs } from "./ownership";
-import { openStore, type Store } from "./store";
+import { openStore, Store } from "./store";
 import type { InventoryDevice, Owner } from "./types";
 
 const NOW = 10_000_000;
@@ -136,6 +136,21 @@ describe("diagnoseLeases", () => {
 			dead.id,
 		]);
 		expect(found.some((f) => f.kind === "lease_missing_device")).toBe(false);
+	});
+
+	test("3. a placeholder from before a restart is stale at once, though its pid is some live process now", () => {
+		const old = new Store(store.db, () => "bootsession:before").insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "pending:warden-a", name: "warden-a" },
+				owner: OWNER,
+				ttlMs: 60 * MIN,
+				pid: 222,
+			},
+			NOW
+		);
+		expect(diagnoseLeases(input({ pidAlive: alive([222]) }))).toMatchObject([
+			{ kind: "stale_placeholder", leaseId: old.id },
+		]);
 	});
 
 	test("4. a queue row with a dead pid", () => {

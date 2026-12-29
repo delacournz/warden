@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
-import { openStore, type Store } from "@delacour/warden-core/store";
+import { openStore, Store } from "@delacour/warden-core/store";
 import type { Owner } from "@delacour/warden-core/types";
 import { deviceTarget, type HookDeps, handleSessionEnd } from "./claude-pretool";
 
@@ -106,6 +106,21 @@ describe("handleSessionEnd", () => {
 		lease(UDID, "s1", true);
 		await handleSessionEnd({ session_id: "s1", hook_event_name: "SessionEnd", reason: "clear" }, deps());
 		expect(shutdowns).toEqual([]);
+		expect(store.listLeases()).toEqual([]);
+	});
+
+	test("/clear releases a lease from before a restart, though its pid is some live process now", async () => {
+		pidAlive = () => true;
+		new Store(store.db, () => "bootsession:before").insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: UDID, name: "sim" },
+				owner: { kind: "agent", sessionId: "s1", cwd: "/" },
+				ttlMs: DEFAULT_TTL_MS,
+				pid: 42,
+			},
+			now
+		);
+		await handleSessionEnd({ session_id: "s1", reason: "clear" }, deps());
 		expect(store.listLeases()).toEqual([]);
 	});
 

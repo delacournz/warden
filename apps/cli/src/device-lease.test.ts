@@ -6,7 +6,7 @@ import { activeConditions, recordCondition } from "@delacour/warden-core/conditi
 import { injectStatePath } from "@delacour/warden-core/conditions/inject-state";
 import { DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
 import { handlePath, writeHandleFile } from "@delacour/warden-core/netproxy/handle-file";
-import { openStore, ownerTag, type Store } from "@delacour/warden-core/store";
+import { openStore, ownerTag, Store } from "@delacour/warden-core/store";
 import type { DeviceResource, Owner } from "@delacour/warden-core/types";
 import { blockMessage, busyMessage, ensureCallerLease, releaseDevices } from "./device-lease";
 
@@ -82,6 +82,22 @@ describe("ensureCallerLease", () => {
 		const res = ensureCallerLease(store, me, "ios", UDID, opts(true));
 		expect(res.success && res.data.action).toBe("reclaimed");
 		expect(store.findLeaseByResource(resource)?.owner).toEqual(me);
+	});
+
+	test("own lease from before a reboot is not held any more: refused without claim, a new lease with it", () => {
+		const old = new Store(store.db, () => "bootsession:before").insertLease(
+			{ resource, owner: me, ttlMs: DEFAULT_TTL_MS, bootedByOwner: true },
+			now
+		);
+		const denied = ensureCallerLease(store, me, "ios", UDID, opts(false));
+		expect(!denied.success && denied.error).toEqual({
+			code: "device_not_leased",
+			message: `your lease on device ${UDID} ended when this machine restarted`,
+		});
+		const res = ensureCallerLease(store, me, "ios", UDID, opts(true));
+		expect(res.success && res.data.action).toBe("reclaimed");
+		expect(res.success && res.data.lease.id).not.toBe(old.id);
+		expect(store.findLeaseByResource(resource)?.bootedByOwner).toBeUndefined();
 	});
 
 	describe("the Keychain ACL shim a previous holder left on", () => {

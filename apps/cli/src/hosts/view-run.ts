@@ -42,7 +42,7 @@ export function pickViewLease(ctx: CommandContext, arg: string | undefined): Vie
  */
 export function leaseAliveBeat(ctx: CommandContext, lease: ViewLease): boolean {
 	const row = ctx.store().getLease(lease.id);
-	if (row === undefined) return false;
+	if (row === undefined || row.endedByReboot) return false;
 	if (sameOwner(row.owner, resolveOwner(ctx))) ctx.store().heartbeat([lease.id], ctx.now());
 	return true;
 }

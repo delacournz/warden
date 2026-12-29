@@ -100,10 +100,19 @@ function heldByOtherProcess(lease: Lease, opts: EnsureLeaseOptions): boolean {
 	return lease.pid !== undefined && lease.pid !== opts.pid && opts.pidAlive(lease.pid);
 }
 
+/** Why nobody holds `id`: no lease, one that went stale, or the caller's own from before a restart. */
+function notLeasedMessage(salts: TagSalts, existing: Lease | undefined, id: string, caller: Owner): string {
+	if (existing === undefined) return `device ${id} is not leased`;
+	if (existing.endedByReboot && sameOwner(existing.owner, caller)) {
+		return `your lease on device ${id} ended when this machine restarted`;
+	}
+	return `device ${id} has a stale lease (${describeOwnerFor(existing.owner, ownerViewFor(caller, salts))})`;
+}
+
 /**
  * The one lease check for a caller using a device (`warden ui`), atomically:
  * own lease → heartbeat (with `exclusive`, one a live warden process holds → `device_busy`; a shared
- * `warden dev` lease → `attached`); another live owner → `device_foreign`; stale or missing → taken over when `claim`, else `device_not_leased`.
+ * `warden dev` lease → `attached`), unless it is from an earlier boot (then stale); another live owner → `device_foreign`; stale or missing → taken over when `claim`, else `device_not_leased`.
  * A takeover (`reclaimed` / `leased`) of an iOS device switches the Keychain ACL shim off: the lease it replaces ended
  * without a release (expired, or none), so nothing else did, and the new holder never inherits its prompts.
  */
@@ -117,7 +126,7 @@ export function ensureCallerLease(
 	const probe: DeviceResource = { kind: "device", platform, id, name: opts.name ?? id };
 	const result = store.transaction((): Result<CallerLease, DeviceLeaseError> => {
 		const existing = store.findLeaseByResource(probe);
-		if (existing && sameOwner(existing.owner, owner)) return ownLease(store, existing, opts);
+		if (existing && !existing.endedByReboot && sameOwner(existing.owner, owner)) return ownLease(store, existing, opts);
 		if (existing && isLeaseAlive(existing, opts.now, opts.pidAlive))
 			return foreignLease(store, existing, id, platform, owner, opts);
 		if (!opts.claim) {
@@ -125,9 +134,7 @@ export function ensureCallerLease(
 				success: false,
 				error: {
 					code: "device_not_leased",
-					message: existing
-						? `device ${id} has a stale lease (${describeOwnerFor(existing.owner, ownerViewFor(owner, store))})`
-						: `device ${id} is not leased`,
+					message: notLeasedMessage(store, existing, id, owner),
 				},
 			};
 		}

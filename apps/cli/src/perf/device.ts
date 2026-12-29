@@ -185,7 +185,9 @@ async function pick(
 		.store()
 		.listLeasesByOwner(owner)
 		.flatMap((l) =>
-			l.resource.kind === "device" && (platform === undefined || l.resource.platform === platform) ? [l.resource] : []
+			!l.endedByReboot && l.resource.kind === "device" && (platform === undefined || l.resource.platform === platform)
+				? [l.resource]
+				: []
 		);
 	if (mine.length > 1) {
 		return fail(ambiguous("several devices leased", await candidatesOf(ctx, deps, owner, mine)));
