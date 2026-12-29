@@ -224,6 +224,17 @@ describe("open", () => {
 		expect(world.saved?.open.map((device) => device.leaseId)).toEqual(["l_2", "l_3"]);
 	});
 
+	test("asked to, leaves the tab alone while Device Hub holds the input", async () => {
+		const input = { leaseId: "l_1", workspaceId: "a", unlessHeld: true };
+		world.input = "device-hub";
+		expect(await devices.open(input)).toEqual({ success: true, data: { input: "device-hub", attached: false } });
+		expect(world.calls).toEqual([]);
+		expect(await tabs()).toEqual(["l_1 closed"]);
+		world.input = "ready";
+		expect(await devices.open(input)).toEqual({ success: true, data: { input: "ready" } });
+		expect(await tabs()).toEqual(["l_1 open"]);
+	});
+
 	test("a refused attach whose outcome cannot be read stays watched", async () => {
 		world.refuse = { attach: true, list: true };
 		expect(await open()).toEqual(refusal);

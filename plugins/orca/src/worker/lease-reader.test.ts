@@ -65,4 +65,11 @@ describe("lease reader", () => {
 		await reader.read({ fresh: true });
 		expect(calls.find).toBe(3);
 	});
+
+	test("tells which warden it reads with, without another search", async () => {
+		const { reader, calls } = setup();
+		await reader.read({ fresh: true });
+		expect(await reader.warden()).toMatchObject({ success: true });
+		expect(calls.find).toBe(1);
+	});
 });

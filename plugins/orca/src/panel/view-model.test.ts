@@ -78,7 +78,10 @@ describe("cards", () => {
 				about: "iOS · checkout",
 				time: { text: "2 min 5 s left", urgent: false },
 				open: false,
-				actions: [{ kind: "open", label: "Open", disabled: false }],
+				actions: [
+					{ kind: "open", label: "Open", disabled: false },
+					{ kind: "live", label: "Live view", disabled: false },
+				],
 			},
 		]);
 	});
@@ -87,26 +90,28 @@ describe("cards", () => {
 		expect(cards(ready([card({ tab: { kind: "open", input: "ready" } })]))[0]).toMatchObject({
 			open: true,
 			status: { tone: "good", text: "Open in this workspace's emulator tab." },
-			actions: [{ kind: "close", label: "Detach" }],
+			actions: [
+				{ kind: "live", label: "Live view" },
+				{ kind: "close", label: "Detach" },
+			],
 		});
 	});
 
-	test("held by Device Hub: view only, what to do, and a way to check again", () => {
+	test("held by Device Hub: the live view is the way in, and nobody is told to quit anything", () => {
 		const [shown] = cards(ready([card({ tab: { kind: "open", input: "device-hub" } })]));
 		expect(shown?.status?.tone).toBe("warning");
-		expect(shown?.status?.text).toStartWith("View only:");
-		expect(shown?.status?.text).toContain("Quit Device Hub");
-		expect(shown?.status?.text).toContain("shut");
-		expect(shown?.actions.map((action) => `${action.kind} ${action.label}`)).toEqual([
-			"open Check again",
-			"close Detach",
+		expect(shown?.status?.text).toContain("The live view takes them.");
+		expect(shown?.status?.text).not.toMatch(/quit/i);
+		expect(shown?.actions).toEqual([
+			{ kind: "live", label: "Switch to live view", primary: true, disabled: false },
+			{ kind: "close", label: "Detach", disabled: false },
 		]);
 	});
 
 	test("with one open, the others say they replace it", () => {
 		const two = [card({ tab: { kind: "open", input: "ready" } }), card({ leaseId: "l_2", name: "pixel" })];
 		const shown = view(ready(two));
-		expect(shown.cards[1]?.actions).toEqual([{ kind: "open", label: "Open instead", disabled: false }]);
+		expect(shown.cards[1]?.actions[0]).toEqual({ kind: "open", label: "Open instead", disabled: false });
 		expect(shown.notice).toBe(
 			"A workspace shows one device at a time. Opening another replaces warden-iphone-17-1 in the emulator tab."
 		);

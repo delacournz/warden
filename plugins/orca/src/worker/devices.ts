@@ -7,6 +7,7 @@ import type {
 	DeviceTab,
 	EndedDevice,
 	EndReason,
+	OpenInput,
 	OpenResult,
 	Snapshot,
 	SnapshotProblem,
@@ -39,7 +40,9 @@ export type DevicesDeps = {
 
 export type Devices = {
 	snapshot(workspaceId: string | undefined): Promise<Snapshot>;
-	open(input: DeviceInput): Promise<OpenResult>;
+	open(input: OpenInput): Promise<OpenResult>;
+	/** The lease as warden has it now, only if it is this workspace's. */
+	leaseFor(input: DeviceInput): AsyncResult<{ lease: MatchedLease }, DeviceError>;
 	close(input: DeviceInput): Promise<CloseResult>;
 	/** Detaches every open device whose lease is over. Run it often while `watching()`. */
 	check(): Promise<void>;
@@ -254,11 +257,14 @@ export function createDevices(deps: DevicesDeps): Devices {
 		await update({ ...state, open: [...rest, device] });
 	}
 
-	async function open(input: DeviceInput): Promise<OpenResult> {
+	async function open(input: OpenInput): Promise<OpenResult> {
 		const found = await leaseFor(input);
 		if (!found.success) return found;
 		const { lease, workspace } = found.data;
 		if (unsupportedReason(lease)) return fail("unsupported", "Orca's emulator tab cannot show this device.");
+		if (input.unlessHeld && (await deps.readInput(lease)) === "device-hub") {
+			return ok({ input: "device-hub", attached: false });
+		}
 		if (state.open.some((device) => device.deviceId === lease.deviceId && device.ending)) {
 			return fail("unavailable", "Orca is still detaching this device from its last lease. Try again in a moment.");
 		}
@@ -330,6 +336,7 @@ export function createDevices(deps: DevicesDeps): Devices {
 	return {
 		snapshot,
 		open: (input) => exclusive(() => open(input)),
+		leaseFor: (input) => exclusive(() => leaseFor(input)),
 		close: (input) => exclusive(() => close(input)),
 		check: () => exclusive(check),
 		watching: () => state.open.length > 0,

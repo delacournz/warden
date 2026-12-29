@@ -38,10 +38,10 @@ function clock(key: string, className: string, text: string): HTMLElement {
 const timeClass = ({ time }: CardView) => (time.urgent ? "time urgent" : "time");
 
 function cardNode(card: CardView, onAction: OnAction): HTMLElement {
-	const buttons = card.actions.map(({ kind, label, disabled }) => {
+	const buttons = card.actions.map(({ kind, label, disabled, primary }) => {
 		const button = document.createElement("button");
 		button.type = "button";
-		button.className = kind === "open" ? "primary" : "";
+		button.className = kind === "open" || primary ? "primary" : "";
 		button.textContent = label;
 		button.disabled = disabled;
 		button.dataset.key = `${kind}:${card.leaseId}`;

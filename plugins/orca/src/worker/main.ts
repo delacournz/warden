@@ -2,6 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { ok } from "@delacour/warden-types/result";
 import { z } from "zod";
 import { nodeExec as exec } from "../exec";
+import { FRAMES_EVENT } from "../live-protocol";
 import type { JsonValue, OrcaWorker } from "../orca-api";
 import { CHANGED_EVENT, type CloseResult, type OpenResult, REQUESTS, type Snapshot } from "../protocol";
 import { readTabInput } from "./device-hub";
@@ -9,6 +10,10 @@ import { createDevices, type DevicesDeps, type Workspace } from "./devices";
 import { findWarden } from "./find-warden";
 import { createLeaseReader } from "./lease-reader";
 import { childEnv, listLeases } from "./leases";
+import { handleLive } from "./live/requests";
+import { readShape } from "./live/shape";
+import { openStream } from "./live/stream-process";
+import { createLiveViews } from "./live/views";
 import { createOrcaCli, findOrca } from "./orca-cli";
 import { parseSavedState } from "./saved-state";
 
@@ -27,7 +32,7 @@ const settingsSchema = z.object({
 type Settings = z.infer<typeof settingsSchema>;
 
 const snapshotInput = z.object({ workspaceId: z.string().optional() }).catch({});
-const deviceInput = z.object({ workspaceId: z.string(), leaseId: z.string() });
+const deviceInput = z.object({ workspaceId: z.string(), leaseId: z.string(), unlessHeld: z.boolean().optional() });
 const badInput = {
 	success: false,
 	error: { code: "unavailable", message: "The panel sent a request this version cannot read. Reload the panel." },
@@ -99,6 +104,19 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 		log: orca.log,
 	});
 
+	const live = createLiveViews({
+		leaseFor: devices.leaseFor,
+		warden: leases.warden,
+		env,
+		openStream,
+		readShape: (deviceId) => readShape({ exec, env: process.env }, deviceId),
+		post: (panel, post) => orca.panels.post(FRAMES_EVENT, post, { panel }),
+		now: Date.now,
+		setTimer: (run, ms) => setTimeout(run, ms),
+		clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+	});
+	handleLive(orca.panels, live);
+
 	const focusedId = async () => (await orca.host.call("workspace.readContext", {}))?.workspaceId;
 
 	let shown: number | undefined;
@@ -166,7 +184,7 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 	stop = async () => {
 		stopped = true;
 		clearTimeout(timer);
-		await guard(devices.letGo());
+		await Promise.all([guard(devices.letGo()), guard(live.stop())]);
 	};
 	// The first turn also ends what a previous worker left attached.
 	void turn();

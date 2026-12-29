@@ -65,7 +65,10 @@ export type DeviceError = {
 
 export type SnapshotInput = { workspaceId?: string };
 export type DeviceInput = { workspaceId: string; leaseId: string };
-export type OpenResult = Result<{ input: TabInput }, DeviceError>;
+/** `unlessHeld`: leave the tab alone when it could only show the device, not pass taps on. */
+export type OpenInput = DeviceInput & { unlessHeld?: boolean };
+/** `attached: false`: left alone, as asked. */
+export type OpenResult = Result<{ input: TabInput; attached?: false }, DeviceError>;
 export type CloseResult = Result<null, DeviceError>;
 
 export const REQUESTS = { snapshot: "leases.snapshot", open: "device.open", close: "device.close" } as const;

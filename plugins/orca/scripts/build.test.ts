@@ -100,7 +100,7 @@ describe("the built plugin", () => {
 		};
 		const named = [manifest.main, ...manifest.contributes.panels.map((panel) => panel.entry)];
 		const linked = [...read("panel.html").matchAll(/(?:src|href)="([^"]+)"/g)].map((match) => match[1] ?? "");
-		expect(linked).toHaveLength(2);
+		expect(linked).toHaveLength(3);
 		expect([...named, ...linked].filter((file) => !existsSync(join(out, file)))).toEqual([]);
 		const imports = (file: string) => new Bun.Transpiler({ loader: "js" }).scanImports(read(file)).map((i) => i.path);
 		const builtin = (path: string) => /^(node:|(child_process|fs|os|path|url|util)$)/.test(path);
