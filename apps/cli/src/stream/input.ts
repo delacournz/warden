@@ -106,7 +106,8 @@ type InputDeps = {
 	/** where `screenshot` replies go (`__device-stream` writes each as a stdout line) */
 	reply?: (line: ScreenshotLine) => void;
 	live: LiveTouch | undefined;
-	screen: TouchScreen;
+	/** A function where the screen can turn: asked at a press, then kept until the last finger is up. */
+	screen: TouchScreen | (() => TouchScreen);
 	log: (line: string) => void;
 	/**
 	 * A frame that was not applied, back to the viewer (`__device-stream` writes an `input-error` line). `message`
@@ -180,7 +181,7 @@ function callFor(driver: InputDriver, type: string, frame: unknown): Call {
  * logged the same way. A driver without live touch refuses touches (once). `watch` refuses everything.
  */
 export function liveInput(deps: InputDeps): LiveInput {
-	const { live, screen, log } = deps;
+	const { live, log } = deps;
 	const watchOnly = deps.watchReason ?? WATCH_ONLY;
 	const refuse = (type: string, message: string) => {
 		log(`input: ${type} not applied: ${message}`);
@@ -188,6 +189,13 @@ export function liveInput(deps: InputDeps): LiveInput {
 	};
 	/** pointers down on the device, as far as this side knows */
 	const held = new Set<TouchPointer>();
+	let current: TouchScreen | undefined;
+	const screenNow = (): TouchScreen => {
+		if (current === undefined || held.size === 0) {
+			current = typeof deps.screen === "function" ? deps.screen() : deps.screen;
+		}
+		return current;
+	};
 	let warnedNoTouch = false;
 	const applyTouch = async (ops: readonly TouchOp[]) => {
 		if (live === undefined) {
@@ -257,7 +265,7 @@ export function liveInput(deps: InputDeps): LiveInput {
 	return {
 		async apply(data) {
 			const frame = frameOf(data);
-			const touch = viewerFrameToTouch(frame, screen);
+			const touch = viewerFrameToTouch(frame, screenNow());
 			if (touch.kind === "invalid") return refuse("invalid", touch.reason);
 			if (touch.kind === "other") return applyFrame(touch.type, frame);
 			if (!deps.watch) return applyTouch(touch.ops);

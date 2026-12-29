@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { type PidAlive, processAlive } from "@delacour/warden-core/liveness";
 import { privateTmpDir } from "@delacour/warden-core/private-fs";
+import { androidTools } from "@delacour/warden-core/providers/android";
 import type { AuReader } from "@delacour/warden-e2e/driver/android/stream/au-framing";
 import type { DeviceStream } from "@delacour/warden-e2e/driver/device-stream";
 import type { Driver, DriverError } from "@delacour/warden-e2e/driver/driver.types";
@@ -14,6 +15,7 @@ import { type OpenedStream, openLeasedDriver, openStreamService } from "../strea
 import { holds, sweepHolders, takeHold } from "./holder";
 import { type LeaseWatch, openableDevice, viewableLeases, watchLease } from "./leases";
 import { createUnitRing, type UnitRing } from "./ring";
+import { createScreenTurn, readDisplayRotation } from "./screen-turn";
 import type { EmbedError, EmbedSessions, FrameBatch, FramesRequest, InputRefusal, Opened, OpenRequest } from "./types";
 import { type ConnectUnits, connectUnitSocket } from "./unit-socket";
 
@@ -256,6 +258,17 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 		// iOS takes points as the app in front draws itself: a landscape one's run along the long side both ways
 		const side = Math.max(screen.width, screen.height);
 		const reach = device.platform === "ios" ? { ...screen, width: side, height: side } : screen;
+		// Android takes pixels as the display is turned now; the viewer's points are always the upright device's
+		const turn =
+			device.platform === "android"
+				? createScreenTurn({
+						upright: screen,
+						read: () => readDisplayRotation(ctx.exec, androidTools(ctx.env).adb, device.udid),
+						now: clock,
+						sleep: (ms) => Bun.sleep(ms),
+					})
+				: undefined;
+		await turn?.look();
 		session.parts.input = liveInput({
 			driver: {
 				pressButton: (button) => driver.pressButton(button),
@@ -263,10 +276,14 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 				typeText: (text) => driver.typeText(text),
 				key: (key) => driver.key(key),
 				location: (op) => driver.location(op),
-				orientation: (set) => driver.orientation(set),
+				orientation: async (set) => {
+					const done = await driver.orientation(set);
+					void turn?.follow();
+					return done;
+				},
 			},
 			live: canLiveTouch(driver) ? driver : undefined,
-			screen: reach,
+			screen: turn?.screen ?? reach,
 			log,
 			refuse: (type, message) => session.refused.push({ type, message }),
 			watch,
