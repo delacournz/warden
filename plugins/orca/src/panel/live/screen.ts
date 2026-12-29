@@ -92,6 +92,7 @@ export function createLiveScreen({
 		},
 		onRefused: say,
 	});
+	document.addEventListener("visibilitychange", () => live.look());
 	orca.plugin.on(FRAMES_EVENT, (post) => live.frames(post as unknown as FramesPost));
 
 	/** The line under the name: a passing remark, else how to stop typing. */

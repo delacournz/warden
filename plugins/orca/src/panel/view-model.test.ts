@@ -110,7 +110,7 @@ describe("cards", () => {
 	test("held by Device Hub: the live view is the way in, and nobody is told to quit anything", () => {
 		const [shown] = cards(ready([card({ tab: { kind: "open", input: "device-hub" } })]));
 		expect(shown?.status?.tone).toBe("warning");
-		expect(shown?.status?.text).toContain("The live view takes them.");
+		expect(shown?.status?.text).toContain("They work in the live view.");
 		expect(shown?.status?.text).not.toMatch(/quit/i);
 		expect(shown?.actions).toMatchObject([
 			{ kind: "live", label: "Switch to live view", primary: true },

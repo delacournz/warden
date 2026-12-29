@@ -119,6 +119,19 @@ test("a page out of sight lets the stream go and stays paused when it is back", 
 	expect(names().filter((name) => name === "live.open")).toHaveLength(1);
 });
 
+test("a page that says it went out of sight lets the stream go at once, not after the hold under way", async () => {
+	const { live, world, kind, calls } = setup();
+	live.look();
+	live.start(TARGET);
+	await settle();
+	live.look();
+	expect(kind()).toBe("live");
+	world.visible = false;
+	live.look();
+	expect(kind()).toBe("paused");
+	expect(calls.at(-1)).toEqual({ name: "live.close", input: { viewId: "v1" } });
+});
+
 test("a hold refused for the rate is asked again, any other failure ends the view", async () => {
 	const { live, answer, kind, waits } = setup();
 	live.start(TARGET);

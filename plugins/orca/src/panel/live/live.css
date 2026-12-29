@@ -46,6 +46,11 @@
 	background: var(--orca-muted);
 	box-shadow: 0 0 0 1px var(--orca-border);
 }
+/* With no picture to frame, the words stand on the panel itself. */
+#live:not([data-state="live"]) .live-device {
+	background: none;
+	box-shadow: none;
+}
 .live-device:has(canvas:focus-visible),
 [data-live="type"][aria-pressed="true"] {
 	outline: 2px solid var(--orca-ring);

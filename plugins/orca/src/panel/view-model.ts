@@ -117,7 +117,7 @@ function statusOf({ tab, host, platform, matchedBy }: DeviceCard, error: string 
 			return undefined;
 		case "open":
 			return tab.input === "device-hub"
-				? { tone: "warning", text: matchedBy === "opened" ? DEVICE_HUB : `${DEVICE_HUB} The live view takes them.` }
+				? { tone: "warning", text: matchedBy === "opened" ? DEVICE_HUB : `${DEVICE_HUB} They work in the live view.` }
 				: { tone: "good", text: "Open in the Mobile Emulator tab." };
 		case "down": {
 			const device = platform === "ios" ? "simulator" : "emulator";

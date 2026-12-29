@@ -35,6 +35,8 @@ export type LiveController = {
 	again(): void;
 	/** Back to the list. */
 	stop(): void;
+	/** The page may have gone out of sight: lets the stream go at once if it did. */
+	look(): void;
 	/** The leases this workspace has now, as the list reads them. */
 	leased(leaseIds: readonly string[]): void;
 	frames(post: FramesPost): void;
@@ -130,12 +132,16 @@ export function createLiveController(deps: LiveDeps): LiveController {
 		}
 	}
 
+	function look(): void {
+		if (viewId === undefined || state.kind !== "live" || deps.visible()) return;
+		tell(LIVE.close, { viewId });
+		finish(viewId, { kind: "paused", target: state.target });
+	}
+
 	async function hold(id: string, target: LiveTarget): Promise<void> {
-		while (viewId === id) {
-			if (!deps.visible()) {
-				tell(LIVE.close, { viewId: id });
-				return finish(id, { kind: "paused", target });
-			}
+		for (;;) {
+			look();
+			if (viewId !== id) return;
 			const answer = await holdOnce(id);
 			if (answer.kind !== "live") return finish(id, stateAfter(target, answer));
 		}
@@ -181,6 +187,7 @@ export function createLiveController(deps: LiveDeps): LiveController {
 			leave();
 			if (state.kind !== "off") show({ kind: "off" });
 		},
+		look,
 		leased(leaseIds) {
 			// A device shut down on release goes before its lease does, so its stream only knows that it broke.
 			if (state.kind !== "failed" && state.kind !== "superseded" && state.kind !== "paused") return;
