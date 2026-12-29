@@ -17,7 +17,10 @@ const MIB = 1024 * 1024;
 const UPLINK = `${import.meta.dir}/uplink.ts`;
 const DIALER = `${import.meta.dir}/relay-dial.ts`;
 
-/** a stopped upload is reported this long after it started: before bun's own timeout, which kills the processes to ask */
+/**
+ * Stopped uploads are reported this long after the first attempt started: before bun's own timeout, which kills the
+ * processes to ask.
+ */
 const STOPPED_AFTER_MS = 45_000;
 
 /**
@@ -174,13 +177,7 @@ type Reports = { report: () => Promise<string> };
  * `count` uploads at once, each of which must exit 0 before `stopped` resolves. Else it throws with where the relay,
  * the runner and the uploads stand.
  */
-async function allWhole(
-	relay: FakeRelay,
-	runner: Reports,
-	count: number,
-	mib: number,
-	stopped: Promise<unknown> = Bun.sleep(STOPPED_AFTER_MS)
-) {
+async function allWhole(relay: FakeRelay, runner: Reports, count: number, mib: number, stopped: Promise<unknown>) {
 	const uploads = Array.from({ length: count }, () => uploadElsewhere(relay, mib));
 	const results = await Promise.race([Promise.all(uploads.map((u) => u.ended)), stopped.then(() => undefined)]);
 	if (results?.every((r) => r.code === 0 && r.err === "")) return;
@@ -260,15 +257,22 @@ const WIRE_ATTEMPTS = 3;
 /**
  * `run` against a slow runner, again on a new relay when a socket's own framing broke. Seen while macOS was refusing
  * network buffers. A `send` that fails after it took part of its bytes breaks a Bun socket the same way: Bun sends
- * them again. Lost bytes, a wrong exit code or a stopped upload are never run again.
+ * them again. Lost bytes, a wrong exit code or a stopped upload are never run again. Every attempt shares one `stopped`,
+ * so a rerun that stalls still reports before bun's timeout.
  */
-async function onSoundWire<T>(run: (relay: FakeRelay, runner: Reports) => Promise<T>): Promise<T> {
+async function onSoundWire<T>(
+	run: (relay: FakeRelay, runner: Reports, stopped: Promise<unknown>) => Promise<T>
+): Promise<T> {
+	let late = false;
+	const stopped = Bun.sleep(STOPPED_AFTER_MS).then(() => {
+		late = true;
+	});
 	for (let attempt = 1; ; attempt++) {
 		const relay = relayOf();
 		const runner = await slowRunner(relay);
-		const again = () => relay.brokenSockets.length > 0 && attempt < WIRE_ATTEMPTS;
+		const again = () => !late && relay.brokenSockets.length > 0 && attempt < WIRE_ATTEMPTS;
 		try {
-			const result = await run(relay, runner);
+			const result = await run(relay, runner, stopped);
 			if (!again()) return result;
 		} catch (e) {
 			if (!again()) throw e;
@@ -301,7 +305,7 @@ describe("fake relay uploads", () => {
 	test.each([2, 4, 8])(
 		"%i bulk uploads to one runner at once all arrive whole",
 		async (count) => {
-			await onSoundWire((relay, runner) => allWhole(relay, runner, count, 100));
+			await onSoundWire((relay, runner, stopped) => allWhole(relay, runner, count, 100, stopped));
 		},
 		60_000
 	);
