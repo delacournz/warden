@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { Option } from "@commander-js/extra-typings";
 import {
 	deleteHost,
 	getHost,
@@ -40,6 +41,7 @@ import { tailnetPath } from "../hosts/tailscale";
 import { emit, note, reportError, success, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import type { AuthPin } from "../remote/context";
+import { currentBuild } from "../update/build-info";
 import { SSHD_STREAM_FORWARD } from "./doctor-sshd";
 
 /** What `warden host` reaches the outside world through beyond the context; tests inject the upload. */
@@ -471,8 +473,15 @@ async function doctor(ctx: CommandContext, name: string, opts: { json?: true }):
 	const host = await resolveHostRecord(ctx, name);
 	if (!host.success) return reportHostFailure(ctx, SCOPE, host.error);
 	const checks: Check[] = [];
-	const version = await hostVersion(ctx, host.data);
-	checks.push({ name: "warden", ok: version.success, detail: version.success ? version.data : version.error });
+	// a runner updates itself, so it is often on another version than this laptop: said, never a failure
+	const version = await hostVersion(ctx, host.data, { allowSkew: host.data.relay !== undefined });
+	const mine = currentBuild().version;
+	const skew = version.success && version.data !== mine ? ` (this laptop: ${mine})` : "";
+	checks.push({
+		name: "warden",
+		ok: version.success,
+		detail: version.success ? `${version.data}${skew}` : version.error,
+	});
 	let leases: unknown;
 	if (version.success) {
 		// read again: the dial may have learned that the runner is now reached another way
@@ -662,7 +671,7 @@ async function key(ctx: CommandContext, opts: { json?: true }): Promise<number> 
 	return 0;
 }
 
-async function uplink(ctx: CommandContext, opts: { tokenFile?: string }): Promise<number> {
+async function uplink(ctx: CommandContext, opts: { tokenFile?: string; preflight?: true }): Promise<number> {
 	return (await import("../hosts/uplink-run")).uplinkHost(ctx, opts);
 }
 
@@ -755,6 +764,9 @@ export function createHostCommand(deps: HostDeps = {}) {
 					"on an enrolled runner Mac: keep an outbound link to the relay so laptops reach it with no inbound at all"
 				)
 				.option("--token-file <file>", "the host credential (default: the one warden host enroll saved)")
+				.addOption(
+					new Option("--preflight", "check that this warden could run the uplink, without dialling").hideHelp()
+				)
 				.action(async (opts) => done(await uplink(ctx, opts)));
 			cmd
 				.command("enroll")
@@ -787,6 +799,12 @@ export function createHostCommand(deps: HostDeps = {}) {
 					.option("--json", "machine-readable output")
 					.action(async (opts) => done(await service(ctx, deps, action, opts)));
 			}
+			cmd
+				.command("auto-update")
+				.description("on the runner Mac: whether it may update warden by itself; off here beats the web app's setting")
+				.argument("[action]", "on | off | status", "status")
+				.option("--json", "machine-readable output")
+				.action(async (action, opts) => done((await import("../hosts/update-run")).hostAutoUpdate(ctx, action, opts)));
 			cmd
 				.command("setup")
 				.description("install this warden on the host (no sudo), fetch its helper, grant this laptop's key")

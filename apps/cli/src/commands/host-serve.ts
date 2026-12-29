@@ -2,6 +2,7 @@ import { appendFileSync } from "node:fs";
 import { getGrant, HOST_OWNER_ENV, hostOwnerEnv, parseHostOwner } from "@delacour/warden-core/hosts/registry";
 import { type HostOwner, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
+import { CAPACITY_ADMISSION_ENABLED } from "../capacity-switch";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { checkHostCommand, clampTtl, type HostCommand, redactArgv, remoteTtlMaxMs } from "../hosts/allowlist";
@@ -31,10 +32,11 @@ const OWNER_ENV = [
 ];
 
 /**
- * Env every channel the relay uplink opens runs with: capacity limits always apply to relay callers, whatever the
- * host's own `WARDEN_CAPACITY` says. `__host-serve --relay-owner` applies it itself; the uplink may set it too.
+ * Env every channel the relay uplink opens runs with, whatever the host's own `WARDEN_CAPACITY` says: capacity limits
+ * on for relay callers, or off while {@link CAPACITY_ADMISSION_ENABLED} is off (now). `__host-serve --relay-owner`
+ * applies it itself; the uplink may set it too.
  */
-export const RELAY_CHANNEL_ENV = { WARDEN_CAPACITY: "on" } as const;
+export const RELAY_CHANNEL_ENV = { WARDEN_CAPACITY: CAPACITY_ADMISSION_ENABLED ? "on" : "off" } as const;
 
 /** `env` with {@link RELAY_CHANNEL_ENV} laid over it. */
 export function relayChannelEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
@@ -210,7 +212,7 @@ async function serve(ctx: CommandContext, deps: HostServeDeps, opts: ServeOpts):
 
 /**
  * The served command's env: no owner-picking or log env from the caller, the owner as `WARDEN_HOST_OWNER`, and on a
- * channel the relay opened {@link RELAY_CHANNEL_ENV} (capacity always enforced). An ssh session keeps the host's own,
+ * channel the relay opened {@link RELAY_CHANNEL_ENV} (its capacity setting). An ssh session keeps the host's own,
  * plus the tool env `host grant` saved (`hosts/host-env.ts`); a relay channel has the uplink's env.
  */
 function childEnv(ctx: CommandContext, owner: HostOwner, opts: ServeOpts): Record<string, string | undefined> {

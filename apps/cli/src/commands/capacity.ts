@@ -9,6 +9,7 @@ import {
 	readCapacityInputs,
 	usageTotalReport,
 } from "../capacity-deps";
+import { CAPACITY_OPT_IN_NOTE } from "../capacity-switch";
 import { resolveOwner } from "../claim-flags";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
@@ -68,7 +69,7 @@ async function capacity(ctx: CommandContext, json: boolean): Promise<number> {
 	]);
 	const text = [
 		`host      ${host.os} · ${data.host.totalMemGb} GB · ${host.perfCores} perf + ${host.effCores} eff cores`,
-		`budget    ${Math.round(budget.memMb / MB_PER_GB)} GB · ${cpuLimit.toFixed(1)} cpu units${enforced ? color.dim("  (limits enforced)") : color.yellow("  (limits not enforced: claims boot at once; WARDEN_CAPACITY=on enforces them)")}`,
+		`budget    ${Math.round(budget.memMb / MB_PER_GB)} GB · ${cpuLimit.toFixed(1)} cpu units${enforced ? color.dim("  (limits enforced)") : color.yellow(`  (limits not enforced: claims boot at once; ${CAPACITY_OPT_IN_NOTE})`)}`,
 		`usage     ${used.cpu.toFixed(1)} units · ${Math.round(used.memMb)} MB booted`,
 		`pressure  ${data.pressure}`,
 		...(warmOn

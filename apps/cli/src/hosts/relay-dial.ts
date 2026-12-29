@@ -2,7 +2,7 @@ import { shellQuote } from "@delacour/warden-core/shell-words";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { AuthPin } from "../remote/context";
 import { validateRelayUrl } from "./enroll-store";
-import { clearToSend, pacer, type Sleep } from "./relay-flow";
+import { pacer, SEND_MAX_BYTES, type Sleep, sendWhenClear } from "./relay-flow";
 import {
 	dataFrames,
 	decodeControl,
@@ -285,23 +285,22 @@ export class StdinFeed {
 		if (this.reader === undefined) this.ended = true;
 	}
 
-	/** `clear` waits for leave to send one frame. A chunk stays pending until its first frame goes, so a retry has it. */
-	async pump(ws: WebSocket, clear: (bytes: number) => Promise<boolean>): Promise<void> {
+	/** `put` sends one frame once it may go. A chunk stays pending until its first frame goes, so a retry has it. */
+	async pump(ws: WebSocket, put: (frame: Uint8Array) => Promise<boolean>): Promise<void> {
 		while (!this.ended && this.reader !== undefined) {
 			this.pending ??= this.reader.read();
 			const r = await this.pending;
 			if (ws.readyState !== WebSocket.OPEN) return;
 			if (r.done) this.ended = true;
-			else if (!(await this.send(ws, r.value, clear))) return;
+			else if (!(await this.send(r.value, put))) return;
 			this.pending = undefined;
 		}
 		if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "eof" }));
 	}
 
-	private async send(ws: WebSocket, chunk: Uint8Array, clear: (bytes: number) => Promise<boolean>): Promise<boolean> {
-		for (const frame of dataFrames(STREAM.stdin, 0, chunk)) {
-			if (!(await clear(frame.byteLength))) return false;
-			ws.send(frame);
+	private async send(chunk: Uint8Array, put: (frame: Uint8Array) => Promise<boolean>): Promise<boolean> {
+		for (const frame of dataFrames(STREAM.stdin, 0, chunk, SEND_MAX_BYTES)) {
+			if (!(await put(frame))) return false;
 			this.sent = true;
 		}
 		return true;
@@ -445,12 +444,12 @@ export function dialOnce(o: SocketDial, stdin: StdinFeed): Promise<Attempt> {
 			if (o.direct) watch = watchPeer(ws, o.direct.pingMs, vanished);
 			ws.send(JSON.stringify({ t: "open", cmd: o.cmd }));
 			const pace = pacer();
-			void stdin.pump(ws, async (bytes) => {
-				await pace(bytes);
-				const clear = await clearToSend(sending, o.sleep ?? Bun.sleep);
+			void stdin.pump(ws, async (frame) => {
+				await pace(frame.byteLength);
+				const sent = await sendWhenClear(sending, frame, (f) => ws.send(f), o.sleep ?? Bun.sleep);
 				// the socket drains, so someone is taking the upload
-				if (clear) watch?.heard();
-				return clear;
+				if (sent) watch?.heard();
+				return sent;
 			});
 		};
 		const onControl = (text: string) => {

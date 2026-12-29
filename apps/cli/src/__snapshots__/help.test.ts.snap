@@ -17,8 +17,8 @@ Lease:
                                 repo/worktree, age, heartbeat)
   capacity                      machine capacity: budget, booted devices
                                 (foreign too), per-device cost, memory pressure
-  queue                         claims waiting for host capacity or a free
-                                device, head first (position, priority, reason,
+  queue                         claims waiting for a free device or a runner's
+                                limits, head first (position, priority, reason,
                                 age, owner)
   events                        lease history: requested, queued, granted,
                                 released, expired, evicted, quarantined …
@@ -149,14 +149,14 @@ Options:
                            default: first AVD)
   --runtime <runtime>      runtime: latest, iOS-26-5, 26.5 …
   --count <n>              how many devices (default: "1")
-  --max <n>                max warden devices of this profile (default: what the
-                           machine's capacity allows)
-  --wait <duration>        queue up to this long for a free device or host
-                           capacity (default 30m)
+  --max <n>                max warden devices of this profile (default: no
+                           limit)
+  --wait <duration>        queue up to this long for a free device (default 30m)
   --no-wait                fail at once instead of queueing when no device is
                            free
-  --priority <priority>    boot-queue priority: interactive|high|normal|low or a
-                           number (env WARDEN_PRIORITY; default by command)
+  --priority <priority>    boot-queue priority, used only while capacity limits
+                           are on: interactive|high|normal|low or a number (env
+                           WARDEN_PRIORITY; default by command)
   --ttl <duration>         lease TTL without heartbeat (default 30m; bare
                            \`claim\` by an agent: 5m)
   --label <label>          label shown in \`warden ls\`
@@ -234,13 +234,12 @@ Options:
                          default: first AVD)
   --runtime <runtime>    runtime: latest, iOS-26-5, 26.5 …
   --count <n>            how many devices (default: "1")
-  --max <n>              max warden devices of this profile (default: what the
-                         machine's capacity allows)
-  --wait <duration>      queue up to this long for a free device or host
-                         capacity (default 30m)
+  --max <n>              max warden devices of this profile (default: no limit)
+  --wait <duration>      queue up to this long for a free device (default 30m)
   --no-wait              fail at once instead of queueing when no device is free
-  --priority <priority>  boot-queue priority: interactive|high|normal|low or a
-                         number (env WARDEN_PRIORITY; default by command)
+  --priority <priority>  boot-queue priority, used only while capacity limits
+                         are on: interactive|high|normal|low or a number (env
+                         WARDEN_PRIORITY; default by command)
   --ttl <duration>       lease TTL without heartbeat (default 30m; bare \`claim\`
                          by an agent: 5m)
   --label <label>        label shown in \`warden ls\`
@@ -312,15 +311,15 @@ Options:
   --profile <slug>            device profile, e.g. iphone-17 / pixel-10 (android
                               default: first AVD)
   --runtime <runtime>         runtime: latest, iOS-26-5, 26.5 …
-  --max <n>                   max warden devices of this profile (default: what
-                              the machine's capacity allows)
-  --wait <duration>           queue up to this long for a free device or host
-                              capacity (default 30m)
+  --max <n>                   max warden devices of this profile (default: no
+                              limit)
+  --wait <duration>           queue up to this long for a free device (default
+                              30m)
   --no-wait                   fail at once instead of queueing when no device is
                               free
-  --priority <priority>       boot-queue priority: interactive|high|normal|low
-                              or a number (env WARDEN_PRIORITY; default by
-                              command)
+  --priority <priority>       boot-queue priority, used only while capacity
+                              limits are on: interactive|high|normal|low or a
+                              number (env WARDEN_PRIORITY; default by command)
   --ttl <duration>            lease TTL without heartbeat (default 30m; bare
                               \`claim\` by an agent: 5m)
   --label <label>             label shown in \`warden ls\`
@@ -490,15 +489,15 @@ Options:
                               default: first AVD)
   --runtime <runtime>         runtime: latest, iOS-26-5, 26.5 …
   --count <n>                 how many devices (default: "1")
-  --max <n>                   max warden devices of this profile (default: what
-                              the machine's capacity allows)
-  --wait <duration>           queue up to this long for a free device or host
-                              capacity (default 30m)
+  --max <n>                   max warden devices of this profile (default: no
+                              limit)
+  --wait <duration>           queue up to this long for a free device (default
+                              30m)
   --no-wait                   fail at once instead of queueing when no device is
                               free
-  --priority <priority>       boot-queue priority: interactive|high|normal|low
-                              or a number (env WARDEN_PRIORITY; default by
-                              command)
+  --priority <priority>       boot-queue priority, used only while capacity
+                              limits are on: interactive|high|normal|low or a
+                              number (env WARDEN_PRIORITY; default by command)
   --ttl <duration>            lease TTL without heartbeat (default 30m; bare
                               \`claim\` by an agent: 5m)
   --label <label>             label shown in \`warden ls\`
@@ -627,15 +626,15 @@ Options:
                               default: first AVD)
   --runtime <runtime>         runtime: latest, iOS-26-5, 26.5 …
   --count <n>                 how many devices (default: "1")
-  --max <n>                   max warden devices of this profile (default: what
-                              the machine's capacity allows)
-  --wait <duration>           queue up to this long for a free device or host
-                              capacity (default 30m)
+  --max <n>                   max warden devices of this profile (default: no
+                              limit)
+  --wait <duration>           queue up to this long for a free device (default
+                              30m)
   --no-wait                   fail at once instead of queueing when no device is
                               free
-  --priority <priority>       boot-queue priority: interactive|high|normal|low
-                              or a number (env WARDEN_PRIORITY; default by
-                              command)
+  --priority <priority>       boot-queue priority, used only while capacity
+                              limits are on: interactive|high|normal|low or a
+                              number (env WARDEN_PRIORITY; default by command)
   --ttl <duration>            lease TTL without heartbeat (default 30m; bare
                               \`claim\` by an agent: 5m)
   --label <label>             label shown in \`warden ls\`
@@ -1605,7 +1604,7 @@ exports[`help output warden queue --help (and nested subcommands) 1`] = `
 "$ warden queue --help
 Usage: warden queue [options]
 
-claims waiting for host capacity or a free device, head first (position,
+claims waiting for a free device or a runner's limits, head first (position,
 priority, reason, age, owner)
 
 Options:
@@ -1984,6 +1983,8 @@ Options:
   --max-cache-size <size>  prune least-recently-used cached builds down to this
                            size, e.g. 20G (default: $WARDEN_MAX_CACHE_SIZE or
                            20G; builds used in the last 30 min stay)
+  --no-boot                start no device: skip warm-pool boots and pending
+                           Android snapshot builds
   --quiet                  print nothing (background auto-gc)
   --json                   machine-readable output
   -h, --help               display help for command"
@@ -2174,6 +2175,8 @@ Commands:
   unenroll                  on the runner Mac: stop and remove the uplink
                             service, delete the credential and the pin
   service                   on the runner Mac: the uplink LaunchAgent
+  auto-update [action]      on the runner Mac: whether it may update warden by
+                            itself; off here beats the web app's setting
   setup <name>              install this warden on the host (no sudo), fetch its
                             helper, grant this laptop's key
   doctor [name]             check a host: reachable, key accepted, same warden
@@ -2331,6 +2334,19 @@ $ warden host service stop --help
 Usage: warden host service stop [options]
 
 stop the uplink LaunchAgent until the next login or service start
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
+$ warden host auto-update --help
+Usage: warden host auto-update [options] [action]
+
+on the runner Mac: whether it may update warden by itself; off here beats the
+web app's setting
+
+Arguments:
+  action      on | off | status (default: "status")
 
 Options:
   --json      machine-readable output

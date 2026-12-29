@@ -7,6 +7,7 @@ import { openStore } from "@delacour/warden-core/store";
 import type { Lease, Owner } from "@delacour/warden-core/types";
 import { POLICY_META } from "./policy";
 import { relayAdmission } from "./policy-claim";
+import { UPDATE_HOLD_META } from "./update-record";
 
 const alice: Owner = { kind: "host", machineId: "m1", user: "alice", org: "org1" };
 const bob: Owner = { kind: "host", machineId: "m3", user: "bob", org: "org1" };
@@ -51,6 +52,16 @@ describe("relayAdmission", () => {
 		expect(relay.admission(view([lease(bob, "U1")]))).toBeUndefined();
 		store.map.set(POLICY_META, JSON.stringify(policy({ maxDevices: 1 })));
 		expect(relay.admission(view([lease(bob, "U1")]))?.kind).toBe("hold");
+	});
+
+	test("a runner emptying to update holds every member claim, until the hold runs out", () => {
+		const store = meta({});
+		store.map.set(UPDATE_HOLD_META, "5000");
+		const relay = relayAdmission({ store, owner: alice, pidAlive: () => true });
+		const reuse = { ...view([]), boots: 0 };
+		expect(relay.admission(reuse)).toMatchObject({ kind: "hold", message: "this runner is about to update warden" });
+		expect(relay.refused()).toBeUndefined();
+		expect(relay.admission({ ...reuse, now: 5_000 })).toBeUndefined();
 	});
 
 	test("an exclusive refusal is remembered for the command's exit code", () => {

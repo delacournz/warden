@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { directWord } from "./direct-listen";
 import { cleanups, dec, enc, IP, ORG, owner, runner, TICKET, until } from "./direct-runner.testing";
 import {
 	DIRECT_CAP,
@@ -11,6 +10,7 @@ import {
 	type RelayControl,
 	STREAM,
 } from "./relay-protocol";
+import { commandWord } from "./relay-word";
 
 afterEach(() => {
 	for (const c of cleanups.splice(0)) c();
@@ -209,7 +209,7 @@ describe("a dial", () => {
 		]);
 		expect(proc.env).toMatchObject({
 			SSH_ORIGINAL_COMMAND: "warden claim ios",
-			WARDEN_CAPACITY: "on",
+			WARDEN_CAPACITY: "off",
 			WARDEN_STREAM_TAILNET: IP,
 		});
 		expect(proc.stdin).toEqual(["early "]);
@@ -408,7 +408,7 @@ test.each([
 	[["a b\tc"], "a_b_c"],
 	[["x".repeat(200)], "x".repeat(64)],
 ])("the audited word of %j", (cmd, word) => {
-	expect(directWord(cmd)).toBe(word);
+	expect(commandWord(cmd)).toBe(word);
 	const check: RelayControl = { t: "direct-check", id: 1, ticket: TICKET, word };
 	expect(decodeControl(encodeControl(check))).toEqual(check);
 });

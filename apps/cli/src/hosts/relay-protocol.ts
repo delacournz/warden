@@ -35,6 +35,12 @@ export type HostCap = (typeof HOST_CAPS)[number];
  */
 export const DIRECT_CAP = "direct";
 
+/**
+ * A runner that updates itself lists this in `hello.caps`. The relay sends `policy.autoUpdate` and `update-now` only to
+ * such a host. The host answers with `update-state` only once a `policy` carried `autoUpdate`: that relay knows the frame.
+ */
+export const UPDATE_CAP = "update";
+
 /** Limits both ends hold to. Exported only: later phases enforce them. */
 export const RELAY_LIMITS = {
 	/** largest frame, text or binary, in bytes (1 MiB) */
@@ -105,6 +111,8 @@ export type RelayStat = {
 	measured: { memUsedPct: number | null; cpuUsedPct: number | null };
 	/** a count of active owners on the host, an integer ≥ 0 */
 	activeOwners: number;
+	/** simulators and emulators that members hold here, what `policy.maxDevices` counts; left out by a warden before this key */
+	memberDevices?: number;
 };
 
 /** What the relay lets a host run. null = no limit. */
@@ -120,6 +128,37 @@ export type RelayPolicy = {
 	exclusive: boolean;
 	/** `tailnet` = laptops connect over Tailscale only; left out = through the relay */
 	network?: "tailnet";
+	/** install new releases when idle; left out = this relay does not manage updates */
+	autoUpdate?: boolean;
+};
+
+/**
+ * Where a runner's own update stands: `waiting` = a newer version is there and the runner is in use; `off-on-host` =
+ * turned off on the Mac itself, which the web app cannot override.
+ */
+export const UPDATE_STATES = ["current", "waiting", "installing", "failed", "unsupported", "off-on-host"] as const;
+export type UpdateState = (typeof UPDATE_STATES)[number];
+
+/** Why an update failed or cannot be done. Fixed words: never a path, a URL or a command's output. */
+export const UPDATE_REASONS = [
+	"registry-unreachable",
+	"integrity",
+	"preflight",
+	"install",
+	"not-writable",
+	"install-kind",
+	"rolled-back",
+] as const;
+export type UpdateReason = (typeof UPDATE_REASONS)[number];
+
+/** relay → host: update as soon as the commands and devices in use end. It names no version: the host picks it. */
+export type UpdateNow = { t: "update-now" };
+/** host → relay: on connect and on change. `latest` = the newest version it knows of for its channel, null = none yet */
+export type UpdateStateFrame = {
+	t: "update-state";
+	state: UpdateState;
+	latest: string | null;
+	reason: UpdateReason | null;
 };
 
 /** host → relay: where laptops reach this host on its tailnet; null = Tailscale is down */
@@ -197,11 +236,21 @@ export type RelayControl =
 	/** relay → host, on connect and on change (proto 2) */
 	| RelayPolicy
 	/** both ways on the uplink of a host with the `direct` cap */
-	| RelayDirect;
+	| RelayDirect
+	/** on the uplink of a host with the `update` cap */
+	| UpdateNow
+	| UpdateStateFrame;
 
 const TAILNET_ADDR = /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):([1-9]\d{0,4})$/;
 const DIRECT_TICKET = /^wdt_[A-Za-z0-9_-]{43}$/;
 const DIRECT_WORD = /^\S{1,64}$/;
+const UPDATE_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const UPDATE_VERSION_MAX = 64;
+
+/** A version an `update-state` may carry: `1.2.3` or `1.2.3-alpha.4`, at most 64 characters. */
+export function isUpdateVersion(value: string): boolean {
+	return value.length <= UPDATE_VERSION_MAX && UPDATE_VERSION.test(value);
+}
 
 /** `<ip>:<port>` with an IPv4 address in Tailscale's range (`100.64.0.0/10`), written plainly: no name, URL or zero padding. */
 export function isTailnetAddr(value: string): boolean {
@@ -228,11 +277,11 @@ function isStream(n: number): n is Stream {
 }
 
 /**
- * `payload` as data frames no larger than {@link RELAY_LIMITS}`.maxFrameBytes`: stdio is a byte stream, so where it
- * is cut does not matter, and a pipe read late hands over chunks of several MB.
+ * `payload` as data frames of at most `maxBytes` (a receiver takes {@link RELAY_LIMITS}`.maxFrameBytes`): stdio is a
+ * byte stream, so where it is cut does not matter, and a pipe read late hands over chunks of several MB.
  */
-export function dataFrames(stream: Stream, ch: number, payload: Uint8Array): Uint8Array[] {
-	const room = RELAY_LIMITS.maxFrameBytes - HEADER;
+export function dataFrames(stream: Stream, ch: number, payload: Uint8Array, maxBytes: number): Uint8Array[] {
+	const room = maxBytes - HEADER;
 	if (payload.length <= room) return [encodeData(stream, ch, payload)];
 	const frames: Uint8Array[] = [];
 	for (let at = 0; at < payload.length; at += room) {
@@ -442,6 +491,8 @@ function decodeStat(o: object): RelayStat | undefined {
 	const measuredO = obj(o, "measured");
 	const pressure = field(o, "pressure");
 	const activeOwners = count(o, "activeOwners");
+	const memberDevices = count(o, "memberDevices");
+	if (memberDevices === undefined && "memberDevices" in o) return undefined;
 	if (enforced === undefined || activeOwners === undefined || !isPressure(pressure)) return undefined;
 	if (!hostO || !budgetO || !usageO || !blockedO || !queueO || !measuredO) return undefined;
 	const host = decodeStatHost(hostO);
@@ -465,6 +516,7 @@ function decodeStat(o: object): RelayStat | undefined {
 		queue,
 		measured: { memUsedPct, cpuUsedPct },
 		activeOwners,
+		...(memberDevices === undefined ? {} : { memberDevices }),
 	};
 }
 
@@ -478,7 +530,27 @@ function decodePolicy(o: object): RelayPolicy | undefined {
 	}
 	const network = field(o, "network");
 	if (network !== undefined && network !== "tailnet") return undefined;
-	return { t: "policy", maxDevices, maxMemPct, maxCpuPct, exclusive, ...(network === undefined ? {} : { network }) };
+	const autoUpdate = field(o, "autoUpdate");
+	if (autoUpdate !== undefined && typeof autoUpdate !== "boolean") return undefined;
+	return {
+		t: "policy",
+		maxDevices,
+		maxMemPct,
+		maxCpuPct,
+		exclusive,
+		...(network === undefined ? {} : { network }),
+		...(autoUpdate === undefined ? {} : { autoUpdate }),
+	};
+}
+
+function decodeUpdateState(o: object): UpdateStateFrame | undefined {
+	const state = UPDATE_STATES.find((s) => s === field(o, "state"));
+	const latest = field(o, "latest");
+	const rawReason = field(o, "reason");
+	const reason = rawReason === null ? null : UPDATE_REASONS.find((r) => r === rawReason);
+	if (state === undefined || reason === undefined) return undefined;
+	if (latest !== null && !(typeof latest === "string" && isUpdateVersion(latest))) return undefined;
+	return { t: "update-state", state, latest, reason };
 }
 
 function decodeDirectReady(o: object): DirectReady | undefined {
@@ -554,6 +626,8 @@ export function decodeControl(text: string): RelayControl | undefined {
 	if (t === "stat") return decodeStat(o);
 	if (t === "policy") return decodePolicy(o);
 	if (t === "error") return decodeError(o);
+	if (t === "update-now") return { t };
+	if (t === "update-state") return decodeUpdateState(o);
 	if (typeof t === "string" && t.startsWith("direct-")) return decodeDirect(t, o);
 	const ch = channel(o);
 	if (ch === undefined) return undefined;
@@ -617,6 +691,7 @@ function wireShape(frame: RelayControl): RelayControl {
 				queue: { depth: queue.depth, byReason },
 				measured: { memUsedPct: measured.memUsedPct, cpuUsedPct: measured.cpuUsedPct },
 				activeOwners: frame.activeOwners,
+				...(frame.memberDevices === undefined ? {} : { memberDevices: frame.memberDevices }),
 			};
 		}
 		case "policy":
@@ -627,7 +702,12 @@ function wireShape(frame: RelayControl): RelayControl {
 				maxCpuPct: frame.maxCpuPct,
 				exclusive: frame.exclusive,
 				...(frame.network === undefined ? {} : { network: frame.network }),
+				...(frame.autoUpdate === undefined ? {} : { autoUpdate: frame.autoUpdate }),
 			};
+		case "update-now":
+			return { t: "update-now" };
+		case "update-state":
+			return { t: "update-state", state: frame.state, latest: frame.latest, reason: frame.reason };
 		case "direct-ready":
 			return { t: "direct-ready", addr: frame.addr };
 		case "direct-check":

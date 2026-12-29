@@ -17,28 +17,59 @@ const MIB = 1024 * 1024;
 const UPLINK = `${import.meta.dir}/uplink.ts`;
 const DIALER = `${import.meta.dir}/relay-dial.ts`;
 
-/** `dialRelay` in a process of its own, as each upload has: it reads the relay on its own event loop. */
+/** a stopped upload is reported this long after it started: before bun's own timeout, which kills the processes to ask */
+const STOPPED_AFTER_MS = 45_000;
+
+/**
+ * `dialRelay` in a process of its own, as each upload has: it reads the relay on its own event loop. SIGUSR2 makes it
+ * say how far it got.
+ */
 const UPLOADER = `
 const [url, module, mib] = process.argv.slice(1);
+let sent = 0;
+let ws;
+let flow = "none";
+process.on("SIGUSR2", () => {
+	console.error("read " + sent + " MiB, " + (ws?.bufferedAmount ?? 0) + " bytes unsent, last flow " + flow);
+});
+const connect = (to, headers) => {
+	ws = new WebSocket(to, { headers });
+	ws.addEventListener("message", (e) => { if (String(e.data).includes('"flow"')) flow = e.data; });
+	ws.addEventListener("close", (e) => {
+		if (e.code > 1001) console.error("socket closed " + e.code + " " + e.reason + ", last flow " + flow);
+	});
+	return ws;
+};
 const { dialRelay } = await import(module);
 const chunk = new Uint8Array(1024 * 1024).fill(7);
-let sent = 0;
 const stdin = new ReadableStream({ pull: (c) => { if (sent++ === Number(mib)) c.close(); else c.enqueue(chunk); } });
 const err = (c) => process.stderr.write(c);
-process.exit(await dialRelay({ url, token: "user-token", machine: "m-laptop", cmd: ["warden", "__host-recv", mib], stdin, out: () => {}, err }));
+process.exit(await dialRelay({ url, token: "user-token", machine: "m-laptop", cmd: ["warden", "__host-recv", mib], stdin, out: () => {}, err, connect }));
 `;
 
 /**
  * The real uplink in its own process (the relay's event loop must keep sending while the runner lags), each channel
- * slow to take a frame. A channel exits 0 only when as many MiB came through as its command's last word says.
- * A 1 MiB chunk is a full frame and a few bytes over: only the full one is slow, else eight uploads outlast their test
- * on a CI Mac. Smaller uploads are no way to save time: they miss a sender that reads a request to wait too late.
+ * slow to take what it is sent. A channel exits 0 only when as many MiB came through as its command's last word says.
+ * It is slow by the MiB, not by the frame, else eight uploads outlast their test on a CI Mac. Smaller uploads are no way
+ * to save time: they miss a sender that reads a request to wait too late.
+ * SIGUSR2 makes it say what each channel received, and it says why its socket closed.
  */
 const SLOW_UPLINK = `
 const [relayUrl, module] = process.argv.slice(1);
+const channels = [];
+process.on("SIGUSR2", () => {
+	console.error("received " + (channels.map((c) => c.received + "/" + c.expected).join(", ") || "nothing"));
+});
+// the uplink's own socket passes on the close code only
+globalThis.WebSocket = class extends WebSocket {
+	constructor(...args) {
+		super(...args);
+		this.addEventListener("close", (e) => console.error("socket closed " + e.code + " " + e.reason));
+	}
+};
 const { serveUplink } = await import(module);
 const empty = () => new ReadableStream({ start: (c) => c.close() });
-await serveUplink({
+const end = await serveUplink({
 	relayUrl,
 	hostToken: "host-token",
 	organizationId: "org-1",
@@ -46,12 +77,17 @@ await serveUplink({
 	env: {},
 	spawn: (_argv, env) => {
 		const expected = Number(env.SSH_ORIGINAL_COMMAND.split(" ").at(-1).replaceAll("'", "")) * 1024 * 1024;
-		let received = 0;
+		const channel = { received: 0, expected };
+		channels.push(channel);
 		let finish;
 		const exited = new Promise((resolve) => { finish = resolve; });
 		return {
-			write: (c) => { received += c.byteLength; if (c.byteLength > 1024) Bun.sleepSync(5); },
-			end: () => finish(received === expected ? 0 : 3),
+			write: (c) => {
+				const before = Math.floor(channel.received / 1048576);
+				channel.received += c.byteLength;
+				if (Math.floor(channel.received / 1048576) > before) Bun.sleepSync(5);
+			},
+			end: () => finish(channel.received === expected ? 0 : 3),
 			kill: () => finish(137),
 			stdout: empty(),
 			stderr: empty(),
@@ -59,6 +95,7 @@ await serveUplink({
 		};
 	},
 });
+console.error("uplink ended " + JSON.stringify(end));
 `;
 
 const cleanups: (() => void)[] = [];
@@ -72,8 +109,8 @@ function relayOf(o: { bufferMaxBytes?: number; network?: "tailnet" } = {}): Fake
 	return relay;
 }
 
-async function until(done: () => boolean): Promise<void> {
-	for (let i = 0; i < 200 && !done(); i++) await Bun.sleep(10);
+async function until(done: () => boolean, tries = 200): Promise<void> {
+	for (let i = 0; i < tries && !done(); i++) await Bun.sleep(10);
 	if (!done()) throw new Error("timed out");
 }
 
@@ -101,16 +138,63 @@ async function upload(relay: FakeRelay, chunks: number) {
 	return { code, err: err.join("") };
 }
 
-async function uploadElsewhere(relay: FakeRelay, mib: number) {
+/** A process of a test's own, everything it wrote to stderr so far, and what it answers to SIGUSR2. */
+function startProcess(script: string, args: string[], o: { echo?: boolean } = {}) {
+	const child = Bun.spawn([process.execPath, "-e", script, ...args], { stdout: "ignore", stderr: "pipe" });
+	cleanups.push(() => child.kill("SIGKILL"));
+	let err = "";
+	const read = (async () => {
+		const decoder = new TextDecoder();
+		for await (const chunk of child.stderr) {
+			err += decoder.decode(chunk, { stream: true });
+			if (o.echo) process.stderr.write(chunk);
+		}
+	})();
+	const report = async (): Promise<string> => {
+		if (child.exitCode !== null) return `exited ${child.exitCode} ${err}`.trim();
+		if (child.signalCode !== null) return `ended by ${child.signalCode} ${err}`.trim();
+		const before = err.length;
+		child.kill("SIGUSR2");
+		for (let i = 0; i < 100 && err.length === before; i++) await Bun.sleep(10);
+		return `running; ${err.slice(before).trim() || "gave no answer in 1 s"}`;
+	};
+	const ended = Promise.all([child.exited, read]).then(([code]) => ({ code, err }));
+	return { ended, report };
+}
+
+function uploadElsewhere(relay: FakeRelay, mib: number) {
 	const url = dialUrl(relay.relayUrl, relay.hostId);
 	if (!url.success) throw new Error(url.error);
-	const child = Bun.spawn([process.execPath, "-e", UPLOADER, url.data, DIALER, String(mib)], {
-		stdout: "ignore",
-		stderr: "pipe",
-	});
-	cleanups.push(() => child.kill("SIGKILL"));
-	const [code, err] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-	return { code, err };
+	return startProcess(UPLOADER, [url.data, DIALER, String(mib)]);
+}
+
+type Reports = { report: () => Promise<string> };
+
+/**
+ * `count` uploads at once, each of which must exit 0 before `stopped` resolves. Else it throws with where the relay,
+ * the runner and the uploads stand.
+ */
+async function allWhole(
+	relay: FakeRelay,
+	runner: Reports,
+	count: number,
+	mib: number,
+	stopped: Promise<unknown> = Bun.sleep(STOPPED_AFTER_MS)
+) {
+	const uploads = Array.from({ length: count }, () => uploadElsewhere(relay, mib));
+	const results = await Promise.race([Promise.all(uploads.map((u) => u.ended)), stopped.then(() => undefined)]);
+	if (results?.every((r) => r.code === 0 && r.err === "")) return;
+	const relayed = relay.flowReport();
+	const [ran, ...sent] = await Promise.all([runner, ...uploads].map((p) => p.report()));
+	throw new Error(
+		[
+			results === undefined ? "the uploads stopped" : "an upload failed",
+			`relay: ${relayed}`,
+			`broken framing: ${relay.brokenSockets.join("; ") || "none"}`,
+			`runner: ${ran}`,
+			...sent.map((line, i) => `upload ${i + 1}: ${line}`),
+		].join("\n")
+	);
 }
 
 /** A socket upgraded by hand at `path`, which then never reads again. */
@@ -150,13 +234,10 @@ async function stalledCaller(relay: FakeRelay): Promise<void> {
 	socket.write(Buffer.concat([Buffer.from([0x81, 0x80 | open.length, 0, 0, 0, 0]), open]));
 }
 
-async function slowRunner(relay: FakeRelay): Promise<void> {
-	const uplink = Bun.spawn([process.execPath, "-e", SLOW_UPLINK, relay.relayUrl, UPLINK], {
-		stdout: "ignore",
-		stderr: "inherit",
-	});
-	cleanups.push(() => uplink.kill("SIGKILL"));
+async function slowRunner(relay: FakeRelay): Promise<Reports> {
+	const uplink = startProcess(SLOW_UPLINK, [relay.relayUrl, UPLINK], { echo: true });
 	await until(() => relay.hostFrames.some((f) => f.t === "hello"));
+	return uplink;
 }
 
 /** A raw dialer: after `open` it sends `frames` of `bytes` payload at once and ignores every `flow` frame. */
@@ -184,6 +265,7 @@ describe("fake relay uploads", () => {
 		await slowRunner(relay);
 		// the channel's exit code says whether every byte arrived
 		expect(await upload(relay, 300)).toEqual({ code: 0, err: "" });
+		expect(relay.brokenSockets).toEqual([]);
 	}, 60_000);
 
 	test("a bulk upload does not end the other channel of the same runner", async () => {
@@ -193,18 +275,85 @@ describe("fake relay uploads", () => {
 		await until(() => relay.dataFrames.length > 32);
 		expect(await upload(relay, 2)).toEqual({ code: 0, err: "" });
 		expect(await bulk).toEqual({ code: 0, err: "" });
+		expect(relay.brokenSockets).toEqual([]);
 	}, 60_000);
 
 	test.each([2, 4, 8])(
 		"%i bulk uploads to one runner at once all arrive whole",
 		async (count) => {
 			const relay = relayOf();
-			await slowRunner(relay);
-			const results = await Promise.all(Array.from({ length: count }, () => uploadElsewhere(relay, 100)));
-			expect(results).toEqual(Array.from({ length: count }, () => ({ code: 0, err: "" })));
+			await allWhole(relay, await slowRunner(relay), count, 100);
+			expect(relay.brokenSockets).toEqual([]);
 		},
 		60_000
 	);
+
+	test("an upload that stops moving fails with where it stopped, on every side", async () => {
+		const relay = relayOf();
+		const socket = await stalledHost(relay);
+		const runner = { report: async () => `socket paused: ${socket.isPaused()}` };
+		// told to wait by a runner that never reads: it goes no further, and has half a second to read that
+		const stopped = until(() => relay.flowReport().includes("waiting (told 1x)"), 2000).then(() => Bun.sleep(500));
+		const stuck = allWhole(relay, runner, 1, 64, stopped);
+		const report = await stuck.then(() => "arrived", String);
+		expect(report).toContain("the uploads stopped");
+		expect(report).toMatch(/relay: [1-9]\d* bytes queued for the runner/);
+		expect(report).toMatch(/channel 1: [1-9]\d* bytes to the runner, 0 to the caller, waiting \(told 1x\), open/);
+		expect(report).toContain("runner: socket paused: true");
+		expect(report).toMatch(/upload 1: running; read \d+ MiB, \d+ bytes unsent, last flow \{"t":"flow","send":false\}/);
+	}, 30_000);
+
+	test("a runner whose socket closed says why", async () => {
+		const server = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+			websocket: { open: (ws) => ws.close(1002, "a bad frame"), message: () => {} },
+		});
+		cleanups.push(() => server.stop(true));
+		const runner = startProcess(SLOW_UPLINK, [`ws://127.0.0.1:${server.port}`, UPLINK]);
+		await runner.ended;
+		expect(await runner.report()).toContain("exited 0 socket closed 1002 a bad frame");
+	}, 30_000);
+
+	test("a process a signal ended is not reported as running", async () => {
+		const child = startProcess('process.kill(process.pid, "SIGKILL"); await Bun.sleep(60_000);', []);
+		await child.ended;
+		expect(await child.report()).toBe("ended by SIGKILL");
+	}, 30_000);
+
+	test("a channel the relay ended says which limit it passed", async () => {
+		const relay = relayOf();
+		await stalledHost(relay);
+		const bulk = deafUpload(relay, 64);
+		await until(() => ended(bulk));
+		expect(relay.flowReport()).toMatch(
+			/channel 1: .* ended by the relay: \d+ bytes queued, \d+ sent since told to wait/
+		);
+	}, 30_000);
+
+	test("a socket whose framing broke is told apart from one that closed or was cut off", async () => {
+		const relay = relayOf();
+		const cut = await stalledHost(relay);
+		cut.destroy();
+		deafUpload(relay, 0);
+		const broken = await stalledSocket(relay, `/v1/hosts/${relay.hostId}/dial`, "user-token");
+		expect(relay.brokenSockets).toEqual([]);
+		// a text frame with a reserved bit set
+		broken.write(Buffer.from([0xc1, 0x80, 0, 0, 0, 0]));
+		await until(() => relay.brokenSockets.length > 0);
+		expect(relay.brokenSockets).toEqual([expect.stringMatching(/^dial: 1006 Received /)]);
+	}, 30_000);
+
+	test("uploads end when their runner goes away, instead of waiting for it", async () => {
+		const relay = relayOf();
+		const host = await stalledHost(relay);
+		const dial = upload(relay, 64);
+		await until(() => relay.dataFrames.length > 4);
+		host.destroy();
+		const ended = await Promise.race([dial, Bun.sleep(5000).then(() => "still waiting")]);
+		expect(ended).toMatchObject({ code: 255, err: expect.stringContaining("relay[offline]") });
+	}, 30_000);
 
 	test("every channel feeding a socket that is behind is told to wait, a new one at once", async () => {
 		const relay = relayOf();

@@ -40,6 +40,7 @@ export const CONTRACT_OMISSIONS: Readonly<Record<string, string>> = {
 	heartbeat: "pending (AXL-2b)",
 	"host add": "pending (AXL-2b)",
 	"host attach": "pending (AXL-2b)",
+	"host auto-update": "pending (AXL-2b)",
 	"host doctor": "pending (AXL-2b)",
 	"host enroll": "pending (AXL-2b)",
 	"host fetch": "pending (AXL-2b)",

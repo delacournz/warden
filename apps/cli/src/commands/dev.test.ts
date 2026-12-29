@@ -1232,10 +1232,9 @@ describe("warden dev: a ui that runs Metro in a PTY", () => {
 		await running;
 	});
 
-	test("the claim's progress (a queued claim, capacity notes) lands in the claim row, not the hidden stderr", async () => {
+	test("the claim's progress lands in the claim row, not the hidden stderr", async () => {
 		const calls: string[][] = [];
-		const c = setup(["ios"], calls);
-		c.env = { ...c.env, WARDEN_CAPACITY: "on", WARDEN_CAPACITY_MAX: "nope" };
+		const c = setup(["ios"], calls, [], "Shutdown");
 		const fake = fakeUi(c);
 		const logs: Array<[string, string]> = [];
 		const task = fake.ui.task;
@@ -1247,7 +1246,7 @@ describe("warden dev: a ui that runs Metro in a PTY", () => {
 		h.deps.selectUi = () => fake.ui;
 		const running = createDevCommand(h.deps).run(c);
 		await waitFor(() => h.spawned.length > 0 && h.ensured.length > 0);
-		expect(logs).toContainEqual(["claim", "warden: WARDEN_CAPACITY_MAX=nope must be a number > 0 — ignored"]);
+		expect(logs).toContainEqual(["claim", "warden: warden-iphone-17-1 (U1): booting"]);
 		h.finish(0);
 		await running;
 	});

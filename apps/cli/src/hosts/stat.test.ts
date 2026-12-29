@@ -161,10 +161,12 @@ describe("buildStat", () => {
 
 	test("capacity not enforced: still the finite host budget", async () => {
 		ctx = fakeHost(["--json"]);
-		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "off" };
-		const stat = await statOf(ctx);
-		expect(stat.enforced).toBe(false);
-		expect(stat.budget).toEqual({ memMb: 57344, cpu: 12, maxUnits: 3 });
+		for (const value of ["off", "on"]) {
+			ctx.env = { ...ctx.env, WARDEN_CAPACITY: value };
+			const stat = await statOf(ctx);
+			expect(stat.enforced).toBe(false);
+			expect(stat.budget).toEqual({ memMb: 57344, cpu: 12, maxUnits: 3 });
+		}
 	});
 
 	test("a bad measured value goes out as null, an out-of-range one is clamped", async () => {
@@ -203,6 +205,31 @@ describe("buildStat", () => {
 		]) {
 			expect(text).not.toContain(secret);
 		}
+	});
+});
+
+describe("memberDevices", () => {
+	test("the devices members hold, as the device cap counts them: not this Mac's own, an ssh laptop's or an ended lease", async () => {
+		ctx = fakeHost(["--json"]);
+		const input = await readStatInput(ctx, resolveOwner(ctx), NO_READING, () => true);
+		const held = (id: string, owner: Owner, heartbeatAt = NOW): Lease => ({
+			id,
+			resource: { kind: "device", platform: "ios", id, name: id },
+			owner,
+			acquiredAt: heartbeatAt,
+			heartbeatAt,
+			ttlMs: 60_000,
+		});
+		const member = hostOwnerFromRelay({ machineId: "m1", user: "user-a", org: "org-1" });
+		const leases = [
+			held("a", member),
+			held("b", agent),
+			held("c", { kind: "host", machineId: "m2", user: "user-b" }),
+			held("d", member, NOW - 10 * 60_000),
+		];
+		const stat = buildStat({ ...input, leases, pidAlive: () => false });
+		expect(stat.memberDevices).toBe(1);
+		expect(buildStat({ ...input, leases: [] }).memberDevices).toBe(0);
 	});
 });
 

@@ -16,6 +16,7 @@ import {
 } from "@delacour/warden-core/queue";
 import type { Platform } from "@delacour/warden-core/types";
 import { capacityEnabled } from "../capacity-deps";
+import { CAPACITY_OPT_IN_NOTE } from "../capacity-switch";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { emit, plural, table } from "../output";
@@ -102,7 +103,7 @@ function queue(ctx: CommandContext, json: boolean): number {
 	const note = color.dim(
 		enforced
 			? "capacity limits enforced (WARDEN_CAPACITY=on)"
-			: "capacity limits not enforced (WARDEN_CAPACITY=on to enforce)"
+			: `capacity limits not enforced (${CAPACITY_OPT_IN_NOTE})`
 	);
 	const list =
 		rows.length === 0
@@ -132,7 +133,7 @@ function queue(ctx: CommandContext, json: boolean): number {
 export const queueCommand = defineCommand({
 	name: "queue",
 	group: "Lease",
-	summary: "claims waiting for host capacity or a free device, head first (position, priority, reason, age, owner)",
+	summary: "claims waiting for a free device or a runner's limits, head first (position, priority, reason, age, owner)",
 	register: (cmd, ctx, done) => {
 		cmd.option("--json", "machine-readable output").action((opts) => done(queue(ctx, opts.json === true)));
 	},

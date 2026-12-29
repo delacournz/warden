@@ -327,7 +327,7 @@ Build the `.app` with ad-hoc signing and pass it in. `CODE_SIGNING_ALLOWED=NO` l
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `queued #1 of 1 … mem binds: need 1792 of 0 memory` | a 7 GB hosted runner leaves no budget after warden's 8 GB headroom | the action sets `WARDEN_CAPACITY_HEADROOM_GB=1`; a lone claim is admitted either way |
+| `queued #1 of 1 … mem binds: need 1792 of 0 memory` (older warden only: [capacity limits](/docs/sims/capacity) are turned off in this version) | a 7 GB hosted runner leaves no budget after warden's 8 GB headroom | the action sets `WARDEN_CAPACITY_HEADROOM_GB=1`; a lone claim is admitted either way |
 | ``xcrun simctl list devices … did not finish within 30s`` | the first CoreSimulator call of a cold image, under a native build's load | the action calls it once before the run; keep `count` at 1 on a 3-core runner |
 | first spec on each simulator fails, the rest pass | the in-sim bridge is up but silent | `retry: 1`; warm-up retries its snapshot for 120 s and warms one device at a time |
 | one simulator's every spec fails `E_TIMEOUT` (`did not answer within the query's 10.0s timeout`), warm-up `timed out after 120s` | the sim's accessibility service in backboardd wedged on first use (its log: `Could not auto-register for pid status change`) | the warm-up restarts backboardd once on that line (`warm-<n>.log`: `accessibility service wedged: restarted backboardd`). A host whose `log show` cannot read the runtime's messages (`native.log` full of `<compose failure>`) hides that line: the warm-up then reboots the sim after 3 reads in a row time out over 60 s (`rebooting <udid>: …`), and drops and quarantines it if it is still silent. Upgrade warden if you still see it |

@@ -28,9 +28,9 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 | `WARDEN_DIRECT_PORT` | on a runner set to Tailscale only: the port it takes laptops on (default `47600`, 1024 to 65535). Run `warden host service start` after changing it, so the service gets it ([Runner security](/docs/sims/hosts#runner-security)) |
 | `WARDEN_HEADLESS=1` (or `true`) | `claim`, `run`, `batch`, `e2e`: close the claimed sims' Simulator.app windows when no flag or config `headless` decides ([Headless e2e](/docs/sims/headless)); `warden dev` ignores it |
 | `WARDEN_PRIORITY` | boot queue priority (`interactive\|high\|normal\|low\|N`) when no `--priority` is given ([Capacity & queue](/docs/sims/capacity)) |
-| `WARDEN_CAPACITY=on` | opt in to the host capacity budget and boot queue (default off: no spec-based limits; `1` / `true` / `yes` also work) |
-| `WARDEN_CAPACITY_MAX` | with `WARDEN_CAPACITY=on`, hard cap on weighted cpu units booted machine-wide (1 per iOS sim, 2 per Android emulator) |
-| `WARDEN_CAPACITY_HEADROOM_GB` | RAM held back from the budget when `WARDEN_CAPACITY=on` (default `max(8, 25% of RAM)`, `0` in CI) |
+| `WARDEN_CAPACITY=on` | ignored in this version: the host [capacity budget and boot queue](/docs/sims/capacity) are turned off, no spec-based limits |
+| `WARDEN_CAPACITY_MAX` | hard cap on weighted cpu units booted machine-wide (1 per iOS sim, 2 per Android emulator) in the budget `warden capacity` prints; not enforced in this version |
+| `WARDEN_CAPACITY_HEADROOM_GB` | RAM held back from the budget `warden capacity` prints; not enforced in this version (default `max(8, 25% of RAM)`, `0` in CI) |
 | `WARDEN_TUI=0` | `warden dev`: plain output instead of the dashboard, like `--no-tui` ([dashboard](/docs/sims/dev#dashboard)) |
 | `WARDEN_AUTO_GC=0` | turn off background auto-gc |
 | `WARDEN_MAX_CACHE_SIZE` | build cache cap (e.g. `50G`, default `20G`) for `warden gc` (`--max-cache-size`), `warden builds prune` (`--max-size`) and auto-gc, which runs when the cache is over it |
@@ -58,7 +58,7 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 | `DELACOUR_TELEMETRY_DEBUG=1` | print the telemetry request body to stderr instead of sending it |
 | `CODEX_HOME` | Codex config directory (default `~/.codex`) |
 | `WARDEN_BINARY` | npm package only: run this binary instead of the platform package's |
-| `WARDEN_NPM_REGISTRY` | npm registry `warden update` uses for npm installs (default `https://registry.npmjs.org`). `https:`, or `http://localhost` / `127.0.0.1`; the tarball it lists must be on the same host |
+| `WARDEN_NPM_REGISTRY` | npm registry `warden update` uses for npm installs (default `https://registry.npmjs.org`). `https:`, or `http://localhost` / `127.0.0.1`; the tarball it lists must be on the same host. A runner's own [updates](/docs/sims/hosts#updates) use it too: run `warden host service start` after changing it. A URL with a login in it is not passed on to the service |
 
 ## Set by `warden run`
 

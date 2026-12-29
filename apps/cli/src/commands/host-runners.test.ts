@@ -186,6 +186,15 @@ describe("host doctor on a relayed runner", () => {
 		expect(text).not.toContain("relay[");
 		expect(text).not.toContain("ssh could not reach");
 	});
+
+	test("another warden version on the runner passes, with both versions shown: a runner updates itself", async () => {
+		const { ctx } = setup(["doctor", "mini"]);
+		const relay = { apiUrl: "https://api.warden.test", hostId: "h-mini", relayUrl: "wss://relay.warden.test" };
+		putHost(ctx.db, { name: "mini", ssh: { hostname: "relay" }, relay, addedAt: 2 });
+		ctx.exec = async () => ({ exitCode: 0, stdout: '{"version":"99.0.0","ok":true,"findings":[]}', stderr: "" });
+		expect(await hostCommand.run(ctx)).toBe(0);
+		expect([...ctx.stdout, ...ctx.stderr].join("\n")).toContain(`99.0.0 (this laptop: ${VERSION})`);
+	});
 });
 
 describe("the name auto", () => {
