@@ -40,8 +40,10 @@ function streamable(lease: Lease): Result<DeviceResource, EmbedError> {
  */
 export function openableDevice(
 	ctx: CommandContext,
-	{ leaseId, owner, force = false }: Pick<OpenRequest, "leaseId" | "owner" | "force">,
-	pidAlive: PidAlive
+	leaseId: string,
+	owner: Owner | undefined,
+	pidAlive: PidAlive,
+	{ force = false }: Pick<OpenRequest, "force"> = {}
 ): Result<UiDevice, EmbedError> {
 	const lease = ctx.store().getLease(leaseId);
 	if (lease === undefined) return refuse("NO_LEASE", `no lease ${leaseId}`);

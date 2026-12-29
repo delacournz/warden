@@ -360,7 +360,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 
 	const open = async (request: OpenRequest): AsyncResult<Opened, EmbedError> => {
 		if (closedAll) return noSession();
-		const device = openableDevice(ctx, request, pidAlive);
+		const device = openableDevice(ctx, request.leaseId, request.owner, pidAlive, { force: request.force });
 		if (!device.success) return device;
 		const session = newSession(device.data);
 		const built = await build(session, device.data, request);
