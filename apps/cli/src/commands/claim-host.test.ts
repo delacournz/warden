@@ -213,7 +213,7 @@ describe("warden claim --host, waiting for the device", () => {
 		ctx.env.WARDEN_HOST_WARM = undefined;
 		const { command } = interruptible((signal) => signal());
 		expect(await command.run(ctx)).toBe(130);
-		expect(ctx.stderr.join("\n")).toContain("the host lease expires there on its own");
+		expect(ctx.stderr.join("\n")).toContain("will be retried");
 		expect(ctx.stderr.join("\n")).not.toContain("released on mac");
 	});
 

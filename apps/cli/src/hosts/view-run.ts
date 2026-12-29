@@ -2,6 +2,7 @@ import { type DeviceResource, type Lease, sameOwner } from "@delacour/warden-cor
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
+import { RETRY_NOTE } from "../far-release";
 import { emitLine, note, reportError } from "../output";
 import { openBrowser } from "../remote/browser";
 import { type HostLease, hostLeases } from "./claim";
@@ -73,8 +74,8 @@ const REMOTE_TTL_NOTE =
 /**
  * Release a viewed host lease the way `warden release` does, here first and then on the host (`release <remote id>`
  * over ssh, up to 60 s): a second Ctrl-C during the ssh call (it reaches ssh too) leaves only the host's copy, which
- * ends there within its remote TTL (`WARDEN_REMOTE_TTL`, 90 s) without this laptop's heartbeat. So does an
- * unreachable host.
+ * ends there within its remote TTL (`WARDEN_REMOTE_TTL`, 90 s) without this laptop's heartbeat. Its release stays
+ * recorded then, and for an unreachable host, and a later pass sends it (`far-release.ts`).
  */
 export async function releaseViewedLease(
 	ctx: CommandContext,
@@ -99,7 +100,7 @@ export async function releaseViewedLease(
 		return `${released}; ${lease.resource.name} left running (${why})`;
 	}
 	const why = remote.failed[0]?.error ?? `${host} did not release ${remoteLeaseId}`;
-	return `released ${lease.id} here; not on ${host} (${why}): ${REMOTE_TTL_NOTE}`;
+	return `released ${lease.id} here; not on ${host} (${why}): ${RETRY_NOTE}`;
 }
 
 const SCOPE = "view";

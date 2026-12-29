@@ -4,12 +4,16 @@ import { closeSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type BootId, currentBootId, fromEarlierBoot } from "./boot-id";
 import {
+	contestFarReleases,
 	countFarReleases,
 	FAR_RELEASES_MIGRATION,
+	FAR_RELEASES_STATE_MIGRATION,
 	type FarReleaseBatch,
+	oweFarReleases,
 	queueFarRelease,
 	settleFarReleases,
 	takeFarReleases,
+	unsentFarReleases,
 } from "./far-releases";
 import { wardenHome } from "./home";
 import {
@@ -275,6 +279,7 @@ export const MIGRATIONS: readonly string[] = [
 	// the boot a lease was taken or last renewed in (`boot-id.ts`); NULL = written by an older warden
 	`ALTER TABLE leases ADD COLUMN boot_id TEXT;`,
 	FAR_RELEASES_MIGRATION,
+	FAR_RELEASES_STATE_MIGRATION,
 ];
 
 /** A queued claim that has not refreshed within this long is dead (its waiter polls every few seconds). */
@@ -744,6 +749,27 @@ export class Store {
 	/** The far releases to send now, held back from other passes until their next try; ones too old are given up. */
 	takeFarReleases(now: number): FarReleaseBatch {
 		return this.transaction(() => takeFarReleases(this.db, now));
+	}
+
+	/** Record releases the caller sends itself, before it does; then `settleFarReleases` or `unsentFarReleases` them. */
+	oweFarReleases(resources: readonly FarResource[], now: number, opts: { shutdown: boolean }): void {
+		const releases = resources.map((resource) => ({ resource, shutdown: opts.shutdown }));
+		this.transaction(() => oweFarReleases(this.db, releases, now));
+	}
+
+	/** These could not be sent now: they stay owed. */
+	unsentFarReleases(resources: readonly FarResource[]): void {
+		this.transaction(() => unsentFarReleases(this.db, resources));
+	}
+
+	/** Whether far leases a claim was handed back had a release sent; it then owes none (`far-releases.ts`). */
+	contestFarReleases(resources: readonly FarResource[], now: number): ReturnType<typeof contestFarReleases> {
+		return this.transaction(() => contestFarReleases(this.db, resources, now));
+	}
+
+	/** Record the release a lease that was lost, not expired, owes its far side: a later pass sends it. */
+	queueFarRelease(lease: Lease, now: number): void {
+		queueFarRelease(this.db, lease, now);
 	}
 
 	/** These have ended on the far side: nothing is owed for them any more. */

@@ -1,6 +1,10 @@
+import type { FarRelease } from "@delacour/warden-core/far-releases";
 import { processAlive } from "@delacour/warden-core/liveness";
 import type { FarResource, HostDeviceResource, RemoteDeviceResource } from "@delacour/warden-core/types";
 import type { CommandContext } from "./context";
+
+/** Ends a note about a release that failed: it stays recorded, and a later claim, gc or runner start sends it. */
+export const RETRY_NOTE = "will be retried by later claims and warden gc, for up to a day";
 
 /** What a far side said about the releases sent to it: `ended` are done with, each of the rest has a note. */
 export type FarEnd = { ended: FarResource[]; notes: string[] };
@@ -13,8 +17,6 @@ export type FarReleaseOptions = {
 const describe = (r: FarResource): string =>
 	r.kind === "host-device" ? `${r.name} on ${r.host} (${r.remoteLeaseId})` : `hosted device ${r.id}`;
 
-const NOTHING: FarEnd = { ended: [], notes: [] };
-
 /**
  * Send the far releases that are due (`core/far-releases.ts`): one try each, and one that fails stays recorded for a
  * later pass. Returns a note per failure and per release given up. Never throws for a far side it cannot reach.
@@ -22,27 +24,34 @@ const NOTHING: FarEnd = { ended: [], notes: [] };
 export async function sendFarReleases(ctx: CommandContext, opts: FarReleaseOptions = {}): Promise<string[]> {
 	const store = ctx.store();
 	const { due, gaveUp } = store.takeFarReleases(ctx.now());
-	const onHosts = due.filter((r): r is HostDeviceResource => r.kind === "host-device");
-	const hosted = due.filter((r): r is RemoteDeviceResource => r.kind === "remote-device");
-	const settle = async (sent: Promise<FarEnd>): Promise<string[]> => {
+	const onHosts = (shutdown: boolean): HostDeviceResource[] =>
+		due.flatMap(({ resource: r, shutdown: s }) => (r.kind === "host-device" && s === shutdown ? [r] : []));
+	const hosted = due.flatMap(({ resource: r }: FarRelease): RemoteDeviceResource[] =>
+		r.kind === "remote-device" ? [r] : []
+	);
+	const settle = async (sending: readonly FarResource[], send: () => Promise<FarEnd>): Promise<string[]> => {
+		if (sending.length === 0) return [];
+		let end: FarEnd;
 		try {
-			const { ended, notes } = await sent;
-			store.settleFarReleases(ended);
-			return notes;
+			end = await send();
 		} catch (e) {
-			return [e instanceof Error ? e.message : String(e)];
+			end = { ended: [], notes: [e instanceof Error ? e.message : String(e)] };
 		}
+		store.settleFarReleases(end.ended);
+		store.unsentFarReleases(sending.filter((r) => !end.ended.includes(r)));
+		return end.notes;
+	};
+	const toHosts = (shutdown: boolean) => {
+		const resources = onHosts(shutdown);
+		return settle(resources, async () => (await import("./hosts/claim")).endOnHosts(ctx, resources, { shutdown }));
 	};
 	const notes = await Promise.all([
-		settle(onHosts.length > 0 ? (await import("./hosts/claim")).endOnHosts(ctx, onHosts) : Promise.resolve(NOTHING)),
-		settle(
-			hosted.length > 0
-				? (await import("./remote/claim")).endHosted(ctx, hosted, opts.timeoutMs)
-				: Promise.resolve(NOTHING)
-		),
+		toHosts(true),
+		toHosts(false),
+		settle(hosted, async () => (await import("./remote/claim")).endHosted(ctx, hosted, opts.timeoutMs)),
 	]);
 	return [
-		...notes.flat().map((n) => `expired lease not released there yet: ${n}`),
+		...notes.flat().map((n) => `lease not released there yet: ${n}`),
 		...gaveUp.map((r) => `gave up releasing ${describe(r)}: not reached in a day`),
 	];
 }

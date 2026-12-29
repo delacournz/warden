@@ -1,5 +1,5 @@
 import type { Command as Commander, OptionValues } from "@commander-js/extra-typings";
-import type { Lease } from "@delacour/warden-core/types";
+import { isElsewhere, type Lease } from "@delacour/warden-core/types";
 import { resolveOwner, sessionOwner } from "./claim-flags";
 import type { CommandContext } from "./context";
 
@@ -37,11 +37,17 @@ function byIds(ctx: CommandContext, ids: string[], unknown: string[]): Lease[] {
 	});
 }
 
+/**
+ * The leases of each device id. A device here wins over one elsewhere (another host's, or a hosted one), and an id two
+ * far sides use selects neither: an Android serial (`emulator-5554`) names a different device on every machine.
+ */
 function byUdids(ctx: CommandContext, udids: string[], unknown: string[]): Lease[] {
 	if (udids.length === 0) return [];
 	const all = ctx.store().listLeases();
 	return udids.flatMap((udid) => {
-		const hits = all.filter((l) => l.resource.kind === "device" && l.resource.id === udid);
+		const here = all.filter((l) => l.resource.kind === "device" && l.resource.id === udid);
+		const elsewhere = all.filter((l) => isElsewhere(l.resource) && l.resource.id === udid);
+		const hits = here.length === 0 && elsewhere.length === 1 ? elsewhere : here;
 		if (hits.length === 0) unknown.push(udid);
 		return hits;
 	});

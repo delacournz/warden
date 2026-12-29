@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { getInstall, listBuilds, recordInstall } from "./builds/cache";
-import { FAR_RELEASE_BACKOFF_MS, FAR_RELEASE_GIVE_UP_MS } from "./far-releases";
+import { FAR_RELEASE_BACKOFF_MS, FAR_RELEASE_GIVE_UP_MS, FAR_RELEASE_SEND_MS } from "./far-releases";
 import { isLeaseAlive } from "./liveness";
 import {
 	HOST_OWNER_KEY_MIGRATION,
@@ -917,6 +917,7 @@ describe("far releases", () => {
 		account: "work",
 		organizationId: "o1",
 	};
+	const owed = (resource: FarResource, shutdown = true) => ({ resource, shutdown });
 	const lease = (resource: Resource, at = 0) => store.insertLease({ resource, owner, ttlMs: 1_000 }, at);
 
 	test("reclaiming an expired lease on a device elsewhere records its release; a live one and local ones do not", () => {
@@ -926,13 +927,13 @@ describe("far releases", () => {
 		lease(HOSTED, 5_000);
 		expect(store.reclaimStale(5_000, dead)).toHaveLength(3);
 		expect(store.farReleasesDue(5_000)).toBe(1);
-		expect(store.takeFarReleases(5_000)).toEqual({ due: [ON_HOST], gaveUp: [] });
+		expect(store.takeFarReleases(5_000)).toEqual({ due: [owed(ON_HOST)], gaveUp: [] });
 	});
 
 	test("the account and organization a hosted device was claimed under are kept", () => {
 		lease(HOSTED);
 		store.reclaimStale(5_000, dead);
-		expect(store.takeFarReleases(5_000).due).toEqual([HOSTED]);
+		expect(store.takeFarReleases(5_000).due).toEqual([owed(HOSTED)]);
 	});
 
 	test("a lease that was released, or rolled back, records nothing", () => {
@@ -945,9 +946,10 @@ describe("far releases", () => {
 		lease(ON_HOST);
 		store.reclaimStale(5_000, dead);
 		expect(store.takeFarReleases(5_000).due).toHaveLength(1);
+		store.unsentFarReleases([ON_HOST]);
 		expect(store.farReleasesDue(5_000)).toBe(0);
 		expect(store.takeFarReleases(5_000 + FAR_RELEASE_BACKOFF_MS - 1).due).toEqual([]);
-		expect(store.takeFarReleases(5_000 + FAR_RELEASE_BACKOFF_MS).due).toEqual([ON_HOST]);
+		expect(store.takeFarReleases(5_000 + FAR_RELEASE_BACKOFF_MS).due).toEqual([owed(ON_HOST)]);
 		store.settleFarReleases([ON_HOST]);
 		expect(store.takeFarReleases(FAR_RELEASE_GIVE_UP_MS * 2)).toEqual({ due: [], gaveUp: [] });
 	});
@@ -956,7 +958,7 @@ describe("far releases", () => {
 		lease(ON_HOST);
 		store.reclaimStale(5_000, dead);
 		const late = 5_000 + FAR_RELEASE_GIVE_UP_MS;
-		expect(store.takeFarReleases(late)).toEqual({ due: [ON_HOST], gaveUp: [] });
+		expect(store.takeFarReleases(late)).toEqual({ due: [owed(ON_HOST)], gaveUp: [] });
 		const later = late + FAR_RELEASE_GIVE_UP_MS;
 		expect(store.takeFarReleases(later)).toEqual({ due: [], gaveUp: [ON_HOST] });
 		expect(store.takeFarReleases(later * 2)).toEqual({ due: [], gaveUp: [] });
@@ -969,6 +971,56 @@ describe("far releases", () => {
 		expect(store.takeFarReleases(5_000)).toEqual({ due: [], gaveUp: [] });
 		expect(store.farReleasesDue(FAR_RELEASE_GIVE_UP_MS)).toBe(0);
 		expect(store.getLease(again.id)).toBeDefined();
+	});
+
+	test("one owed by a release being sent now waits for its backoff, and keeps the caller's --no-shutdown", () => {
+		const held = lease(ON_HOST);
+		store.oweFarReleases([ON_HOST], 5_000, { shutdown: false });
+		store.deleteLeases([held.id], { type: "released", now: 5_000 });
+		expect(store.farReleasesDue(5_000)).toBe(0);
+		store.unsentFarReleases([ON_HOST]);
+		expect(store.takeFarReleases(5_000 + FAR_RELEASE_BACKOFF_MS)).toEqual({ due: [owed(ON_HOST, false)], gaveUp: [] });
+	});
+
+	test("owed while the lease being released is still recorded here: not sent, and not forgotten either", () => {
+		const held = lease(ON_HOST);
+		store.oweFarReleases([ON_HOST], 5_000, { shutdown: true });
+		store.unsentFarReleases([ON_HOST]);
+		const next = 5_000 + FAR_RELEASE_BACKOFF_MS;
+		expect(store.farReleasesDue(next)).toBe(0);
+		expect(store.takeFarReleases(next)).toEqual({ due: [], gaveUp: [] });
+		store.deleteLeases([held.id]);
+		expect(store.takeFarReleases(next).due).toEqual([owed(ON_HOST)]);
+	});
+
+	test("one still being sent is not handed to another pass, however short the backoff", () => {
+		lease(ON_HOST);
+		store.reclaimStale(5_000, dead);
+		store.takeFarReleases(5_000);
+		expect(store.takeFarReleases(5_000 + FAR_RELEASE_BACKOFF_MS).due).toEqual([]);
+		expect(store.takeFarReleases(5_000 + FAR_RELEASE_SEND_MS).due).toEqual([owed(ON_HOST)]);
+	});
+
+	test("contestFarReleases: what was sent for a lease handed back, and nothing sends it from then on", () => {
+		const other: FarResource = { ...ON_HOST, remoteLeaseId: "R2" };
+		expect(store.contestFarReleases([ON_HOST], 5_000)).toBe("untouched");
+		for (const r of [ON_HOST, other]) lease(r);
+		store.reclaimStale(5_000, dead);
+		// never sent: simply dropped
+		expect(store.contestFarReleases([ON_HOST], 5_000)).toBe("untouched");
+		expect(store.takeFarReleases(5_000).due).toEqual([owed(other)]);
+		expect(store.contestFarReleases([other], 5_000)).toBe("sending");
+		store.unsentFarReleases([other]);
+		expect(store.contestFarReleases([other], 5_000)).toBe("sent");
+		expect(store.contestFarReleases([other], 5_000)).toBe("untouched");
+	});
+
+	test("contestFarReleases: one that has ended there is still known as sent", () => {
+		lease(ON_HOST);
+		store.reclaimStale(5_000, dead);
+		store.takeFarReleases(5_000);
+		store.settleFarReleases([ON_HOST]);
+		expect(store.contestFarReleases([ON_HOST], 5_000)).toBe("sent");
 	});
 
 	test("reclaimStaleElsewhere takes only expired leases on devices elsewhere", () => {

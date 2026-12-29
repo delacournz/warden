@@ -6,6 +6,7 @@ import type { Lease, Owner, Resource } from "@delacour/warden-core/types";
 import { kickFarReleases, maybeAutoGc } from "./autogc";
 import { claimCommand } from "./commands/claim";
 import { gcCommand } from "./commands/gc";
+import { releaseCommand } from "./commands/release";
 import { releaseExpiredElsewhere } from "./far-release";
 import { fakeServer } from "./remote/api.testing";
 import { fakeSimctl, OWNER_ENV, wardenSim } from "./simctl.testing";
@@ -209,6 +210,134 @@ describe("releaseExpiredElsewhere", () => {
 		take(HOSTED);
 		expect((await releaseExpiredElsewhere(ctx, { timeoutMs: 10 })).join("\n")).toContain("no answer");
 		expect(ctx.db.farReleasesDue(w.now + FAR_RELEASE_BACKOFF_MS)).toBe(1);
+	});
+});
+
+describe("warden release with the far side away", () => {
+	const away = () => {
+		const it = world();
+		it.w.host = "unreachable";
+		it.w.apiDown = true;
+		const mine: Owner = { kind: "agent", sessionId: "me", cwd: "/" };
+		const hold = (resource: Resource) => it.ctx.db.insertLease({ resource, owner: mine, ttlMs: TTL }, START);
+		return { ...it, host: hold(ON_HOST), hosted: hold(HOSTED) };
+	};
+	const forms: Array<[string, (w: ReturnType<typeof away>) => string[]]> = [
+		["by id", (w) => [w.host.id, w.hosted.id]],
+		["--mine", () => ["--mine"]],
+		["--all", () => ["--all"]],
+	];
+	for (const [form, argv] of forms) {
+		test(`${form}: freed here, said to be retried, then sent once by a later pass`, async () => {
+			const it = away();
+			const { w, ctx, stops } = it;
+			ctx.argv = [...argv(it), "--json"];
+			expect(await releaseCommand.run(ctx)).toBe(0);
+			const out = JSON.parse(ctx.stdout.join("\n"));
+			expect([...out.released].sort()).toEqual([it.host.id, it.hosted.id].sort());
+			expect(out.notes.filter((n: string) => n.includes("will be retried"))).toHaveLength(2);
+			expect(ctx.db.listLeases()).toEqual([]);
+			w.host = "released";
+			w.apiDown = false;
+			// its own try counts as the first: the next is a backoff away
+			await releaseExpiredElsewhere(ctx);
+			expect(w.onHost).toHaveLength(1);
+			w.now += FAR_RELEASE_BACKOFF_MS;
+			await Promise.all([releaseExpiredElsewhere(ctx), releaseExpiredElsewhere(ctx)]);
+			expect(w.onHost).toEqual([RELEASED, RELEASED]);
+			expect(stops()).toEqual([STOPPED]);
+			w.now += FAR_RELEASE_GIVE_UP_MS;
+			expect(await releaseExpiredElsewhere(ctx)).toEqual([]);
+			expect(w.onHost).toHaveLength(2);
+		});
+	}
+
+	test("--udid too, and --no-shutdown is kept for the retry", async () => {
+		const { w, ctx } = away();
+		ctx.argv = ["--udid", ON_HOST.kind === "host-device" ? ON_HOST.id : "", "--no-shutdown"];
+		expect(await releaseCommand.run(ctx)).toBe(0);
+		w.host = "released";
+		w.now += FAR_RELEASE_BACKOFF_MS;
+		await releaseExpiredElsewhere(ctx);
+		expect(w.onHost).toEqual([
+			["release", "R1", "--json"],
+			["release", "R1", "--json"],
+		]);
+	});
+
+	test("--udid: a device here wins over a host's with the same id, and an id on two hosts selects neither", async () => {
+		const { ctx, host } = away();
+		const id = "emulator-5554";
+		const at = (name: string): Resource => ({
+			kind: "host-device",
+			host: name,
+			remoteLeaseId: "R7",
+			platform: "android",
+			id,
+			name: "pixel",
+		});
+		const hold = (resource: Resource) => ctx.db.insertLease({ resource, owner, ttlMs: TTL }, START).id;
+		const far = [hold(at("mac")), hold(at("other"))];
+		const here = hold({ kind: "device", platform: "android", id, name: "pixel" });
+		ctx.argv = ["--udid", id];
+		expect(await releaseCommand.run(ctx)).toBe(0);
+		expect(ctx.db.getLease(here)).toBeUndefined();
+		expect(await releaseCommand.run(ctx)).toBe(1);
+		for (const l of [...far, host.id]) expect(ctx.db.getLease(l)).toBeDefined();
+	});
+
+	test("given up a day later, once", async () => {
+		const { w, ctx } = away();
+		ctx.argv = ["--all"];
+		await releaseCommand.run(ctx);
+		w.now += FAR_RELEASE_GIVE_UP_MS;
+		const notes = await releaseExpiredElsewhere(ctx);
+		expect(notes.filter((n) => n.includes("gave up"))).toHaveLength(2);
+		expect(w.onHost).toHaveLength(1);
+		expect(await releaseExpiredElsewhere(ctx)).toEqual([]);
+	});
+
+	test("reached, or already ended there: nothing is owed", async () => {
+		for (const answer of ["released", "unknown"] as const) {
+			const { w, ctx, server } = away();
+			w.host = answer;
+			w.apiDown = false;
+			if (answer === "unknown") server.devices.delete("rd1");
+			ctx.argv = ["--mine", "--json"];
+			expect(await releaseCommand.run(ctx)).toBe(0);
+			expect(ctx.stdout.join("\n")).not.toContain("will be retried");
+			w.now += FAR_RELEASE_GIVE_UP_MS;
+			expect(await releaseExpiredElsewhere(ctx)).toEqual([]);
+			expect(w.onHost).toHaveLength(1);
+		}
+	});
+
+	test("a lease on the same resource taken since is never released", async () => {
+		const { w, ctx, stops } = away();
+		ctx.argv = ["--all"];
+		await releaseCommand.run(ctx);
+		w.host = "released";
+		w.apiDown = false;
+		w.now += FAR_RELEASE_BACKOFF_MS;
+		const again = [ON_HOST, HOSTED].map((r) => ctx.db.insertLease({ resource: r, owner, ttlMs: TTL }, w.now).id);
+		await releaseExpiredElsewhere(ctx);
+		expect(w.onHost).toHaveLength(1);
+		expect(stops()).toEqual([]);
+		expect(
+			ctx.db
+				.listLeases()
+				.map((l) => l.id)
+				.sort()
+		).toEqual(again.sort());
+	});
+
+	test("a release killed while it was sending is retried as well", async () => {
+		const { w, ctx, host } = away();
+		ctx.exec = () => new Promise(() => undefined);
+		const { releaseHostLeases } = await import("./hosts/claim");
+		void releaseHostLeases(ctx, [host], { shutdown: true });
+		ctx.db.deleteLeases([host.id]);
+		expect(ctx.db.farReleasesDue(w.now + FAR_RELEASE_GIVE_UP_MS)).toBe(1);
 	});
 });
 

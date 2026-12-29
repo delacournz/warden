@@ -89,6 +89,8 @@ describe("keepaliveTick", () => {
 		for (let i = 0; i < 3; i++) failures = (await keepaliveTick(ctx, "mac", failures)).failures;
 		expect(hostLeases(ctx.db.listLeases())).toHaveLength(0);
 		expect(lost(ctx)).toEqual(["unreachable"]);
+		// the host may still hold it: a later pass releases it there
+		expect(ctx.db.takeFarReleases(world.now).due.map((d) => [d.resource.id, d.shutdown])).toEqual([["U1", true]]);
 	});
 
 	test("a lease the host no longer holds is lost (remote_gone)", async () => {

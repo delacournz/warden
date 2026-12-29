@@ -340,7 +340,103 @@ describe("forwarding", () => {
 		down = true;
 		const r = await releaseHostLeases(ctx, leases, {});
 		expect(r.released).toEqual([]);
-		expect(r.notes[0]).toContain("expires there on its own");
+		expect(r.notes[0]).toContain("will be retried");
+	});
+});
+
+describe("a repeat claim handed back a lease whose release was already on its way", () => {
+	const claimAnswer = (id: string) => ({
+		stdout: JSON.stringify({
+			leases: [{ leaseId: id, platform: "ios", udid: `UDID-${id}`, name: id, action: "reuse" }],
+		}),
+	});
+	/** The host hands back R1 while it holds it, then a new lease; `sleep` stands for the time the other send takes. */
+	function setup(sleep: (ctx: TestContext, end: () => void) => void = () => undefined) {
+		const remotes: string[][] = [];
+		const state = { r1: true };
+		const ctx = context((remote) => {
+			if (remote[0] === "claim") return claimAnswer(state.r1 ? "R1" : "R9");
+			if (remote[0] === "heartbeat") {
+				return state.r1
+					? { stdout: '{"heartbeat":["R1"],"unknown":[]}' }
+					: { exitCode: 1, stdout: '{"heartbeat":[],"unknown":["R1"]}' };
+			}
+			return { stdout: '{"released":[],"unknown":[]}' };
+		}, remotes);
+		const r1 = {
+			kind: "host-device" as const,
+			host: "mac",
+			remoteLeaseId: "R1",
+			platform: "ios" as const,
+			id: "UDID-R1",
+			name: "R1",
+		};
+		const owe = () => {
+			ctx.db.insertLease({ resource: r1, owner: OWNER, ttlMs: 1 }, 0);
+			ctx.db.reclaimStale(ctx.now(), () => false);
+		};
+		const end = () => {
+			state.r1 = false;
+			ctx.db.settleFarReleases([r1]);
+		};
+		const claim = async () => {
+			const r = await claimOnHost(
+				ctx,
+				{ ...input, remoteArgs: [], idempotencyKey: "k" },
+				{ sleep: async () => sleep(ctx, end) }
+			);
+			if (!r.success) throw new Error(r.error);
+			return r.data.claimed.map((c) => c.lease.resource.remoteLeaseId);
+		};
+		const verbs = () => remotes.map((r) => r[0]);
+		return { ctx, r1, owe, end, claim, verbs };
+	}
+
+	test("being sent now: waits for it, sees the lease is gone and claims again", async () => {
+		const it = setup((_ctx, end) => end());
+		it.owe();
+		it.ctx.db.takeFarReleases(it.ctx.now());
+		expect(await it.claim()).toEqual(["R9"]);
+		expect(hostLeases(it.ctx.db.listLeases()).map((l) => l.resource.remoteLeaseId)).toEqual(["R9"]);
+	});
+
+	test("being sent now and failing: the lease is kept, and never released afterwards", async () => {
+		const it = setup((ctx) => ctx.db.unsentFarReleases([it.r1]));
+		it.owe();
+		it.ctx.db.takeFarReleases(it.ctx.now());
+		expect(await it.claim()).toEqual(["R1"]);
+		expect(it.verbs()).toEqual(["claim", "heartbeat"]);
+		expect(it.ctx.db.farReleasesDue(Number.MAX_SAFE_INTEGER)).toBe(0);
+	});
+
+	test("ended there while the host's answer was on its way: claims again", async () => {
+		const it = setup();
+		it.owe();
+		it.ctx.db.takeFarReleases(it.ctx.now());
+		const exec = it.ctx.exec;
+		let first = true;
+		it.ctx.exec = async (cmd, opts) => {
+			const answer = await exec(cmd, opts);
+			if (first) it.end();
+			first = false;
+			return answer;
+		};
+		expect(await it.claim()).toEqual(["R9"]);
+	});
+
+	test("owed but not sent yet: the release is dropped, the host is not asked again", async () => {
+		const it = setup();
+		it.owe();
+		expect(await it.claim()).toEqual(["R1"]);
+		expect(it.verbs()).toEqual(["claim"]);
+		expect(it.ctx.db.farReleasesDue(Number.MAX_SAFE_INTEGER)).toBe(0);
+	});
+
+	test("a send that never ends is waited for no longer than it may take", async () => {
+		const it = setup();
+		it.owe();
+		it.ctx.db.takeFarReleases(it.ctx.now());
+		expect(await it.claim()).toEqual(["R1"]);
 	});
 });
 
@@ -415,7 +511,7 @@ describe("releaseViewedLease (warden view closing a host lease)", () => {
 		const said = await releaseViewedLease(ctx, hostLeases([lease])[0] ?? assertNever());
 		expect(said).toContain(`released ${lease.id} here; not on mac (`);
 		expect(said).toContain("Connection refused");
-		expect(said).toContain("it ends there within its remote TTL (WARDEN_REMOTE_TTL, default 90 s)");
+		expect(said).toContain("will be retried");
 		expect(ctx.db.getLease(lease.id)).toBeUndefined();
 	});
 });
