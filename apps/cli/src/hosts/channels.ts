@@ -1,7 +1,7 @@
 import { hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
 import { hostOwnerFromRelay, sameRelayOwner } from "@delacour/warden-core/types";
 import { relayChannelEnv } from "../commands/host-serve";
-import { clearToSend, isBlocked, type Pace, type SendState, type Sleep } from "./relay-flow";
+import { isBlocked, type Pace, SEND_MAX_BYTES, type SendState, type Sleep, sendWhenClear } from "./relay-flow";
 import { dataFrames, RELAY_LIMITS, type RelayOwner, STREAM, type Stream } from "./relay-protocol";
 import { commandWord } from "./relay-word";
 import { shellQuote } from "./ssh";
@@ -265,10 +265,9 @@ export function createChannelTable(o: ChannelTableOptions): ChannelTable {
 		const sending: SendState = { alive: () => link.open() && !ended, held: () => held, backlog: link.backlog };
 		const grace = drainGrace(exited, o.drainGraceMs ?? DRAIN_GRACE_MS, () => isBlocked(sending), sleep);
 		const forward = (stream: Stream) => async (chunk: Uint8Array) => {
-			for (const frame of dataFrames(stream, link.ch, chunk)) {
+			for (const frame of dataFrames(stream, link.ch, chunk, SEND_MAX_BYTES)) {
 				await link.pace(frame.byteLength);
-				if (!(await clearToSend(sending, sleep))) return false;
-				link.send(frame);
+				if (!(await sendWhenClear(sending, frame, link.send, sleep))) return false;
 			}
 			return true;
 		};

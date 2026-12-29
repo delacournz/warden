@@ -49,9 +49,9 @@ process.exit(await dialRelay({ url, token: "user-token", machine: "m-laptop", cm
 
 /**
  * The real uplink in its own process (the relay's event loop must keep sending while the runner lags), each channel
- * slow to take a frame. A channel exits 0 only when as many MiB came through as its command's last word says.
- * A 1 MiB chunk is a full frame and a few bytes over: only the full one is slow, else eight uploads outlast their test
- * on a CI Mac. Smaller uploads are no way to save time: they miss a sender that reads a request to wait too late.
+ * slow to take what it is sent. A channel exits 0 only when as many MiB came through as its command's last word says.
+ * It is slow by the MiB, not by the frame, else eight uploads outlast their test on a CI Mac. Smaller uploads are no way
+ * to save time: they miss a sender that reads a request to wait too late.
  * SIGUSR2 makes it say what each channel received, and it says why its socket closed.
  */
 const SLOW_UPLINK = `
@@ -82,7 +82,11 @@ const end = await serveUplink({
 		let finish;
 		const exited = new Promise((resolve) => { finish = resolve; });
 		return {
-			write: (c) => { channel.received += c.byteLength; if (c.byteLength > 1024) Bun.sleepSync(5); },
+			write: (c) => {
+				const before = Math.floor(channel.received / 1048576);
+				channel.received += c.byteLength;
+				if (Math.floor(channel.received / 1048576) > before) Bun.sleepSync(5);
+			},
 			end: () => finish(channel.received === expected ? 0 : 3),
 			kill: () => finish(137),
 			stdout: empty(),
