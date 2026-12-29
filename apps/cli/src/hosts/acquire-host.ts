@@ -1,4 +1,3 @@
-import { claimError } from "@delacour/warden-core/claim-errors";
 import { parseDuration } from "@delacour/warden-core/duration";
 import { listHosts } from "@delacour/warden-core/hosts/registry";
 import type { Platform } from "@delacour/warden-core/types";
@@ -11,6 +10,7 @@ import { AUTO_HOST, CLOUD_HOST, isPickedHost } from "./cloud";
 import {
 	type AutoHostError,
 	localNameFor,
+	pickFailed,
 	type ResolvedHost,
 	recordRunner,
 	reportAutoHostFailure,
@@ -126,7 +126,7 @@ export async function acquireHost(
 	return wardenMac(ctx, waitMs);
 }
 
-/** Another Warden Mac, for a claim whose Mac went away before it arrived. The failure is a claim error string. */
+/** Another Warden Mac, for a claim whose Mac went away before it arrived. The failure is {@link pickFailed}'s string. */
 export type ReplaceHost = () => Promise<Result<string>>;
 
 /** `onNotOffered`: told when there is no other because Warden Macs are not to be had here (`AcquireError`). */
@@ -137,10 +137,8 @@ export function replaceMac(
 	return async () => {
 		const got = await wardenMac(ctx, waitMs);
 		if (got.success) return ok(got.data.host.name);
-		const { code, message, notOffered } = got.error;
-		if (notOffered) onNotOffered?.();
-		if (code === "NO_CAPACITY") return err(claimError({ code, capacityReason: "no-runner" }, message));
-		return err(code === "HOST_UNKNOWN" ? claimError({ code }, message) : message);
+		if (got.error.notOffered) onNotOffered?.();
+		return err(pickFailed(got.error));
 	};
 }
 

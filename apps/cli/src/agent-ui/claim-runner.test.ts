@@ -67,15 +67,21 @@ describe("warden ui --claim off macOS", () => {
 		expect(got.success && got.data.lease.resource).toMatchObject({ host: "warden-mac-2" });
 	});
 
-	test("no credit: the billing link, and no lease", async () => {
-		const { ctx, server } = setup();
-		const billingUrl = "https://app.warden.test/billing";
-		server.acquire = [{ status: 402, body: { code: "CREDITS_EXHAUSTED", error: "no credit", billingUrl } }];
-		const got = await resolveUiDevice(ctx, { claim: true });
-		expect(!got.success && got.error).toMatchObject({ code: "failed", details: { billingUrl } });
-		expect(!got.success && got.error.message).toContain("The organization has no credit");
-		expect(ctx.db.listLeases()).toEqual([]);
-	});
+	test.each([[[]], [[macAcquired(200, "online")]]])(
+		"no credit, at first or after a stopping Mac: the billing link, no lease",
+		async (before) => {
+			const { ctx, server } = setup("linux", ["h-warden-mac-1"]);
+			const billingUrl = "https://app.warden.test/billing";
+			server.acquire = [
+				...before,
+				{ status: 402, body: { code: "CREDITS_EXHAUSTED", error: "no credit", billingUrl } },
+			];
+			const got = await resolveUiDevice(ctx, { claim: true });
+			expect(!got.success && got.error).toMatchObject({ code: "failed", details: { billingUrl } });
+			expect(!got.success && got.error.message).toContain("The organization has no credit");
+			expect(ctx.db.listLeases()).toEqual([]);
+		}
+	);
 
 	test("nowhere to claim, or not signed in: coded, never a question", async () => {
 		const none = setup();

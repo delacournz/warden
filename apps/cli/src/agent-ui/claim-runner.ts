@@ -2,10 +2,11 @@ import type { Owner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { leasePidFor } from "../claim-flags";
 import type { CommandContext } from "../context";
-import { type AcquireError, acquireHost, replaceMac } from "../hosts/acquire-host";
+import { acquireHost, replaceMac } from "../hosts/acquire-host";
 import { claimOnHost, type HostClaimDeps, hostClaimArgs } from "../hosts/claim";
 import { AUTO_HOST } from "../hosts/cloud";
 import { ensureKeepalive } from "../hosts/keepalive";
+import { type AutoHostError, pickFailureOf } from "../hosts/remote";
 import { note } from "../output";
 import { claimError, UI_LEASE_LABEL, type UiDevice, type UiDeviceFlags } from "./device";
 import { type UiError, uiError } from "./output";
@@ -18,7 +19,7 @@ export type RunnerClaimDeps = {
 
 const RUNNER_HINT = "warden host ls shows the runners you can use; warden claim ios says what is missing";
 
-function noHost({ message, code, billingUrl }: AcquireError): UiError {
+function noHost({ message, code, billingUrl }: AutoHostError): UiError {
 	switch (code) {
 		case "HOST_UNKNOWN":
 			return uiError(code, message, { hint: "sign in with warden login" });
@@ -63,7 +64,10 @@ export async function claimOnRunner(
 		},
 		deps.ready ? { ready: deps.ready } : {}
 	);
-	if (!outcome.success) return { success: false, error: claimError(outcome.error) };
+	if (!outcome.success) {
+		const unpicked = pickFailureOf(outcome.error);
+		return { success: false, error: unpicked ? noHost(unpicked) : claimError(outcome.error) };
+	}
 	(deps.keepalive ?? ensureKeepalive)(ctx, outcome.data.host.name);
 	const lease = outcome.data.claimed[0]?.lease;
 	if (lease === undefined) return { success: false, error: uiError("failed", "claim returned no device") };

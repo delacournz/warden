@@ -420,12 +420,47 @@ test("a repeated key whose Mac is about to stop starts no second one, and keeps 
 	expect(s.ctx.db.listLeases()).toHaveLength(1);
 });
 
-test("--remote turned away, then no credit: that is the answer, not a hosted simulator", async () => {
-	const s = setup(["ios", "--remote", "--json"], { claim: () => relayRefuses() });
-	s.server.acquire = [macAcquired(200, "online"), refusal(402, "CREDITS_EXHAUSTED", { billingUrl: BILLING })];
-	expect(await s.run()).not.toBe(0);
-	expect(s.err()).toContain(`The organization has no credit: ${BILLING}`);
-	expect(s.server.devices.size).toBe(0);
+describe("an acquire that fails is the same answer whether it is the first or the one after a stopping Mac", () => {
+	const answers = {
+		"402": refusal(402, "CREDITS_EXHAUSTED", { billingUrl: BILLING }),
+		"402 with no link": refusal(402, "CREDITS_EXHAUSTED"),
+		suspended: refusal(403, "BILLING_SUSPENDED", { billingUrl: BILLING }),
+		"at the limit": refusal(429, "POOL_AT_MAX"),
+		"session expired": refusal(401, "UNAUTHORIZED"),
+		"not offered": refusal(409, "POOL_DISABLED"),
+	};
+	for (const [what, answer] of Object.entries(answers)) {
+		test(what, async () => {
+			const outcome = async (acquire: FakeServer["acquire"]) => {
+				const s = setup(["ios", "--host", "cloud", "--json"], { claim: () => relayRefuses() });
+				s.server.acquire = acquire;
+				const code = await s.run();
+				expect(s.server.devices.size).toBe(0);
+				return { code, error: s.failure() };
+			};
+			const first = await outcome([answer]);
+			expect(await outcome([macAcquired(200, "online"), answer])).toEqual(first);
+			if (what === "402") expect(first.error).toMatchObject({ code: "credits_exhausted", billingUrl: BILLING });
+		});
+	}
+
+	test("402 on every way in, and --remote does not fall back", async () => {
+		for (const [flags, os] of [
+			[["--remote"], "darwin"],
+			[["--host", "auto"], "darwin"],
+			[[], "linux"],
+		] as const) {
+			const s = setup(["ios", ...flags, "--json"], { os, claim: () => relayRefuses() });
+			s.server.acquire = [macAcquired(200, "online"), answers["402"]];
+			expect(await s.run()).toBe(1);
+			expect(s.failure()).toEqual({
+				code: "credits_exhausted",
+				message: `The organization has no credit: ${BILLING}`,
+				billingUrl: BILLING,
+			});
+			expect(s.server.devices.size).toBe(0);
+		}
+	});
 });
 
 describe("no Mac to be had", () => {

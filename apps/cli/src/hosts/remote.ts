@@ -81,6 +81,20 @@ export function hostRefused(text: string): string {
 	return `${HOST_REFUSED}${text}`;
 }
 
+const PICK_FAILED = "PICK_FAILED\n";
+
+/** An `auto` / `cloud` failure as a claim's error string, whole: `reportHostFailure` prints it as it would the first pick's. */
+export function pickFailed(error: AutoHostError): string {
+	return `${PICK_FAILED}${JSON.stringify(error)}`;
+}
+
+/** The failure {@link pickFailed} put in a claim's error, or undefined for any other error. */
+export function pickFailureOf(error: string): AutoHostError | undefined {
+	if (!error.startsWith(PICK_FAILED)) return undefined;
+	const failure: AutoHostError = JSON.parse(error.slice(PICK_FAILED.length));
+	return failure;
+}
+
 /** Worth trying again with the same idempotency key: ssh could not connect, or the relay could not be reached. */
 export function isRetryableHostFailure(error: string): boolean {
 	if (!error.startsWith("HOST_UNREACHABLE:")) return false;
@@ -100,6 +114,8 @@ export function reportHostFailure(ctx: CommandContext, scope: string, error: str
 		for (const line of text.split("\n")) ctx.err(sanitizeLine(line));
 		return HOST_REFUSED_EXIT;
 	}
+	const unpicked = pickFailureOf(error);
+	if (unpicked !== undefined) return reportAutoHostFailure(ctx, scope, unpicked);
 	const coded = parseClaimError(error);
 	if (coded?.code === "NO_CAPACITY" && coded.capacityReason === "no-runner") {
 		return reportAutoHostFailure(ctx, scope, { message: coded.message, code: coded.code, why: "mac" });
