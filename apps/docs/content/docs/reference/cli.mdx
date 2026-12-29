@@ -46,6 +46,7 @@ With `--json`, stdout holds exactly one JSON document, success or failure, and e
 | sign in to warden cloud | `warden login` ([guide](/docs/sims/remote#log-in)) |
 | which account and organization this directory uses | `warden whoami` · `warden account` |
 | switch organization | `warden org use <org>` · `warden org link <org>` |
+| check or top up credit | `warden billing` · `warden billing --top-up 20` |
 | make this Mac a runner | `warden host enroll` (a code from the web app) |
 | a dev client per worktree | `warden dev` ([guide](/docs/sims/dev)) |
 | set an Expo app up for warden | `warden init` |
@@ -840,6 +841,17 @@ Which organization hosted devices are billed to. `<org>` is a slug or an id. Eve
 | `warden org link [org]` | use an organization for a directory; asks which when left out at a terminal, and fails without one. `--path <dir>` (default: the git top-level, else the current directory) or `--remote` for every checkout of this repository's `origin` |
 | `warden org unlink` | remove that link; takes the same `--path` or `--remote` |
 | `warden org links` | every link; `*` marks the one for this directory |
+
+### `warden billing`
+
+The active organization's prepaid balance with the minutes it buys, the free trial, and the newest ledger entries.
+
+| Flag | |
+|---|---|
+| `--top-up [amount]` | buy credit through Stripe Checkout, $10 to $500. With no amount it asks at a terminal, and fails without one. The credit lands once you have paid |
+| `--limit <n>` | ledger entries to show, 1 to 100 (default 10) |
+| `--no-browser` | print the checkout link instead of opening it |
+| `--json` | `{ billing, ledger }`; with `--top-up`, `{ amountUsd, checkoutUrl, opened }` |
 
 ## Hosts and runners
 
