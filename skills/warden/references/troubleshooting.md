@@ -19,7 +19,7 @@
 | 13 | Exit 3 `engine_unavailable` | No `warden-simd` helper | `warden doctor --fetch-helper` (Intel Mac: no helper) |
 | 14 | Locator not found | View is not `accessible` | Fix the component (`accessible` + `testID`); inspect with `warden ui snapshot -i` and `warden ui tree` |
 | 15 | Tests run stale JS on a Release build | Native-only fingerprint | Use the `simulator` kind (the `warden e2e` default: the JS is repacked per content) or `native+js` with `jsInputs` in the build config |
-| 16 | Lease vanished | A bare agent claim lasts 5 min, no auto-refresh | Run through a wrapper or `warden heartbeat`; `warden ui --claim` takes over a stale lease |
+| 16 | Lease vanished | A bare agent claim lasts 5 min, no auto-refresh; or the machine restarted, which ends every lease (`… ended when this machine restarted`; `warden ls` STATE `stale`, `--json` `endedByReboot: true`) | Run through a wrapper or `warden heartbeat`; `warden ui --claim` takes over a stale lease. After a restart: claim again, a heartbeat does not bring it back |
 | 17 | `open` did not restart the app | `open` attaches to a running app | `warden ui open <bundleId> --relaunch` |
 | 18 | Scroll went the wrong way | `scroll` = content direction, `gesture swipe` = finger direction | Use the other verb |
 | 19 | Preload exits 2 with a version message | `warden` and `@delacour/warden-e2e` are lock-step | `bun add -d @delacour/warden-e2e@<warden version>` |

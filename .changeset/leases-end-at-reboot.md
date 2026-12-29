@@ -1,0 +1,7 @@
+---
+"@delacour/warden": minor
+---
+
+- A lease ends when the machine restarts. A lease taken in an earlier boot is stale at once: `warden ls` shows it so (`--json`: `endedByReboot: true`), a heartbeat does not renew it, and the next claim reuses its simulator instead of creating another. Leases written by an older warden keep the TTL rule.
+- New `warden release --all [--shutdown] [--json]` releases every lease on the machine, whoever holds it, and lists who held each. It is for a machine with no other users, such as a runner at boot, and is refused over `warden host run`.
+- `warden host uplink` (the runner service) clears the leases of earlier boots before it takes its first claim and logs how many. Leases of the current boot are kept.

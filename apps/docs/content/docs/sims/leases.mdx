@@ -54,7 +54,7 @@ A bare agent `warden claim` expires after 5 min and nothing refreshes it. `warde
 warden heartbeat <leaseId>     # or --mine, --udid <udid…>, --label <l>, --session <id>
 ```
 
-A lease is alive while its pid is alive or its heartbeat is within the TTL. See [Liveness](/docs/getting-started/concepts#liveness).
+A lease is alive while its pid is alive or its heartbeat is within the TTL. A restart of the machine ends every lease taken before it: `warden ls` shows it `stale` (`--json`: `endedByReboot: true`), a heartbeat does not renew it, and the next claim takes its device. See [Liveness](/docs/getting-started/concepts#liveness).
 
 ## See who holds what
 
@@ -86,11 +86,12 @@ warden release <leaseId> --bad "wedged SpringBoard"
 | `--mine` | every lease held by this owner |
 | `--label <label>` | with `--mine`: only leases with that label (what subagents should use) |
 | `--session <id>` | every lease held by this agent session |
+| `--all` | every lease on this machine, whoever holds it; takes no other selector. Only where nobody else is working, e.g. a CI runner at boot |
 | `--shutdown` | also shut down devices warden created, or that the lease owner booted itself. The default for a device on a [host](/docs/sims/hosts) |
 | `--no-shutdown` | leave a host's device running, its apps and logins kept, for a quick re-claim. An iOS simulator warden created is deleted once shut down |
 | `--bad [reason]` | also quarantine the released devices (warden devices only) |
 
-A sim that was already running when it was picked up is released but left on. Subagents never run a bare `warden release --mine`: release by id, or `--mine --label <x>`.
+A sim that was already running when it was picked up is released but left on. Subagents never run a bare `warden release --mine`, and no agent runs `warden release --all`: release by id, or `--mine --label <x>`.
 
 ## Device health and quarantine
 
@@ -108,7 +109,7 @@ After booting or reusing an iOS sim, `warden claim` checks that `simctl spawn <u
 warden gc                      # stale leases, idle warden devices (20m), build cache
 ```
 
-`warden gc` reclaims stale leases (pid dead and heartbeat expired) and shuts down unleased warden devices idle for `--idle` (default `20m`). It never deletes devices; `warden sims prune` frees sim disk. It then prunes the build cache down to `--max-cache-size`. Background auto-gc runs it with `--quiet`. Details: [CLI reference](/docs/reference/cli#warden-gc).
+`warden gc` reclaims stale leases (pid dead and heartbeat expired, or taken before the machine restarted) and shuts down unleased warden devices idle for `--idle` (default `20m`). It never deletes devices; `warden sims prune` frees sim disk. It then prunes the build cache down to `--max-cache-size`. Background auto-gc runs it with `--quiet`. Details: [CLI reference](/docs/reference/cli#warden-gc).
 
 <Cards>
   <Card title="Scripts & batches" href="/docs/sims/scripts" description="Claim for a command, release on exit." />
