@@ -277,11 +277,11 @@ function isStream(n: number): n is Stream {
 }
 
 /**
- * `payload` as data frames no larger than {@link RELAY_LIMITS}`.maxFrameBytes`: stdio is a byte stream, so where it
- * is cut does not matter, and a pipe read late hands over chunks of several MB.
+ * `payload` as data frames of at most `maxBytes` (a receiver takes {@link RELAY_LIMITS}`.maxFrameBytes`): stdio is a
+ * byte stream, so where it is cut does not matter, and a pipe read late hands over chunks of several MB.
  */
-export function dataFrames(stream: Stream, ch: number, payload: Uint8Array): Uint8Array[] {
-	const room = RELAY_LIMITS.maxFrameBytes - HEADER;
+export function dataFrames(stream: Stream, ch: number, payload: Uint8Array, maxBytes: number): Uint8Array[] {
+	const room = maxBytes - HEADER;
 	if (payload.length <= room) return [encodeData(stream, ch, payload)];
 	const frames: Uint8Array[] = [];
 	for (let at = 0; at < payload.length; at += room) {

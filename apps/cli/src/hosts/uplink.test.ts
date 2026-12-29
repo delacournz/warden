@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
 import type { AutoUpdater, UpdateLink } from "./auto-update";
+import { SEND_MAX_BYTES } from "./relay-flow";
 import {
 	decodeControl,
 	decodeData,
@@ -385,7 +386,7 @@ describe("open", () => {
 		for (let i = 0; i < 50 && !h.controls().some((c) => c?.t === "exit"); i++) await Bun.sleep(2);
 		const frames = h.sent.filter((f): f is Uint8Array => typeof f !== "string");
 		expect(frames.length).toBeGreaterThan(1);
-		expect(Math.max(...frames.map((f) => f.byteLength))).toBeLessThanOrEqual(RELAY_LIMITS.maxFrameBytes);
+		expect(Math.max(...frames.map((f) => f.byteLength))).toBe(SEND_MAX_BYTES);
 		expect(Buffer.concat(frames.map((f) => decodeData(f)?.payload ?? new Uint8Array())).toString()).toBe(text);
 	});
 
@@ -746,9 +747,9 @@ describe("output and the relay's flow control", () => {
 		h.relayClose(1000);
 	});
 
-	test("it waits while the uplink's own socket has more than 1 MiB unsent", async () => {
+	test("it waits while the uplink's own socket has a full write unsent", async () => {
 		const { h, first } = await twoChannels();
-		h.unsent.bytes = 1024 * 1024 + 1;
+		h.unsent.bytes = SEND_MAX_BYTES;
 		first.stdoutWrite("later");
 		await settle();
 		expect(h.stdoutOn(1)).toBe("");

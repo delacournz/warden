@@ -11,6 +11,7 @@ import {
 	relayFailureOfFrame,
 	relayKindOfCopy,
 } from "./relay-dial";
+import { SEND_MAX_BYTES } from "./relay-flow";
 import { RELAY_LIMITS } from "./relay-protocol";
 
 /** A WebSocket stand-in the test drives by hand: records what was sent, fires the handlers it is told to. */
@@ -261,7 +262,7 @@ describe("dialRelay", () => {
 		expect(second.err).toEqual([]);
 	});
 
-	test("a stdin chunk larger than a relay frame is split", async () => {
+	test("a stdin chunk larger than one write is split", async () => {
 		const socket = new FakeSocket();
 		const size = 2 * RELAY_LIMITS.maxFrameBytes + 10;
 		const stdin = new ReadableStream<Uint8Array>({
@@ -275,7 +276,7 @@ describe("dialRelay", () => {
 		for (let i = 0; i < 50 && !socket.sent.some((f) => f.includes('"eof"')); i++) await Bun.sleep(2);
 		socket.onmessage?.({ data: JSON.stringify({ t: "exit", code: 0 }) });
 		expect(await dial.done).toBe(0);
-		expect(Math.max(...socket.binarySizes)).toBeLessThanOrEqual(RELAY_LIMITS.maxFrameBytes);
+		expect(Math.max(...socket.binarySizes)).toBe(SEND_MAX_BYTES);
 		// each frame carries a 5-byte header
 		expect(socket.binarySizes.reduce((sum, bytes) => sum + bytes - 5, 0)).toBe(size);
 	});
@@ -460,15 +461,15 @@ describe("an upload and the relay's flow control", () => {
 		expect(await dial.done).toBe(0);
 	});
 
-	test("it waits while its own socket has more than 1 MiB unsent", async () => {
+	test("it waits while its own socket has a full write unsent", async () => {
 		const socket = new FakeSocket();
-		socket.bufferedAmount = MIB + 1;
+		socket.bufferedAmount = SEND_MAX_BYTES;
 		const clock = polls();
 		const dial = dialWith(socket, undefined, threeChunks(), clock.sleep);
 		socket.open();
 		await Bun.sleep(5);
 		expect(socket.binarySent).toBe(0);
-		socket.bufferedAmount = MIB;
+		socket.bufferedAmount = 0;
 		await clock.tick();
 		expect(socket.binarySent).toBe(3);
 		socket.onmessage?.(exit);
@@ -484,14 +485,15 @@ describe("an upload and the relay's flow control", () => {
 			send(data);
 			if (typeof data !== "string" && socket.binarySent === 1) setImmediate(() => socket.onmessage?.(flow(false)));
 		};
-		const dial = dialWith(socket, undefined, threeChunks(600 * 1024), clock.sleep);
+		const dial = dialWith(socket, undefined, threeChunks(MIB), clock.sleep);
 		socket.open();
 		await Bun.sleep(5);
-		expect(socket.binarySent).toBe(1);
+		const bytesSent = () => socket.binarySizes.reduce((sum, bytes) => sum + bytes, 0);
+		expect(bytesSent()).toBeLessThanOrEqual(MIB);
 		socket.onmessage?.(flow(true));
 		await clock.tick();
-		await Bun.sleep(5);
-		expect(socket.binarySent).toBe(3);
+		for (let i = 0; i < 50 && !eofSent(socket); i++) await Bun.sleep(2);
+		expect(bytesSent()).toBeGreaterThan(3 * MIB);
 		socket.onmessage?.(exit);
 		expect(await dial.done).toBe(0);
 	});
