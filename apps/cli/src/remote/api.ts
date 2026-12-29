@@ -30,6 +30,14 @@ import type {
 	ViewerScope,
 	ViewerToken,
 } from "./api.types";
+import {
+	MAC_STATES,
+	type MacAcquired,
+	type MacInstance,
+	type MacStartFailure,
+	type MacState,
+	type ManagedMac,
+} from "./api.types";
 
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -70,6 +78,9 @@ export type WardenApi = {
 	createTopup: (amountUsd: number) => AsyncResult<Topup, ApiError>;
 	/** Macs reachable through the relay: self-hosted ones on `warden host serve --uplink`, and hosted ones */
 	listHosts: () => AsyncResult<RelayHost[], ApiError>;
+	getHost: (id: string) => AsyncResult<RelayHost, ApiError>;
+	/** a Warden Mac to claim iOS simulators on, started when none has room */
+	acquireMac: () => AsyncResult<MacAcquired, ApiError>;
 	/** `machine` as on a relayed dial, so leases keep their owner whichever way the runner is reached */
 	createDirectTicket: (hostId: string, machine: string) => AsyncResult<DirectTicket, ApiError>;
 };
@@ -93,11 +104,11 @@ function httpError(status: number, body: unknown): ApiError {
 	const message = str(record.error) ?? str(record.message) ?? `HTTP ${status}`;
 	const code = str(record.code);
 	if (status === 401) return { kind: "unauthorized", message };
-	if (status === 403) return { kind: "forbidden", ...(code ? { code } : {}), message };
 	if (status === 404) return { kind: "not_found", message };
-	if (status === 402) {
+	if (status === 402 || status === 403) {
 		const billingUrl = str(record.billingUrl);
-		return { kind: "payment_required", ...(code ? { code } : {}), message, ...(billingUrl ? { billingUrl } : {}) };
+		const kind = status === 402 ? "payment_required" : "forbidden";
+		return { kind, ...(code ? { code } : {}), message, ...(billingUrl ? { billingUrl } : {}) };
 	}
 	return { kind: "http", status, ...(code ? { code } : {}), message };
 }
@@ -131,6 +142,7 @@ function parseBilling(value: unknown): Billing | undefined {
 	const state = oneOf(TRIAL_STATES, value.trial.state);
 	const amountUsd = num(value.trial.amountUsd);
 	const billingUrl = str(value.billingUrl);
+	const macRatePerMinuteUsd = num(value.macRatePerMinuteUsd);
 	if (
 		balanceUsd === undefined ||
 		ratePerMinuteUsd === undefined ||
@@ -149,6 +161,7 @@ function parseBilling(value: unknown): Billing | undefined {
 		lowBalance: value.lowBalance,
 		trial: { state, amountUsd },
 		billingUrl,
+		...(macRatePerMinuteUsd !== undefined ? { macRatePerMinuteUsd } : {}),
 	};
 }
 
@@ -333,6 +346,38 @@ function parsePolicy(value: unknown): RelayHostPolicy | undefined {
 	return policy;
 }
 
+const macState = (v: unknown): MacState => oneOf(MAC_STATES, v) ?? "unknown";
+
+/** A failure this build cannot read is still a failure. */
+function parseStartFailure(value: unknown): MacStartFailure | undefined {
+	if (!isRecord(value)) return undefined;
+	const message = str(value.message)?.trim();
+	return { reason: value.reason === "boot_timeout" ? "boot_timeout" : "error", message: message ? message : null };
+}
+
+function parseManaged(value: unknown): ManagedMac | undefined {
+	const instanceId = isRecord(value) ? str(value.instanceId) : undefined;
+	if (!isRecord(value) || instanceId === undefined) return undefined;
+	const failure = parseStartFailure(value.failure);
+	return { instanceId, state: macState(value.state), ...(failure !== undefined ? { failure } : {}) };
+}
+
+function parseProvider(value: unknown): RelayHost["provider"] {
+	if (value === undefined || value === "self_hosted") return undefined;
+	return value === "managed" ? value : "unknown";
+}
+
+function parseAcquired(value: unknown, full: boolean): MacAcquired | undefined {
+	if (!isRecord(value) || !isRecord(value.instance)) return undefined;
+	const host = parseRelayHost(value.host);
+	const id = str(value.instance.id);
+	if (host === undefined || id === undefined) return undefined;
+	const readyEtaS = num(value.instance.readyEtaS);
+	const state = macState(value.instance.state);
+	const instance: MacInstance = { id, state, ...(readyEtaS !== undefined ? { readyEtaS } : {}) };
+	return { full, host, instance };
+}
+
 function parseRelayHost(value: unknown): RelayHost | undefined {
 	if (!isRecord(value)) return undefined;
 	const { id, name, expiresAt } = value;
@@ -344,6 +389,8 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 	const capacity = parseCapacity(value.capacity);
 	const policy = parsePolicy(value.policy);
 	const direct = oneOf(RELAY_HOST_DIRECT, value.direct);
+	const provider = parseProvider(value.provider);
+	const managed = parseManaged(value.managed);
 	return {
 		id,
 		name,
@@ -355,6 +402,8 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 		...(direct !== undefined ? { direct } : {}),
 		...(version !== undefined ? { version } : {}),
 		...(typeof expiresAt === "number" ? { expiresAt } : {}),
+		...(provider !== undefined ? { provider } : {}),
+		...(managed !== undefined ? { managed } : {}),
 	};
 }
 
@@ -474,6 +523,23 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 				// a runner this build cannot read (a status it does not know) is left out, not the whole list
 				return b.map(parseRelayHost).filter((h) => h !== undefined);
 			}),
+		getHost: (id) => call("GET", `/v1/hosts/${encodeURIComponent(id)}`, parseRelayHost),
+		acquireMac: async () => {
+			const path = "/v1/runners/acquire";
+			const r = await send("POST", path, { platform: "ios" });
+			if (!r.success) return r;
+			const { status, body } = r.data;
+			const answered = status >= 200 && status < 300;
+			// full, but with a Mac to queue on: an answer, not a refusal
+			const full = status === 429 && isRecord(body) && body.code === "POOL_AT_MAX";
+			const acquired = answered || full ? parseAcquired(body, full) : undefined;
+			if (acquired !== undefined) return ok(acquired);
+			return fail(
+				answered
+					? { kind: "invalid_response", message: `unexpected response from POST ${path}` }
+					: httpError(status, body)
+			);
+		},
 		createDirectTicket: (hostId, machine) =>
 			call("POST", `/v1/hosts/${encodeURIComponent(hostId)}/direct-tickets`, parseDirectTicket, undefined, {
 				"x-warden-machine": machine,

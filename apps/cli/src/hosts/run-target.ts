@@ -3,16 +3,17 @@ import type { RemoteRun } from "../commands/batch";
 import type { CommandContext } from "../context";
 import type { LeaseArgs } from "../lease-session";
 import { note, reportError } from "../output";
+import { hostForCommand, startWaitMs } from "./acquire-host";
 import type { HostClaimFlags } from "./claim";
-import { hostForCommand, lookupHost } from "./remote";
+import { lookupHost } from "./remote";
 import { HOST_NO_PORT, type HostFlagInput, hostApp, hostFlagRefusal } from "./run-flags";
-import { type HostRunDeps, hostRun } from "./session";
+import { type HostRunDeps, hostRun, pickedHostRefusal } from "./session";
 import { RELAY_NO_TUNNEL } from "./tunnel";
 
 export type HostSideInput = HostFlagInput & {
 	/** the command: its name in errors and notes */
 	name: "run" | "batch";
-	/** `--host <name|auto>` */
+	/** `--host <name|auto|cloud>` */
 	host: string;
 	/** the parsed app, from the run's args */
 	app: LeaseArgs["app"];
@@ -54,14 +55,21 @@ export async function hostSide(ctx: CommandContext, input: HostSideInput, deps: 
 	const refused = hostFlagRefusal(input);
 	if (refused !== undefined) return refuse(refused);
 	const { platform } = input;
-	const found = await hostForCommand(ctx, input.name, input.host, platform);
+	const ports = input.opts.port.length > 0;
+	const { count } = input.opts;
+	const doomed = pickedHostRefusal(input.host, { forwards: ports, ...(count !== undefined ? { count } : {}) });
+	if (doomed !== undefined) return refuse(doomed);
+	const waitMs = startWaitMs(input.opts.wait);
+	if (!waitMs.success) return refuse(waitMs.error);
+	const found = await hostForCommand(ctx, input.name, input.host, platform, { waitMs: waitMs.data });
 	if (!found.ok) return { ok: false, exit: found.code };
-	if (input.opts.port.length > 0) return refuse(portRefusal(ctx, found.name));
+	if (ports) return refuse(portRefusal(ctx, found.name));
 	hostNotes(ctx, input);
 	const remote = hostRun(
 		{
 			name: input.name,
 			host: found.name,
+			replace: found.replace,
 			platform,
 			owner: resolveOwner(ctx),
 			claim: claimOf(input.opts),

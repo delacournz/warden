@@ -61,7 +61,7 @@ export type RunOpts = ClaimFlagValues &
 	PhysicalOptionValues & {
 		json?: true;
 		port: string[];
-		/** `--host <name|auto>`: claim the devices on a host */
+		/** `--host <name|auto|cloud>`: claim the devices on a host */
 		host?: string;
 		/** false = `--no-shutdown`: a successful `--host` run leaves its devices running */
 		shutdown?: boolean;
@@ -275,7 +275,7 @@ export function createRunCommand(deps: RunDeps): Command {
 					)
 				)
 			)
-				.option("--host <name|auto>", HOST_OPTION_HELP)
+				.option("--host <name|auto|cloud>", HOST_OPTION_HELP)
 				.option("--no-shutdown", HOST_NO_SHUTDOWN_HELP)
 				.addHelpText("after", "\nExample:\n  warden run ios --count 2 --port 8091:20 -- bun e2e")
 				.action(async (platform, rest, opts) =>

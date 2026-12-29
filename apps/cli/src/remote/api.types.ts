@@ -39,6 +39,8 @@ export type Billing = {
 	trial: { state: TrialState; amountUsd: number };
 	/** the web page to top up on */
 	billingUrl: string;
+	/** what a minute of a Warden Mac costs; left out by an older API */
+	macRatePerMinuteUsd?: number;
 };
 
 export type LedgerKind = "grant" | "grant_revoked" | "topup" | "usage" | "refund" | "dispute" | "adjust";
@@ -118,7 +120,7 @@ export type DeviceTokenPoll =
 export type ApiError =
 	| { kind: "network"; message: string }
 	| { kind: "unauthorized"; message: string }
-	| { kind: "forbidden"; code?: string; message: string }
+	| { kind: "forbidden"; code?: string; message: string; billingUrl?: string }
 	| { kind: "not_found"; message: string }
 	| { kind: "payment_required"; code?: string; message: string; billingUrl?: string }
 	| { kind: "http"; status: number; code?: string; message: string }
@@ -142,6 +144,31 @@ export type RelayHostCapacity = Omit<RelayStat, "t">;
 /** The limits an organization admin set on a runner; null = no limit. */
 export type RelayHostPolicy = Omit<RelayPolicy, "t">;
 
+/** Where a Warden Mac is; `unknown` = a state from a newer server. It takes claims only while `online`. */
+export const MAC_STATES = [
+	"requested",
+	"creating",
+	"booting",
+	"online",
+	"draining",
+	"stopping",
+	"stopped",
+	"failed",
+] as const;
+export type MacState = (typeof MAC_STATES)[number] | "unknown";
+
+/** Why a start was given up; `message` is the server's, for a person. */
+export type MacStartFailure = { reason: "error" | "boot_timeout"; message: string | null };
+
+/** The Mac behind a Warden Mac's host, now or last. The host outlives it: the next start is another instance. */
+export type ManagedMac = { instanceId: string; state: MacState; failure?: MacStartFailure };
+
+/** `readyEtaS`: a rough number of seconds until its first simulator is usable. */
+export type MacInstance = { id: string; state: MacState; readyEtaS?: number };
+
+/** `full`: every Mac is busy and no more may start, and this is the one to queue on. */
+export type MacAcquired = { full: boolean; host: RelayHost; instance: MacInstance };
+
 /**
  * A runner the signed-in member may use (`GET /v1/hosts`, revoked ones never listed). `relayUrl` is the relay service
  * that carries dials (never derived from the API URL); `capacity` is absent until the runner sent a `stat`;
@@ -161,4 +188,8 @@ export type RelayHost = {
 	/** the warden version the runner last reported */
 	version?: string;
 	expiresAt?: number;
+	/** `managed` = a Warden Mac, started and stopped by warden; left out = a Mac somebody enrolled */
+	provider?: "managed" | "unknown";
+	/** Warden Macs only */
+	managed?: ManagedMac;
 };

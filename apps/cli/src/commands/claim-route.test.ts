@@ -190,7 +190,7 @@ describe("claims that are never routed", () => {
 		const named = setup(["ios", "--host", "studio", "--json"], { hosts: [runner("mini"), runner("studio")] });
 		expect(await claimCommand.run(named.ctx)).toBe(0);
 		expect(named.dials()[0]?.join(" ")).toContain("h-studio");
-		const remote = setup(["ios", "--remote", "--json"], { hosts: [runner("mini")] });
+		const remote = setup(["ios", "--remote", "--json"], { hosts: [runner("mini", { status: "offline" })] });
 		expect(await claimCommand.run(remote.ctx)).toBe(0);
 		expect(remote.dials()).toEqual([]);
 		expect(remote.server.devices.size).toBe(1);

@@ -16,7 +16,7 @@ import type { CommandContext } from "../context";
 import { sanitizeLine } from "../dev-tui/ansi";
 import type { AttachFlags } from "../hosts/attach-run";
 import type { BootstrapDeps } from "../hosts/bootstrap";
-import { AUTO_HOST, type RelayPin } from "../hosts/cloud";
+import { AUTO_HOST, CLOUD_HOST, type RelayPin } from "../hosts/cloud";
 import { directTarget } from "../hosts/direct-dial";
 import { dropTicket, lastDirectUrl } from "../hosts/direct-tickets";
 import type { EnrollDeps, EnrollFlags, ServiceAction } from "../hosts/enroll";
@@ -178,6 +178,9 @@ function addedText(name: string, host: HostRecord, version: Result<string>, gran
 
 /** Record a host and make first contact (pins its host key; reads its warden version when one is installed). */
 async function add(ctx: CommandContext, name: string, opts: AddOpts): Promise<number> {
+	if (name === CLOUD_HOST) {
+		return fail(ctx, `${CLOUD_HOST} is reserved: claim ios --host ${CLOUD_HOST} claims on a Warden Mac`);
+	}
 	if (name === AUTO_HOST) {
 		return fail(ctx, `${AUTO_HOST} is reserved: claim --host ${AUTO_HOST} picks one of your organization's runners`);
 	}

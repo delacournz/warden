@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { basename } from "node:path";
 import { bunExec, type Exec, type ExecResult } from "@delacour/warden-core/exec";
 import { putHost } from "@delacour/warden-core/hosts/registry";
+import { acquires, macAcquired, macRow, signedInTo } from "../hosts/warden-mac.testing";
+import { fakeServer } from "../remote/api.testing";
 import { OWNER_ENV } from "../simctl.testing";
 import { type ScriptedUi, testContext } from "../testing";
 import { type Harness, harness } from "./batch.testing";
@@ -429,5 +431,39 @@ describe("warden e2e --host", () => {
 		expect(ctx.stderr.join("\n")).toContain("is relayed (host add --cloud)");
 		expect(ctx.stderr.join("\n")).toContain("only ssh carries");
 		expect(fake.remote).toEqual([]);
+	});
+
+	test("--host auto|cloud with no runner runs the suite on a Warden Mac, waiting while it starts", async () => {
+		for (const pick of ["auto", "cloud"]) {
+			const fake = setupHost(["--host", pick, "--app"]);
+			const server = fakeServer();
+			server.acquire = [macAcquired(202, "booting")];
+			server.hostGet = (_id, nth) => macRow(nth < 2 ? "booting" : "online");
+			Object.assign(ctx, { fetch: server.fetch, sleep: async () => {}, env: { ...ctx.env, ...signedInTo(server) } });
+			const h = hostHarness();
+			expect(await run(h)).toBe(0);
+			expect(h.keptAlive).toEqual(["warden-mac-1"]);
+			for (const job of h.jobs()) expect(job.opts.env.WARDEN_HOST).toBe("warden-mac-1");
+			expect(said()).toContain("billed per minute");
+			expect(claims(fake)).toHaveLength(1);
+			expect(releases(fake)).toHaveLength(1);
+			expect(acquires(server)).toHaveLength(1);
+		}
+	});
+
+	test("what no Mac could do is refused before one is asked for", async () => {
+		for (const [flags, why] of [
+			[["--dev"], "is relayed"],
+			[["--count", "7"], "--count 6 at most"],
+		] as const) {
+			const fake = setupHost(["--host", "cloud", "--app", ...flags]);
+			const server = fakeServer();
+			server.acquire = [macAcquired(200, "online")];
+			Object.assign(ctx, { fetch: server.fetch, env: { ...ctx.env, ...signedInTo(server) } });
+			expect(await run(hostHarness())).toBe(1);
+			expect(said()).toContain(why);
+			expect(server.calls).toEqual([]);
+			expect(fake.remote).toEqual([]);
+		}
 	});
 });

@@ -1,0 +1,430 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import type { ExecResult } from "@delacour/warden-core/exec";
+import { getHost, listHosts, putHost } from "@delacour/warden-core/hosts/registry";
+import { expectContract } from "../contracts/contracts.testing";
+import { MAC_POLL_MS, MAC_WAIT_MS } from "../hosts/warden-mac";
+import { acquires, macAcquired, macRow, relayRefuses, runnerRow, signedInTo } from "../hosts/warden-mac.testing";
+import { type FakeServer, fakeServer } from "../remote/api.testing";
+import { scriptedUi, type TestContext, testContext } from "../testing";
+import { claimCommand, createClaimCommand } from "./claim";
+import { hostCommand } from "./host";
+
+/** `warden claim ios` on a Warden Mac: a fake API, a fake host warden, and a clock only `sleep` moves. */
+
+const ctxs: TestContext[] = [];
+afterEach(() => {
+	for (const ctx of ctxs.splice(0)) ctx.cleanup();
+});
+
+const START = 1_000_000;
+const BILLING = "https://app.warden.test/billing";
+
+const CLAIMED = JSON.stringify({
+	leases: [{ leaseId: "R1", platform: "ios", udid: "U1", name: "warden-iphone-1", action: "boot" }],
+});
+
+const refusal = (status: number, code: string, more: Record<string, unknown> = {}) => ({
+	status,
+	body: { success: false, code, error: `the server says ${code}`, ...more },
+});
+
+type Opts = {
+	os?: NodeJS.Platform;
+	ui?: Parameters<typeof scriptedUi>[0];
+	/** the host warden's answer to a claim, by host id; undefined = it claims */
+	claim?: (hostId: string) => ExecResult | undefined;
+};
+
+function setup(argv: string[], { os = "darwin", ui, claim }: Opts = {}) {
+	const server: FakeServer = fakeServer();
+	const dialled: string[] = [];
+	const slept: number[] = [];
+	let now = START;
+	const scripted = scriptedUi(ui ? { interactive: true, ...ui } : {});
+	const offered: string[] = [];
+	const { select } = scripted;
+	scripted.select = (message, choices) => {
+		offered.push(...choices.map((c) => c.label));
+		return select(message, choices);
+	};
+	const ctx = testContext(argv, {
+		os,
+		ui: scripted,
+		fetch: server.fetch,
+		now: () => now,
+		sleep: async (ms) => {
+			slept.push(ms);
+			now += ms;
+		},
+		exec: async (cmd: readonly string[]): Promise<ExecResult> => {
+			if (!cmd.includes("claim")) return { exitCode: 0, stdout: "{}", stderr: "" };
+			const hostId = cmd[cmd.indexOf("--host-id") + 1] ?? "?";
+			dialled.push(hostId);
+			return claim?.(hostId) ?? { exitCode: 0, stdout: CLAIMED, stderr: "" };
+		},
+	});
+	ctx.env = {
+		...ctx.env,
+		WARDEN_SESSION_ID: "s1",
+		...signedInTo(server),
+	};
+	ctxs.push(ctx);
+	return {
+		ctx,
+		server,
+		dialled,
+		slept,
+		offered,
+		run: () => claimCommand.run(ctx),
+		asked: () => acquires(server),
+		/** stderr, with what was said while a spinner ran */
+		err: () => [...ctx.stderr, ...scripted.events].join("\n"),
+		lease: () => JSON.parse(ctx.stdout.join("")).leases[0],
+		failure: () => {
+			const doc = JSON.parse(ctx.stdout.join(""));
+			expectContract("warden.failure", doc);
+			return doc.error;
+		},
+	};
+}
+
+describe("where an iOS claim ends up", () => {
+	const online = [runnerRow("mini")];
+	const offline = [runnerRow("mini", { status: "offline" })];
+	const cases: Array<[string, string[], unknown[], NodeJS.Platform, string]> = [
+		["auto, a runner online", ["--host", "auto"], online, "darwin", "h-mini"],
+		["auto, the runner offline", ["--host", "auto"], offline, "darwin", "h-warden-mac-1"],
+		["auto, no runner", ["--host", "auto"], [], "darwin", "h-warden-mac-1"],
+		["cloud, a runner online", ["--host", "cloud"], online, "darwin", "h-warden-mac-1"],
+		["--remote, a runner online", ["--remote"], online, "darwin", "h-mini"],
+		["--remote, no runner", ["--remote"], [], "darwin", "h-warden-mac-1"],
+		["no flag on Linux, a runner online", [], online, "linux", "h-mini"],
+		["no flag on Linux, no runner", [], [], "linux", "h-warden-mac-1"],
+		["no flag on WSL / Windows, the runner offline", [], offline, "win32", "h-warden-mac-1"],
+	];
+	for (const [what, flags, hosts, os, want] of cases) {
+		test(what, async () => {
+			const s = setup(["ios", ...flags, "--json"], { os });
+			s.server.hosts = hosts;
+			s.server.acquire = [macAcquired(200, "online")];
+			expect(await s.run()).toBe(0);
+			expect(s.dialled).toEqual([want]);
+			expect(s.lease()).toMatchObject({ host: want.slice(2), remoteLeaseId: "R1" });
+			expect(s.asked().map((c) => c.body)).toEqual(want === "h-mini" ? [] : [{ platform: "ios" }]);
+			expect(s.server.devices.size).toBe(0);
+		});
+	}
+
+	test("a listed Warden Mac is never claimed on without asking for one", async () => {
+		const s = setup(["ios", "--host", "auto", "--json"]);
+		s.server.hosts = [macRow("online", 1)];
+		s.server.acquire = [macAcquired(200, "online", 2)];
+		expect(await s.run()).toBe(0);
+		expect(s.dialled).toEqual(["h-warden-mac-2"]);
+	});
+
+	test("no flag on a Mac stays on it: no API call", async () => {
+		const s = setup(["ios", "--no-wait"]);
+		s.server.acquire = [macAcquired(200, "online")];
+		await s.run();
+		expect(s.server.calls).toEqual([]);
+		expect(s.dialled).toEqual([]);
+	});
+
+	test("android never asks for a Mac", async () => {
+		const auto = setup(["android", "--host", "auto"]);
+		const cloud = setup(["android", "--host", "cloud"]);
+		const remote = setup(["android", "--remote", "--json"]);
+		for (const s of [auto, cloud, remote]) s.server.acquire = [macAcquired(200, "online")];
+		expect(await auto.run()).toBe(7);
+		expect(await cloud.run()).toBe(1);
+		expect(cloud.err()).toContain("no Android emulators");
+		expect(cloud.server.calls).toEqual([]);
+		expect(await remote.run()).toBe(0);
+		expect(remote.server.devices.size).toBe(1);
+		for (const s of [auto, cloud, remote]) expect(s.asked()).toEqual([]);
+	});
+
+	test("a server with no Warden Macs: --remote still leases a hosted device, cloud says there are none", async () => {
+		const remote = setup(["ios", "--remote", "--json"]);
+		expect(await remote.run()).toBe(0);
+		expect(remote.server.devices.size).toBe(1);
+		const cloud = setup(["ios", "--host", "cloud", "--json"]);
+		expect(await cloud.run()).toBe(7);
+		expect(cloud.failure().message).toContain("no Warden Macs");
+	});
+
+	test("--remote keeps --host's rules for --view", async () => {
+		const s = setup(["ios", "--remote", "--view", "--count", "2"]);
+		expect(await s.run()).toBe(1);
+		expect(s.err()).toContain("drop --count");
+		expect(s.server.calls).toEqual([]);
+	});
+});
+
+describe("while the Mac starts", () => {
+	test("each state once, the notice once, then the claim: one JSON document", async () => {
+		const s = setup(["ios", "--host", "cloud", "--json"]);
+		s.server.billing = { ...s.server.billing, macRatePerMinuteUsd: 0.1 };
+		s.server.acquire = [macAcquired(202, "requested")];
+		const states = ["requested", "creating", "creating", "booting", "online"];
+		s.server.hostGet = (_id, nth) => macRow(states[nth - 1] ?? "online");
+		expect(await s.run()).toBe(0);
+		expect(s.slept).toEqual(Array(5).fill(MAC_POLL_MS));
+		for (const state of ["requested", "creating", "booting"]) {
+			expect(
+				s
+					.err()
+					.split("\n")
+					.filter((l) => l.includes(`warden-mac-1: ${state}…`))
+			).toHaveLength(1);
+		}
+		expect(s.err()).toContain("billed per minute while it runs ($0.10/min)");
+		expect(s.lease().host).toBe("warden-mac-1");
+		expect(getHost(s.ctx.db, "warden-mac-1")?.managed).toBe(true);
+	});
+
+	test("the notice is said once for one start, again for the next, never for a Mac that runs", async () => {
+		const s = setup(["ios", "--host", "cloud", "--json"]);
+		const said = async (answer: { status: number; body: unknown }, n = 1) => {
+			const earlier = s.err().split("billed per minute").length;
+			s.server.acquire = [answer];
+			s.server.hostGet = () => macRow("online", n);
+			expect(await s.run()).toBe(0);
+			return s.err().split("billed per minute").length > earlier;
+		};
+		expect(await said(macAcquired(200, "online"))).toBe(false);
+		expect(s.server.calls.some((c) => c.path === "/v1/billing")).toBe(false);
+		expect(await said(macAcquired(202, "booting"))).toBe(true);
+		expect(await said(macAcquired(202, "booting"))).toBe(false);
+		expect(await said(macAcquired(202, "booting", 2), 2)).toBe(true);
+	});
+
+	test("waits its default, --wait or not at all (--no-wait), and leaves nothing behind", async () => {
+		for (const [flags, waited] of [
+			[[], MAC_WAIT_MS],
+			[["--wait", "12s"], 12_000],
+			[["--no-wait"], 0],
+		] as const) {
+			const s = setup(["ios", "--host", "cloud", "--json", ...flags]);
+			s.server.acquire = [macAcquired(202, "booting")];
+			s.server.hostGet = () => macRow("booting");
+			expect(await s.run()).toBe(7);
+			expect(s.slept.reduce((a, b) => a + b, 0)).toBe(waited);
+			expect(s.failure()).toMatchObject({ code: "NO_CAPACITY", capacityReason: "no-runner" });
+			expect(s.err()).toContain("still starting (booting)");
+			expect(s.dialled).toEqual([]);
+			expect(s.ctx.db.listLeases()).toEqual([]);
+			expect(listHosts(s.ctx.db)).toEqual([]);
+		}
+	});
+
+	test("a start that fails says why, in the server's words", async () => {
+		const s = setup(["ios", "--host", "cloud"]);
+		s.server.acquire = [macAcquired(202, "creating")];
+		s.server.hostGet = () => macRow("failed", 1, { failure: { reason: "create_failed", message: "no Mac was free" } });
+		expect(await s.run()).toBe(7);
+		expect(s.err()).toContain("warden-mac-1 did not start: no Mac was free");
+		expect(s.asked()).toHaveLength(1);
+	});
+
+	test("an end the host had with an earlier Mac is not this one's", async () => {
+		const s = setup(["ios", "--host", "cloud", "--json"]);
+		s.server.acquire = [macAcquired(202, "requested")];
+		s.server.hostGet = (_id, nth) => (nth === 1 ? macRow("stopped", 1, { instanceId: "older" }) : macRow("online"));
+		expect(await s.run()).toBe(0);
+		expect(s.asked()).toHaveLength(1);
+	});
+
+	test("a dropped look is not an answer", async () => {
+		const s = setup(["ios", "--host", "cloud", "--json"]);
+		s.server.acquire = [macAcquired(202, "booting")];
+		s.server.hostGet = (_id, nth) => (nth === 1 ? new Response("oops", { status: 502 }) : macRow("online"));
+		expect(await s.run()).toBe(0);
+	});
+
+	test("every Mac busy: queues on the one the server names; with none named it fails at once", async () => {
+		const queued = setup(["ios", "--host", "cloud", "--json"]);
+		queued.server.acquire = [
+			{ status: 429, body: { ...refusal(429, "POOL_AT_MAX").body, ...macAcquired(429, "online").body } },
+		];
+		expect(await queued.run()).toBe(0);
+		expect(queued.err()).toContain("the claim queues on warden-mac-1");
+		const full = setup(["ios", "--host", "cloud", "--json"]);
+		full.server.acquire = [refusal(429, "POOL_AT_MAX")];
+		expect(await full.run()).toBe(7);
+		expect(full.slept).toEqual([]);
+	});
+});
+
+describe("a Mac that is going away", () => {
+	for (const state of ["draining", "stopping", "stopped"]) {
+		test(`${state} while it was waited for: another one, once`, async () => {
+			const s = setup(["ios", "--host", "auto", "--json"]);
+			s.server.acquire = [macAcquired(202, "booting"), macAcquired(200, "online", 2)];
+			s.server.hostGet = () => macRow(state);
+			expect(await s.run()).toBe(0);
+			expect(s.dialled).toEqual(["h-warden-mac-2"]);
+			const again = setup(["ios", "--host", "auto"]);
+			again.server.acquire = [macAcquired(202, "booting")];
+			again.server.hostGet = () => macRow(state);
+			expect(await again.run()).toBe(7);
+			expect(again.asked()).toHaveLength(2);
+		});
+	}
+
+	for (const [what, flags, os] of [
+		["--host auto", ["--host", "auto"], "darwin"],
+		["--host cloud", ["--host", "cloud"], "darwin"],
+		["--remote", ["--remote"], "darwin"],
+		["no flag on Linux", [], "linux"],
+	] as const) {
+		test(`${what}: the relay turns the claim away, so it waits for another Mac and claims there`, async () => {
+			const s = setup(["ios", ...flags, "--json"], {
+				os,
+				claim: (id) => (id === "h-warden-mac-1" ? relayRefuses() : undefined),
+			});
+			s.server.acquire = [macAcquired(200, "online"), macAcquired(202, "booting", 2)];
+			s.server.hostGet = () => macRow("online", 2);
+			expect(await s.run()).toBe(0);
+			expect(s.dialled).toEqual(["h-warden-mac-1", "h-warden-mac-2"]);
+			expect(s.lease().host).toBe("warden-mac-2");
+			expect(s.err()).toContain("warden-mac-1 is stopping: getting another Warden Mac");
+			expect(s.ctx.db.listLeases()).toHaveLength(1);
+		});
+	}
+
+	test("Ctrl-C while the other Mac starts ends the claim at once", async () => {
+		const handlers: Array<() => void> = [];
+		const s = setup(["ios", "--host", "cloud"], { claim: () => relayRefuses() });
+		s.server.acquire = [macAcquired(200, "online"), macAcquired(202, "booting", 2)];
+		s.server.hostGet = () => macRow("booting", 2);
+		s.ctx.sleep = () => {
+			for (const press of handlers) press();
+			return new Promise(() => {});
+		};
+		const command = createClaimCommand({
+			onSignal: (signal, handler) => {
+				if (signal === "SIGINT") handlers.push(handler);
+				return () => {};
+			},
+		});
+		expect(await command.run(s.ctx)).toBe(130);
+		expect(s.ctx.db.listLeases()).toEqual([]);
+	});
+
+	test("turned away twice: it stops there", async () => {
+		const s = setup(["ios", "--host", "cloud", "--json"], { claim: () => relayRefuses() });
+		s.server.acquire = [macAcquired(200, "online"), macAcquired(200, "online", 2)];
+		expect(await s.run()).toBe(7);
+		expect(s.dialled).toHaveLength(2);
+		expect(s.failure()).toMatchObject({ code: "NO_CAPACITY", capacityReason: "no-runner" });
+	});
+
+	test("the relay's other refusals are not a reason for another Mac", async () => {
+		const text = "This organization has no credit left for a Warden Mac: top up to claim one";
+		const s = setup(["ios", "--host", "cloud"], { claim: () => relayRefuses(text) });
+		s.server.acquire = [macAcquired(200, "online")];
+		expect(await s.run()).toBe(12);
+		expect(s.err()).toContain(text);
+		expect(s.asked()).toHaveLength(1);
+	});
+
+	test("named: says so and suggests --host auto, from the API or the relay, and gets no other", async () => {
+		for (const recorded of [false, true]) {
+			const s = setup(["ios", "--host", "warden-mac-1", "--json"]);
+			s.server.hosts = [macRow("draining")];
+			if (recorded) {
+				putHost(s.ctx.db, {
+					name: "warden-mac-1",
+					ssh: { hostname: "relay" },
+					addedAt: 1,
+					managed: true,
+					relay: { apiUrl: "https://api.warden.test", hostId: "h-warden-mac-1" },
+				});
+			}
+			expect(await s.run()).toBe(7);
+			expect(s.failure().message).toContain("is stopping and takes no new claims");
+			expect(s.err()).toContain("--host auto");
+			expect(s.dialled).toEqual([]);
+			expect(s.asked()).toEqual([]);
+		}
+		const late = setup(["ios", "--host", "warden-mac-1"], { claim: () => relayRefuses() });
+		late.server.hosts = [macRow("online")];
+		expect(await late.run()).toBe(7);
+		expect(late.err()).toContain("--host auto");
+		expect(late.asked()).toEqual([]);
+	});
+
+	test("a repeated idempotency key goes back to the Mac that holds its device, and starts none", async () => {
+		for (const flags of [["--host", "auto"], ["--host", "cloud"], ["--remote"]]) {
+			const s = setup(["ios", ...flags, "--json", "--idempotency-key", "k1"]);
+			s.server.acquire = [macAcquired(200, "online"), macAcquired(200, "online", 2)];
+			s.server.hosts = [macRow("online")];
+			expect(await s.run()).toBe(0);
+			s.ctx.stdout.splice(0);
+			expect(await s.run()).toBe(0);
+			expect(s.asked()).toHaveLength(1);
+			expect(s.dialled).toEqual(["h-warden-mac-1", "h-warden-mac-1"]);
+			expect(s.ctx.db.listLeases()).toHaveLength(1);
+		}
+	});
+});
+
+describe("no Mac to be had", () => {
+	test("402: no credit, with the billing link the API gave", async () => {
+		for (const [flags, os] of [
+			[["--host", "auto"], "darwin"],
+			[["--host", "cloud"], "darwin"],
+			[["--remote"], "darwin"],
+			[[], "linux"],
+		] as const) {
+			const s = setup(["ios", ...flags, "--json"], { os });
+			s.server.acquire = [refusal(402, "CREDITS_EXHAUSTED", { billingUrl: BILLING })];
+			expect(await s.run()).toBe(1);
+			expect(s.failure()).toEqual({
+				code: "credits_exhausted",
+				message: `The organization has no credit: ${BILLING}`,
+				billingUrl: BILLING,
+			});
+		}
+	});
+
+	test("suspended billing keeps the link", async () => {
+		const s = setup(["ios", "--host", "cloud"]);
+		s.server.acquire = [refusal(403, "BILLING_SUSPENDED", { billingUrl: BILLING })];
+		expect(await s.run()).toBe(1);
+		expect(s.err()).toContain(BILLING);
+	});
+
+	for (const [status, code] of [
+		[409, "REMOTE_NOT_READY"],
+		[409, "POOL_DISABLED"],
+		[503, "MACS_UNAVAILABLE"],
+		[503, "RELAY_NOT_CONFIGURED"],
+	] as const) {
+		test(`${code}: exit 7 with the server's words, and why the runners cannot take it either`, async () => {
+			const s = setup(["ios", "--host", "auto", "--json"]);
+			s.server.hosts = [runnerRow("mini", { status: "offline" })];
+			s.server.acquire = [refusal(status, code)];
+			expect(await s.run()).toBe(7);
+			expect(s.failure()).toMatchObject({ code: "NO_CAPACITY", capacityReason: "no-runner" });
+			expect(s.err()).toContain("mini: offline");
+			expect(s.err()).toContain(`the server says ${code}`);
+		});
+	}
+
+	test("not offered on Linux at a terminal: setting up a runner is still on the menu, renting is not", async () => {
+		const s = setup(["ios"], { os: "linux", ui: { select: [undefined] } });
+		s.server.acquire = [refusal(409, "POOL_DISABLED")];
+		expect(await s.run()).toBe(1);
+		expect(s.offered).toEqual(["Set up a Mac as a runner"]);
+	});
+});
+
+test("cloud is a reserved host name", async () => {
+	const s = setup(["add", "cloud", "--ssh", "me@mac"]);
+	expect(await hostCommand.run(s.ctx)).toBe(1);
+	expect(s.err()).toContain("cloud is reserved");
+	expect(listHosts(s.ctx.db)).toEqual([]);
+});

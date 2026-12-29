@@ -222,7 +222,7 @@ export type BatchOpts = ClaimFlagValues &
 		tui: boolean;
 		/** `--keychain-acl` / `--no-keychain-acl` (over the preset's `keychainAcl`): `WARDEN_KEYCHAIN_ACL` for every job */
 		keychainAcl?: boolean;
-		/** `--host <name|auto>`: run the jobs against a host's devices */
+		/** `--host <name|auto|cloud>`: run the jobs against a host's devices */
 		host?: string;
 	};
 
@@ -2783,7 +2783,7 @@ export function createBatchCommand(deps: BatchDeps): Command {
 					"iOS simulators: Keychain items with access control prompt on read; sets WARDEN_KEYCHAIN_ACL=1 for every job (preset keychainAcl)"
 				)
 				.option("--no-keychain-acl", "WARDEN_KEYCHAIN_ACL=0 for every job, even when the preset sets keychainAcl")
-				.option("--host <name|auto>", HOST_OPTION_HELP)
+				.option("--host <name|auto|cloud>", HOST_OPTION_HELP)
 				.option("--no-shutdown", HOST_NO_SHUTDOWN_HELP)
 				.addHelpText(
 					"after",

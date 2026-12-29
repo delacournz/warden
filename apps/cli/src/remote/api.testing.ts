@@ -43,6 +43,10 @@ export type FakeServer = {
 	topupError?: { status: number; body: Record<string, unknown> };
 	/** `GET /v1/hosts`: the organization's runners as the API sends them (`Host` rows) */
 	hosts: unknown[];
+	/** `POST /v1/runners/acquire`'s answers, in order, the last one again and again; none = a server without the route */
+	acquire: Array<{ status: number; body: unknown }>;
+	/** each `GET /v1/hosts/:id`, counted from 1; unset (or undefined back) = the row of `hosts` with that id */
+	hostGet?: (id: string, nth: number) => unknown;
 };
 
 type Request = { method: string; path: string; body: Record<string, unknown>; query: URLSearchParams };
@@ -165,6 +169,24 @@ function deviceRoute(server: FakeServer, req: Request): Response | undefined {
 	return json(device);
 }
 
+/** `GET /v1/hosts/:id`: what `hostGet` answers (a `Response` as it is), else the listed row. */
+function hostRoute(server: FakeServer, req: Request): Response | undefined {
+	const id = req.method === "GET" ? req.path.match(/^\/v1\/hosts\/([^/]+)$/)?.[1] : undefined;
+	if (id === undefined) return undefined;
+	const nth = server.calls.filter((c) => c.method === "GET" && c.path === req.path).length;
+	const answer = server.hostGet?.(id, nth);
+	if (answer instanceof Response) return answer;
+	const row = answer ?? server.hosts.find((h) => typeof h === "object" && h !== null && Reflect.get(h, "id") === id);
+	return row ? json(row) : json({ success: false, error: "no such host", code: "HOST_NOT_FOUND" }, 404);
+}
+
+/** `POST /v1/runners/acquire`, once the server has it. */
+function acquireRoute(server: FakeServer, route: string): Response | undefined {
+	if (route !== "POST /v1/runners/acquire") return undefined;
+	const answer = server.acquire.length > 1 ? server.acquire.shift() : server.acquire[0];
+	return answer && json(answer.body, answer.status);
+}
+
 /** Log one request in `server.calls`; returns its bearer and parsed JSON body. */
 function recordCall(
 	server: FakeServer,
@@ -241,6 +263,7 @@ export function fakeServer(
 		],
 		machines: [],
 		hosts: [],
+		acquire: [],
 		rtcIce: { status: 200, body: FAKE_RTC_ICE },
 		fetch: async (input, init) => {
 			const url = new URL(input);
@@ -256,7 +279,12 @@ export function fakeServer(
 			}
 			const handler = AUTHED[route];
 			if (handler) return handler(server, req);
-			return deviceRoute(server, req) ?? json({ success: false, error: `no route ${route}`, code: "NOT_FOUND" }, 404);
+			return (
+				acquireRoute(server, route) ??
+				hostRoute(server, req) ??
+				deviceRoute(server, req) ??
+				json({ success: false, error: `no route ${route}`, code: "NOT_FOUND" }, 404)
+			);
 		},
 	};
 	return server;

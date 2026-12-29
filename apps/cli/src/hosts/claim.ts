@@ -18,8 +18,10 @@ import { updateState } from "../agent-ui/state";
 import type { CommandContext } from "../context";
 import { INTERRUPTED } from "../lease-session";
 import { note } from "../output";
+import type { ReplaceHost } from "./acquire-host";
 import { type awaitHostDevices, hostWarmAllowed } from "./ready";
 import { hostRefused, isRetryableHostFailure, lookupHost, remoteFailure, wardenJson } from "./remote";
+import { isDrainingRefusal, MAC_GOING, macRefusal } from "./warden-mac";
 
 /** How long a lease on the host lives without a renewal: short, so a laptop that vanishes frees the device soon. */
 export function remoteTtl(env: Record<string, string | undefined>): string {
@@ -78,6 +80,8 @@ export type HostClaimInput = {
 	onRecorded?: (claimed: readonly HostClaimed[]) => void;
 	/** false: hand an iOS device back without waiting for it to answer (`e2e --no-warm`, a suite's `warmDrivers: false`) */
 	warm?: boolean;
+	/** nobody named `host`: a Warden Mac that is going away when the claim arrives is replaced by another, once */
+	replace?: ReplaceHost;
 };
 
 export type HostClaimDeps = {
@@ -231,7 +235,7 @@ async function claimUnlessInterrupted(
  * is handed back, not claimed twice. An iOS device is then waited for until it answers a read (`awaitHostDevices`),
  * unless `warm` is false or `WARDEN_HOST_WARM=0`.
  */
-export async function claimOnHost(
+async function claimOnce(
 	ctx: CommandContext,
 	input: HostClaimInput,
 	deps: HostClaimDeps = {}
@@ -271,6 +275,39 @@ export async function claimOnHost(
 	input.onRecorded?.(recorded.data);
 	await waitForClaimed(ctx, input, deps, recorded.data);
 	return ok({ host, claimed: recorded.data });
+}
+
+/** `work`, or `INTERRUPTED` as soon as `signal` aborts: a Mac can take minutes to start, and Ctrl-C does not wait for it. */
+async function unlessAborted(work: Promise<Result<string>>, signal: AbortSignal | undefined): Promise<Result<string>> {
+	if (signal === undefined) return work;
+	let stop = () => {};
+	const aborted = new Promise<Result<string>>((resolve) => {
+		stop = () => resolve(err(INTERRUPTED));
+		signal.addEventListener("abort", stop, { once: true });
+	});
+	const first = await Promise.race([work, aborted]);
+	signal.removeEventListener("abort", stop);
+	return signal.aborted ? err(INTERRUPTED) : first;
+}
+
+/**
+ * {@link claimOnce}, and once more on another Warden Mac when the relay says this one is going away (`replace`). The
+ * `host` it answers is then not the one asked for.
+ */
+export async function claimOnHost(
+	ctx: CommandContext,
+	input: HostClaimInput,
+	deps: HostClaimDeps = {}
+): ReturnType<typeof claimOnce> {
+	const first = await claimOnce(ctx, input, deps);
+	if (first.success || !isDrainingRefusal(first.error)) return first;
+	if (input.replace === undefined) return err(macRefusal(input.host, MAC_GOING));
+	if (input.signal?.aborted) return err(INTERRUPTED);
+	note(ctx, `${input.host} is stopping: getting another Warden Mac`);
+	const next = await unlessAborted(input.replace(), input.signal);
+	if (!next.success) return next;
+	const second = await claimOnce(ctx, { ...input, host: next.data }, deps);
+	return !second.success && isDrainingRefusal(second.error) ? err(macRefusal(next.data, MAC_GOING)) : second;
 }
 
 /**
