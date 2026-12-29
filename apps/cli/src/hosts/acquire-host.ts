@@ -54,6 +54,9 @@ function macFailure({ kind, message, billingUrl }: MacError): AcquireError {
 			return { message, why: "mac", ...link };
 		case "session":
 			return { message, why: "session", code: "HOST_UNKNOWN" };
+		case "absent":
+		case "not-offered":
+			return { message, why: "mac", code: "NO_CAPACITY", notOffered: true };
 		default:
 			return { message, why: "mac", code: "NO_CAPACITY" };
 	}
@@ -126,11 +129,16 @@ export async function acquireHost(
 /** Another Warden Mac, for a claim whose Mac went away before it arrived. The failure is a claim error string. */
 export type ReplaceHost = () => Promise<Result<string>>;
 
-export function replaceMac(ctx: CommandContext, { waitMs }: AcquireOptions = {}): ReplaceHost {
+/** `onNotOffered`: told when there is no other because Warden Macs are not to be had here (`AcquireError`). */
+export function replaceMac(
+	ctx: CommandContext,
+	{ waitMs, onNotOffered }: AcquireOptions & { onNotOffered?: () => void } = {}
+): ReplaceHost {
 	return async () => {
 		const got = await wardenMac(ctx, waitMs);
 		if (got.success) return ok(got.data.host.name);
-		const { code, message } = got.error;
+		const { code, message, notOffered } = got.error;
+		if (notOffered) onNotOffered?.();
 		if (code === "NO_CAPACITY") return err(claimError({ code, capacityReason: "no-runner" }, message));
 		return err(code === "HOST_UNKNOWN" ? claimError({ code }, message) : message);
 	};

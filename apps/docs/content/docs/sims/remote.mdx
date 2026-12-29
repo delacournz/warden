@@ -54,6 +54,10 @@ warden e2e mobile --host auto             # a whole suite there
 # { "leases": [{ "leaseId": "…", "host": "warden-mac-1", "remoteLeaseId": "…", "udid": "…", "name": "warden-iphone-1" }], "udids": ["…"] }
 ```
 
+<Callout type="warn">
+**`warden claim ios --remote --json` can answer two shapes.** It used to lease a hosted simulator every time and answer `remoteIds`. On your organization's runner or a Warden Mac it now answers `udids` and no `remoteIds`, as above, also when all your organization has is its own online runner. It still answers `remoteIds` when it falls back to a [hosted simulator](#hosted-devices). A script that parses `remoteIds` must handle both.
+</Callout>
+
 On Linux and in WSL2 a plain `warden claim ios`, and `warden ui open --claim`, go there with no flag. On a Mac a plain `warden claim ios` always stays on that Mac.
 
 - **It is billed per minute while it runs.** The first claim that waits for a Mac to start says so once, with the price when the server gives one.
@@ -67,7 +71,7 @@ On Linux and in WSL2 a plain `warden claim ios`, and `warden ui open --claim`, g
 
 ## Hosted devices
 
-An Android claim with `--remote` leases a hosted emulator. When no runner of your organization has room and Warden Macs are not available to it, `warden claim ios --remote` leases a hosted simulator too, and says so in one line on stderr. `--host cloud` never does: it fails with the reason.
+An Android claim with `--remote` leases a hosted emulator. When no runner of your organization has room and Warden Macs are not available to it (or the one it got is stopping and there is no other), `warden claim ios --remote` leases a hosted simulator too, and says so in one line on stderr. `--host cloud` never does: it fails with the reason.
 
 ```bash
 warden claim android --remote --json

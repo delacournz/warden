@@ -41,7 +41,7 @@ Org (sent as `X-Warden-Organization`): lease > `WARDEN_ORG=<slug|id>` > link > t
 
 ## Hosted devices
 
-- `warden claim ios --remote` is `--host auto`: a runner of the organization, else a Warden Mac (hosts.md "Warden Macs"), and answers a host lease (`udids`, no `remoteIds`) that `warden ui` / `e2e` drive. The rest of this section is the hosted device: `android --remote`, and `ios --remote` when no runner has room and Warden Macs are not offered to the organization (one stderr line says so; JSON then has `remoteIds`, no `udids`, so check which you got).
+- `warden claim ios --remote` is `--host auto`: a runner of the organization, else a Warden Mac (hosts.md "Warden Macs"), and answers a host lease (`udids`, no `remoteIds`) that `warden ui` / `e2e` drive. The rest of this section is the hosted device: `android --remote`, and `ios --remote` when no runner has room and Warden Macs are not offered to the organization, at first or when the Mac it got is stopping (one stderr line says so; JSON then has `remoteIds`, no `udids`, so check which you got).
 - `warden claim android --remote --json` → `{ leases: [{ leaseId, remote: true, remoteId, platform, name }], remoteIds }`; one device per claim (`--profile` = model, `--runtime` = OS). Sends the machine hash as `X-Warden-Machine` when there is one.
 - `warden ui` can't drive it yet: a `remoteId` in `--udid` / `--serial` / `WARDEN_UDID` is refused with `<id> is not a device on this Mac` (`usage`; another owner's: `device_foreign`), with `--claim` too.
 - `release` / `heartbeat` stop / extend it like any lease. `heartbeat` warns `low balance ($0.30 left)` and `stopped: out of credits`.

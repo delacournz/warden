@@ -18,8 +18,15 @@ import { type AutoHostError, type ResolvedHost, reportAutoHostFailure, resolveAu
  * a coded failure whose hint names the ways on.
  */
 
-/** `picked`: warden chose the host and has just seen that it takes claims; `replace` as in `CommandHost` */
-export type HostRoute = { kind: "host"; name: string; picked?: { replace: ReplaceHost } };
+/**
+ * `picked`: warden chose the host and has just seen that it takes claims; `replace` as in `CommandHost`. `toHosted`
+ * (`--remote`): whether the claim that failed there goes to a hosted simulator, asked once it has.
+ */
+export type HostRoute = {
+	kind: "host";
+	name: string;
+	picked?: { replace: ReplaceHost; toHosted?: () => boolean };
+};
 export type Route = HostRoute | { kind: "remote" } | { kind: "failed"; code: number };
 
 /** `count`: how many devices are asked for; a hosted one is rented one at a time. `waitMs`: see `AcquireOptions` */

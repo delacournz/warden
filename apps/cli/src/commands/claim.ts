@@ -106,6 +106,8 @@ function viewConflict(opts: ClaimOpts, routed: boolean, remoteIos: boolean): str
 	return "--view needs --remote or --host (a hosted device or a host's device)";
 }
 
+const noteHosted = (ctx: CommandContext) => note(ctx, "no Warden Mac is available: using a hosted simulator");
+
 /**
  * `claim ios --remote`: as `--host auto`. Where no Warden Mac is offered it leases a hosted simulator, as it did before there were any.
  */
@@ -117,10 +119,15 @@ async function remoteIosRoute(ctx: CommandContext, waitMs: number | undefined): 
 	const got = await acquireHost(ctx, AUTO_HOST, "ios", { waitMs });
 	if (got.success) {
 		if (got.data.note !== undefined) note(ctx, got.data.note);
-		return { kind: "host", name: got.data.host.name, picked: { replace: replaceMac(ctx, { waitMs }) } };
+		let notOffered = false;
+		const onNotOffered = () => {
+			notOffered = true;
+		};
+		const replace = replaceMac(ctx, { waitMs, onNotOffered });
+		return { kind: "host", name: got.data.host.name, picked: { replace, toHosted: () => notOffered } };
 	}
 	if (got.error.notOffered) {
-		note(ctx, "no Warden Mac is available: using a hosted simulator");
+		noteHosted(ctx);
 		return { kind: "remote" };
 	}
 	return { kind: "failed", code: reportAutoHostFailure(ctx, "claim", got.error) };
@@ -214,8 +221,12 @@ async function claim(
 	const place = await placeOf(ctx, opts, routed, owner, { platform: platform.data, count: asked, waitMs });
 	if (place.kind === "failed") return place.code;
 	if (place.kind === "remote") return claimRemoteCommand(ctx, platform.data, flags.data, owner, opts, shortLived);
-	if (place.kind === "host")
-		return claimHostCommand(ctx, { place, waitMs }, platform.data, flags.data, owner, opts, deps);
+	if (place.kind === "host") {
+		const code = await claimHostCommand(ctx, { place, waitMs }, platform.data, flags.data, owner, opts, deps);
+		if (code !== "hosted") return code;
+		noteHosted(ctx);
+		return claimRemoteCommand(ctx, platform.data, flags.data, owner, opts, shortLived);
+	}
 	// before the spinner and any lease: several usable phones are asked about, or refused (ambiguous_device, exit 2)
 	const picked = await pickPhysical(ctx, owner, [flags.data], { prompt: canPrompt(ctx, { json: opts.json }) });
 	if (picked.kind !== "ok") return reportPick(ctx, "claim", picked);
@@ -422,6 +433,7 @@ async function abandonHostClaim(ctx: CommandContext, host: string, leases: reado
  * `claim --host <name|auto|cloud>`: the host's warden claims (allocation, boot and capacity are the host's), each device it
  * leased is a local `host-device` lease, and a keepalive renews the host's short leases while the local ones live.
  * With `--view`, the device then opens in the viewer (`warden view`) and closing it releases the lease, here and there.
+ * `hosted`: nothing was claimed or reported, and the claim is a hosted simulator's now (`HostRoute` `toHosted`).
  */
 async function claimHostCommand(
 	ctx: CommandContext,
@@ -431,7 +443,7 @@ async function claimHostCommand(
 	owner: Owner,
 	opts: ClaimOpts,
 	deps: ClaimDeps
-): Promise<number> {
+): Promise<number | "hosted"> {
 	const { color } = ctx.ui;
 	const { hostForCommand } = await import("../hosts/acquire-host");
 	const host =
@@ -490,7 +502,7 @@ async function claimHostCommand(
 		if (stop.signal.aborted) spinner.fail("claim stopped");
 		else if (result.success)
 			spinner.succeed(`claimed ${result.data.claimed.map((c) => c.lease.resource.name).join(", ")} on ${hostName}`);
-		else spinner.fail("claim failed");
+		else spinner.fail(place.picked?.toHosted?.() ? `no claim on ${hostName}` : "claim failed");
 		return result;
 	}).finally(() => {
 		for (const off of offs) off();
@@ -500,7 +512,9 @@ async function claimHostCommand(
 		const claimed = outcome.success ? outcome.data.claimed.filter((c) => !c.existing).map((c) => c.lease) : [];
 		return abandonHostClaim(ctx, hostName, claimed);
 	}
-	if (!outcome.success) return reportHostFailure(ctx, "claim", outcome.error);
+	if (!outcome.success) {
+		return place.picked?.toHosted?.() ? "hosted" : reportHostFailure(ctx, "claim", outcome.error);
+	}
 	(await import("../hosts/keepalive")).ensureKeepalive(ctx, hostName);
 	const leases = outcome.data.claimed.map(({ lease, action }) => ({
 		leaseId: lease.id,

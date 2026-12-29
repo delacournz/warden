@@ -420,6 +420,14 @@ test("a repeated key whose Mac is about to stop starts no second one, and keeps 
 	expect(s.ctx.db.listLeases()).toHaveLength(1);
 });
 
+test("--remote turned away, then no credit: that is the answer, not a hosted simulator", async () => {
+	const s = setup(["ios", "--remote", "--json"], { claim: () => relayRefuses() });
+	s.server.acquire = [macAcquired(200, "online"), refusal(402, "CREDITS_EXHAUSTED", { billingUrl: BILLING })];
+	expect(await s.run()).not.toBe(0);
+	expect(s.err()).toContain(`The organization has no credit: ${BILLING}`);
+	expect(s.server.devices.size).toBe(0);
+});
+
 describe("no Mac to be had", () => {
 	test("402: no credit, with the billing link the API gave", async () => {
 		for (const [flags, os] of [
@@ -502,6 +510,41 @@ describe("no Mac to be had", () => {
 				expect(s.dialled).toEqual([]);
 			}
 		});
+
+		/** the first Mac is acquired, then going away; the next acquire is the refusal */
+		const turnedAway = (flags: string[], where: "by the relay" | "while it starts") => {
+			const s = setup(["ios", ...flags, "--json"], { claim: () => relayRefuses() });
+			const refused = acquire.length > 0 ? [...acquire] : [refusal(404, "NOT_FOUND")];
+			s.server.acquire = [
+				where === "by the relay" ? macAcquired(200, "online") : macAcquired(202, "booting"),
+				...refused,
+			];
+			s.server.hostGet = () => macRow("draining");
+			return s;
+		};
+
+		for (const where of ["by the relay", "while it starts"] as const) {
+			test(`${code} for the second Mac, the first turned away ${where}: --remote falls back the same way`, async () => {
+				const s = turnedAway(["--remote", "--profile", "iphone-17"], where);
+				expect(await s.run()).toBe(0);
+				expect(s.asked()).toHaveLength(2);
+				const doc = JSON.parse(s.ctx.stdout.join(""));
+				expect(doc).toMatchObject({ remoteIds: ["rd1"], leases: [{ remote: true, name: "iphone-17" }] });
+				expect(doc.udids).toBeUndefined();
+				expect(s.err().split(FALLBACK)).toHaveLength(2);
+				expect(s.ctx.db.listLeases().map((l) => l.resource.kind)).toEqual(["remote-device"]);
+			});
+
+			test(`${code} for the second Mac, the first turned away ${where}: --host cloud and auto fail`, async () => {
+				for (const pick of ["cloud", "auto"]) {
+					const s = turnedAway(["--host", pick], where);
+					expect(await s.run()).toBe(7);
+					expect(s.failure()).toMatchObject({ code: "NO_CAPACITY", capacityReason: "no-runner" });
+					expect(s.err()).not.toContain(FALLBACK);
+					expect(s.server.devices.size).toBe(0);
+				}
+			});
+		}
 
 		test(`${code}, --remote: no credit for the hosted simulator exits 1 as today`, async () => {
 			const s = world(["--remote", "--json"]);
