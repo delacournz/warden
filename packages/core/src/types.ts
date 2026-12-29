@@ -62,11 +62,14 @@ export type HostDeviceResource = {
 };
 export type Resource = DeviceResource | PortResource | BuildResource | RemoteDeviceResource | HostDeviceResource;
 
+/** A device that is not on this machine; `isElsewhere` tells. */
+export type FarResource = RemoteDeviceResource | HostDeviceResource;
+
 /**
  * A device that is not on this machine (another host's, or a hosted one). It keeps running when this machine restarts,
  * so its lease must too: dropping the row here would leave the far side held, or billed, until its own timeout.
  */
-export function isElsewhere(resource: Resource): boolean {
+export function isElsewhere(resource: Resource): resource is FarResource {
 	return resource.kind === "host-device" || resource.kind === "remote-device";
 }
 

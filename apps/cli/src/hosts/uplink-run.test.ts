@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { putHost } from "@delacour/warden-core/hosts/registry";
 import { Store } from "@delacour/warden-core/store";
 import type { Owner, Resource } from "@delacour/warden-core/types";
 import { type TestContext, testContext } from "../testing";
@@ -143,6 +144,46 @@ describe("a runner starting after a reboot", () => {
 				.map((l) => l.id)
 				.sort()
 		).toEqual(kept.sort());
+	});
+
+	test("the uplink releases expired leases on other machines' devices there, and dials without waiting for it", async () => {
+		const c = ctx();
+		const asked: string[][] = [];
+		c.exec = async (cmd) => {
+			if (cmd[0] !== "ssh") return { exitCode: 0, stdout: "", stderr: "" };
+			asked.push(cmd.slice(cmd.indexOf("--") + 2));
+			return new Promise<never>(() => undefined);
+		};
+		putHost(c.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
+		const far = (id: string, at: number) => {
+			const resource: Resource = {
+				kind: "host-device",
+				host: "mac",
+				remoteLeaseId: id,
+				platform: "ios",
+				id: `U-${id}`,
+				name: id,
+			};
+			return c.db.insertLease({ resource, owner, ttlMs: 60_000 }, at);
+		};
+		far("R1", 0);
+		const live = far("R2", c.now());
+		const relay = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch: () => {
+				process.emit("SIGTERM");
+				return new Response("no", { status: 503 });
+			},
+		});
+		try {
+			enroll(c, `ws://127.0.0.1:${relay.port}`);
+			expect(await uplinkHost(c, {})).toBe(0);
+			expect(asked).toEqual([["release", "R1", "--json", "--shutdown"]]);
+			expect(c.db.listLeases().map((l) => l.id)).toEqual([live.id]);
+		} finally {
+			relay.stop(true);
+		}
 	});
 
 	test("nothing to clear: says so", () => {

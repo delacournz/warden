@@ -16,6 +16,7 @@ import {
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { updateState } from "../agent-ui/state";
 import type { CommandContext } from "../context";
+import type { FarEnd } from "../far-release";
 import { INTERRUPTED } from "../lease-session";
 import { note } from "../output";
 import { type awaitHostDevices, hostWarmAllowed } from "./ready";
@@ -515,6 +516,32 @@ export async function releaseHostLeases(
 		hostNotes.push(...stringList(ran.data.json, "notes"));
 	}
 	return { released, notes, failed, shutdown, hostNotes };
+}
+
+/**
+ * Release expired leases on their hosts (`far-release.ts`), one `warden release` per host, all hosts at once. The
+ * device is shut down there too, as by `warden release`: nobody holds it any more. A lease the host no longer knows
+ * has ended, and so has everything on a host whose session is over (`expiresAt`).
+ */
+export async function endOnHosts(ctx: CommandContext, resources: readonly HostDeviceResource[]): Promise<FarEnd> {
+	const now = ctx.now();
+	const over = resources.filter((r) => r.expiresAt !== undefined && r.expiresAt <= now);
+	const groups = new Map<string, HostDeviceResource[]>();
+	for (const r of resources) if (!over.includes(r)) groups.set(r.host, [...(groups.get(r.host) ?? []), r]);
+	const answers = await Promise.all(
+		[...groups].map(async ([name, group]): Promise<FarEnd> => {
+			const host = lookupHost(ctx, name);
+			const args = ["release", ...group.map((r) => r.remoteLeaseId), "--json", "--shutdown"];
+			const ran = host.success ? await wardenJson(ctx, host.data, args, { timeoutMs: 60_000 }) : host;
+			if (!ran.success) return { ended: [], notes: [ran.error] };
+			const { json, exitCode } = ran.data;
+			const named = new Set([...stringList(json, "released"), ...stringList(json, "unknown")]);
+			const ended = group.filter((r) => named.has(r.remoteLeaseId));
+			if (ended.length === group.length) return { ended, notes: [] };
+			return { ended, notes: [`${name}: ${remoteFailure(json)?.message ?? `release exited ${exitCode}`}`] };
+		})
+	);
+	return { ended: [...over, ...answers.flatMap((a) => a.ended)], notes: answers.flatMap((a) => a.notes) };
 }
 
 /** Drop host leases here that ended without a release, each with a `host_lost` event saying why. */

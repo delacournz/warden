@@ -22,6 +22,7 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { releaseDevices } from "../device-lease";
 import { shutdownReleasedDevices } from "../device-shutdown";
+import { sendFarReleases } from "../far-release";
 import { androidSnapshotPass } from "../golden-deps";
 import { goldenPrunePass } from "../golden-prune";
 import { simMarkerBlock } from "../marker-guard";
@@ -346,6 +347,7 @@ async function sweepEphemeral(ctx: CommandContext, owner: Owner): Promise<{ dele
 }
 
 /**
+ * What an expired lease held on another host or a hosted device is released there too (`far-release.ts`).
  * Stale leases (owner died without releasing, e.g. a Claude session killed before SessionEnd) are
  * reclaimed, and their devices shut down when the shutdown policy allows (warden-created, or booted
  * by that owner) — unless the lease went stale under 10 min ago or an app is running on the device,
@@ -425,6 +427,8 @@ async function gc(ctx: CommandContext, opts: GcOpts): Promise<number> {
 		const pruned = await goldenPrunePass(sctx, owner);
 		// last: after the sweep, so a sim booted warm is never deleted the same pass
 		const warmed = noBoot || warmPlan === undefined ? { booted: [], notes: [] } : await bootWarm(sctx, owner, warmPlan);
+		// after everything local: a host that is away takes its whole timeout
+		const farNotes = await sendFarReleases(sctx);
 		return {
 			reclaimed,
 			goldens: pruned.goldens,
@@ -448,6 +452,7 @@ async function gc(ctx: CommandContext, opts: GcOpts): Promise<number> {
 			],
 			notes: [
 				...orphaned.notes,
+				...farNotes,
 				...orphanNotes,
 				...reclaimNotes,
 				...platforms.flatMap((p) => p.notes),

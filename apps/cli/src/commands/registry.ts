@@ -205,6 +205,12 @@ export const COMMANDS: readonly CommandEntry[] = [
 		load: async () => (await import("./device-stream")).deviceStreamCommand,
 	},
 	{
+		name: "__far-release",
+		summary: "release expired leases on hosts and hosted devices there, in the background after a claim (internal)",
+		hidden: true,
+		load: async () => (await import("./far-release")).farReleaseCommand,
+	},
+	{
 		name: "__host-keepalive",
 		summary: "renew a host's leases while the local ones live; end them when the host can't back them (internal)",
 		hidden: true,

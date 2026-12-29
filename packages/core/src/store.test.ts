@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { getInstall, listBuilds, recordInstall } from "./builds/cache";
+import { FAR_RELEASE_BACKOFF_MS, FAR_RELEASE_GIVE_UP_MS } from "./far-releases";
 import { isLeaseAlive } from "./liveness";
 import {
 	HOST_OWNER_KEY_MIGRATION,
@@ -15,7 +16,7 @@ import {
 	Store,
 	wardenHome,
 } from "./store";
-import { type Owner, type QueueEntry, type Resource, sameOwner } from "./types";
+import { type FarResource, type Owner, type QueueEntry, type Resource, sameOwner } from "./types";
 
 let dir: string;
 let store: Store;
@@ -895,6 +896,87 @@ describe("leases and reboots", () => {
 		store.db.exec("UPDATE leases SET heartbeat_at = 5, heartbeat_ms = COALESCE(NULL, heartbeat_ms) WHERE id = 'l_old'");
 		expect(store.getLease("l_old")).toMatchObject({ id: "l_old", heartbeatAt: 5 });
 		expect(store.getLease("l_old")?.endedByReboot).toBeUndefined();
+	});
+});
+
+describe("far releases", () => {
+	const dead = () => false;
+	const ON_HOST: FarResource = {
+		kind: "host-device",
+		host: "mac",
+		remoteLeaseId: "R1",
+		platform: "ios",
+		id: "U1",
+		name: "warden-iphone-1",
+	};
+	const HOSTED: FarResource = {
+		kind: "remote-device",
+		platform: "ios",
+		id: "rd1",
+		name: "iphone-17",
+		account: "work",
+		organizationId: "o1",
+	};
+	const lease = (resource: Resource, at = 0) => store.insertLease({ resource, owner, ttlMs: 1_000 }, at);
+
+	test("reclaiming an expired lease on a device elsewhere records its release; a live one and local ones do not", () => {
+		lease(ON_HOST);
+		lease({ kind: "port", port: 1 });
+		lease({ kind: "device", platform: "ios", id: "L1", name: "local" });
+		lease(HOSTED, 5_000);
+		expect(store.reclaimStale(5_000, dead)).toHaveLength(3);
+		expect(store.farReleasesDue(5_000)).toBe(1);
+		expect(store.takeFarReleases(5_000)).toEqual({ due: [ON_HOST], gaveUp: [] });
+	});
+
+	test("the account and organization a hosted device was claimed under are kept", () => {
+		lease(HOSTED);
+		store.reclaimStale(5_000, dead);
+		expect(store.takeFarReleases(5_000).due).toEqual([HOSTED]);
+	});
+
+	test("a lease that was released, or rolled back, records nothing", () => {
+		store.deleteLeases([lease(ON_HOST).id], { type: "released", now: 1 });
+		store.deleteLeases([lease(HOSTED).id]);
+		expect(store.farReleasesDue(1)).toBe(0);
+	});
+
+	test("a taken release is not handed out again before its backoff, nor ever once it is settled", () => {
+		lease(ON_HOST);
+		store.reclaimStale(5_000, dead);
+		expect(store.takeFarReleases(5_000).due).toHaveLength(1);
+		expect(store.farReleasesDue(5_000)).toBe(0);
+		expect(store.takeFarReleases(5_000 + FAR_RELEASE_BACKOFF_MS - 1).due).toEqual([]);
+		expect(store.takeFarReleases(5_000 + FAR_RELEASE_BACKOFF_MS).due).toEqual([ON_HOST]);
+		store.settleFarReleases([ON_HOST]);
+		expect(store.takeFarReleases(FAR_RELEASE_GIVE_UP_MS * 2)).toEqual({ due: [], gaveUp: [] });
+	});
+
+	test("given up after the bound, once; one never tried still gets its try, however late", () => {
+		lease(ON_HOST);
+		store.reclaimStale(5_000, dead);
+		const late = 5_000 + FAR_RELEASE_GIVE_UP_MS;
+		expect(store.takeFarReleases(late)).toEqual({ due: [ON_HOST], gaveUp: [] });
+		const later = late + FAR_RELEASE_GIVE_UP_MS;
+		expect(store.takeFarReleases(later)).toEqual({ due: [], gaveUp: [ON_HOST] });
+		expect(store.takeFarReleases(later * 2)).toEqual({ due: [], gaveUp: [] });
+	});
+
+	test("one a local lease holds again is dropped, not sent", () => {
+		lease(ON_HOST);
+		store.reclaimStale(5_000, dead);
+		const again = lease(ON_HOST, 5_000);
+		expect(store.takeFarReleases(5_000)).toEqual({ due: [], gaveUp: [] });
+		expect(store.farReleasesDue(FAR_RELEASE_GIVE_UP_MS)).toBe(0);
+		expect(store.getLease(again.id)).toBeDefined();
+	});
+
+	test("reclaimStaleElsewhere takes only expired leases on devices elsewhere", () => {
+		const far = lease(ON_HOST);
+		const kept = [lease(HOSTED, 5_000).id, lease({ kind: "port", port: 1 }).id];
+		expect(store.reclaimStaleElsewhere(5_000, dead)).toEqual([far.id]);
+		const left = store.listLeases().map((l) => l.id);
+		expect(left.sort()).toEqual(kept.sort());
 	});
 });
 

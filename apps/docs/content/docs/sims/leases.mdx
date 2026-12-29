@@ -54,7 +54,7 @@ A bare agent `warden claim` expires after 5 min and nothing refreshes it. `warde
 warden heartbeat <leaseId>     # or --mine, --udid <udid…>, --label <l>, --session <id>
 ```
 
-A lease is alive while its pid is alive or its heartbeat is within the TTL. A restart of the machine ends the leases taken before it: `warden ls` shows it `stale` (`--json`: `endedByReboot: true`), a heartbeat does not renew it, and the next claim takes its device. A lease on another host's device or a hosted device is not ended, because that device kept running: renew or release it as usual. See [Liveness](/docs/getting-started/concepts#liveness).
+A lease is alive while its pid is alive or its heartbeat is within the TTL. A restart of the machine ends the leases taken before it: `warden ls` shows it `stale` (`--json`: `endedByReboot: true`), a heartbeat does not renew it, and the next claim takes its device. A lease on another host's device or a hosted device is not ended, because that device kept running: renew or release it as usual. Once it expires, the next claim, `warden gc` or the start of a runner releases it there as well and shuts the device down. If the other side cannot be reached, warden tries again on later passes for a day, then gives up. See [Liveness](/docs/getting-started/concepts#liveness).
 
 ## See who holds what
 

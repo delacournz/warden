@@ -2,6 +2,7 @@ import type { NewLease } from "@delacour/warden-core/store";
 import type { Lease, Owner, Platform, RemoteDeviceResource } from "@delacour/warden-core/types";
 import { type AsyncResult, type ErrorResult, ok } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
+import type { FarEnd } from "../far-release";
 import type { WardenApi } from "./api";
 import type { CreateRemoteDevice, RemoteDevice, StopReason } from "./api.types";
 import type { AuthPin } from "./context";
@@ -132,7 +133,7 @@ function remoteLeases(leases: readonly Lease[]): RemoteLease[] {
 }
 
 /** The account + org a remote lease was claimed under; empty for leases from before named accounts. */
-export function leasePin(lease: RemoteLease): AuthPin {
+export function leasePin(lease: { resource: RemoteDeviceResource }): AuthPin {
 	const { account, organizationId } = lease.resource;
 	return { ...(account ? { account } : {}), ...(organizationId ? { organizationId } : {}) };
 }
@@ -216,6 +217,44 @@ export async function stopRemoteLeases(ctx: CommandContext, leases: readonly Lea
 			]),
 		],
 		stopReasons,
+	};
+}
+
+/** How long stopping one hosted device may take before the pass moves on (the client itself has no timeout). */
+const END_TIMEOUT_MS = 15_000;
+
+/** Why one hosted device could not be stopped, or undefined when it is stopped or gone. */
+async function endOne(
+	ctx: CommandContext,
+	resource: RemoteDeviceResource,
+	timeoutMs: number
+): Promise<string | undefined> {
+	const authed = authedApi(ctx, leasePin({ resource }));
+	if (!authed.success) return authed.error;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<undefined>((done) => {
+		timer = setTimeout(() => done(undefined), timeoutMs);
+	});
+	const stopped = await Promise.race([authed.data.api.stopDevice(resource.id), late]);
+	clearTimeout(timer);
+	if (stopped === undefined) return `no answer in ${timeoutMs} ms`;
+	if (stopped.success) return undefined;
+	// another account (or WARDEN_TOKEN) than the claim's is told "not found" for a device that is still running
+	const claimant = authed.data.source === "saved" ? authed.data.account : undefined;
+	if (stopped.error.kind === "not_found" && claimant === resource.account) return undefined;
+	return stopped.error.message;
+}
+
+/** Stop the hosted devices of expired leases (`far-release.ts`), each as the account and org that claimed it. */
+export async function endHosted(
+	ctx: CommandContext,
+	resources: readonly RemoteDeviceResource[],
+	timeoutMs = END_TIMEOUT_MS
+): Promise<FarEnd> {
+	const results = await Promise.all(resources.map(async (r) => ({ r, why: await endOne(ctx, r, timeoutMs) })));
+	return {
+		ended: results.flatMap(({ r, why }) => (why === undefined ? [r] : [])),
+		notes: results.flatMap(({ r, why }) => (why === undefined ? [] : [`remote device ${r.id}: ${why}`])),
 	};
 }
 

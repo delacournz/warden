@@ -3,6 +3,14 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type BootId, currentBootId, fromEarlierBoot } from "./boot-id";
+import {
+	countFarReleases,
+	FAR_RELEASES_MIGRATION,
+	type FarReleaseBatch,
+	queueFarRelease,
+	settleFarReleases,
+	takeFarReleases,
+} from "./far-releases";
 import { wardenHome } from "./home";
 import {
 	type EventFilter,
@@ -17,6 +25,7 @@ import { isLeaseAlive, type PidAlive } from "./liveness";
 import { ensurePrivateDir, restrictFile } from "./private-fs";
 import { isWaitReason, type WaitReason } from "./queue";
 import {
+	type FarResource,
 	type HostOwner,
 	isElsewhere,
 	type Lease,
@@ -265,6 +274,7 @@ export const MIGRATIONS: readonly string[] = [
 		AND lease_id IN (SELECT id FROM leases WHERE json_extract(owner, '$.kind') = 'host');`,
 	// the boot a lease was taken or last renewed in (`boot-id.ts`); NULL = written by an older warden
 	`ALTER TABLE leases ADD COLUMN boot_id TEXT;`,
+	FAR_RELEASES_MIGRATION,
 ];
 
 /** A queued claim that has not refreshed within this long is dead (its waiter polls every few seconds). */
@@ -586,7 +596,8 @@ export class Store {
 	/**
 	 * Delete leases. With `end`, a device lease that was granted (has a `granted` event) also logs `end.type`
 	 * in the same transaction. Without it nothing is logged: rollbacks, create placeholders, eviction holds,
-	 * ports and build locks are not lease history.
+	 * ports and build locks are not lease history. One that expired on a device elsewhere also records the release it
+	 * owes there (`far-releases.ts`).
 	 */
 	deleteLeases(ids: readonly string[], end?: LeaseEnd): number {
 		if (ids.length === 0) return 0;
@@ -595,7 +606,10 @@ export class Store {
 			ids.reduce((n, id) => {
 				const lease = end ? this.getLease(id) : undefined;
 				const changes = stmt.run(id).changes;
-				if (changes > 0 && lease && end) this.recordLeaseEnd(lease, end);
+				if (changes > 0 && lease && end) {
+					this.recordLeaseEnd(lease, end);
+					if (end.type === "expired") queueFarRelease(this.db, lease, end.now);
+				}
 				return n + changes;
 			}, 0)
 		);
@@ -715,6 +729,26 @@ export class Store {
 	 */
 	reclaimEarlierBoots(now: number): string[] {
 		return this.reclaim(now, (l) => l.endedByReboot === true);
+	}
+
+	/** `reclaimStale` for leases on devices elsewhere only: a runner starting keeps its own devices' expired ones. */
+	reclaimStaleElsewhere(now: number, pidAlive: PidAlive): string[] {
+		return this.reclaim(now, (l) => isElsewhere(l.resource) && !isLeaseAlive(l, now, pidAlive));
+	}
+
+	/** How many releases owed to a far side can be tried at `now`. */
+	farReleasesDue(now: number): number {
+		return countFarReleases(this.db, now);
+	}
+
+	/** The far releases to send now, held back from other passes until their next try; ones too old are given up. */
+	takeFarReleases(now: number): FarReleaseBatch {
+		return this.transaction(() => takeFarReleases(this.db, now));
+	}
+
+	/** These have ended on the far side: nothing is owed for them any more. */
+	settleFarReleases(resources: readonly FarResource[]): void {
+		this.transaction(() => settleFarReleases(this.db, resources));
 	}
 
 	private reclaim(now: number, dead: (lease: Lease) => boolean): string[] {
