@@ -189,10 +189,12 @@ export function createLiveScreen({
 		drawDevice(next);
 		const button = drawNotice(next);
 		setTyping(typing);
+		// A view that opens by itself must not take the keyboard from where the person is typing.
+		const keys = document.hasFocus();
 		if (wasOff && on) {
 			watchFrames();
-			part("back").focus({ preventScroll: true });
-		} else button?.focus({ preventScroll: true });
+			if (keys) part("back").focus({ preventScroll: true });
+		} else if (keys) button?.focus({ preventScroll: true });
 	}
 
 	const box = () => {

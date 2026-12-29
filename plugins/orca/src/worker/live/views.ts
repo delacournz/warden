@@ -31,11 +31,16 @@ export type LiveViewsDeps = {
 	env: () => Record<string, string | undefined>;
 	openStream: OpenStream;
 	readShape: (deviceId: string) => Promise<DisplayOrientation | undefined>;
+	/** The stream of a click, or of a finished start, came up. */
+	onShown: (device: DeviceInput) => void;
 	post: (panel: string, post: FramesPost) => void;
 	now: () => number;
 	setTimer: (run: () => void, ms: number) => unknown;
 	clearTimer: (timer: unknown) => void;
 };
+
+/** A view that is not over. `since`: when it was asked for. `shown`: its device has answered. */
+export type LiveViewing = DeviceInput & { since: number; shown: boolean };
 
 export type LiveViews = {
 	open(input: LiveOpenInput, asker: Asker): Promise<LiveOpenResult>;
@@ -43,6 +48,7 @@ export type LiveViews = {
 	input(viewId: string, frames: readonly InputFrame[], asker: Asker): void;
 	ask(input: LiveAskInput, asker: Asker): void;
 	close(viewId: string, asker: Asker): void;
+	viewing(): LiveViewing[];
 	/** Ends every stream and resolves once their processes are gone. */
 	stop(): Promise<void>;
 };
@@ -60,6 +66,7 @@ const TURNED_MS = 900;
 type View = {
 	id: string;
 	panel: string;
+	device: LiveViewing;
 	/** iPhone simulators only: what to photograph to see which way the app draws. */
 	shapeOf: string | undefined;
 	stream: StreamProcess;
@@ -178,10 +185,16 @@ export function createLiveViews(deps: LiveViewsDeps): LiveViews {
 		if (drawn && !view.over) poster.remark(view.id, { drawn });
 	}
 
-	type Start = { lease: MatchedLease; argv: readonly string[]; env: Record<string, string | undefined> };
+	type Start = {
+		device: LiveViewing;
+		lease: MatchedLease;
+		argv: readonly string[];
+		env: Record<string, string | undefined>;
+	};
 
 	/** The stream this page may have, looked up now. */
 	async function startFor({ workspaceId, leaseId }: LiveOpenInput): AsyncResult<Start, LiveError> {
+		const since = deps.now();
 		const warden = await deps.warden();
 		if (!warden.success) return fail("failed", "warden was not found.");
 		// Read last: what warden is told about the lease must be true when it starts.
@@ -196,6 +209,7 @@ export function createLiveViews(deps: LiveViewsDeps): LiveViews {
 		if (!identity.success) return identity;
 		const { argv } = warden.data;
 		return ok({
+			device: { workspaceId, leaseId: lease.leaseId, since, shown: false },
 			lease,
 			argv: [...argv, "stream", lease.leaseId, ...identity.data.args],
 			env: { ...withDirOf(deps.env(), argv[0]), ...identity.data.env },
@@ -206,13 +220,14 @@ export function createLiveViews(deps: LiveViewsDeps): LiveViews {
 	function start(
 		id: string,
 		panel: string,
-		{ lease, argv, env }: Start,
+		{ device, lease, argv, env }: Start,
 		answer: (result: LiveOpenResult) => void
 	): View {
 		const stream = deps.openStream(argv, env, { message: (message) => heard(message), exit: (text) => exited(text) });
 		const view: View = {
 			id,
 			panel,
+			device,
 			shapeOf: lease.platform === "ios" && !lease.physical ? lease.deviceId : undefined,
 			stream,
 			finger: createFinger({
@@ -232,8 +247,8 @@ export function createLiveViews(deps: LiveViewsDeps): LiveViews {
 			switch (message.t) {
 				case "hello": {
 					const { name, platform, width, height } = message;
-					const device: LiveDevice = { name, platform, screen: { width, height } };
-					answer(ok(device));
+					const said: LiveDevice = { name, platform, screen: { width, height } };
+					answer(ok(said));
 					break;
 				}
 				case "au": {
@@ -283,6 +298,9 @@ export function createLiveViews(deps: LiveViewsDeps): LiveViews {
 		asker.signal.removeEventListener("abort", gone);
 		if (!answer.success) forget(view);
 		else {
+			view.device.shown = true;
+			const { workspaceId, leaseId } = view.device;
+			deps.onShown({ workspaceId, leaseId });
 			awaitHold(view);
 			void lookAtShape(view);
 		}
@@ -334,6 +352,7 @@ export function createLiveViews(deps: LiveViewsDeps): LiveViews {
 			const view = viewOf(viewId, asker);
 			if (view) forget(view);
 		},
+		viewing: () => [...views.values()].flatMap(({ over, device }) => (over ? [] : [{ ...device }])),
 		async stop() {
 			stopped = true;
 			for (const view of [...views.values()]) forget(view);

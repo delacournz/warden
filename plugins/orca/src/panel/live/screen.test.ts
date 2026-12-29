@@ -76,6 +76,18 @@ test("a click puts the picture where the list was, and back puts the list back",
 	expect(calls.at(-1)?.name).toBe("live.close");
 });
 
+test("a view that opens by itself leaves the keyboard where the person is typing", async () => {
+	const focus = (has: boolean) => {
+		document.hasFocus = () => has;
+		screen.stop();
+		(document.activeElement as HTMLElement | null)?.blur();
+		screen.start(TARGET);
+		return document.activeElement === part("back");
+	};
+	expect(focus(false)).toBe(false);
+	expect(focus(true)).toBe(true);
+});
+
 test("a view replaced elsewhere offers to show here, and does it only on that click", async () => {
 	screen.start(TARGET);
 	await settle();

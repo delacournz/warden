@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
-import type { JsonValue, OrcaWorker, WorkspaceContext } from "../src/orca-api";
+import type { JsonValue, OrcaWorker, PanelRequest, WorkspaceContext } from "../src/orca-api";
 import { type CloseResult, type OpenResult, REQUESTS, type Snapshot, type StartResult } from "../src/protocol";
 import { buildPlugin } from "./build";
 
@@ -15,10 +15,12 @@ const read = (name: string) => readFileSync(join(out, name), "utf8");
 /** Stands for the console port of an emulator that runs. */
 const consolePort = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
 const DEVICE = `emulator-${consolePort.port}`;
+const SIMULATOR = "0A1B2C3D-0000-4000-8000-000000000002";
 
 /**
- * Stand-ins for the two CLIs: `warden ls` prints leases.json, `claim` adds the lease in claimed.json with its label and
- * `release` empties the list; `orca emulator` keeps its one device in `attached`.
+ * Stand-ins for the CLIs: `warden ls` prints leases.json, `claim` adds the lease in claimed.json with its label and
+ * `release` empties the list; `orca emulator` keeps its one device in `attached`; `xcrun` has one simulator, whose
+ * input Device Hub holds.
  */
 function writeClis(): void {
 	const script = (name: string, body: string) => {
@@ -33,7 +35,9 @@ version) echo '{"version":"1.0.0"}';;
 ls) cat leases.json;;
 queue) echo '{"queue":[]}';;
 heartbeat) echo '{}';;
-claim) sleep 0.4; sed "s/LABEL/$4/" claimed.json > leases.json; echo '{"leases":[{"leaseId":"l_2","udid":"${DEVICE}","name":"warden-pixel-2"}]}';;
+claim) sleep 0.4; sed "s/LABEL/$4/" claimed.json > leases.json; cat claim.json;;
+stream) if [ "$2" = --help ]; then printf 'Usage: warden stream [options] <leaseId>\n  --force  borrow\n'; else
+echo '{"t":"hello","v":1,"platform":"ios","name":"warden-iphone-2","width":402,"height":874,"watch":false}'; cat > /dev/null; fi;;
 release) echo '{"leases":[]}' > leases.json; echo '{"notes":[]}';;
 esac`
 	);
@@ -46,6 +50,23 @@ kill) rm -f attached; echo '{"ok":true}';;
 list) if [ -f attached ]; then echo "{\\"ok\\":true,\\"result\\":{\\"sessions\\":[{\\"deviceUdid\\":\\"$(cat attached)\\"}]}}"; else echo '{"ok":true,"result":{"sessions":[]}}'; fi;;
 esac`
 	);
+	mkdirSync(at("bin"), { recursive: true });
+	script(
+		"bin/xcrun",
+		`case "$2" in
+list) echo '{"devices":{"iOS":[{"udid":"${SIMULATOR}","name":"warden-iphone-2","state":"Booted"}]}}';;
+spawn) echo "$6 1";;
+*) exit 1;;
+esac`
+	);
+}
+
+/** What the next `warden claim` leases. */
+function setClaim(resource: { platform: string; id: string; name: string }): void {
+	const lease = { ...LEASE, id: "l_2", label: "LABEL", resource: { ...LEASE.resource, ...resource } };
+	writeFileSync(at("claimed.json"), JSON.stringify({ leases: [lease] }));
+	const claimed = { leaseId: "l_2", udid: resource.id, name: resource.name };
+	writeFileSync(at("claim.json"), JSON.stringify({ leases: [claimed] }));
 }
 
 const LEASE = {
@@ -65,10 +86,12 @@ const WORKSPACES = [
 ];
 
 function fakeOrca(agents: Record<string, string[]> = { ws1: ["s1"] }) {
-	const handlers = new Map<string, (input: JsonValue | undefined) => unknown>();
+	const handlers = new Map<string, (input: JsonValue | undefined, from: PanelRequest) => unknown>();
+	const pages: ((event: string, payload: JsonValue) => void)[] = [];
 	const store = new Map<string, JsonValue>();
 	const status: unknown[] = [];
 	const posted: string[] = [];
+	const from: PanelRequest = { panel: { id: "p1" }, signal: new AbortController().signal };
 	const nothing = { dispose: () => undefined };
 	const context: WorkspaceContext = { workspaceId: "ws1", branch: "main", displayName: "App" };
 	const answers: Record<string, unknown> = {
@@ -88,11 +111,14 @@ function fakeOrca(agents: Record<string, string[]> = { ws1: ["s1"] }) {
 		},
 		events: { on: () => nothing },
 		panels: {
-			handle: (name: string, handler: (input: JsonValue | undefined) => unknown) => {
+			handle: (name: string, handler: (input: JsonValue | undefined, from: PanelRequest) => unknown) => {
 				handlers.set(name, handler);
 				return nothing;
 			},
-			post: (event: string) => posted.push(event),
+			post: (event: string, payload: JsonValue = null) => {
+				posted.push(event);
+				for (const page of pages) page(event, payload);
+			},
 		},
 		storage: {
 			get: async (key: string) => store.get(key) ?? null,
@@ -106,7 +132,8 @@ function fakeOrca(agents: Record<string, string[]> = { ws1: ["s1"] }) {
 	};
 	return {
 		orca: orca as unknown as OrcaWorker,
-		request: async <T>(name: string, input?: JsonValue) => (await handlers.get(name)?.(input)) as T,
+		request: async <T>(name: string, input?: JsonValue) => (await handlers.get(name)?.(input, from)) as T,
+		pages,
 		status,
 		posted,
 	};
@@ -123,21 +150,30 @@ async function until(met: () => boolean | Promise<boolean>, what: string): Promi
 	throw new Error(`never happened: ${what}`);
 }
 
+let opened = 0;
 /** The built panel in a page of its own, talking to a worker's handlers as Orca's frame would. */
-async function openPanel(request: <T>(name: string, input?: JsonValue) => Promise<T>) {
-	const document = new Window().document as unknown as Document;
+async function openPanel(
+	request: <T>(name: string, input?: JsonValue) => Promise<T>,
+	pages: ((event: string, payload: JsonValue) => void)[] = []
+) {
+	const window = new Window();
+	const document = window.document as unknown as Document;
 	const root = document.createElement("main");
 	root.id = "root";
 	const spoken = document.createElement("p");
 	spoken.id = "spoken";
-	document.body.append(root, spoken);
+	const live = document.createElement("section");
+	live.id = "live";
+	document.body.append(root, live, spoken);
 	const timers: ReturnType<typeof setInterval>[] = [];
 	const { setInterval: realInterval } = globalThis;
 	const listeners: ((payload: { context: WorkspaceContext | null }) => void)[] = [];
 	const nothing = { dispose: () => undefined };
 	Object.assign(globalThis, {
 		document,
-		HTMLElement: document.defaultView?.HTMLElement,
+		HTMLElement: window.HTMLElement,
+		MutationObserver: window.MutationObserver,
+		requestAnimationFrame: (run: () => void) => setTimeout(run, 16),
 		setInterval: (run: () => void, ms: number) => {
 			const timer = realInterval(run, ms);
 			timers.push(timer);
@@ -148,19 +184,30 @@ async function openPanel(request: <T>(name: string, input?: JsonValue) => Promis
 				listeners.push(listener);
 				return nothing;
 			},
-			plugin: { request, on: () => nothing },
+			plugin: {
+				request,
+				on: (event: string, handler: (payload: JsonValue) => void) => {
+					pages.push((posted, payload) => {
+						if (posted === event) handler(payload);
+					});
+					return nothing;
+				},
+			},
 		},
 	});
-	await import(join(out, "panel.js"));
+	// A page of its own each time: the panel keeps its state in the module.
+	await import(`${join(out, "panel.js")}?page=${++opened}`);
 	globalThis.setInterval = realInterval;
 	return {
 		root,
+		live,
 		goTo: (workspaceId: string) => {
 			for (const listener of listeners) listener({ context: { workspaceId, branch: "main", displayName: "x" } });
 		},
 		close: () => {
 			for (const timer of timers) clearInterval(timer);
-			for (const name of ["document", "HTMLElement", "orca"]) Reflect.deleteProperty(globalThis, name);
+			for (const name of ["document", "HTMLElement", "MutationObserver", "requestAnimationFrame", "orca"])
+				Reflect.deleteProperty(globalThis, name);
 		},
 	};
 }
@@ -239,8 +286,7 @@ describe("the built plugin", () => {
 		const worker = await loadWorker();
 		const { orca, request } = fakeOrca();
 		setLeases([]);
-		const started = { ...LEASE, id: "l_2", label: "LABEL", resource: { ...LEASE.resource, name: "warden-pixel-2" } };
-		writeFileSync(at("claimed.json"), JSON.stringify({ leases: [started] }));
+		setClaim({ platform: "android", id: DEVICE, name: "warden-pixel-2" });
 		await worker.default(orca);
 		try {
 			const input = { workspaceId: "ws1", platform: "android" };
@@ -271,6 +317,42 @@ describe("the built plugin", () => {
 			await worker.deactivate();
 		}
 	}, 20_000);
+
+	test.if(process.platform === "darwin")(
+		"a simulator started while Device Hub is open lands in the panel's live view, borrowed and kept",
+		async () => {
+			const worker = await loadWorker();
+			const { orca, request, pages } = fakeOrca({});
+			const { PATH } = process.env;
+			process.env.PATH = `${at("bin")}:${PATH}`;
+			for (const left of ["attached", "orca.log", "warden.log"]) rmSync(at(left), { force: true });
+			setLeases([]);
+			setClaim({ platform: "ios", id: SIMULATOR, name: "warden-iphone-2" });
+			const [claimed] = JSON.parse(readFileSync(at("claimed.json"), "utf8")).leases;
+			const owner = { kind: "user", cwd: dir };
+			writeFileSync(at("claimed.json"), JSON.stringify({ leases: [{ ...claimed, owner }] }));
+			await worker.default(orca);
+			const panel = await openPanel(request, pages);
+			const log = () => (existsSync(at("warden.log")) ? readFileSync(at("warden.log"), "utf8").trim().split("\n") : []);
+			try {
+				panel.goTo("ws1");
+				await until(() => panel.root.textContent?.includes("Start iPhone") === true, "the start buttons show");
+				await request(REQUESTS.start, { workspaceId: "ws1", platform: "ios" });
+				await until(() => panel.live.dataset.state === "live", "the live view shows");
+				expect(panel.root.hidden).toBe(true);
+				await until(() => log().some((line) => line.startsWith("heartbeat l_2")), "its lease is extended");
+				expect(log().filter((line) => line.startsWith("stream l_2"))).toEqual(["stream l_2 --force session="]);
+				expect(existsSync(at("attached"))).toBe(false);
+			} finally {
+				panel.live.querySelector<HTMLElement>('[data-live="back"]')?.click();
+				await Bun.sleep(50);
+				panel.close();
+				await worker.deactivate();
+				process.env.PATH = PATH;
+			}
+		},
+		20_000
+	);
 
 	test("the panel follows the workspace, and a lease claimed while it is open", async () => {
 		const worker = await loadWorker();

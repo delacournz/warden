@@ -1,3 +1,4 @@
+import { LIVE, type LiveOffer, OFFER_EVENT } from "../live-protocol";
 import type { JsonValue, OrcaFrame } from "../orca-api";
 import {
 	CHANGED_EVENT,
@@ -8,6 +9,7 @@ import {
 	type StartResult,
 } from "../protocol";
 import { createLiveScreen } from "./live/screen";
+import { onScreen, takeOffer } from "./live/take-offer";
 import { createPanel } from "./render";
 import { type ActionKind, type Busy, errorsAfter, toView } from "./view-model";
 
@@ -17,6 +19,8 @@ const POLL_MS = 2_000;
 /** After a live view broke: a device that is shut down on release goes first, and its lease some seconds later. */
 const BROKEN_POLL_MS = 700;
 const TICK_MS = 1_000;
+/** Many frames, and well within the time the worker waits for an answer. */
+const SEEN_MS = 300;
 /** Attaching starts Orca's helper, which can take a while on a busy Mac. */
 const ACTION_TIMEOUT_MS = 90_000;
 
@@ -113,6 +117,21 @@ orca.on("workspace.changed", ({ context }) => {
 	void refresh();
 });
 orca.plugin.on(CHANGED_EVENT, () => void refresh());
+orca.plugin.on(OFFER_EVENT, (payload) => {
+	if (!live) return;
+	void takeOffer(payload as unknown as LiveOffer, {
+		workspaceId: () => workspaceId,
+		opening: () => busy?.kind === "open" || busy?.kind === "show",
+		seen: () =>
+			onScreen({
+				visible: () => document.visibilityState === "visible",
+				nextFrame: (run) => void requestAnimationFrame(run),
+				waitMs: SEEN_MS,
+			}),
+		take: ({ workspaceId: id, leaseId }) => ask<boolean>(LIVE.take, { workspaceId: id, leaseId }),
+		show: live.start,
+	});
+});
 setInterval(() => void refresh(), POLL_MS);
 setInterval(() => {
 	if (live?.broken()) void refresh();

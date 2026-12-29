@@ -2,6 +2,7 @@ import { afterEach, expect, jest, test } from "bun:test";
 import type { StreamIn, StreamOut } from "@delacour/warden-embed/protocol";
 import { ok } from "@delacour/warden-types/result";
 import type { FramesPost, LiveOpenInput } from "../../live-protocol";
+import type { DeviceInput } from "../../protocol";
 import type { AgentLease } from "../leases";
 import type { MatchedLease } from "../match";
 import { lease as agentLease } from "../testing";
@@ -31,6 +32,7 @@ function setup(over: Partial<LiveViewsDeps> = {}) {
 	const children: Child[] = [];
 	const posts: { panel: string; post: FramesPost }[] = [];
 	const shapes: string[] = [];
+	const shown: DeviceInput[] = [];
 	const views = createLiveViews({
 		leaseFor: async () => ok({ lease: matched() }),
 		warden: async () => ok({ argv: ["/bin/warden"], version: "1" }),
@@ -49,6 +51,7 @@ function setup(over: Partial<LiveViewsDeps> = {}) {
 			shapes.push(deviceId);
 			return "landscape";
 		},
+		onShown: (device) => void shown.push(device),
 		post: (panel, post) => posts.push({ panel, post }),
 		now: Date.now,
 		setTimer: (run, ms) => setTimeout(run, ms),
@@ -72,7 +75,7 @@ function setup(over: Partial<LiveViewsDeps> = {}) {
 		expect(await answer).toEqual(ok({ name: "phone", platform: "ios", screen: { width: 402, height: 874 } }));
 		return who;
 	};
-	return { views, children, child, posts, shapes, asker, opened };
+	return { views, children, child, posts, shapes, shown, asker, opened };
 }
 
 test("an agent's lease is streamed as its session, a folder's as a borrow; the page decides neither", async () => {
@@ -277,4 +280,37 @@ test("stopping the worker closes every stream and starts none", async () => {
 	expect(child().closed).toBe(true);
 	expect(await views.open({ ...INPUT, viewId: "v9" }, asker().asker)).toMatchObject({ success: false });
 	expect(children).toHaveLength(1);
+});
+
+test("a view counts as shown from its first word until it ends, for the lease that was looked up", async () => {
+	const { views, asker, child, shown } = setup();
+	const { asker: who } = asker();
+	expect(views.viewing()).toEqual([]);
+	const answer = views.open(INPUT, who);
+	await settle();
+	const since = Date.now();
+	const device = { workspaceId: "w1", leaseId: "l_1" };
+	expect(views.viewing()).toEqual([{ ...device, since, shown: false }]);
+	expect(shown).toEqual([]);
+	child().on.message(HELLO);
+	await answer;
+	expect(views.viewing()).toEqual([{ ...device, since, shown: true }]);
+	expect(shown).toEqual([device]);
+	child().on.message({ t: "end", reason: "superseded" });
+	expect(views.viewing()).toEqual([]);
+});
+
+test("a view nobody looks at any more, or that never came up, is not shown", async () => {
+	const lapsed = setup();
+	await lapsed.opened();
+	jest.advanceTimersByTime(2_100);
+	expect(lapsed.views.viewing()).toEqual([]);
+
+	const refused = setup();
+	const answer = refused.views.open(INPUT, refused.asker().asker);
+	await settle();
+	refused.child().on.exit("error: unknown command 'stream'");
+	await answer;
+	expect(refused.views.viewing()).toEqual([]);
+	expect(refused.shown).toEqual([]);
 });

@@ -3,7 +3,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { type AsyncResult, ok } from "@delacour/warden-types/result";
 import { z } from "zod";
 import { nodeExec as exec, withDirOf } from "../exec";
-import { FRAMES_EVENT } from "../live-protocol";
+import { FRAMES_EVENT, OFFER_EVENT } from "../live-protocol";
 import type { JsonValue, OrcaWorker } from "../orca-api";
 import {
 	CHANGED_EVENT,
@@ -22,6 +22,7 @@ import { createDevices, type DevicesDeps, type Workspace } from "./devices";
 import { findWarden, type Warden } from "./find-warden";
 import { createLeaseReader } from "./lease-reader";
 import { childEnv, listLeases, type PidAlive } from "./leases";
+import { createOffers } from "./live/offers";
 import { handleLive } from "./live/requests";
 import { readShape } from "./live/shape";
 import { openStream } from "./live/stream-process";
@@ -29,7 +30,7 @@ import { createLiveViews } from "./live/views";
 import { createOrcaCli, findOrca } from "./orca-cli";
 import { portRefused, readRunning } from "./running";
 import { parseSavedState } from "./saved-state";
-import { claimEnv, heartbeat, queuePlace, releaseAndShutDown } from "./warden-commands";
+import { claimEnv, hasLiveViews, heartbeat, queuePlace, releaseAndShutDown } from "./warden-commands";
 
 /** While a device is open its lease is checked this often, so a released one leaves the tab within seconds. */
 const WATCH_MS = 1_000;
@@ -120,6 +121,12 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 
 	const focusedId = async () => (await orca.host.call("workspace.readContext", {}))?.workspaceId;
 
+	const timers = {
+		setTimer: (run: () => void, ms: number): unknown => setTimeout(run, ms),
+		clearTimer: (timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+	};
+	const offers = createOffers({ ...timers, post: (offer) => orca.panels.post(OFFER_EVENT, offer) });
+
 	const devices = createDevices({
 		now: Date.now,
 		workspaces,
@@ -133,6 +140,12 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 		}),
 		readInput: (lease) => readTabInput({ exec, env: process.env }, lease),
 		running: (asked) => readRunning({ exec, env: process.env, refused: portRefused }, asked),
+		viewing: () => live.viewing(),
+		hasLiveViews: async () => {
+			const has = await withWarden(hasLiveViews);
+			return has.success && has.data;
+		},
+		offerLive: offers.make,
 		startable: process.platform === "darwin" ? ["ios", "android"] : ["android"],
 		focusedWorkspace: focusedId,
 		newLabel: () => `orca-${randomBytes(4).toString("hex")}`,
@@ -168,12 +181,12 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 		env,
 		openStream,
 		readShape: (deviceId) => readShape({ exec, env: process.env }, deviceId),
+		onShown: (device) => void guard(devices.viewed(device)),
 		post: (panel, post) => orca.panels.post(FRAMES_EVENT, post, { panel }),
 		now: Date.now,
-		setTimer: (run, ms) => setTimeout(run, ms),
-		clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+		...timers,
 	});
-	handleLive(orca.panels, live);
+	handleLive(orca.panels, live, offers);
 
 	let shown: number | undefined;
 	async function showCount(snapshot: Snapshot): Promise<void> {

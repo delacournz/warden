@@ -12,10 +12,16 @@ export const LIVE = {
 	input: "live.input",
 	ask: "live.ask",
 	close: "live.close",
+	/** Asks for a device on offer; answered with whether this page has it. */
+	take: "live.take",
 } as const;
 
 /** The panel names its view, so pictures that arrive before the answer to `open` are known to be its own. */
 export type LiveOpenInput = DeviceInput & { viewId: string };
+/** A device started here that is up while Device Hub holds its input. */
+export type LiveOffer = DeviceInput & { name: string };
+/** Posted to every open page with a `LiveOffer`; one that is on screen in that workspace may `take` it. */
+export const OFFER_EVENT = "live.offer";
 export type LiveInput = { viewId: string; frames: InputFrame[] };
 /** `keyframe`: the player lost its place. `shape`: the picture changed size, so the app may have turned. */
 export type LiveAskInput = { viewId: string; what: "keyframe" | "shape" };
