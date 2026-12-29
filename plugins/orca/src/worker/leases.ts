@@ -25,6 +25,9 @@ export type AgentLease = {
 	expiry: Expiry;
 };
 
+/** Whether a process with this pid exists. */
+export type PidAlive = (pid: number) => boolean;
+
 const LIST_TIMEOUT_MS = 10_000;
 const DEVICE_KINDS = ["device", "host-device", "remote-device"] as const;
 const isDeviceKind = (kind: string) => DEVICE_KINDS.some((known) => known === kind);
@@ -48,6 +51,7 @@ const leaseSchema = z.object({
 	heartbeatAt: z.number(),
 	ttlMs: z.number(),
 	pid: z.number().optional(),
+	heartbeatMs: z.number().optional(),
 	label: z.string().optional(),
 });
 
@@ -57,13 +61,19 @@ function ownerOf(owner: z.infer<typeof leaseSchema>["owner"]): LeaseOwner {
 	return { kind: "other" };
 }
 
-/** Mirrors warden's own liveness rule: a lease with a pid lives as long as that process, whatever its ttl. */
-function expiryOf(lease: z.infer<typeof leaseSchema>): Expiry {
-	if (lease.pid !== undefined) return { kind: "held" };
-	return {
-		kind: "at",
-		at: Math.min(lease.heartbeatAt + lease.ttlMs, lease.resource.expiresAt ?? Number.POSITIVE_INFINITY),
-	};
+/** warden gives up on a command's lease after this many missed beats once the command is gone. */
+const LOST_HEARTBEATS = 3;
+
+/**
+ * Mirrors warden's own liveness rule: a lease with a pid lives as long as that process, whatever its ttl. Only a
+ * command (`run`, `dev`, `e2e` …) records how often it beats; without that the pid is the shell `claim` was typed in.
+ */
+function expiryOf(lease: z.infer<typeof leaseSchema>, pidAlive: PidAlive): Expiry {
+	const { pid, heartbeatMs, heartbeatAt, ttlMs } = lease;
+	if (pid !== undefined && pidAlive(pid))
+		return { kind: "held", by: heartbeatMs === undefined ? "terminal" : "command" };
+	const left = pid !== undefined && heartbeatMs !== undefined ? Math.min(ttlMs, LOST_HEARTBEATS * heartbeatMs) : ttlMs;
+	return { kind: "at", at: Math.min(heartbeatAt + left, lease.resource.expiresAt ?? Number.POSITIVE_INFINITY) };
 }
 
 function hostOf(resource: z.infer<typeof leaseSchema>["resource"]): string | undefined {
@@ -77,7 +87,7 @@ function hostOf(resource: z.infer<typeof leaseSchema>["resource"]): string | und
 	}
 }
 
-function toLease(raw: z.infer<typeof leaseSchema>): AgentLease {
+function toLease(raw: z.infer<typeof leaseSchema>, pidAlive: PidAlive): AgentLease {
 	const { resource } = raw;
 	const host = hostOf(resource);
 	return {
@@ -89,7 +99,7 @@ function toLease(raw: z.infer<typeof leaseSchema>): AgentLease {
 		...(host ? { host } : {}),
 		physical: resource.physical !== undefined,
 		owner: ownerOf(raw.owner),
-		expiry: expiryOf(raw),
+		expiry: expiryOf(raw, pidAlive),
 	};
 }
 
@@ -102,18 +112,18 @@ function parseJson(text: string): unknown {
 }
 
 /** The live device leases in `warden ls --json`. A device lease it cannot read fails the whole list. */
-export function parseLeases(stdout: string): Result<AgentLease[]> {
+export function parseLeases(stdout: string, pidAlive: PidAlive): Result<AgentLease[]> {
 	const list = listSchema.safeParse(parseJson(stdout));
 	if (!list.success) return { success: false, error: "warden ls did not print a lease list" };
 	const devices = list.data.leases.filter((l) => l.state === "alive" && isDeviceKind(l.resource.kind));
 	const parsed = z.array(leaseSchema).safeParse(devices);
 	if (!parsed.success) return { success: false, error: "warden ls printed a device lease this plugin cannot read" };
-	return ok(parsed.data.map(toLease));
+	return ok(parsed.data.map((lease) => toLease(lease, pidAlive)));
 }
 
 /**
  * The worker's env without anything that would make warden take this call for an agent's, or read another store.
- * Background reads send no telemetry.
+ * Calls made by the plugin send no telemetry.
  */
 export function childEnv(env: Record<string, string | undefined>, wardenHome = ""): Record<string, string | undefined> {
 	const kept = Object.entries(env).filter(([key]) => !/^(WARDEN|CLAUDE|CODEX)_/.test(key));
@@ -125,7 +135,7 @@ export function childEnv(env: Record<string, string | undefined>, wardenHome = "
 }
 
 export async function listLeases(
-	deps: { exec: Exec; env: Record<string, string | undefined> },
+	deps: { exec: Exec; env: Record<string, string | undefined>; pidAlive: PidAlive },
 	warden: Warden
 ): AsyncResult<AgentLease[]> {
 	const env = withDirOf(deps.env, warden.argv[0]);
@@ -133,5 +143,5 @@ export async function listLeases(
 	if (run.code !== 0) {
 		return { success: false, error: run.stderr.trim() || `warden ls exited with code ${run.code}` };
 	}
-	return parseLeases(run.stdout);
+	return parseLeases(run.stdout, deps.pidAlive);
 }

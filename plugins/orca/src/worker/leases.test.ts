@@ -14,7 +14,7 @@ const raw = (over: object = {}) => ({
 	state: "alive",
 	...over,
 });
-const parse = (...leases: object[]) => parseLeases(JSON.stringify({ leases }));
+const parse = (...leases: object[]) => parseLeases(JSON.stringify({ leases }), (pid) => pid === 42);
 
 describe("parseLeases", () => {
 	test("a device lease, ending at its last heartbeat plus its ttl", () => {
@@ -35,8 +35,19 @@ describe("parseLeases", () => {
 		});
 	});
 
-	test("a lease a running command holds has no countdown", () => {
-		expect(parse(raw({ pid: 42, heartbeatMs: 30_000 }))).toMatchObject({ data: [{ expiry: { kind: "held" } }] });
+	const expiry = (over: object) => {
+		const parsed = parse(raw(over));
+		return parsed.success ? parsed.data[0]?.expiry : undefined;
+	};
+
+	test("a living process holds its lease: a command that keeps it alive, or the terminal it was claimed in", () => {
+		expect(expiry({ pid: 42, heartbeatMs: 30_000 })).toEqual({ kind: "held", by: "command" });
+		expect(expiry({ pid: 42 })).toEqual({ kind: "held", by: "terminal" });
+	});
+
+	test("once that process is gone the lease runs out: by its ttl, or after three missed beats", () => {
+		expect(expiry({ pid: 43 })).toEqual({ kind: "at", at: NOW + 300_000 });
+		expect(expiry({ pid: 43, heartbeatMs: 30_000 })).toEqual({ kind: "at", at: NOW + 90_000 });
 	});
 
 	test("a device on another Mac names it and ends no later than the host does", () => {
@@ -68,8 +79,8 @@ describe("parseLeases", () => {
 	});
 
 	test("output that is not a lease list is an error, not an empty list", () => {
-		expect(parseLeases("Killed: 9").success).toBe(false);
-		expect(parseLeases(`{"ok":false}`).success).toBe(false);
+		expect(parseLeases("Killed: 9", () => false).success).toBe(false);
+		expect(parseLeases(`{"ok":false}`, () => false).success).toBe(false);
 		expect(parse(raw({ heartbeatAt: "soon" })).success).toBe(false);
 	});
 });
@@ -79,7 +90,10 @@ describe("listLeases", () => {
 
 	test("a failure carries what warden printed", async () => {
 		const exec = fakeExec({ "ls --json": { code: 1, stderr: "store is locked\n" } });
-		expect(await listLeases({ exec, env: {} }, warden)).toEqual({ success: false, error: "store is locked" });
+		expect(await listLeases({ exec, env: {}, pidAlive: () => false }, warden)).toEqual({
+			success: false,
+			error: "store is locked",
+		});
 	});
 
 	test("the child sees no owner identity and sends no telemetry", () => {

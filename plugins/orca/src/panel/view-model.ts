@@ -1,8 +1,21 @@
-import type { DeviceCard, EndedDevice, EndReason, Expiry, Snapshot, SnapshotProblem } from "../protocol";
+import type {
+	DeviceCard,
+	DeviceStart,
+	EndedDevice,
+	EndReason,
+	Expiry,
+	ForeignDevice,
+	Platform,
+	Snapshot,
+	SnapshotProblem,
+} from "../protocol";
 
 /** `live`: warden's own picture in this panel, instead of Orca's emulator tab. */
-export type ActionKind = "open" | "live" | "close";
-export type Busy = { leaseId: string; kind: Exclude<ActionKind, "live"> };
+type DeviceAction = "open" | "show" | "live" | "close" | "stop";
+type StartAction = "start" | "cancel" | "dismiss";
+export type ActionKind = DeviceAction | StartAction;
+/** `target`: the lease id a device action is for, or the platform of a start. */
+export type Busy = { target: string; kind: Exclude<ActionKind, "live"> };
 export type ViewState = {
 	/** Undefined until the worker first answers. */
 	snapshot: Snapshot | undefined;
@@ -15,7 +28,7 @@ export type ViewState = {
 
 export type Message = { title: string; detail?: string; command?: string };
 export type Status = { tone: "good" | "warning" | "bad" | "muted"; text: string };
-export type Action = { kind: ActionKind; label: string; disabled: boolean; primary?: true };
+export type Action = { kind: ActionKind; target: string; label: string; primary: boolean; disabled: boolean };
 export type CardView = {
 	leaseId: string;
 	name: string;
@@ -26,14 +39,36 @@ export type CardView = {
 	actions: Action[];
 };
 export type EndedView = { leaseId: string; name: string; text: string };
-export type View = { message?: Message; notice?: string; cards: CardView[]; ended: EndedView[] };
+/** One platform's start: its button, or how the start goes. `clock`: how long it has taken. */
+export type StartView = {
+	platform: Platform;
+	tone: "muted" | "bad";
+	text?: string;
+	clock?: string;
+	actions: Action[];
+};
+export type View = {
+	/** The workspace the list is for. */
+	workspace?: string;
+	message?: Message;
+	/** Devices in the tab that are not this workspace's. */
+	foreign: string[];
+	notice?: string;
+	cards: CardView[];
+	starts: StartView[];
+	hint?: string;
+	ended: EndedView[];
+};
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DEVICE_HUB = "Xcode's Device Hub holds this simulator's input, so taps in the emulator tab do nothing.";
 
 export function timeLeft(expiry: Expiry, now: number): CardView["time"] {
-	if (expiry.kind === "held") return { text: "held by a running command", urgent: false };
+	if (expiry.kind === "held") {
+		const terminal = expiry.by === "terminal";
+		return { text: terminal ? "Reserved until its terminal closes" : "held by a running command", urgent: false };
+	}
 	const ms = expiry.at - now;
 	if (ms <= 0) return { text: "ending now", urgent: true };
 	const minutes = Math.floor(ms / MINUTE);
@@ -66,16 +101,16 @@ function problemMessage(problem: SnapshotProblem): Message {
 function about(card: DeviceCard): string {
 	return [
 		card.platform === "ios" ? "iOS" : "Android",
-		card.label,
+		card.startedHere ? "started here" : card.label,
 		card.host && `on ${card.host}`,
-		card.matchedBy === "cwd" && "matched by folder",
+		card.matchedBy === "cwd" && !card.startedHere && "matched by folder",
 		card.matchedBy === "opened" && "its agent is gone",
 	]
 		.filter(Boolean)
 		.join(" · ");
 }
 
-function statusOf({ tab, host, matchedBy }: DeviceCard, error: string | undefined): Status | undefined {
+function statusOf({ tab, host, platform, matchedBy }: DeviceCard, error: string | undefined): Status | undefined {
 	if (error) return { tone: "bad", text: error };
 	switch (tab.kind) {
 		case "closed":
@@ -83,40 +118,128 @@ function statusOf({ tab, host, matchedBy }: DeviceCard, error: string | undefine
 		case "open":
 			return tab.input === "device-hub"
 				? { tone: "warning", text: matchedBy === "opened" ? DEVICE_HUB : `${DEVICE_HUB} The live view takes them.` }
-				: { tone: "good", text: "Open in this workspace's emulator tab." };
+				: { tone: "good", text: "Open in the Mobile Emulator tab." };
+		case "down": {
+			const device = platform === "ios" ? "simulator" : "emulator";
+			return { tone: "warning", text: `Not running: its ${device} is shut down or still starting.` };
+		}
 		case "unsupported":
 			return {
 				tone: "muted",
 				text:
 					tab.reason === "other-machine"
-						? `Runs on ${host ?? "another machine"}, so Orca's emulator tab cannot show it. Use warden view.`
-						: "A real iPhone: Orca's emulator tab shows simulators only.",
+						? `Runs on ${host ?? "another machine"}, so the Mobile Emulator tab cannot show it. Use warden view.`
+						: "A real iPhone: the Mobile Emulator tab shows simulators only.",
 			};
 	}
 }
 
-function actionsOf({ tab, leaseId, matchedBy }: DeviceCard, someOpen: boolean, busy: Busy | undefined): Action[] {
-	const action = (kind: Busy["kind"], label: string, doing: string): Action => ({
+const isBusy = (busy: Busy | undefined, kind: ActionKind, target: string) =>
+	busy?.kind === kind && busy.target === target;
+
+function actionsOf(card: DeviceCard, someOpen: boolean, busy: Busy | undefined): Action[] {
+	const { tab, leaseId, startedHere } = card;
+	const action = (kind: DeviceAction, label: string, doing: string, primary = false): Action => ({
 		kind,
-		label: busy?.leaseId === leaseId && busy.kind === kind ? doing : label,
+		target: leaseId,
+		label: isBusy(busy, kind, leaseId) ? doing : label,
+		primary,
 		disabled: busy !== undefined,
 	});
-	// A live view needs a lease that is still this workspace's.
-	const live = (action: Pick<Action, "label" | "primary">): Action[] =>
-		matchedBy === "opened" ? [] : [{ kind: "live", disabled: busy !== undefined, ...action }];
-	switch (tab.kind) {
-		case "unsupported":
-			return [];
-		case "closed":
-			return [action("open", someOpen ? "Open instead" : "Open", "Opening…"), ...live({ label: "Live view" })];
-		case "open": {
-			const held = tab.input === "device-hub";
-			return [
-				...live(held ? { label: "Switch to live view", primary: true } : { label: "Live view" }),
-				action("close", "Detach", "Detaching…"),
-			];
+	const live = (label: string, primary = false) => action("live", label, label, primary);
+	const detach = action("close", "Detach", "Detaching…");
+	const inTab = (): Action[] => {
+		switch (tab.kind) {
+			case "unsupported":
+				return [];
+			case "closed":
+				return [action("open", someOpen ? "Open instead" : "Open", "Opening…", true), live("Live view")];
+			case "down":
+				return tab.open ? [detach] : [];
+			case "open": {
+				// Anything but detaching needs a lease that is still this workspace's.
+				if (card.matchedBy === "opened") return [detach];
+				const held = tab.input === "device-hub";
+				const show = action("show", "Show", "Showing…", !held);
+				return held ? [live("Switch to live view", true), show, detach] : [show, live("Live view"), detach];
+			}
 		}
+	};
+	return startedHere ? [...inTab(), action("stop", "Stop", "Stopping…")] : inTab();
+}
+
+const DEVICE_NAME: Record<Platform, string> = { ios: "iPhone", android: "Android" };
+/** A second click of a double click on Start must not land on the Cancel that takes its place. */
+const CANCEL_AFTER_MS = 1_000;
+
+/** warden's coded claim errors that say more about its flags than about what to do here. */
+const CLAIM_ERRORS: Partial<Record<string, string>> = {
+	NO_CAPACITY: "This Mac has no room for another device. Stop one and try again.",
+	QUEUE_TIMEOUT: "It waited too long for room on this Mac. Stop a device and try again.",
+	NO_DEVICE: "Every device warden may use is taken. Stop one and try again.",
+	RUNTIME_MISSING: "No matching system image is installed. Add one in Xcode or Android Studio.",
+	HEALTH_FAILED: "The devices warden tried did not start up properly. Try again.",
+};
+
+function failureText(platform: Platform, message: string): string {
+	const [, code = "", rest = message] = /^([A-Z_]+)(?:\[[a-z-]+\])?: ([\s\S]*)$/.exec(message) ?? [];
+	const words = CLAIM_ERRORS[code] ?? rest.charAt(0).toUpperCase() + rest.slice(1);
+	return `${DEVICE_NAME[platform]} did not start. ${words}`;
+}
+
+function placeInLine(position: number | undefined): string {
+	if (position === undefined) return "";
+	if (position === 1) return ", next in line";
+	const teen = position % 100 >= 11 && position % 100 <= 13;
+	const suffix = (!teen && { 1: "st", 2: "nd", 3: "rd" }[position % 10]) || "th";
+	return `, ${position}${suffix} in line`;
+}
+
+function elapsed(ms: number): string {
+	const seconds = Math.max(0, Math.floor(ms / 1000));
+	return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+function startView(
+	platform: Platform,
+	start: DeviceStart | undefined,
+	{ now, busy, primary }: { now: number; busy: Busy | undefined; primary: boolean }
+): StartView {
+	const name = DEVICE_NAME[platform];
+	const action = (kind: StartAction, label: string, options: { primary?: boolean; early?: boolean } = {}): Action => ({
+		kind,
+		target: platform,
+		label,
+		primary: options.primary ?? false,
+		disabled: busy !== undefined || options.early === true,
+	});
+	switch (start?.status.kind) {
+		case undefined:
+			return { platform, tone: "muted", actions: [action("start", `Start ${name}`, { primary })] };
+		case "starting": {
+			const { since, queue } = start.status;
+			const text = queue
+				? `${name} is waiting for room on this Mac${placeInLine(queue.position)}.`
+				: `Starting ${name}…`;
+			const cancel = action("cancel", "Cancel", { early: now - since < CANCEL_AFTER_MS });
+			return { platform, tone: "muted", text, clock: elapsed(now - since), actions: [cancel] };
+		}
+		case "cancelling":
+			return { platform, tone: "muted", text: `Cancelling ${name}…`, actions: [] };
+		case "failed":
+			return {
+				platform,
+				tone: "bad",
+				text: failureText(platform, start.status.message),
+				actions: [action("start", "Try again"), action("dismiss", "Dismiss")],
+			};
 	}
+}
+
+function foreignText({ name, lease }: ForeignDevice): string {
+	const where = `${name} is in the Mobile Emulator tab, but`;
+	if (lease.kind === "none") return `${where} nothing reserves it: any agent may claim it.`;
+	return `${where} it is leased in ${lease.workspace ?? "another workspace"}.`;
 }
 
 const REASONS: Record<EndReason, string> = {
@@ -129,7 +252,7 @@ const REASONS: Record<EndReason, string> = {
 function endedView({ leaseId, name, reason, endedAt, detach }: EndedDevice, now: number): EndedView {
 	const minutes = Math.floor((now - endedAt) / MINUTE);
 	const when = minutes < 1 ? "just now" : `${minutes} min ago`;
-	const tab = detach === "done" ? "Detached from the emulator tab." : "Orca has not detached it yet; retrying.";
+	const tab = detach === "done" ? "Detached from the Mobile Emulator tab." : "Orca has not detached it yet; retrying.";
 	return { leaseId, name, text: `${REASONS[reason]} ${when}. ${tab}` };
 }
 
@@ -137,23 +260,28 @@ function noticeFor(devices: readonly DeviceCard[]): string | undefined {
 	const showable = devices.filter((device) => device.tab.kind !== "unsupported");
 	if (showable.length < 2) return undefined;
 	const open = showable.find((device) => device.tab.kind === "open");
-	const effect = open ? `Opening another replaces ${open.name} in the emulator tab.` : "Opening another replaces it.";
+	const effect = open
+		? `Opening another replaces ${open.name} in the Mobile Emulator tab.`
+		: "Opening another replaces it.";
 	return `A workspace shows one device at a time. ${effect}`;
 }
 
 /** What a view looks like apart from its clocks, which tick in place: while this is the same, no button is replaced. */
-export function layoutOf({ cards, ended, ...rest }: View): string {
+export function layoutOf({ cards, ended, starts, ...rest }: View): string {
 	return JSON.stringify({
 		...rest,
+		starts: starts.map(({ clock: _, ...start }) => start),
 		cards: cards.map(({ time: _, ...card }) => card),
 		ended: ended.map(({ text: _, ...device }) => device),
 	});
 }
 
 /** What a screen reader hears when it changes: messages and statuses, never the countdown. */
-export function spokenOf({ message, cards }: View): string {
+export function spokenOf({ message, foreign, cards, starts }: View): string {
 	const statuses = cards.flatMap(({ name, status }) => (status ? [`${name}: ${status.text}`] : []));
-	return [message?.title, message?.detail, ...statuses].filter(Boolean).join(" ");
+	return [message?.title, message?.detail, ...foreign, ...statuses, ...starts.map(({ text }) => text)]
+		.filter(Boolean)
+		.join(" ");
 }
 
 const openIn = (snapshot: Snapshot | undefined): string[] =>
@@ -174,20 +302,16 @@ export function errorsAfter(
 
 /** Everything the panel shows, as data. */
 export function toView({ snapshot, now, busy, errors }: ViewState): View {
-	if (!snapshot) return { message: { title: "Loading…" }, cards: [], ended: [] };
-	if (snapshot.kind === "problem") return { message: problemMessage(snapshot.problem), cards: [], ended: [] };
-	const { devices, ended } = snapshot;
+	const nothing = { foreign: [], cards: [], starts: [], ended: [] };
+	if (!snapshot) return { message: { title: "Loading…" }, ...nothing };
+	if (snapshot.kind === "problem") return { message: problemMessage(snapshot.problem), ...nothing };
+	const { devices, ended, starts } = snapshot;
+	const empty = devices.length === 0;
 	const notice = noticeFor(devices);
 	return {
-		...(devices.length === 0
-			? {
-					message: {
-						title: "No device leased in this workspace",
-						detail: "Devices appear here when an agent in this workspace claims one:",
-						command: "warden claim ios",
-					},
-				}
-			: {}),
+		workspace: snapshot.workspaceName,
+		...(empty ? { message: { title: "No device leased in this workspace" } } : {}),
+		foreign: snapshot.foreign.map(foreignText),
 		...(notice ? { notice } : {}),
 		cards: devices.map((device): CardView => {
 			const status = statusOf(device, errors[device.leaseId]);
@@ -202,6 +326,14 @@ export function toView({ snapshot, now, busy, errors }: ViewState): View {
 				actions: actionsOf(device, someOpen, busy),
 			};
 		}),
+		starts: snapshot.startable.map((platform) =>
+			startView(
+				platform,
+				starts.find((start) => start.platform === platform),
+				{ now, busy, primary: empty }
+			)
+		),
+		...(empty ? { hint: "Devices your agents claim here show up too." } : {}),
 		ended: ended.map((device) => endedView(device, now)),
 	};
 }

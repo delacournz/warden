@@ -1,5 +1,12 @@
 import type { JsonValue, OrcaFrame } from "../orca-api";
-import { CHANGED_EVENT, type CloseResult, type OpenResult, REQUESTS, type Snapshot } from "../protocol";
+import {
+	CHANGED_EVENT,
+	type CloseResult,
+	type OpenResult,
+	REQUESTS,
+	type Snapshot,
+	type StartResult,
+} from "../protocol";
 import { createLiveScreen } from "./live/screen";
 import { createPanel } from "./render";
 import { type ActionKind, type Busy, errorsAfter, toView } from "./view-model";
@@ -14,7 +21,7 @@ const ACTION_TIMEOUT_MS = 90_000;
 const root = document.getElementById("root");
 const liveRoot = document.getElementById("live");
 const spoken = document.getElementById("spoken");
-const show = root && spoken ? createPanel({ root, spoken }, (kind, leaseId) => void act(kind, leaseId)) : undefined;
+const show = root && spoken ? createPanel({ root, spoken }, (kind, target) => void act(kind, target)) : undefined;
 let workspaceId: string | undefined;
 let snapshot: Snapshot | undefined;
 let busy: Busy | undefined;
@@ -48,31 +55,49 @@ async function refresh(): Promise<void> {
 	draw();
 }
 
-/** Orca's emulator tab, also when it can only show the device. */
-function openTab(leaseId: string): void {
-	void act("open", leaseId, false);
+/** The request behind a button, and what names its device or start. */
+const REQUEST_OF: Record<Exclude<ActionKind, "live">, { name: string; field: "leaseId" | "platform" }> = {
+	open: { name: REQUESTS.open, field: "leaseId" },
+	show: { name: REQUESTS.open, field: "leaseId" },
+	close: { name: REQUESTS.close, field: "leaseId" },
+	stop: { name: REQUESTS.stop, field: "leaseId" },
+	start: { name: REQUESTS.start, field: "platform" },
+	cancel: { name: REQUESTS.cancel, field: "platform" },
+	dismiss: { name: REQUESTS.dismiss, field: "platform" },
+};
+
+function showLive(leaseId: string): void {
+	if (snapshot?.kind !== "ready") return;
+	const { workspaceId, devices } = snapshot;
+	const name = devices.find((device) => device.leaseId === leaseId)?.name ?? "device";
+	live?.start({ workspaceId, leaseId, name });
 }
 
-async function act(kind: ActionKind, leaseId: string, unlessHeld = true): Promise<void> {
+/** Orca's emulator tab, also when it can only show the device. */
+function openTab(leaseId: string): void {
+	void act("show", leaseId);
+}
+
+async function act(kind: ActionKind, target: string): Promise<void> {
 	if (busy || snapshot?.kind !== "ready") return;
-	const { workspaceId, devices } = snapshot;
-	const showLive = () =>
-		live?.start({ workspaceId, leaseId, name: devices.find((device) => device.leaseId === leaseId)?.name ?? "device" });
-	if (kind === "live") return showLive();
-	const input = { leaseId, workspaceId, ...(kind === "open" ? { unlessHeld } : {}) };
-	busy = { kind, leaseId };
+	if (kind === "live") return showLive(target);
+	const { name, field } = REQUEST_OF[kind];
+	const input: Record<string, JsonValue> = { [field]: target, workspaceId: snapshot.workspaceId };
+	if (kind === "open") input.unlessHeld = true;
+	busy = { kind, target };
 	errors = {};
 	draw();
 	try {
-		const result = await ask<OpenResult | CloseResult>(REQUESTS[kind], input, ACTION_TIMEOUT_MS);
-		if (!result.success) errors = { [leaseId]: result.error.message };
+		const result = await ask<OpenResult | CloseResult | StartResult>(name, input, ACTION_TIMEOUT_MS);
+		if (!result.success) errors = { [target]: result.error.message };
 		// Device Hub holds the simulator's input: Orca's tab was left alone, and the live view takes taps.
-		else if (result.data?.attached === false) showLive();
+		else if (result.data?.attached === false) showLive(target);
 	} catch (error) {
-		errors = { [leaseId]: messageOf(error) };
+		errors = { [target]: messageOf(error) };
 	}
-	busy = undefined;
+	// Still busy until the answer shows: the button that was pressed must not come back for a moment.
 	await refresh();
+	busy = undefined;
 	draw();
 }
 
