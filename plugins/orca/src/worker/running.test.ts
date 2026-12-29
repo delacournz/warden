@@ -31,6 +31,11 @@ test("an emulator is down when nothing listens on its console port; a phone is n
 	expect(calls).toEqual([]);
 });
 
+test("a device warden is still creating is down, whatever simctl says", async () => {
+	const devices = [android("pending:warden-pixel-1"), ios("pending:warden-iphone-1")];
+	expect((await ask({ code: 1 }, devices)).down.size).toBe(2);
+});
+
 test("without an answer nothing is called down", async () => {
 	expect((await ask({ code: 1 }, [ios("A")])).down.size).toBe(0);
 	expect((await ask({ stdout: "?" }, [ios("A")])).down.size).toBe(0);

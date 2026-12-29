@@ -20,7 +20,7 @@ import type { ClaimRun } from "./claim-runner";
 import type { AgentLease } from "./leases";
 import { type MatchedLease, matchLeases } from "./match";
 import type { OrcaCli } from "./orca-cli";
-import type { LocalDevice, RunningDevices } from "./running";
+import { isPlaceholder, type LocalDevice, type RunningDevices } from "./running";
 import { EMPTY_STATE, type OpenDevice, type SavedState, type StartedDevice } from "./saved-state";
 import { createStarts, type StartRequest } from "./starts";
 
@@ -88,8 +88,6 @@ const fail = (code: DeviceError["code"], message: string): { success: false; err
 });
 const NOT_LEASED = fail("not-leased-here", "This workspace no longer leases that device.");
 const NOT_STARTED = fail("not-started-here", "Only a device started from this panel can be stopped here.");
-/** Of a device warden is still creating. */
-const PLACEHOLDER = "pending:";
 const UDID = /^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$/i;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -327,7 +325,7 @@ export function createDevices(deps: DevicesDeps): Devices {
 		for (const { label, pid } of state.starting.filter((claim) => !running.includes(claim.label))) {
 			if (pid !== undefined && deps.pidAlive(pid)) continue;
 			const lease = leases.find((other) => other.label === label);
-			if (lease?.deviceId.startsWith(PLACEHOLDER)) continue;
+			if (lease && isPlaceholder(lease.deviceId)) continue;
 			if (lease && !(await deps.release(lease.leaseId)).success) continue;
 			await update({ ...state, starting: state.starting.filter((claim) => claim.label !== label) });
 		}

@@ -224,7 +224,11 @@ describe("the built plugin", () => {
 			});
 			expect(posted.length).toBeGreaterThan(0);
 			expect(status.at(-1)).toMatchObject({ visible: false });
-			expect(readFileSync(at("orca.log"), "utf8")).not.toMatch(/shutdown/);
+			const calls = readFileSync(at("orca.log"), "utf8").trim().split("\n");
+			expect(calls.filter((call) => call.includes("--focus"))).toEqual([
+				expect.stringContaining(`emulator attach ${DEVICE}`),
+			]);
+			expect(calls.join()).not.toContain("shutdown");
 			expect(existsSync(at("warden.log"))).toBe(false);
 		} finally {
 			await worker.deactivate();

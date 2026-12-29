@@ -11,6 +11,9 @@ export type RunningDevices = {
 };
 export type LocalDevice = Pick<AgentLease, "platform" | "deviceId">;
 
+/** The id warden gives a device it is still creating. */
+export const isPlaceholder = (deviceId: string) => deviceId.startsWith("pending:");
+
 const simsSchema = z.object({
 	devices: z.record(z.string(), z.array(z.object({ udid: z.string(), name: z.string(), state: z.string() }))),
 });
@@ -48,7 +51,7 @@ export async function readRunning(
 	deps: { exec: Exec; env: Record<string, string | undefined>; refused: (port: number) => Promise<boolean> },
 	devices: readonly LocalDevice[]
 ): Promise<RunningDevices> {
-	const down = new Set<string>();
+	const down = new Set(devices.map((device) => device.deviceId).filter(isPlaceholder));
 	const names = new Map<string, string>();
 	const simulators = async () => {
 		if (!devices.some((device) => device.platform === "ios")) return;
