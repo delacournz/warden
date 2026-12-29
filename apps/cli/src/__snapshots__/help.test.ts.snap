@@ -5737,6 +5737,8 @@ Arguments:
 
 Options:
   --watch              read-only: every input frame comes back as input-error
+  --force              also open a lease a user holds from another shell
+                       (borrowed: never extended); never an agent's or CI's
   --fps <n>            frame rate cap, 1-60 (default 60)
   --max-edge <px>      longest side of the picture, 160-8192, 0 = the device's
                        own (default 1280)
