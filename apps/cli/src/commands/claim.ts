@@ -470,7 +470,7 @@ async function claimHostCommand(
 				owner,
 				ttlMs: flags.ttlMs,
 				remoteArgs: hostClaimArgs(opts),
-				onWait: (line) => sctx.err(color.dim(`${hostName}: ${line}`)),
+				onWait: (line, name) => sctx.err(color.dim(`${name}: ${line}`)),
 				signal: stop.signal,
 				onRecorded: (claimed) => {
 					recorded = claimed.filter((c) => !c.existing).map((c) => c.lease.id);

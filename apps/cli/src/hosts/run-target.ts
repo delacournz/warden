@@ -1,3 +1,4 @@
+import type { AsyncResult } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import type { RemoteRun } from "../commands/batch";
 import type { CommandContext } from "../context";
@@ -17,6 +18,8 @@ export type HostSideInput = HostFlagInput & {
 	host: string;
 	/** the parsed app, from the run's args */
 	app: LeaseArgs["app"];
+	/** how many devices the run claims; asked before a host is picked, so what fails here never starts a Warden Mac */
+	devices: () => AsyncResult<number>;
 };
 
 export type HostSide = { ok: true; remote: RemoteRun } | { ok: false; exit: number };
@@ -56,11 +59,14 @@ export async function hostSide(ctx: CommandContext, input: HostSideInput, deps: 
 	if (refused !== undefined) return refuse(refused);
 	const { platform } = input;
 	const ports = input.opts.port.length > 0;
-	const { count } = input.opts;
-	const doomed = pickedHostRefusal(input.host, { forwards: ports, ...(count !== undefined ? { count } : {}) });
-	if (doomed !== undefined) return refuse(doomed);
+	const cannot = pickedHostRefusal(input.host, { forwards: ports });
+	if (cannot !== undefined) return refuse(cannot);
 	const waitMs = startWaitMs(input.opts.wait);
 	if (!waitMs.success) return refuse(waitMs.error);
+	const devices = await input.devices();
+	if (!devices.success) return refuse(devices.error);
+	const tooMany = pickedHostRefusal(input.host, { forwards: ports, devices: devices.data });
+	if (tooMany !== undefined) return refuse(tooMany);
 	const found = await hostForCommand(ctx, input.name, input.host, platform, { waitMs: waitMs.data });
 	if (!found.ok) return { ok: false, exit: found.code };
 	if (ports) return refuse(portRefusal(ctx, found.name));

@@ -2383,7 +2383,7 @@ export function clampToJobs(args: BatchArgs, jobCount: number): BatchArgs {
 async function batchOnHost(
 	ctx: CommandContext,
 	deps: BatchDeps,
-	input: Omit<HostSideInput, "name" | "app">,
+	input: Omit<HostSideInput, "name" | "app" | "devices">,
 	args: BatchArgs,
 	cmd: string[],
 	shutdown: boolean | undefined
@@ -2393,18 +2393,20 @@ async function batchOnHost(
 		import("../hosts/session"),
 		import("../hosts/run-flags"),
 	]);
-	const there = await hostSide(ctx, { ...input, name: "batch", app: args.app }, hostRunDeps(deps));
+	let jobs: string[] = [];
+	const devices = async (): AsyncResult<number> => {
+		const loaded = await loadJobs(ctx, deps, args);
+		if (!loaded.success) return loaded;
+		jobs = loaded.data;
+		return ok(clampToJobs(args, jobs.length).flags.request.count);
+	};
+	const there = await hostSide(ctx, { ...input, name: "batch", app: args.app, devices }, hostRunDeps(deps));
 	if (!there.ok) return there.exit;
-	const jobs = await loadJobs(ctx, deps, args);
-	if (!jobs.success) {
-		reportError(ctx, "batch", jobs.error);
-		return 1;
-	}
 	const hooks: SessionHooks = {
 		remote: there.remote,
 		...(shutsHostDown(ctx.env, shutdown) ? { shutdownIf: (summary) => summary.ok } : {}),
 	};
-	return (await runSession(ctx, deps, args, jobs.data, cmd, hooks)).code;
+	return (await runSession(ctx, deps, args, jobs, cmd, hooks)).code;
 }
 
 /** The run's args: the preset-merged options with the run's resolved headless. */

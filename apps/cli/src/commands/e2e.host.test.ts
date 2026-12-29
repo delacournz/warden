@@ -451,12 +451,22 @@ describe("warden e2e --host", () => {
 		}
 	});
 
+	test("a count over the relay's limit is what the specs need of it, as on a named runner", async () => {
+		const fake = setupHost(["--host", "cloud", "--app", "--count", "7"]);
+		const server = fakeServer();
+		server.acquire = [macAcquired(200, "online")];
+		Object.assign(ctx, { fetch: server.fetch, env: { ...ctx.env, ...signedInTo(server) } });
+		expect(await run(hostHarness())).toBe(0);
+		expect(claims(fake)).toHaveLength(1);
+	});
+
 	test("what no Mac could do is refused before one is asked for", async () => {
 		for (const [flags, why] of [
-			[["--dev"], "is relayed"],
-			[["--count", "7"], "--count 6 at most"],
+			[["--app", "--dev"], "is relayed"],
+			[[], "--host installs the app"],
+			[["--app", "--wait", "soon"], "soon"],
 		] as const) {
-			const fake = setupHost(["--host", "cloud", "--app", ...flags]);
+			const fake = setupHost(["--host", "cloud", ...flags]);
 			const server = fakeServer();
 			server.acquire = [macAcquired(200, "online")];
 			Object.assign(ctx, { fetch: server.fetch, env: { ...ctx.env, ...signedInTo(server) } });

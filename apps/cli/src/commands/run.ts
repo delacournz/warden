@@ -170,7 +170,9 @@ async function runOnHost(
 	]);
 	const { platform, args, cmd } = target;
 	const passed = new Set(Object.keys(opts).filter((k) => opts[k as keyof RunOpts] !== undefined));
-	const there = await hostSide(ctx, { name: "run", host, platform, opts, passed, app: args.app }, hostRunDeps(deps));
+	const devices = async () => ok(args.flags.request.count);
+	const input = { name: "run" as const, host, platform, opts, passed, app: args.app, devices };
+	const there = await hostSide(ctx, input, hostRunDeps(deps));
 	if (!there.ok) return there.exit;
 	const { remote } = there;
 	const { count, profile } = args.flags.request;

@@ -57,7 +57,7 @@ export async function claimOnRunner(
 				...(profile !== undefined ? { profile } : {}),
 				...(runtime !== undefined ? { runtime } : {}),
 			}),
-			onWait: (line) => note(ctx, line),
+			onWait: (line, name) => note(ctx, `${name}: ${line}`),
 			replace: replaceMac(ctx),
 			...(pid !== undefined ? { pid } : {}),
 		},

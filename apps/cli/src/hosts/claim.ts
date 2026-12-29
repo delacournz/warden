@@ -73,7 +73,8 @@ export type HostClaimInput = {
 	/** claim flags passed on as typed (`--profile x`, `--count 2`, `--wait 5m`) */
 	remoteArgs: readonly string[];
 	/** each line the host prints while it waits (queue, boot); its JSON answer is held back */
-	onWait?: (line: string) => void;
+	/** a line of the claim's progress, and the host it is about: not `host` once the claim has moved */
+	onWait?: (line: string, host: string) => void;
 	/** an interrupted run: ends the claim's ssh, sends no other, and releases what the host answered with */
 	signal?: AbortSignal;
 	/** the leases just recorded here, before the wait for their devices: a caller that exits mid-wait drops them */
@@ -174,7 +175,8 @@ async function claimWithRetries(
 	deps: HostClaimDeps
 ): ReturnType<typeof wardenJson> {
 	const sleep = deps.sleep ?? ctx.sleep ?? ((ms: number) => Bun.sleep(ms));
-	const onLine = waitLines(input.onWait);
+	const { onWait } = input;
+	const onLine = waitLines(onWait && ((line) => onWait(line, input.host)));
 	for (let attempt = 1; ; attempt++) {
 		const ran = await wardenJson(ctx, host, args, {
 			timeoutMs: 30 * 60_000,
@@ -328,7 +330,10 @@ async function waitForClaimed(
 	await wait(
 		ctx,
 		claimed.map((c) => c.lease),
-		{ ...(input.onWait ? { onWait: input.onWait } : {}), ...(input.signal ? { signal: input.signal } : {}) }
+		{
+			...(input.onWait ? { onWait: (line: string) => input.onWait?.(line, input.host) } : {}),
+			...(input.signal ? { signal: input.signal } : {}),
+		}
 	);
 }
 

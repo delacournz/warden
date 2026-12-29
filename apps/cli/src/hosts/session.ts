@@ -56,12 +56,13 @@ function relayedCountRefusal(host: string, relayed: boolean, count: number): str
 
 /**
  * What no host `auto` or `cloud` picks could do for a run, asked before one is picked: it may be a Mac that has to
- * start first, and that costs money. `forwards`: the run needs a port forward (Metro, `--port`).
+ * start first, and that costs money. `forwards`: the run needs a port forward (Metro, `--port`). `devices`: how many
+ * it claims, once its jobs are known.
  */
-export function pickedHostRefusal(host: string, run: { forwards: boolean; count?: string }): string | undefined {
+export function pickedHostRefusal(host: string, run: { forwards: boolean; devices?: number }): string | undefined {
 	if (!isPickedHost(host)) return undefined;
 	const runner = "a runner of your organization";
-	return run.forwards ? `${runner} ${RELAY_NO_TUNNEL}` : relayedCountRefusal(runner, true, Number(run.count ?? 1));
+	return run.forwards ? `${runner} ${RELAY_NO_TUNNEL}` : relayedCountRefusal(runner, true, run.devices ?? 1);
 }
 
 /**
@@ -295,7 +296,7 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 		ttlMs: args.flags.ttlMs,
 		pid: deps.pid,
 		remoteArgs: hostClaimArgs({ ...o.claim, count: String(args.flags.request.count), priority }),
-		onWait: (line) => ctx.err(ctx.ui.color.dim(`${hostName}: ${line}`)),
+		onWait: (line, name) => ctx.err(ctx.ui.color.dim(`${name}: ${line}`)),
 		...(signal ? { signal } : {}),
 		...(args.flags.label !== undefined ? { label: args.flags.label } : {}),
 		...(o.warm === false ? { warm: false } : {}),

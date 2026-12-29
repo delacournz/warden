@@ -115,6 +115,43 @@ describe("where an iOS claim ends up", () => {
 		});
 	}
 
+	test("a runner a server calls self_hosted is a runner; one of a kind this version does not know is left alone", async () => {
+		const known = setup(["ios", "--host", "auto", "--json"]);
+		known.server.hosts = [runnerRow("mini", { provider: "self_hosted" })];
+		expect(await known.run()).toBe(0);
+		expect(known.dialled).toEqual(["h-mini"]);
+		const newer = setup(["ios", "--host", "auto", "--json"]);
+		newer.server.hosts = [runnerRow("odd", { provider: "something_new" })];
+		newer.server.acquire = [macAcquired(200, "online")];
+		expect(await newer.run()).toBe(0);
+		expect(newer.dialled).toEqual(["h-warden-mac-1"]);
+	});
+
+	test("--remote --view --json on a host: the claim's document is one line and all of stdout, then the viewer", async () => {
+		const s = setup(["ios", "--remote", "--view", "--json"]);
+		s.server.acquire = [macAcquired(200, "online")];
+		const shown: string[] = [];
+		const command = createClaimCommand({
+			view: {
+				config: async () => "lan",
+				live: { ensure: async () => ({ success: false, error: "no viewer in tests" }) },
+				page: async (_ctx, lease) => {
+					shown.push(lease.resource.name);
+					return 0;
+				},
+				release: async (c, lease) => {
+					c.store().deleteLeases([lease.id]);
+					return `released ${lease.id}`;
+				},
+			},
+		});
+		expect(await command.run(s.ctx)).toBe(0);
+		expect(shown).toEqual(["warden-iphone-1"]);
+		const lines = s.ctx.stdout.join("\n").trim().split("\n");
+		expect(lines).toHaveLength(1);
+		expect(JSON.parse(lines[0] ?? "")).toMatchObject({ udids: ["U1"] });
+	});
+
 	test("a listed Warden Mac is never claimed on without asking for one", async () => {
 		const s = setup(["ios", "--host", "auto", "--json"]);
 		s.server.hosts = [macRow("online", 1)];
@@ -369,6 +406,18 @@ describe("a Mac that is going away", () => {
 			expect(s.ctx.db.listLeases()).toHaveLength(1);
 		}
 	});
+});
+
+test("a repeated key whose Mac is about to stop starts no second one, and keeps its lease", async () => {
+	const s = setup(["ios", "--host", "auto", "--json", "--idempotency-key", "k1"]);
+	s.server.acquire = [macAcquired(200, "online"), macAcquired(200, "online", 2)];
+	expect(await s.run()).toBe(0);
+	s.ctx.stdout.splice(0);
+	s.server.hosts = [macRow("draining")];
+	expect(await s.run()).toBe(7);
+	expect(s.failure().message).toContain("is stopping");
+	expect(s.asked()).toHaveLength(1);
+	expect(s.ctx.db.listLeases()).toHaveLength(1);
 });
 
 describe("no Mac to be had", () => {
