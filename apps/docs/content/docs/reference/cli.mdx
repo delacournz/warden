@@ -799,12 +799,12 @@ Signing in to warden cloud, for hosted devices and your organization's runners. 
 
 ### `warden login`
 
-Sign in through the browser: warden prints a code and opens the approval page, then saves the session to `$WARDEN_HOME/auth.json`, readable only by you. With no organization yet, it offers to create one; with several, it asks which is the default and saves each of the others as an account named by its slug.
+Sign in through the browser: warden prints a code and opens the approval page, then saves the session to `$WARDEN_HOME/auth.json`, readable only by you. With no organization yet, it offers to create one; with several, it asks which is the default and saves each of the others as an account named by its slug. With `--json` or no terminal it asks nothing: it creates no organization, and the default is the active one, else the first.
 
 | Flag | |
 |---|---|
 | `--account <name>` | save this login as a named account (default: `default`). Logging in again under the same name replaces that login |
-| `--api-url <url>` | the warden-api to log in to (default: `$WARDEN_API_URL`, else `https://api.warden.co.nz`). It is saved with the account, so later commands need no flag |
+| `--api-url <url>` | the warden-api to log in to (default: `$WARDEN_API_URL`, else `https://api.warden.co.nz`). It is saved with the account, so other commands need no flag; `warden login` itself does not read it, so pass it again when you log in again |
 | `--org <org>` | default organization for this login, slug or id, instead of being asked |
 | `--no-browser` | print the approval link instead of opening it |
 | `--json` | `{ account, apiUrl, user, organization, profiles, machine }`; the code and link go to stderr |
@@ -816,9 +816,9 @@ Which organization hosted devices are billed to. `<org>` is a slug or an id. Eve
 | Command | |
 |---|---|
 | `warden org list` | your organizations; `*` marks the active one. Plain `warden org` does the same |
-| `warden org use <org>` | switch the active organization, and save it with the account |
+| `warden org use <org>` | switch the active organization, and save it with the account. A directory link or `WARDEN_ORG` still wins where one applies |
 | `warden org create [name]` | create an organization; asks for the name and slug at a terminal. `--slug <slug>` sets the slug (it must be free). An account that already has an organization keeps it |
-| `warden org link [org]` | use an organization for a directory; asks which when left out. `--path <dir>` (default: the git top-level, else the current directory) or `--remote` for every checkout of this repository's `origin` |
+| `warden org link [org]` | use an organization for a directory; asks which when left out at a terminal, and fails without one. `--path <dir>` (default: the git top-level, else the current directory) or `--remote` for every checkout of this repository's `origin` |
 | `warden org unlink` | remove that link; takes the same `--path` or `--remote` |
 | `warden org links` | every link; `*` marks the one for this directory |
 
