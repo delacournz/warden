@@ -379,6 +379,14 @@ describe("warden __host-serve: perf sessions are the caller's", () => {
 });
 
 describe("warden __host-serve: the capacity setting of relay channels", () => {
+	test("the runner's own WARDEN_EPHEMERAL reaches every command it serves", async () => {
+		const relayed = setup("warden ls --json", { grant: false });
+		relayed.ctx.argv = ["--relay-owner", '{"machineId":"m9","user":"me@x.nz"}'];
+		relayed.ctx.env.WARDEN_EPHEMERAL = "0";
+		expect(await relayed.run()).toBe(0);
+		expect(relayed.spawned[0]?.env.WARDEN_EPHEMERAL).toBe("0");
+	});
+
 	test("a channel the relay opened runs with WARDEN_CAPACITY=off while admission is switched off, whatever the host's env says", async () => {
 		const relayed = setup("warden claim ios --json", { grant: false });
 		relayed.ctx.argv = ["--relay-owner", '{"machineId":"m9","user":"me@x.nz"}'];

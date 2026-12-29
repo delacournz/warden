@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { bunExec } from "@delacour/warden-core/exec";
 import { fakeExec } from "../testing";
 import {
+	installedEnvironment,
 	installService,
 	parseLaunchctlPrint,
 	SERVICE_LABEL,
@@ -84,6 +86,24 @@ describe("servicePlist", () => {
 			"<key>WARDEN_NPM_REGISTRY</key>\n\t\t<string>https://npm.example.test</string>"
 		);
 		expect(plist("https://me:secret@npm.example.test")).not.toContain("secret");
+	});
+
+	test("carries WARDEN_EPHEMERAL when it is set, since members' commands run with the agent's environment", () => {
+		const s = env();
+		const of = (value?: string) =>
+			servicePlist({ self: SELF, paths: servicePaths(s.env), env: { ...s.env, WARDEN_EPHEMERAL: value } });
+		expect(of("0")).toContain("<key>WARDEN_EPHEMERAL</key>\n\t\t<string>0</string>");
+		expect(of()).not.toContain("WARDEN_EPHEMERAL");
+	});
+
+	test.skipIf(process.platform !== "darwin")("the installed environment is read back, edits included", async () => {
+		const s = env(bunExec);
+		expect(await installedEnvironment(s)).toEqual({});
+		const { plist } = installService({ ...s, env: { ...s.env, WARDEN_EPHEMERAL: "0" } }, SELF);
+		const written = { PATH: "/opt/homebrew/bin:/usr/bin:/bin", WARDEN_HOME: join(s.home, ".warden") };
+		expect(await installedEnvironment(s)).toEqual({ ...written, WARDEN_EPHEMERAL: "0" });
+		await bunExec(["plutil", "-replace", "EnvironmentVariables.WARDEN_EPHEMERAL", "-string", "1", plist]);
+		expect((await installedEnvironment(s)).WARDEN_EPHEMERAL).toBe("1");
 	});
 
 	test("escapes XML and never copies a token from the environment", () => {

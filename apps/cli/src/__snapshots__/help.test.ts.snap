@@ -2172,6 +2172,9 @@ Commands:
   enroll                    on the runner Mac: join an org with a one-time code
                             from the web app, then run the uplink as a
                             LaunchAgent
+  bootstrap                 on a Mac a server started: enroll with the code
+                            piped on stdin, start the uplink service, report how
+                            it went
   unenroll                  on the runner Mac: stop and remove the uplink
                             service, delete the credential and the pin
   service                   on the runner Mac: the uplink LaunchAgent
@@ -2284,6 +2287,16 @@ Options:
                        uplink yourself)
   --json               machine-readable output
   -h, --help           display help for command
+
+$ warden host bootstrap --help
+Usage: warden host bootstrap [options]
+
+on a Mac a server started: enroll with the code piped on stdin, start the uplink
+service, report how it went
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
 
 $ warden host unenroll --help
 Usage: warden host unenroll [options]

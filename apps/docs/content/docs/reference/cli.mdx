@@ -849,6 +849,24 @@ Another Mac's devices, through warden's relay (an organization runner) or over s
 
 On the runner Mac: join an organization with a one-time code (`wre_…`) an owner or admin made in the web app, then run the uplink as a LaunchAgent. The code is read from a hidden prompt, from `--token-file <file>` or from stdin, never as an argument. `--api <url>` (the warden-api that made the code; default `$WARDEN_API_URL`, else the one your `warden login` account uses, else the hosted one; `https://` only, `http://` for localhost; printed on stderr before the code is read), `--no-service` (install no LaunchAgent; run `warden host uplink` yourself), `--json` (`{ hostId, organizationId, apiUrl, relayUrl, tokenFile, verified, service, network, tailscale }`, never the code, the credential or a Tailscale address). Stores the credential in `$WARDEN_HOME/hosts/uplink.token` (0600), then checks that the relay accepts it before starting the service. Refused: nothing is kept and it exits 1. No answer from the relay within 15 seconds, or a dropped connection: the credential is kept, the service starts, a warning is printed and `verified` is `false`. A code made for a Tailscale only runner (`network` is `tailnet`, else `any`) also checks Tailscale on this Mac (`tailscale` is `up`, `down`, `not-installed` or `unknown`, and `null` for `any`): if it is not connected, the Mac is still enrolled, with a warning that nobody can use it until you connect Tailscale. Already enrolled: `warden host unenroll` first. A refused code: check the API named in the error is the one that made it (`--api`), else ask for a new one (codes are single-use and expire after 15 minutes).
 
+### `warden host bootstrap`
+
+For a server that starts a Mac and makes it a runner with nobody at it. Run it as the user whose desktop session is logged in, with `WARDEN_API_URL` set to the warden-api that made the code and the one-time code piped on stdin. It never prompts and refuses a terminal. It enrolls, checks that the relay accepts the credential, then installs and starts the LaunchAgent, which outlives the shell that ran it.
+
+Safe to run again. While the runner is up it changes nothing and leaves the code unspent. A Mac that is enrolled but not running starts with the credential it has, or with the new code when the relay refuses that credential. On a disk used before, run `warden host unenroll` first.
+
+`--json` prints one document, on failure too ([schema](https://warden.co.nz/schemas/warden.host.bootstrap/1.json)): `{ schemaVersion, status: "serving", alreadyEnrolled, hostId, organizationId, service: { label, pid, environment } }`, where `environment` is what the LaunchAgent runs with, or `{ schemaVersion, status, message }`. The code and the credential are never printed.
+
+| Exit | `status` | Meaning |
+|---|---|---|
+| 0 | `serving` | The runner is up. `alreadyEnrolled: true` = the code was not needed |
+| 30 | `code-refused` | No code on stdin, or the API refused it (used, expired, made elsewhere) |
+| 31 | `api-unavailable` | The API did not answer, or failed. Run it again |
+| 32 | `relay-unavailable` | Enrolled, but the relay did not answer, so nothing was started. Run it again |
+| 33 | `relay-refused` | The relay refused the new credential. Nothing is kept: use a new code |
+| 34 | `service-failed` | Enrolled, but the LaunchAgent did not start or stay up. Run it again |
+| 1 | `failed` | Not macOS, stdin is a terminal, `WARDEN_API_URL` missing or not usable |
+
 ### `warden host unenroll`
 
 On the runner Mac: stop and remove the uplink LaunchAgent and delete the credential and the enrollment, on this Mac only. The runner stays listed in the web app until an owner or admin removes it there. Not enrolled: nothing to do, exit 0. `--json`: `{ unenrolled, hostId, stillListed, note }`.

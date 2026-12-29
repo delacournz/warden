@@ -1,0 +1,5 @@
+{
+	"schemaVersion": 1,
+	"status": "service-failed",
+	"message": "the uplink service did not start: launchctl bootstrap failed (exit 5): Domain does not support specified action"
+}
