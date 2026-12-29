@@ -293,12 +293,12 @@ describe("fake relay uploads", () => {
 		const socket = await stalledHost(relay);
 		const runner = { report: async () => `socket paused: ${socket.isPaused()}` };
 		// told to wait by a runner that never reads: it goes no further, and has half a second to read that
-		const stopped = until(() => relay.flowReport().includes("waiting (told 1x)"), 2000).then(() => Bun.sleep(500));
+		const stopped = until(() => relay.flowReport().includes(", waiting (told "), 2000).then(() => Bun.sleep(500));
 		const stuck = allWhole(relay, runner, 1, 64, stopped);
 		const report = await stuck.then(() => "arrived", String);
 		expect(report).toContain("the uploads stopped");
 		expect(report).toMatch(/relay: [1-9]\d* bytes queued for the runner/);
-		expect(report).toMatch(/channel 1: [1-9]\d* bytes to the runner, 0 to the caller, waiting \(told 1x\), open/);
+		expect(report).toMatch(/channel 1: [1-9]\d* bytes to the runner, 0 to the caller, waiting \(told \d+x\), open/);
 		expect(report).toContain("runner: socket paused: true");
 		expect(report).toMatch(/upload 1: running; read \d+ MiB, \d+ bytes unsent, last flow \{"t":"flow","send":false\}/);
 	}, 30_000);
@@ -443,13 +443,15 @@ describe("fake relay uploads", () => {
 		expect(killed).toBe(false);
 	}, 30_000);
 
-	test("a dialer that ignores flow is told once, then fails with the reason, never with a hole", async () => {
+	test("a dialer that ignores flow is told, not once per frame, then fails with the reason, never with a hole", async () => {
 		const relay = relayOf();
 		await stalledHost(relay);
 		const got = deafUpload(relay, 64);
 		await until(() => got.some((m) => m.includes('"error"')));
-		const frames = got.map((m) => decodeControl(m));
-		expect(frames.filter((f) => f?.t === "flow")).toEqual([{ t: "flow", send: false }]);
+		const sends = got.map((m) => decodeControl(m)).flatMap((f) => (f?.t === "flow" ? [f.send] : []));
+		// a stalled runner's socket can still take a little: that may let the dialer go on once, before it is told again
+		expect(sends).toEqual(sends.map((_, i) => i % 2 === 1));
+		expect(sends.at(-1)).toBe(false);
 		expect(got.join("")).toContain("a frame to the runner would have been dropped");
 	}, 30_000);
 });
