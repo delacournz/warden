@@ -11,6 +11,7 @@ import { BOOTSTRAP_EXIT } from "./bootstrap";
 import { readEnrollment, uplinkTokenPath } from "./enroll-store";
 import { SERVICE_LABEL, servicePaths } from "./service";
 import type { Connect, UplinkSocket } from "./uplink";
+import { uplinkHost } from "./uplink-run";
 
 const CODE = "wre_Q2xhdWRlRW5yb2xtZW50Q29kZQ";
 const SECOND_CODE = "wre_c2Vjb25kRW5yb2xtZW50Q29kZQ";
@@ -35,6 +36,8 @@ type Machine = {
 	loaded: boolean;
 	/** the agent's process ends at once, with this code */
 	diesWith?: number;
+	/** the loaded agent's process ended with this code and launchd left it so; loading it again starts a new one */
+	ended?: number;
 	/** `launchctl bootstrap` always fails like this */
 	bootstrapFails?: string;
 	exec: string[][];
@@ -76,6 +79,7 @@ function launchctl(m: Machine, argv: readonly string[]) {
 			if (m.bootstrapFails !== undefined) return { ...ok, exitCode: 5, stderr: m.bootstrapFails };
 			if (m.loaded) return { ...ok, exitCode: 5, stderr: "Bootstrap failed: 5: Input/output error" };
 			m.loaded = true;
+			m.ended = undefined;
 			return ok;
 		case "bootout":
 			if (!m.loaded) return { ...ok, exitCode: 3, stderr: "No such process" };
@@ -83,8 +87,8 @@ function launchctl(m: Machine, argv: readonly string[]) {
 			return ok;
 		case "print":
 			if (!m.loaded) return { ...ok, exitCode: 113 };
-			if (m.diesWith !== undefined) {
-				return { ...ok, stdout: `\tstate = not running\n\tlast exit code = ${m.diesWith}\n` };
+			if ((m.diesWith ?? m.ended) !== undefined) {
+				return { ...ok, stdout: `\tstate = not running\n\tlast exit code = ${m.diesWith ?? m.ended}\n` };
 			}
 			return { ...ok, stdout: "\tstate = running\n\tpid = 77\n" };
 		default:
@@ -321,6 +325,65 @@ describe("warden host bootstrap", () => {
 			m.relay = () => "policy";
 			expect(docOf(await run(m, { stdin: SECOND_CODE }))).toMatchObject({ status: "serving", alreadyEnrolled: false });
 			expect(m.requests).toHaveLength(2);
+		});
+	});
+
+	describe("an agent left on a saved disk, its credential no longer good", () => {
+		/** The agent's own command (`host uplink`) against a relay that closes every uplink with `code`. */
+		async function refusedAgent(code: number) {
+			let dials = 0;
+			const closing = Bun.serve({
+				port: 0,
+				fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response(null, { status: 400 })),
+				websocket: {
+					open: (ws) => {
+						dials++;
+						ws.close(code, "");
+					},
+					message: () => {},
+				},
+			});
+			const m = machine({
+				api: [
+					{ status: 200, body: { ...REPLY, relayUrl: `ws://127.0.0.1:${closing.port}` } },
+					{ status: 200, body: { ...REPLY, credential: SECOND_CREDENTIAL } },
+				],
+			});
+			expect((await run(m)).exitCode).toBe(0);
+			try {
+				const exitCode = await uplinkHost(m.ctx, { tokenFile: uplinkTokenPath(m.ctx.env) });
+				// launchd keeps the job loaded and does not start it again
+				m.ended = exitCode;
+				return { m, exitCode, dials };
+			} finally {
+				await closing.stop(true);
+			}
+		}
+
+		for (const code of [4401, 4403]) {
+			test(`${code}: it dials once and exits 0, which launchd does not restart; the next bootstrap takes the new code`, async () => {
+				const { m, exitCode, dials } = await refusedAgent(code);
+				expect({ exitCode, dials }).toEqual({ exitCode: 0, dials: 1 });
+				expect(readFileSync(plistOf(m), "utf8")).toMatch(/<key>SuccessfulExit<\/key>\s*<false\/>/);
+
+				m.relay = (credential) => (credential === CREDENTIAL ? code : "policy");
+				const ran = await run(m, { stdin: SECOND_CODE });
+				expect(ran.exitCode).toBe(0);
+				expect(docOf(ran)).toMatchObject({ status: "serving", alreadyEnrolled: false });
+				expect(readFileSync(uplinkTokenPath(m.ctx.env), "utf8").trim()).toBe(SECOND_CREDENTIAL);
+			});
+		}
+
+		test("host unenroll removes it all, and a bootstrap after that starts fresh", async () => {
+			const { m } = await refusedAgent(4403);
+			const unenrolled = await run(m, { argv: ["unenroll", "--json"], stdin: "" });
+			expect(unenrolled.exitCode).toBe(0);
+			expect([m.loaded, existsSync(plistOf(m)), existsSync(uplinkTokenPath(m.ctx.env))]).toEqual([false, false, false]);
+			expect(readEnrollment(m.ctx)).toBeUndefined();
+
+			const ran = await run(m, { stdin: SECOND_CODE });
+			expect(docOf(ran)).toMatchObject({ status: "serving", alreadyEnrolled: false });
+			expect(readFileSync(uplinkTokenPath(m.ctx.env), "utf8").trim()).toBe(SECOND_CREDENTIAL);
 		});
 	});
 
