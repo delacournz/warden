@@ -45,13 +45,14 @@ Suite settings are defaults. A flag passed on the command line wins.
 
 **Exit codes:** `0` every required spec passed (or nothing affected, or dry-run, or `--build-only` built / found the app). `1` the gate failed, the `--build-only` build failed, or an error. `130` interrupted.
 
-### On a host (`--host <name|auto>`)
+### On a host (`--host <name|auto|cloud>`)
 
 `warden e2e <suite> --host mini [--count N]` claims the devices with the host's warden (an iOS device is waited for until it answers, up to 4 min: hosts.md "Claim on a host"), builds the app here, sends and installs it on each, runs the specs here against each device's driver on the host, and releases there and here. The batch dir, `results.jsonl` and `e2e-report.json` are written here as for a local run (`failure.png`, `screen-at-failure.txt`, `native.log` and iOS `.ips` crash reports come from the host's device, which reads the log itself; a host with an older warden leaves a one-line `native.log` saying so).
 
 | | |
 |---|---|
 | Takes | `--count`, `--profile`, `--runtime`, `--max`, `--wait` / `--no-wait`, `--priority`, `--ttl`, `--label` (the claim), `--kind simulator` (default) / `release`, `--retry`, `--passes`, `--job-timeout`, `--specs` / `--all` / the diff, `--no-shutdown`, `--json` / `--json-lines` / `--report` |
+| `auto` / `cloud` | a runner of the organization, else (`cloud`: always) a Warden Mac, which may have to start: `--wait` caps that too, billed per minute (hosts.md "Warden Macs"). What no runner could do (Metro, over 6 devices) is refused before one starts |
 | Needs | an app to install: the suite's `app`, or `--app` |
 | Refused (exit 1, before any claim) | `--dev` / `--kind dev` / Metro (relayed host: the `dev --host` tunnel line), `--perf`, `--record`, `--port`, `--serve`, `--physical` / `--serial` / `--udid`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--a11y`, `--keychain-acl`, `--install-mode` / `--reset-keychain` / `--clean`, `--build-only`, `devices` legs; a suite with `setup`, `serve`, `ports`, `physical`, `biometrics`, `camera`, `conditions`, `a11y`, `keychainAcl` (iOS; not with `--no-keychain-acl`), `app.installMode` or `app.resetKeychain` |
 | Skipped | the suite's `slim` (one note), driver warm-up, `headless` |
@@ -59,7 +60,7 @@ Suite settings are defaults. A flag passed on the command line wins.
 | Relayed host | `--count` 6 at most (the relay allows 8 channels per person per runner; each device holds one) |
 | End | a pass shuts the devices down on the host (as locally: `--no-shutdown`, suite `shutdown`, CI keep them up); a failure, Ctrl-C (exit 130) or a failed install releases them and leaves them booted. Host unreachable at release: a note, and the host frees them within its TTL (90 s). Ctrl-C / SIGTERM during the claim sends no other claim and exits 130; a lease the host made anyway expires within the TTL |
 
-### `run` / `batch` on a host (`--host <name|auto>`)
+### `run` / `batch` on a host (`--host <name|auto|cloud>`)
 
 `warden batch ios --host mini --count 2 --jobs a,b -- ./job.sh {job} {udid}` and `warden run ios --host mini --count 2 -- ./script.sh`: the devices are claimed with the host's warden (iOS waited for, as above; `WARDEN_HOST_WARM=0` skips it), the command runs **here**, and both sides are released when it ends, fails or is interrupted (Ctrl-C during the claim or wait, or a `batch`, exits 130). No `simctl` / `adb` runs here for those devices.
 
