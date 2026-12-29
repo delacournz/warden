@@ -1,7 +1,7 @@
 {
 	"name": "@delacour/warden-orca-plugin",
 	"version": "0.1.0",
-	"description": "Orca plugin: the devices this workspace's agents lease, opened in Orca's emulator tab",
+	"description": "Orca plugin: this workspace's leased devices, started and opened in Orca's Mobile Emulator tab",
 	"type": "module",
 	"private": true,
 	"scripts": {

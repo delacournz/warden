@@ -10,6 +10,8 @@ const MISSING_MS = 30_000;
 
 export type LeaseReader = {
 	read(options: { fresh: boolean }): AsyncResult<AgentLease[], ListProblem>;
+	/** The warden that `read` uses, looked for when there is none yet. */
+	warden(): AsyncResult<Warden>;
 	/** Forgets which warden was found and its last answer. */
 	reset(): void;
 };
@@ -23,15 +25,18 @@ export function createLeaseReader(deps: {
 	let search: Search | undefined;
 	let last: { answer: AsyncResult<AgentLease[], ListProblem>; settledAt?: number } | undefined;
 
-	async function run(): AsyncResult<AgentLease[], ListProblem> {
+	async function locate(): Promise<{ current: Search; found: Result<Warden> }> {
 		if (search?.missedAt !== undefined && deps.now() - search.missedAt >= MISSING_MS) search = undefined;
 		const current: Search = search ?? { found: deps.find() };
 		search = current;
 		const found = await current.found;
-		if (!found.success) {
-			current.missedAt ??= deps.now();
-			return { success: false, error: { code: "no-warden" } };
-		}
+		if (!found.success) current.missedAt ??= deps.now();
+		return { current, found };
+	}
+
+	async function run(): AsyncResult<AgentLease[], ListProblem> {
+		const { current, found } = await locate();
+		if (!found.success) return { success: false, error: { code: "no-warden" } };
 		const listed: Result<AgentLease[]> = await deps.list(found.data);
 		if (listed.success) return ok(listed.data);
 		if (search === current) search = undefined;
@@ -48,6 +53,7 @@ export function createLeaseReader(deps: {
 				entry.settledAt = deps.now();
 			});
 		},
+		warden: async () => (await locate()).found,
 		reset() {
 			search = undefined;
 			last = undefined;

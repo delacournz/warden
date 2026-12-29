@@ -9,16 +9,22 @@ const BUNDLED = "/Applications/Orca.app/Contents/Resources/bin/orca";
 const ATTACH_TIMEOUT_MS = 60_000;
 const TIMEOUT_MS = 15_000;
 
-export type TabTarget = { deviceId: string; workspacePath: string };
+/** A workspace as Orca's plugin API gives it: its id, and its folder. */
+export type TabWorkspace = { workspaceId: string; workspacePath: string };
+export type TabTarget = TabWorkspace & { deviceId: string };
 /** `unanswered`: Orca was asked and gave no answer. It does not cancel an attach, so the device can still show up. */
 export type AttachResult = { success: true; data: null } | { success: false; error: DeviceError; unanswered: boolean };
 
-/** `orca emulator`, limited to what this plugin may do: no `--focus`, and never `shutdown`. */
+/** `orca emulator`, limited to what this plugin may do: never `shutdown`. */
 export type OrcaCli = {
-	attach(target: TabTarget): Promise<AttachResult>;
+	/**
+	 * `focus` brings the Mobile Emulator tab to the front of its workspace: only for a click. Orca never switches
+	 * workspace or raises its window for it. A device that is attached already is only shown.
+	 */
+	attach(target: TabTarget, options: { focus: boolean }): Promise<AttachResult>;
 	/** Stops Orca's helper for the device. The device stays booted; one that is not attached, or gone, is fine. */
 	detach(target: TabTarget): AsyncResult<null, DeviceError>;
-	attachedDevices(workspacePath: string): AsyncResult<string[], DeviceError>;
+	attachedDevices(workspace: TabWorkspace): AsyncResult<string[], DeviceError>;
 };
 
 export function findOrca(deps: {
@@ -82,17 +88,22 @@ export function createOrcaCli(deps: {
 
 	const done = (result: { success: true } | Failure) =>
 		result.success ? ok(null) : { success: false as const, error: result.error };
-	const at = (workspacePath: string) => ["--worktree", `path:${workspacePath}`];
+	/** Orca's own ids are selectors; no path finds a folder workspace. A raw id embeds the path, which does the same. */
+	const at = ({ workspaceId, workspacePath }: TabWorkspace) => [
+		"--worktree",
+		/^(identity|folder):/.test(workspaceId) ? workspaceId : `path:${workspacePath}`,
+	];
 
 	return {
-		attach: async ({ deviceId, workspacePath }) => {
-			const result = await run(["attach", deviceId, ...at(workspacePath)], attachSchema, ATTACH_TIMEOUT_MS);
+		attach: async (target, { focus }) => {
+			const args = ["attach", target.deviceId, ...at(target), ...(focus ? ["--focus"] : [])];
+			const result = await run(args, attachSchema, ATTACH_TIMEOUT_MS);
 			return result.success ? ok(null) : { success: false, error: result.error, unanswered: result.unanswered };
 		},
-		detach: async ({ deviceId, workspacePath }) =>
-			done(await run(["kill", "--device", deviceId, ...at(workspacePath)], okSchema, TIMEOUT_MS)),
-		attachedDevices: async (workspacePath) => {
-			const listed = await run(["list", ...at(workspacePath)], listSchema, TIMEOUT_MS);
+		detach: async (target) =>
+			done(await run(["kill", "--device", target.deviceId, ...at(target)], okSchema, TIMEOUT_MS)),
+		attachedDevices: async (workspace) => {
+			const listed = await run(["list", ...at(workspace)], listSchema, TIMEOUT_MS);
 			if (listed.success) return ok(listed.data.result.sessions.map((session) => session.deviceUdid));
 			if (listed.orcaCode === "selector_not_found") return ok([]);
 			return { success: false, error: listed.error };

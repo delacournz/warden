@@ -1,16 +1,29 @@
+import { randomBytes } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { ok } from "@delacour/warden-types/result";
+import { type AsyncResult, ok } from "@delacour/warden-types/result";
 import { z } from "zod";
-import { nodeExec as exec } from "../exec";
+import { nodeExec as exec, withDirOf } from "../exec";
 import type { JsonValue, OrcaWorker } from "../orca-api";
-import { CHANGED_EVENT, type CloseResult, type OpenResult, REQUESTS, type Snapshot } from "../protocol";
+import {
+	CHANGED_EVENT,
+	type CloseResult,
+	type DeviceInput,
+	type OpenResult,
+	REQUESTS,
+	type Snapshot,
+	type StartInput,
+	type StartResult,
+} from "../protocol";
+import { runClaim } from "./claim-runner";
 import { readTabInput } from "./device-hub";
 import { createDevices, type DevicesDeps, type Workspace } from "./devices";
-import { findWarden } from "./find-warden";
+import { findWarden, type Warden } from "./find-warden";
 import { createLeaseReader } from "./lease-reader";
-import { childEnv, listLeases } from "./leases";
+import { childEnv, listLeases, type PidAlive } from "./leases";
 import { createOrcaCli, findOrca } from "./orca-cli";
+import { portRefused, readRunning } from "./running";
 import { parseSavedState } from "./saved-state";
+import { claimEnv, heartbeat, queuePlace, releaseAndShutDown } from "./warden-commands";
 
 /** While a device is open its lease is checked this often, so a released one leaves the tab within seconds. */
 const WATCH_MS = 1_000;
@@ -28,6 +41,7 @@ type Settings = z.infer<typeof settingsSchema>;
 
 const snapshotInput = z.object({ workspaceId: z.string().optional() }).catch({});
 const deviceInput = z.object({ workspaceId: z.string(), leaseId: z.string() });
+const startInput = z.object({ workspaceId: z.string(), platform: z.enum(["ios", "android"]) });
 const badInput = {
 	success: false,
 	error: { code: "unavailable", message: "The panel sent a request this version cannot read. Reload the panel." },
@@ -44,6 +58,13 @@ function attempt<T>(run: () => T): T | undefined {
 }
 const isFile = (path: string) => attempt(() => statSync(path).isFile()) ?? false;
 const realpath = (path: string) => attempt(() => realpathSync(path)) ?? path;
+const pidAlive: PidAlive = (pid) => {
+	try {
+		return process.kill(pid, 0);
+	} catch (error) {
+		return error instanceof Error && "code" in error && error.code === "EPERM";
+	}
+};
 const readFile = (path: string) => attempt(() => readFileSync(path, "utf8"));
 
 let stop: () => Promise<void> = async () => undefined;
@@ -56,7 +77,7 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 	const leases = createLeaseReader({
 		now: Date.now,
 		find: () => findWarden({ env: env(), exec, isFile, readFile, configured: settings.wardenPath }),
-		list: (warden) => listLeases({ exec, env: env() }, warden),
+		list: (warden) => listLeases({ exec, env: env(), pidAlive }, warden),
 	});
 
 	const workspaces: DevicesDeps["workspaces"] = async () => {
@@ -78,6 +99,20 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 		return agents.flatMap(({ sessionId }) => (sessionId ? [sessionId] : []));
 	};
 
+	/** Runs one of warden's commands with the warden that lists the leases. */
+	async function withWarden<T>(
+		run: (deps: { exec: typeof exec; env: ReturnType<typeof env> }, warden: Warden) => Promise<T>
+	) {
+		const warden = await leases.warden();
+		return warden.success ? ok(await run({ exec, env: env() }, warden.data)) : warden;
+	}
+	const flat = async <T>(result: AsyncResult<Awaited<AsyncResult<T>>>): AsyncResult<T> => {
+		const outer = await result;
+		return outer.success ? outer.data : outer;
+	};
+
+	const focusedId = async () => (await orca.host.call("workspace.readContext", {}))?.workspaceId;
+
 	const devices = createDevices({
 		now: Date.now,
 		workspaces,
@@ -90,6 +125,27 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 			orca: () => findOrca({ env: process.env, isFile, configured: settings.orcaPath }),
 		}),
 		readInput: (lease) => readTabInput({ exec, env: process.env }, lease),
+		running: (asked) => readRunning({ exec, env: process.env, refused: portRefused }, asked),
+		startable: process.platform === "darwin" ? ["ios", "android"] : ["android"],
+		focusedWorkspace: focusedId,
+		newLabel: () => `orca-${randomBytes(4).toString("hex")}`,
+		claim: ({ workspace, platform, label }, sessionId) =>
+			withWarden(async ({ env: base }, { argv }) =>
+				runClaim({
+					warden: argv,
+					platform,
+					label,
+					cwd: workspace.path,
+					env: claimEnv(withDirOf(base, argv[0]), sessionId),
+				})
+			),
+		queuePlace: async (label) => {
+			const place = await withWarden((run, warden) => queuePlace(run, warden, label));
+			return place.success ? place.data : undefined;
+		},
+		pidAlive,
+		heartbeat: (leaseId) => flat(withWarden((run, warden) => heartbeat(run, warden, leaseId))),
+		release: (leaseId) => flat(withWarden((run, warden) => releaseAndShutDown(run, warden, leaseId))),
 		load: async () => parseSavedState(await orca.storage.get(STATE_KEY)),
 		save: (state) => orca.storage.set(STATE_KEY, state),
 		onChange: () => {
@@ -98,8 +154,6 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 		},
 		log: orca.log,
 	});
-
-	const focusedId = async () => (await orca.host.call("workspace.readContext", {}))?.workspaceId;
 
 	let shown: number | undefined;
 	async function showCount(snapshot: Snapshot): Promise<void> {
@@ -144,13 +198,17 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 		if ((workspaceId ?? focused) === focused) await guard(showCount(snapshot));
 		return snapshot;
 	});
-	const onDevice = <T>(name: string, run: (input: z.infer<typeof deviceInput>) => Promise<T>) =>
+	const handle = <I, T>(name: string, schema: z.ZodType<I>, run: (input: I) => Promise<T>) =>
 		orca.panels.handle(name, (input: JsonValue | undefined): Promise<T> | typeof badInput => {
-			const parsed = deviceInput.safeParse(input);
+			const parsed = schema.safeParse(input);
 			return parsed.success ? run(parsed.data) : badInput;
 		});
-	onDevice<OpenResult>(REQUESTS.open, devices.open);
-	onDevice<CloseResult>(REQUESTS.close, devices.close);
+	handle<DeviceInput, OpenResult>(REQUESTS.open, deviceInput, devices.open);
+	handle<DeviceInput, CloseResult>(REQUESTS.close, deviceInput, devices.close);
+	handle<DeviceInput, CloseResult>(REQUESTS.stop, deviceInput, devices.stop);
+	handle<StartInput, StartResult>(REQUESTS.start, startInput, devices.start);
+	handle<StartInput, StartResult>(REQUESTS.cancel, startInput, devices.cancelStart);
+	handle<StartInput, StartResult>(REQUESTS.dismiss, startInput, devices.dismissStart);
 
 	orca.events.on("workspace.changed", () => void guard(refreshCount()));
 	orca.settings.onDidChange(() => {
@@ -174,7 +232,8 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 
 /**
  * Orca stops a worker when the plugin is disabled, reloaded, restarted or removed, and may start no other: a device
- * left attached would outlive its lease. A crashed worker is started again and picks its devices up from storage.
+ * left attached would outlive its lease. It gets two seconds, so a start is only told to undo itself, and does that in
+ * a process of its own. A crashed worker is started again and picks its devices up from storage.
  */
 export function deactivate(): Promise<void> {
 	return stop();

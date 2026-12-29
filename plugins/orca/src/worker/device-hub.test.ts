@@ -13,9 +13,13 @@ test("Device Hub holds the simulator's input", async () => {
 	expect(calls).toEqual([`xcrun simctl spawn UDID-1 notifyutil -g ${KEY}`]);
 });
 
-test("clear, or unknown (an older Xcode), counts as ready, as in Orca", async () => {
+test("clear, or a key this Xcode does not know, is ready", async () => {
 	expect(await read({ stdout: `${KEY} 0\n` })).toBe("ready");
-	expect(await read({ code: 1 })).toBe("ready");
+	expect(await read({ stdout: "" })).toBe("ready");
+});
+
+test("no answer is not an answer: a busy Mac must not read as ready", async () => {
+	expect(await read({ code: 124 })).toBeUndefined();
 });
 
 test("Android has no Device Hub and is not asked", async () => {

@@ -1,5 +1,12 @@
 import type { JsonValue, OrcaFrame } from "../orca-api";
-import { CHANGED_EVENT, type CloseResult, type OpenResult, REQUESTS, type Snapshot } from "../protocol";
+import {
+	CHANGED_EVENT,
+	type CloseResult,
+	type OpenResult,
+	REQUESTS,
+	type Snapshot,
+	type StartResult,
+} from "../protocol";
 import { createPanel } from "./render";
 import { type ActionKind, type Busy, errorsAfter, toView } from "./view-model";
 
@@ -12,7 +19,7 @@ const ACTION_TIMEOUT_MS = 90_000;
 
 const root = document.getElementById("root");
 const spoken = document.getElementById("spoken");
-const show = root && spoken ? createPanel({ root, spoken }, (kind, leaseId) => void act(kind, leaseId)) : undefined;
+const show = root && spoken ? createPanel({ root, spoken }, (kind, target) => void act(kind, target)) : undefined;
 let workspaceId: string | undefined;
 let snapshot: Snapshot | undefined;
 let busy: Busy | undefined;
@@ -42,20 +49,33 @@ async function refresh(): Promise<void> {
 	draw();
 }
 
-async function act(kind: ActionKind, leaseId: string): Promise<void> {
+/** The request behind a button, and what names its device or start. */
+const REQUEST_OF: Record<ActionKind, { name: string; field: "leaseId" | "platform" }> = {
+	open: { name: REQUESTS.open, field: "leaseId" },
+	show: { name: REQUESTS.open, field: "leaseId" },
+	close: { name: REQUESTS.close, field: "leaseId" },
+	stop: { name: REQUESTS.stop, field: "leaseId" },
+	start: { name: REQUESTS.start, field: "platform" },
+	cancel: { name: REQUESTS.cancel, field: "platform" },
+	dismiss: { name: REQUESTS.dismiss, field: "platform" },
+};
+
+async function act(kind: ActionKind, target: string): Promise<void> {
 	if (busy || snapshot?.kind !== "ready") return;
-	const input = { leaseId, workspaceId: snapshot.workspaceId };
-	busy = { kind, leaseId };
+	const { name, field } = REQUEST_OF[kind];
+	const input = { [field]: target, workspaceId: snapshot.workspaceId };
+	busy = { kind, target };
 	errors = {};
 	draw();
 	try {
-		const result = await ask<OpenResult | CloseResult>(REQUESTS[kind], input, ACTION_TIMEOUT_MS);
-		if (!result.success) errors = { [leaseId]: result.error.message };
+		const result = await ask<OpenResult | CloseResult | StartResult>(name, input, ACTION_TIMEOUT_MS);
+		if (!result.success) errors = { [target]: result.error.message };
 	} catch (error) {
-		errors = { [leaseId]: messageOf(error) };
+		errors = { [target]: messageOf(error) };
 	}
-	busy = undefined;
+	// Still busy until the answer shows: the button that was pressed must not come back for a moment.
 	await refresh();
+	busy = undefined;
 	draw();
 }
 
