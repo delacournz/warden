@@ -43,6 +43,9 @@ With `--json`, stdout holds exactly one JSON document, success or failure, and e
 | native CPU / hangs / leaks | `warden perf native --duration 10s` |
 | the boot queue and host budget | `warden capacity` · `warden queue` |
 | a device on your organization's runner Mac | `warden claim ios --host auto` · `warden host ls` ([guide](/docs/sims/hosts)) |
+| sign in to warden cloud | `warden login` ([guide](/docs/sims/remote#log-in)) |
+| which account and organization this directory uses | `warden whoami` · `warden account` |
+| switch organization | `warden org use <org>` · `warden org link <org>` |
 | make this Mac a runner | `warden host enroll` (a code from the web app) |
 | a dev client per worktree | `warden dev` ([guide](/docs/sims/dev)) |
 | set an Expo app up for warden | `warden init` |
@@ -790,6 +793,53 @@ warden perf tools install trace-processor [--yes] [--json]
 ```
 
 Downloads the pinned Perfetto `trace_processor_shell` (about 14 MB; sha256-verified, installed atomically) into `$WARDEN_HOME/tools/`. On a terminal it asks first; without a terminal it fails with `tool_missing` (exit 3) unless `--yes` is given. A progress bar (bytes, percent, MB/s) is drawn on stderr only, so `--json` stdout stays one document. Re-running reports `already installed`.
+
+## Account and organizations
+
+Signing in to warden cloud, for hosted devices and your organization's runners. The guide is [Remote devices](/docs/sims/remote).
+
+### `warden login`
+
+Sign in through the browser: warden prints a code and opens the approval page, then saves the session to `$WARDEN_HOME/auth.json`, readable only by you. With no organization yet, it offers to create one; with several, it asks which is the default and saves each of the others as an account named by its slug. With `--json` or no terminal it asks nothing: it creates no organization, and the default is the active one, else the first.
+
+| Flag | |
+|---|---|
+| `--account <name>` | save this login as a named account (default: `default`). Logging in again under the same name replaces that login |
+| `--api-url <url>` | the warden-api to log in to (default: `$WARDEN_API_URL`, else `https://api.warden.co.nz`). It is saved with the account, so other commands need no flag; `warden login` itself does not read it, so pass it again when you log in again |
+| `--org <org>` | default organization for this login, slug or id, instead of being asked |
+| `--no-browser` | print the approval link instead of opening it |
+| `--json` | `{ account, apiUrl, user, organization, profiles, machine }`; the code and link go to stderr |
+
+### `warden logout`
+
+Forget a saved login and end its session on the server. With no flag it is the account this directory uses. `--account <name>` picks another and `--all` is every account; pass one or the other, not both. Accounts saved by one `warden login` share a session, so it is ended only when the last of them goes. If the server cannot be reached, the login is still forgotten here and the output says the session was not ended. Nothing to log out of: exit 0. `--json`: `{ loggedOut, revoked, kept, accounts }`; `kept` is `true` when another account still uses the session.
+
+### `warden whoami`
+
+The account this directory uses and why (a link, `WARDEN_ACCOUNT` or the default), its organization, whether hosted devices are ready for it, the prepaid balance and trial, and the warden-api it talks to. It asks the server, so it exits 1 when you are not logged in, the session has expired or the server cannot be reached. A balance that cannot be read is left out (`billing` is `null` with `--json`).
+
+### `warden account`
+
+The logins saved on this machine. Every subcommand takes `--json`.
+
+| Command | |
+|---|---|
+| `warden account list` | every saved account with its email, number of directory links and warden-api; `*` marks the default, `>` the one this directory uses. Plain `warden account` does the same |
+| `warden account default <name>` | make an account the default, used where no link or `WARDEN_ACCOUNT` applies |
+| `warden account rm <name>` | the same as `warden logout --account <name>`. Removing the default makes the first one left, by name, the default |
+
+### `warden org`
+
+Which organization hosted devices are billed to. `<org>` is a slug or an id. Every subcommand takes `--json`; `list`, `use`, `create` and `link` also take `--account <name>` (default: the account this directory uses).
+
+| Command | |
+|---|---|
+| `warden org list` | your organizations; `*` marks the active one. Plain `warden org` does the same |
+| `warden org use <org>` | switch the active organization, and save it with the account. A directory link or `WARDEN_ORG` still wins where one applies |
+| `warden org create [name]` | create an organization; asks for the name and slug at a terminal. `--slug <slug>` sets the slug (it must be free). An account that already has an organization keeps it |
+| `warden org link [org]` | use an organization for a directory; asks which when left out at a terminal, and fails without one. `--path <dir>` (default: the git top-level, else the current directory) or `--remote` for every checkout of this repository's `origin` |
+| `warden org unlink` | remove that link; takes the same `--path` or `--remote` |
+| `warden org links` | every link; `*` marks the one for this directory |
 
 ## Hosts and runners
 
