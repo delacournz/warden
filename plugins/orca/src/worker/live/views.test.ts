@@ -183,7 +183,7 @@ test("the end of the stream answers the hold under way, or the next one", async 
 		[{ t: "end", reason: "superseded" }, { kind: "superseded" }],
 		[
 			{ t: "end", reason: "source-failed", message: "gone" },
-			{ kind: "failed", message: "gone" },
+			{ kind: "failed", message: expect.stringContaining("shutting down, or another viewer") },
 		],
 	] as const;
 	for (const [message, expected] of ends) {

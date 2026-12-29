@@ -130,6 +130,19 @@ test("a hold refused for the rate is asked again, any other failure ends the vie
 	expect(kind()).toBe("failed");
 });
 
+test("a view that stopped says so once its lease is gone; a running one hears that from its stream", async () => {
+	const { live, answer, states, kind } = setup();
+	live.start(TARGET);
+	await settle();
+	live.leased([]);
+	expect(kind()).toBe("live");
+	await answer({ kind: "failed", message: "the device went away" });
+	live.leased(["l_1", "l_2"]);
+	expect(kind()).toBe("failed");
+	live.leased(["l_2"]);
+	expect(states.at(-1)).toEqual({ kind: "ended", target: TARGET, reason: "released" });
+});
+
 test("only the current stream's pictures are shown, and the first of a stream start a new player", async () => {
 	const { live, units, refused } = setup();
 	live.start(TARGET);

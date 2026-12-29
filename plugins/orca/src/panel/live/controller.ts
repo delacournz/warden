@@ -35,6 +35,8 @@ export type LiveController = {
 	again(): void;
 	/** Back to the list. */
 	stop(): void;
+	/** The leases this workspace has now, as the list reads them. */
+	leased(leaseIds: readonly string[]): void;
 	frames(post: FramesPost): void;
 	send(frame: InputFrame): void;
 	ask(what: LiveAskInput["what"]): void;
@@ -178,6 +180,12 @@ export function createLiveController(deps: LiveDeps): LiveController {
 			if (viewId) tell(LIVE.close, { viewId });
 			leave();
 			if (state.kind !== "off") show({ kind: "off" });
+		},
+		leased(leaseIds) {
+			// A device shut down on release goes before its lease does, so its stream only knows that it broke.
+			if (state.kind !== "failed" && state.kind !== "superseded" && state.kind !== "paused") return;
+			if (leaseIds.includes(state.target.leaseId)) return;
+			show({ kind: "ended", target: state.target, reason: "released" });
 		},
 		frames(post) {
 			if (post.viewId !== viewId) return;

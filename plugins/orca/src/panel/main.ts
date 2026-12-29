@@ -44,6 +44,7 @@ async function refresh(): Promise<void> {
 	if (current !== latest) return;
 	errors = errorsAfter(errors, snapshot, next);
 	snapshot = next;
+	if (next.kind === "ready") live?.leased(next.devices.map(({ leaseId }) => leaseId));
 	draw();
 }
 

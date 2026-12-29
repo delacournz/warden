@@ -7,7 +7,7 @@ import { createTouch, type Placement, placementOf } from "@delacour/warden-embed
 import { createTurn } from "@delacour/warden-embed/view/turn";
 import { FRAMES_EVENT, type FramesPost } from "../../live-protocol";
 import type { OrcaFrame } from "../../orca-api";
-import { createLiveController, type LiveState, type LiveTarget } from "./controller";
+import { createLiveController, type LiveController, type LiveState } from "./controller";
 import { createWheel } from "./wheel";
 import { type LiveAction, wordsFor } from "./words";
 
@@ -40,7 +40,7 @@ const UNSEEN_MS = 1_500;
 /** A look at which way the app draws takes most of a second, so the pointer's arrival starts one. */
 const LOOK_AGAIN_MS = 3_000;
 
-export type LiveScreen = { start(target: LiveTarget): void; stop(): void };
+export type LiveScreen = Pick<LiveController, "start" | "stop" | "leased">;
 
 /** The live view in place of the list: the picture, a finger, the wheel and the keys on it, and the device's buttons. */
 export function createLiveScreen({
@@ -277,5 +277,5 @@ export function createLiveScreen({
 	});
 	type.addEventListener("click", () => setTyping(!typing));
 
-	return { start: live.start, stop: live.stop };
+	return { start: live.start, stop: live.stop, leased: live.leased };
 }

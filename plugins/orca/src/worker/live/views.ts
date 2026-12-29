@@ -102,7 +102,10 @@ function refusalOf(code: StreamErrorCode, message: string): { success: false; er
 	}
 }
 
-function endOf({ reason, message }: Extract<StreamOut, { t: "end" }>): LiveEnd {
+/** warden cannot tell these apart either; its own words blame a viewer first, which a release is not. */
+const STOPPED = "Its picture stopped: the device is shutting down, or another viewer took it over.";
+
+function endOf({ reason }: Extract<StreamOut, { t: "end" }>): LiveEnd {
 	switch (reason) {
 		case "superseded":
 			return { kind: "superseded" };
@@ -111,7 +114,7 @@ function endOf({ reason, message }: Extract<StreamOut, { t: "end" }>): LiveEnd {
 		case "lease-expired":
 			return { kind: "lease-over", reason: "expired" };
 		case "source-failed":
-			return { kind: "failed", message: message ?? "The device's picture stopped." };
+			return { kind: "failed", message: STOPPED };
 		case "closed":
 			return { kind: "closed" };
 	}
