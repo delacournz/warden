@@ -17,10 +17,7 @@ const MIB = 1024 * 1024;
 const UPLINK = `${import.meta.dir}/uplink.ts`;
 const DIALER = `${import.meta.dir}/relay-dial.ts`;
 
-/**
- * Stopped uploads are reported this long after the first attempt started: before bun's own timeout, which kills the
- * processes to ask.
- */
+/** a stopped upload is reported this long after it started: before bun's own timeout, which kills the processes to ask */
 const STOPPED_AFTER_MS = 45_000;
 
 /**
@@ -177,7 +174,13 @@ type Reports = { report: () => Promise<string> };
  * `count` uploads at once, each of which must exit 0 before `stopped` resolves. Else it throws with where the relay,
  * the runner and the uploads stand.
  */
-async function allWhole(relay: FakeRelay, runner: Reports, count: number, mib: number, stopped: Promise<unknown>) {
+async function allWhole(
+	relay: FakeRelay,
+	runner: Reports,
+	count: number,
+	mib: number,
+	stopped: Promise<unknown> = Bun.sleep(STOPPED_AFTER_MS)
+) {
 	const uploads = Array.from({ length: count }, () => uploadElsewhere(relay, mib));
 	const results = await Promise.race([Promise.all(uploads.map((u) => u.ended)), stopped.then(() => undefined)]);
 	if (results?.every((r) => r.code === 0 && r.err === "")) return;
@@ -187,6 +190,7 @@ async function allWhole(relay: FakeRelay, runner: Reports, count: number, mib: n
 		[
 			results === undefined ? "the uploads stopped" : "an upload failed",
 			`relay: ${relayed}`,
+			`broken framing: ${relay.brokenSockets.join("; ") || "none"}`,
 			`runner: ${ran}`,
 			...sent.map((line, i) => `upload ${i + 1}: ${line}`),
 		].join("\n")
@@ -252,60 +256,34 @@ function deafUpload(relay: FakeRelay, frames: number, bytes = MIB - 5) {
 	return got;
 }
 
-const WIRE_ATTEMPTS = 3;
-
-/**
- * `run` against a slow runner, again on a new relay when a socket's own framing broke. Seen while macOS was refusing
- * network buffers. A `send` that fails after it took part of its bytes breaks a Bun socket the same way: Bun sends
- * them again. Lost bytes, a wrong exit code or a stopped upload are never run again. Every attempt shares one `stopped`,
- * so a rerun that stalls still reports before bun's timeout.
- */
-async function onSoundWire<T>(
-	run: (relay: FakeRelay, runner: Reports, stopped: Promise<unknown>) => Promise<T>
-): Promise<T> {
-	let late = false;
-	const stopped = Bun.sleep(STOPPED_AFTER_MS).then(() => {
-		late = true;
-	});
-	for (let attempt = 1; ; attempt++) {
-		const relay = relayOf();
-		const runner = await slowRunner(relay);
-		const again = () => !late && relay.brokenSockets.length > 0 && attempt < WIRE_ATTEMPTS;
-		try {
-			const result = await run(relay, runner, stopped);
-			if (!again()) return result;
-		} catch (e) {
-			if (!again()) throw e;
-		}
-		console.warn(`attempt ${attempt}: ${relay.brokenSockets.join("; ")}`);
-	}
-}
-
 const toldToWait = (got: string[]) => got.some((m) => decodeControl(m)?.t === "flow");
 const ended = (got: string[]) => got.some((m) => decodeControl(m)?.t === "error");
 
 describe("fake relay uploads", () => {
 	test("an upload far bigger than the relay's buffer reaches a slow runner whole", async () => {
+		const relay = relayOf();
+		await slowRunner(relay);
 		// the channel's exit code says whether every byte arrived
-		expect(await onSoundWire((relay) => upload(relay, 300))).toEqual({ code: 0, err: "" });
+		expect(await upload(relay, 300)).toEqual({ code: 0, err: "" });
+		expect(relay.brokenSockets).toEqual([]);
 	}, 60_000);
 
 	test("a bulk upload does not end the other channel of the same runner", async () => {
-		const results = await onSoundWire(async (relay) => {
-			const bulk = upload(relay, 200);
-			await until(() => relay.dataFrames.length > 32);
-			return [await upload(relay, 2), await bulk];
-		});
-		expect(results).toEqual([
-			{ code: 0, err: "" },
-			{ code: 0, err: "" },
-		]);
+		const relay = relayOf();
+		await slowRunner(relay);
+		const bulk = upload(relay, 200);
+		await until(() => relay.dataFrames.length > 32);
+		expect(await upload(relay, 2)).toEqual({ code: 0, err: "" });
+		expect(await bulk).toEqual({ code: 0, err: "" });
+		expect(relay.brokenSockets).toEqual([]);
 	}, 60_000);
 
 	test.each([2, 4, 8])(
 		"%i bulk uploads to one runner at once all arrive whole",
 		async (count) => {
-			await onSoundWire((relay, runner, stopped) => allWhole(relay, runner, count, 100, stopped));
+			const relay = relayOf();
+			await allWhole(relay, await slowRunner(relay), count, 100);
+			expect(relay.brokenSockets).toEqual([]);
 		},
 		60_000
 	);
