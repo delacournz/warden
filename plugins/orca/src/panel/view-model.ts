@@ -8,7 +8,9 @@ import type {
 	Platform,
 	Snapshot,
 	SnapshotProblem,
+	TabInput,
 } from "../protocol";
+import { hasLiveView } from "../protocol";
 
 /** `live`: warden's own picture in this panel, instead of Orca's emulator tab. */
 type DeviceAction = "open" | "show" | "live" | "close" | "stop";
@@ -117,7 +119,7 @@ function statusOf({ tab, host, platform, matchedBy }: DeviceCard, error: string 
 			return undefined;
 		case "open":
 			return tab.input === "device-hub"
-				? { tone: "warning", text: matchedBy === "opened" ? DEVICE_HUB : `${DEVICE_HUB} They work in the live view.` }
+				? { tone: "warning", text: hasLiveView(matchedBy) ? `${DEVICE_HUB} They work in the live view.` : DEVICE_HUB }
 				: { tone: "good", text: "Open in the Mobile Emulator tab." };
 		case "down": {
 			const device = platform === "ios" ? "simulator" : "emulator";
@@ -146,23 +148,26 @@ function actionsOf(card: DeviceCard, someOpen: boolean, busy: Busy | undefined):
 		primary,
 		disabled: busy !== undefined,
 	});
-	const live = (label: string, primary = false) => action("live", label, label, primary);
+	const live = (label: string, primary = false) =>
+		hasLiveView(card.matchedBy) ? [action("live", label, label, primary)] : [];
 	const detach = action("close", "Detach", "Detaching…");
+	const whenOpen = (input: TabInput): Action[] => {
+		// Anything but detaching needs a lease that is still this workspace's.
+		if (card.matchedBy === "opened") return [detach];
+		const switchTo = input === "device-hub" ? live("Switch to live view", true) : [];
+		const show = action("show", "Show", "Showing…", switchTo.length === 0);
+		return [...switchTo, show, ...(input === "device-hub" ? [] : live("Live view")), detach];
+	};
 	const inTab = (): Action[] => {
 		switch (tab.kind) {
 			case "unsupported":
 				return [];
 			case "closed":
-				return [action("open", someOpen ? "Open instead" : "Open", "Opening…", true), live("Live view")];
+				return [action("open", someOpen ? "Open instead" : "Open", "Opening…", true), ...live("Live view")];
 			case "down":
 				return tab.open ? [detach] : [];
-			case "open": {
-				// Anything but detaching needs a lease that is still this workspace's.
-				if (card.matchedBy === "opened") return [detach];
-				const held = tab.input === "device-hub";
-				const show = action("show", "Show", "Showing…", !held);
-				return held ? [live("Switch to live view", true), show, detach] : [show, live("Live view"), detach];
-			}
+			case "open":
+				return whenOpen(tab.input);
 		}
 	};
 	return startedHere ? [...inTab(), action("stop", "Stop", "Stopping…")] : inTab();

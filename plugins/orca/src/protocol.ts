@@ -16,6 +16,9 @@ export type Expiry =
  */
 export type MatchedBy = "session" | "cwd" | "started" | "opened";
 
+/** The live view runs in the lease owner's name, so the owner must be this workspace's now, not only once. */
+export const hasLiveView = (matchedBy: MatchedBy): boolean => matchedBy === "session" || matchedBy === "cwd";
+
 /** Whether taps in Orca's tab reach the device. `device-hub`: Xcode's Device Hub holds the simulator's input. */
 export type TabInput = "ready" | "device-hub";
 

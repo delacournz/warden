@@ -40,7 +40,7 @@ const UNSEEN_MS = 1_500;
 /** A look at which way the app draws takes most of a second, so the pointer's arrival starts one. */
 const LOOK_AGAIN_MS = 3_000;
 
-export type LiveScreen = Pick<LiveController, "start" | "stop" | "leased">;
+export type LiveScreen = Pick<LiveController, "start" | "stop" | "leased" | "broken">;
 
 /** The live view in place of the list: the picture, a finger, the wheel and the keys on it, and the device's buttons. */
 export function createLiveScreen({
@@ -278,5 +278,5 @@ export function createLiveScreen({
 	});
 	type.addEventListener("click", () => setTyping(!typing));
 
-	return { start: live.start, stop: live.stop, leased: live.leased };
+	return { start: live.start, stop: live.stop, leased: live.leased, broken: live.broken };
 }

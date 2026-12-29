@@ -173,7 +173,13 @@ describe("cards", () => {
 			"Stop",
 		]);
 		expect(labels({ tab: { kind: "down", open: false } })).toEqual(["iOS · started here", "Stop"]);
-		expect(labels({ matchedBy: "started" })).toEqual(["iOS · started here", "Open", "Live view", "Stop"]);
+		expect(labels({ matchedBy: "started" })).toEqual(["iOS · started here", "Open", "Stop"]);
+		expect(labels({ matchedBy: "started", tab: { kind: "open", input: "device-hub" } })).toEqual([
+			"iOS · started here",
+			"Show",
+			"Detach",
+			"Stop",
+		]);
 		expect(cards(ready([card()]))[0]?.actions.map((action) => action.label)).toEqual(["Open", "Live view"]);
 	});
 

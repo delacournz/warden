@@ -1,21 +1,22 @@
 import { type AsyncResult, ok, type Result } from "@delacour/warden-types/result";
-import type {
-	CloseResult,
-	DeviceCard,
-	DeviceError,
-	DeviceInput,
-	DeviceTab,
-	EndedDevice,
-	EndReason,
-	ForeignDevice,
-	OpenInput,
-	OpenResult,
-	Platform,
-	Snapshot,
-	SnapshotProblem,
-	StartInput,
-	StartResult,
-	TabInput,
+import {
+	type CloseResult,
+	type DeviceCard,
+	type DeviceError,
+	type DeviceInput,
+	type DeviceTab,
+	type EndedDevice,
+	type EndReason,
+	type ForeignDevice,
+	hasLiveView,
+	type OpenInput,
+	type OpenResult,
+	type Platform,
+	type Snapshot,
+	type SnapshotProblem,
+	type StartInput,
+	type StartResult,
+	type TabInput,
 } from "../protocol";
 import type { ClaimRun } from "./claim-runner";
 import type { AgentLease } from "./leases";
@@ -392,7 +393,7 @@ export function createDevices(deps: DevicesDeps): Devices {
 		if ((await deps.running([lease])).down.has(lease.deviceId)) {
 			return fail("not-running", "This device is not running, so there is nothing to show.");
 		}
-		if (input.unlessHeld && (await deps.readInput(lease)) === "device-hub") {
+		if (input.unlessHeld && hasLiveView(lease.matchedBy) && (await deps.readInput(lease)) === "device-hub") {
 			return ok({ input: "device-hub", attached: false });
 		}
 

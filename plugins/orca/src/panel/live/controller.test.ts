@@ -151,9 +151,10 @@ test("a view that stopped says so once its lease is gone; a running one hears th
 	expect(kind()).toBe("live");
 	await answer({ kind: "failed", message: "the device went away" });
 	live.leased(["l_1", "l_2"]);
-	expect(kind()).toBe("failed");
+	expect([kind(), live.broken()]).toEqual(["failed", true]);
 	live.leased(["l_2"]);
-	expect(states.at(-1)).toEqual({ kind: "ended", target: TARGET, reason: "released" });
+	expect(states.at(-1)).toEqual({ kind: "ended", target: TARGET, reason: "not-leased" });
+	expect(live.broken()).toBe(false);
 });
 
 test("only the current stream's pictures are shown, and the first of a stream start a new player", async () => {

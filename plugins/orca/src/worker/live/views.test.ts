@@ -174,6 +174,14 @@ test("a page Orca closed ends its stream at once, held or still opening", async 
 	expect(opening.child().closed).toBe(true);
 });
 
+test("a lease only tied to the workspace by an old start or an open tab is not streamed under its owner's name", async () => {
+	for (const matchedBy of ["started", "opened"] as const) {
+		const { views, children, asker } = setup({ leaseFor: async () => ok({ lease: { ...matched(), matchedBy } }) });
+		expect(await views.open(INPUT, asker().asker)).toMatchObject({ error: { code: "not-leased-here" } });
+		expect(children).toHaveLength(0);
+	}
+});
+
 test("the end of the stream answers the hold under way, or the next one", async () => {
 	const ends = [
 		[

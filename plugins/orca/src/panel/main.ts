@@ -14,6 +14,8 @@ import { type ActionKind, type Busy, errorsAfter, toView } from "./view-model";
 declare const orca: OrcaFrame;
 
 const POLL_MS = 2_000;
+/** After a live view broke: a device that is shut down on release goes first, and its lease some seconds later. */
+const BROKEN_POLL_MS = 700;
 const TICK_MS = 1_000;
 /** Attaching starts Orca's helper, which can take a while on a busy Mac. */
 const ACTION_TIMEOUT_MS = 90_000;
@@ -112,5 +114,8 @@ orca.on("workspace.changed", ({ context }) => {
 });
 orca.plugin.on(CHANGED_EVENT, () => void refresh());
 setInterval(() => void refresh(), POLL_MS);
+setInterval(() => {
+	if (live?.broken()) void refresh();
+}, BROKEN_POLL_MS);
 setInterval(draw, TICK_MS);
 draw();

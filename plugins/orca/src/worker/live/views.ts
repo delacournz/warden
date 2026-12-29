@@ -13,7 +13,7 @@ import type {
 	LiveOpenInput,
 	LiveOpenResult,
 } from "../../live-protocol";
-import type { DeviceError, DeviceInput } from "../../protocol";
+import { type DeviceError, type DeviceInput, hasLiveView } from "../../protocol";
 import type { Warden } from "../find-warden";
 import type { MatchedLease } from "../match";
 import { createFinger } from "./finger";
@@ -79,7 +79,11 @@ const UPDATE = fail("update-needed", "This warden cannot show a live view yet.")
 const NOT_LEASED = "This workspace no longer leases that device.";
 
 /** What the child was started with that tells warden whose lease it is: the owner's session, or a borrow. */
-function identityOf({ owner }: MatchedLease): Result<{ args: string[]; env: Record<string, string> }, LiveError> {
+function identityOf({
+	owner,
+	matchedBy,
+}: MatchedLease): Result<{ args: string[]; env: Record<string, string> }, LiveError> {
+	if (!hasLiveView(matchedBy)) return fail("not-leased-here", NOT_LEASED);
 	switch (owner.kind) {
 		case "session":
 			return ok({ args: [], env: { WARDEN_SESSION_ID: owner.sessionId } });

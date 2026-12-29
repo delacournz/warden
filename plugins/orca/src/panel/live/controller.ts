@@ -39,6 +39,8 @@ export type LiveController = {
 	look(): void;
 	/** The leases this workspace has now, as the list reads them. */
 	leased(leaseIds: readonly string[]): void;
+	/** The stream broke, which may turn out to be the end of its lease. */
+	broken(): boolean;
 	frames(post: FramesPost): void;
 	send(frame: InputFrame): void;
 	ask(what: LiveAskInput["what"]): void;
@@ -192,8 +194,9 @@ export function createLiveController(deps: LiveDeps): LiveController {
 			// A device shut down on release goes before its lease does, so its stream only knows that it broke.
 			if (state.kind !== "failed" && state.kind !== "superseded" && state.kind !== "paused") return;
 			if (leaseIds.includes(state.target.leaseId)) return;
-			show({ kind: "ended", target: state.target, reason: "released" });
+			show({ kind: "ended", target: state.target, reason: "not-leased" });
 		},
+		broken: () => state.kind === "failed",
 		frames(post) {
 			if (post.viewId !== viewId) return;
 			const units = join(post.units);
