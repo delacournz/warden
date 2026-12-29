@@ -24,7 +24,7 @@ export type StreamDeps = {
 	onOutputGone?: (stop: () => void) => void;
 };
 
-type Opts = { watch?: true; fps?: string; maxEdge?: string; maxBitrate?: string };
+type Opts = { watch?: true; force?: true; fps?: string; maxEdge?: string; maxBitrate?: string };
 type Limits = { fps?: number; maxEdge?: number; bitrate?: number };
 
 const EXIT_FAILED = 1;
@@ -175,6 +175,7 @@ async function stream(ctx: CommandContext, deps: StreamDeps, leaseId: string, op
 			viewerId: `cli-${process.pid}`,
 			owner: resolveOwner(ctx),
 			watch: opts.watch === true,
+			force: opts.force === true,
 			...limits.data,
 		});
 		if (!opened.success) return refuse(opened.error.code, opened.error.message);
@@ -200,7 +201,8 @@ async function stream(ctx: CommandContext, deps: StreamDeps, leaseId: string, op
  * `warden stream <leaseId>`: the caller's leased device as H.264 access units for another app to draw, and its input
  * back, one JSON object per line on stdout / stdin (`@delacour/warden-embed/protocol`). No WebRTC and no window. The
  * newest stream of a lease wins; the one before it ends `superseded`. While it runs it keeps the lease alive, and it
- * ends with it. Exit 0 closed or superseded, 1 the device or its stream failed, 2 refused (usage, or the lease is
+ * ends with it. `--force` borrows a lease a user's shell holds, as `warden ui --force` does, and does not extend it.
+ * Exit 0 closed or superseded, 1 the device or its stream failed, 2 refused (usage, or the lease is
  * unknown, over, another session's or not on this machine), 11 the lease ended.
  */
 export function createStreamCommand(deps: StreamDeps = {}) {
@@ -212,6 +214,10 @@ export function createStreamCommand(deps: StreamDeps = {}) {
 			cmd
 				.argument("<leaseId>", "your lease of a simulator / emulator on this machine")
 				.option("--watch", "read-only: every input frame comes back as input-error")
+				.option(
+					"--force",
+					"also open a lease a user holds from another shell (borrowed: never extended); never an agent's or CI's"
+				)
 				.option("--fps <n>", "frame rate cap, 1-60 (default 60)")
 				.option("--max-edge <px>", "longest side of the picture, 160-8192, 0 = the device's own (default 1280)")
 				.option("--max-bitrate <bps>", "encoder bit rate, 100000-20000000 (default 4000000)")

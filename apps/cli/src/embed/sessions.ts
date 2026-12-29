@@ -57,6 +57,8 @@ type Session = {
 	id: string;
 	leaseId: string;
 	lease: LeaseWatch;
+	/** a user's shell holds the lease: it is never extended here */
+	borrowed: boolean;
 	ring: UnitRing;
 	parts: Parts;
 	over: Over | undefined;
@@ -224,6 +226,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 		id: randomBytes(9).toString("hex"),
 		leaseId: device.lease.id,
 		lease: watchLease(ctx, device.lease, pidAlive),
+		borrowed: device.action === "borrowed",
 		ring: createUnitRing(),
 		parts: {},
 		over: undefined,
@@ -332,7 +335,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 
 	const open = async (request: OpenRequest): AsyncResult<Opened, EmbedError> => {
 		if (closedAll) return noSession();
-		const device = openableDevice(ctx, request.leaseId, request.owner, pidAlive);
+		const device = openableDevice(ctx, request, pidAlive);
 		if (!device.success) return device;
 		const session = newSession(device.data);
 		const built = await build(session, device.data, request);
@@ -357,7 +360,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 	};
 
 	const beat = (session: Session): void => {
-		if (session.over !== undefined || clock() - session.beatAt < BEAT_MS) return;
+		if (session.borrowed || session.over !== undefined || clock() - session.beatAt < BEAT_MS) return;
 		session.beatAt = clock();
 		session.lease.beat();
 	};

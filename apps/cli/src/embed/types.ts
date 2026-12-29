@@ -13,6 +13,8 @@ export type OpenRequest = {
 	viewerId: string;
 	/** the agent session asking. Only its own leases open; undefined (a host that names no session) opens none */
 	owner: Owner | undefined;
+	/** also open a live lease a user's shell on this Mac holds: borrowed, so never extended. An agent's or CI's never */
+	force?: boolean;
 	/** refuse every input frame */
 	watch?: boolean;
 	/** frame rate cap, 1-60 (default 60) */
@@ -58,7 +60,7 @@ export type InputRefusal = { type: string; message: string };
 /**
  * Live device streams for a view inside another app, one per lease: the newest `open` wins, in this process or any other
  * on the same `WARDEN_HOME`, and the one before it answers `superseded`. A session nobody asks for frames ends by
- * itself. Calling `frames` heartbeats the lease; nothing else does.
+ * itself. Calling `frames` heartbeats the lease unless it is borrowed; nothing else does.
  */
 export type EmbedSessions = {
 	list(owner: Owner | undefined): ViewableLease[];

@@ -249,6 +249,25 @@ describe("warden stream: refusals are one error line, exit 2, nothing started", 
 		expect(s.device.ops).toEqual([]);
 	});
 
+	test("--force does not open another agent's lease", async () => {
+		const s = setup({ owner: OTHER, argv: ["--force"] });
+		expect(await s.run()).toBe(2);
+		expect(s.lines).toMatchObject([{ t: "error", code: "NOT_OWNER" }]);
+		expect(s.device.ops).toEqual([]);
+	});
+
+	test("a user shell's lease needs --force, and the refusal says so", async () => {
+		const owner: Owner = { kind: "user", pid: process.pid, cwd: "/repo" };
+		const refused = setup({ owner });
+		expect(await refused.run()).toBe(2);
+		expect(refused.lines).toMatchObject([{ code: "NOT_OWNER", message: expect.stringContaining("--force") }]);
+		const borrowed = setup({ owner, argv: ["--force"] });
+		borrowed.eof();
+		expect(await borrowed.run()).toBe(0);
+		expect(borrowed.lines[0]).toMatchObject({ t: "hello" });
+		expect(borrowed.ctx.db.getLease(borrowed.lease.id)).toBeDefined();
+	});
+
 	test("numbers out of range are USAGE", async () => {
 		const bad = [
 			["--fps", "0"],

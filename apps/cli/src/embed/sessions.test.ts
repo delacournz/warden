@@ -73,6 +73,73 @@ describe("embed sessions: which leases open", () => {
 		expect(sessions.list(undefined)).toEqual([]);
 	});
 
+	describe("borrowing (`force`)", () => {
+		const SHELL: Owner = { kind: "user", pid: 4242, cwd: "/repo" };
+		const CI: Owner = { kind: "ci", runId: "run-1" };
+		const HOST: Owner = { kind: "host", machineId: "m", user: "u" };
+		const living = (pid: number) => pid === 4242;
+		const openAs = async (sessions: EmbedSessions, leaseId: string, owner: Owner, force?: true) => {
+			const opened = await sessions.open({ leaseId, viewerId: "v", owner, ...(force ? { force } : {}) });
+			return opened.success
+				? { code: "ok", sessionId: opened.data.sessionId, message: "" }
+				: { sessionId: "", ...opened.error };
+		};
+
+		test("a user shell's lease opens only with it, and the refusal says so", async () => {
+			const ctx = context();
+			const sessions = sessionsOf(ctx, { ...fakeDevice().deps, pidAlive: living });
+			const lease = leaseFor(ctx, { owner: SHELL, pid: 4242 });
+			const refused = await openAs(sessions, lease.id, ME);
+			expect(refused.code).toBe("NOT_OWNER");
+			expect(refused.message).toContain("--force");
+			expect((await openAs(sessions, lease.id, ME, true)).code).toBe("ok");
+		});
+
+		test("an agent's, a CI's or a host user's lease stays NOT_OWNER, without the hint", async () => {
+			const ctx = context();
+			const device = fakeDevice();
+			const sessions = sessionsOf(ctx, device.deps);
+			for (const [id, owner] of [
+				["A", OTHER],
+				["B", CI],
+				["C", HOST],
+			] as const) {
+				const refused = await openAs(sessions, leaseFor(ctx, { owner, id }).id, ME, true);
+				expect(refused.code).toBe("NOT_OWNER");
+				expect(refused.message).not.toContain("--force");
+			}
+			expect(device.ops).toEqual([]);
+		});
+
+		test("a caller from another Mac borrows nothing and gets no hint", async () => {
+			const ctx = context();
+			const sessions = sessionsOf(ctx, { ...fakeDevice().deps, pidAlive: living });
+			const refused = await openAs(sessions, leaseFor(ctx, { owner: SHELL, pid: 4242 }).id, HOST, true);
+			expect(refused.code).toBe("NOT_OWNER");
+			expect(refused.message).not.toContain("--force");
+		});
+
+		test("a shell that is gone holds nothing to borrow", async () => {
+			const ctx = context();
+			const sessions = sessionsOf(ctx, { ...fakeDevice().deps, pidAlive: () => false });
+			const refused = await openAs(sessions, leaseFor(ctx, { owner: SHELL, pid: 4242, ttlMs: -1 }).id, ME, true);
+			expect(refused.code).toBe("LEASE_GONE");
+		});
+
+		test("watching it neither extends nor releases it", async () => {
+			let now = 1_000_000;
+			const ctx = context({ now: () => now });
+			const sessions = sessionsOf(ctx, { ...fakeDevice().deps, pidAlive: living });
+			const lease = leaseFor(ctx, { owner: SHELL, pid: 4242 });
+			const before = ctx.db.getLease(lease.id)?.heartbeatAt;
+			const opened = await openAs(sessions, lease.id, ME, true);
+			now += 5_000;
+			await frames(sessions, opened.sessionId, 0, 20);
+			await sessions.close(opened.sessionId);
+			expect(ctx.db.getLease(lease.id)?.heartbeatAt).toBe(before);
+		});
+	});
+
 	test("a lease that ran out lives on while its pid does", async () => {
 		const ctx = context();
 		const lease = leaseFor(ctx, { ttlMs: -1, pid: 4242 });

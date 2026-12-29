@@ -370,7 +370,7 @@ The app must mark it `accessible` and give it a `testID`. `tree` shows it from R
 
 ## Stream a device into another app (`warden stream`)
 
-`warden stream <leaseId> [--watch] [--fps <1-60>] [--max-edge <160-8192|0>] [--max-bitrate <100000-20000000>]` is for a program that draws the device itself (an editor panel, a desktop app's view). Never run it to look at a screen: it prints video without end; use `warden ui snapshot`. Defaults: 60 fps, longest side 1280 px (`--max-edge 0` = the device's own), 4 Mbit/s.
+`warden stream <leaseId> [--watch] [--force] [--fps <1-60>] [--max-edge <160-8192|0>] [--max-bitrate <100000-20000000>]` is for a program that draws the device itself (an editor panel, a desktop app's view). Never run it to look at a screen: it prints video without end; use `warden ui snapshot`. Defaults: 60 fps, longest side 1280 px (`--max-edge 0` = the device's own), 4 Mbit/s.
 
 One JSON object per line. Stdout:
 
@@ -384,6 +384,6 @@ One JSON object per line. Stdout:
 
 Stdin: `{"t":"input","frame":{…}}` · `{"t":"keyframe"}` · `{"t":"close"}`; the end of stdin closes too and lifts a finger still down. Frames: `{"type":"touch","phase":"down|move|up","x","y"}`, `multiTouch` (`touches: [{id,x,y}]`), `input` (`text`), `key` (`ENTER` / `BACKSPACE`), `goHome`, `shake`, `openUrl`, `location`, `orientation`. No screenshots or conditions here.
 
-- **Only your session's leases** on this machine: another session's is `NOT_OWNER`, a host's or hosted device and an iPhone are `UNSUPPORTED`. This keeps agents of one user out of each other's way; it is not a security boundary.
-- A running stream heartbeats its lease and ends within 2 s of the lease.
+- **Only your session's leases** on this machine: another session's is `NOT_OWNER`, a host's or hosted device and an iPhone are `UNSUPPORTED`. `--force` also opens a live lease a user holds from another shell (the refusal's hint says so), as `warden ui --force` does; an agent's or CI's stays `NOT_OWNER`. As an agent, use it only when the user asked you to show their device. This keeps agents of one user out of each other's way; it is not a security boundary.
+- A running stream heartbeats its lease (not one borrowed with `--force`) and ends within 2 s of the lease.
 - Exit: 0 closed or superseded · 1 the device or its stream failed · 2 refused (`error` line; `SOURCE` is 1) · 11 the lease ended.

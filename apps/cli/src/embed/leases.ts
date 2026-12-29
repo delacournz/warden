@@ -1,9 +1,10 @@
 import { isLeaseAlive, type PidAlive } from "@delacour/warden-core/liveness";
 import { type DeviceResource, isPhysicalIosId, type Lease, type Owner, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
-import type { UiDevice } from "../agent-ui/device";
+import { borrowHint, type UiDevice } from "../agent-ui/device";
 import type { CommandContext } from "../context";
-import type { EmbedError, ViewableLease } from "./types";
+import { isBorrowable } from "../device-lease";
+import type { EmbedError, OpenRequest, ViewableLease } from "./types";
 
 const alive = (ctx: CommandContext, lease: Lease, pidAlive: PidAlive) => isLeaseAlive(lease, ctx.now(), pidAlive);
 
@@ -33,25 +34,35 @@ function streamable(lease: Lease): Result<DeviceResource, EmbedError> {
 
 /**
  * The device behind `leaseId` when it is `owner`'s, alive and on this machine. Ownership is checked before anything
- * else about the lease, and no owner matches none. Leases are shared fairly between one user's agents this way; it is
+ * else about the lease, and no owner matches none. `force` also takes a lease a user's shell holds, as `warden ui
+ * --force` does: borrowed, so its holder keeps it. Leases are shared fairly between one user's agents this way; it is
  * not a security boundary.
  */
 export function openableDevice(
 	ctx: CommandContext,
-	leaseId: string,
-	owner: Owner | undefined,
+	{ leaseId, owner, force = false }: Pick<OpenRequest, "leaseId" | "owner" | "force">,
 	pidAlive: PidAlive
 ): Result<UiDevice, EmbedError> {
 	const lease = ctx.store().getLease(leaseId);
 	if (lease === undefined) return refuse("NO_LEASE", `no lease ${leaseId}`);
-	if (owner === undefined || !sameOwner(lease.owner, owner)) {
-		return refuse("NOT_OWNER", `lease ${leaseId} is not yours: a view opens only devices its own session leased`);
+	const own = owner !== undefined && sameOwner(lease.owner, owner);
+	const borrowable = !own && owner !== undefined && isBorrowable(lease, owner);
+	if (!own && !(borrowable && force)) {
+		const { resource } = lease;
+		const hint =
+			borrowable && resource.kind === "device" && alive(ctx, lease, pidAlive)
+				? ` (${borrowHint(leaseId, resource.platform, owner)})`
+				: "";
+		return refuse(
+			"NOT_OWNER",
+			`lease ${leaseId} is not yours: a view opens only devices its own session leased${hint}`
+		);
 	}
 	if (!alive(ctx, lease, pidAlive)) return refuse("LEASE_GONE", `lease ${leaseId} has expired`);
 	const device = streamable(lease);
 	if (!device.success) return device;
 	const { id: udid, platform, name } = device.data;
-	return ok({ udid, platform, name, lease, action: "own", source: "lease" });
+	return ok({ udid, platform, name, lease, action: own ? "own" : "borrowed", source: "lease" });
 }
 
 export function viewableLeases(ctx: CommandContext, owner: Owner | undefined, pidAlive: PidAlive): ViewableLease[] {
