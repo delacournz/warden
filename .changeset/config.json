@@ -25,6 +25,7 @@
 		"@delacour/warden-remote-sims-test",
 		"@delacour/warden-perf",
 		"@delacour/warden-desktop",
-		"@delacour/warden-orca-plugin"
+		"@delacour/warden-orca-plugin",
+		"@delacour/warden-embed"
 	]
 }

@@ -763,9 +763,9 @@ describe("ownerKey and ownerTag", () => {
 		}
 	});
 	test("ownerTag is short, stable, distinct per owner and carries no raw id", () => {
-		const tags = owners.map(ownerTag);
+		const tags = owners.map((owner) => ownerTag(owner, "salt"));
 		expect(new Set(tags).size).toBe(owners.length);
-		expect(ownerTag({ kind: "host", machineId: "m1", user: "alice" })).toBe(tags[0] ?? "");
+		expect(ownerTag({ kind: "host", machineId: "m1", user: "alice" }, "salt")).toBe(tags[0] ?? "");
 		for (const tag of tags) {
 			expect(tag).toMatch(/^[0-9a-f]{12}$/);
 			expect(tag).not.toContain("alice");

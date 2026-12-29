@@ -12,6 +12,7 @@ import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
+import { sanitizeLine } from "../dev-tui/ansi";
 import type { AttachFlags } from "../hosts/attach-run";
 import { AUTO_HOST, type RelayPin } from "../hosts/cloud";
 import { directTarget } from "../hosts/direct-dial";
@@ -39,6 +40,7 @@ import { tailnetPath } from "../hosts/tailscale";
 import { emit, note, reportError, success, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import type { AuthPin } from "../remote/context";
+import { SSHD_STREAM_FORWARD } from "./doctor-sshd";
 
 /** What `warden host` reaches the outside world through beyond the context; tests inject the upload. */
 export type HostDeps = {
@@ -404,6 +406,27 @@ function toolChecks(ran: Awaited<ReturnType<typeof wardenJson>>): Check[] {
 }
 
 /**
+ * The host's own `sshd-stream-forward` row (`doctor-sshd.ts`), from the same `doctor --json`: whether its sshd lets a
+ * granted key open remote Unix-socket forwards. A warning at most; a host with no such row (an older warden, a
+ * relayed runner, no grant in its `authorized_keys`) has no check.
+ */
+function sshForwardingCheck(ran: Awaited<ReturnType<typeof wardenJson>>): Check[] {
+	const rows: unknown =
+		ran.success && typeof ran.data.json === "object" && ran.data.json !== null
+			? Reflect.get(ran.data.json, "checks")
+			: undefined;
+	const row: unknown = Array.isArray(rows)
+		? rows.find((r: unknown) => typeof r === "object" && r !== null && Reflect.get(r, "name") === SSHD_STREAM_FORWARD)
+		: undefined;
+	if (typeof row !== "object" || row === null) return [];
+	const said: unknown = Reflect.get(row, "detail");
+	const detail = sanitizeLine(typeof said === "string" ? said : "");
+	return Reflect.get(row, "status") === "ok"
+		? [{ name: "ssh-forwarding", ok: true, detail }]
+		: [{ name: "ssh-forwarding", ok: true, warning: true, detail }];
+}
+
+/**
  * Live view on the host (`__device-stream --check`): the `warden-stream` it would run. Never fails the doctor (a
  * host without it still drives devices); a warning names the fix.
  */
@@ -440,8 +463,9 @@ async function pathCheck(ctx: CommandContext, hostId: string): Promise<Check> {
 
 /**
  * Reach, auth and version (`version --json`), then the host's own lease drift report (`doctor --leases --json`), its
- * iOS and Android tools (`doctor --json`) and its live-view publisher (`__device-stream --check`).
- * Exit 1 only for the link; drift, missing tools and no publisher are `warn` lines.
+ * iOS and Android tools and its sshd's remote Unix-socket forwards (`doctor --json`) and its live-view publisher
+ * (`__device-stream --check`). Exit 1 only for the link; drift, missing tools, an sshd that allows those forwards and
+ * no publisher are `warn` lines.
  */
 async function doctor(ctx: CommandContext, name: string, opts: { json?: true }): Promise<number> {
 	const host = await resolveHostRecord(ctx, name);
@@ -458,7 +482,8 @@ async function doctor(ctx: CommandContext, name: string, opts: { json?: true }):
 		const ran = await wardenJson(ctx, host.data, ["doctor", "--leases", "--json"]);
 		leases = ran.success ? ran.data.json : undefined;
 		checks.push(leasesCheck(ran));
-		checks.push(...toolChecks(await wardenJson(ctx, host.data, ["doctor", "--json"])));
+		const hostDoctor = await wardenJson(ctx, host.data, ["doctor", "--json"]);
+		checks.push(...toolChecks(hostDoctor), ...sshForwardingCheck(hostDoctor));
 		checks.push(await streamCheck(ctx, host.data));
 	}
 	const okAll = checks.every((c) => c.ok);
@@ -516,6 +541,7 @@ type GrantOpts = {
 	authorizedKeys?: string;
 	warden?: string;
 	replace?: true;
+	bareAndroid?: true;
 	json?: true;
 };
 
@@ -533,6 +559,7 @@ function grant(ctx: CommandContext, opts: GrantOpts): number {
 			...(opts.authorizedKeys !== undefined ? { authorizedKeys: opts.authorizedKeys } : {}),
 			...(opts.warden !== undefined ? { warden: opts.warden } : {}),
 			...(opts.replace === true ? { replace: true } : {}),
+			...(opts.bareAndroid === true ? { bareAndroid: true } : {}),
 		},
 		ctx.now()
 	);
@@ -547,7 +574,7 @@ function grant(ctx: CommandContext, opts: GrantOpts): number {
 		ctx,
 		opts.json === true,
 		granted.data,
-		`granted ${granted.data.user}@${granted.data.machineId} (${granted.data.fingerprint}) in ${granted.data.authorizedKeys}`
+		`granted ${granted.data.user}@${granted.data.machineId} (${granted.data.fingerprint}) in ${granted.data.authorizedKeys}${granted.data.bareAndroid ? "; it may forward port 8081" : ""}`
 	);
 	return 0;
 }
@@ -719,6 +746,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.option("--jump-port <port>", "the bastion's loopback port that reaches this sshd")
 				.option("--jump-identity <file>", "ssh key for the bastion")
 				.option("--for <duration>", "stop after this long (default: until Ctrl-C / SIGTERM)")
+				.option("--bare-android", "also let the key forward port 8081 (dev --host, bare Android)")
 				.option("--json", "machine-readable output")
 				.action(async (opts) => done(await attach(ctx, opts)));
 			cmd
@@ -820,6 +848,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.option("--authorized-keys <file>", "default ~/.ssh/authorized_keys")
 				.option("--warden <path>", "the warden the forced command runs (default: this one)")
 				.option("--replace", "revoke another key already granted to this machine id")
+				.option("--bare-android", "also let the key forward port 8081 (dev --host, bare Android)")
 				.option("--json", "machine-readable output")
 				.action((opts) => done(grant(ctx, opts)));
 			cmd

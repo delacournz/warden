@@ -129,8 +129,8 @@ describe("warden ls served over __host-serve", () => {
 			expect(lease?.owner).toEqual({ kind: "other", id: expect.stringMatching(/^[0-9a-f]{12}$/) });
 			expect(lease?.pid).toBeUndefined();
 		}
-		expect(byPort.get(101)?.owner).toEqual({ kind: "other", id: ownerTag(bob) });
-		expect(byPort.get(102)?.owner).toEqual({ kind: "other", id: ownerTag(aliceSsh) });
+		expect(byPort.get(101)?.owner).toEqual({ kind: "other", id: ownerTag(bob, ctx.db.ownerTagSalt()) });
+		expect(byPort.get(102)?.owner).toEqual({ kind: "other", id: ownerTag(aliceSsh, ctx.db.ownerTagSalt()) });
 		// Lease ids and owner hashes are random hex, which can contain "abc" or "4242" by chance; the owner
 		// hashes are pinned above, so scan everything else for the raw owner fields.
 		const foreign = JSON.stringify(others.map((lease) => ({ ...lease, id: undefined, owner: undefined })));
@@ -144,9 +144,9 @@ describe("warden ls served over __host-serve", () => {
 		expect(await lsCommand.run(ctx)).toBe(0);
 		const text = ctx.stdout.join("\n");
 		expect(text).toContain("host alice@m1");
-		expect(text).toContain(ownerTag(bob));
-		// Lease ids are random hex, which can contain "abc" by chance.
-		const withoutIds = text.replaceAll(/\bl_[0-9a-f]{12}\b/g, "");
+		expect(text).toContain(ownerTag(bob, ctx.db.ownerTagSalt()));
+		// Lease ids and owner tags are random hex, which can contain "abc" by chance.
+		const withoutIds = text.replaceAll(/\bl_[0-9a-f]{12}\b/g, "").replaceAll(/\bother [0-9a-f]{12}\b/g, "");
 		for (const raw of ["bob", "abc", "salient", "/home/x", "pid 4242"]) expect(withoutIds).not.toContain(raw);
 	});
 

@@ -1,9 +1,9 @@
+import type { Size } from "@delacour/warden-embed/geometry";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { DeviceConditions } from "../../../core/api/conditions.types.ts";
 import { DeviceError, type InputFrame, type ViewerInfo } from "../../../core/api/device.api.ts";
 import type { LiveInput } from "../../interaction/device-actions.ts";
-import type { Size } from "../../interaction/geometry.ts";
 import { type Answers, createAnswers } from "../../tools/answers.ts";
 import type { SessionArgs, SessionUi } from "../session-ui.ts";
 import type { SessionHooks, StartSession } from "../stream-session.ts";

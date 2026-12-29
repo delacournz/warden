@@ -25,11 +25,12 @@ import type { Result } from "@delacour/warden-types/result";
 import { err, ok } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
+import { isTunnelPort } from "../hosts/keys";
 import { emit, plural, reportError, table, warn } from "../output";
 
 const DEFAULT_FROM = 8091;
 
-/** The caller: agent session (WARDEN_SESSION_ID / CLAUDE_* env), CI, or the invoking shell. */
+/** The caller: agent session (`SESSION_ENV`), CI, or the invoking shell. */
 function callerOwner(ctx: CommandContext): Owner {
 	const input: OwnerContext = { env: ctx.env, pid: process.pid, ppid: process.ppid, cwd: ctx.cwd };
 	const git = readGitInfo(ctx.cwd, { cache: ctx.git });
@@ -88,7 +89,12 @@ async function claim(ctx: CommandContext, opts: PortClaimOpts): Promise<number> 
 			...(flags.data.label !== undefined ? { label: flags.data.label } : {}),
 			...(owner.kind === "user" ? { pid: owner.pid } : {}),
 		},
-		{ now: ctx.now, pidAlive: processAlive, isPortFree: (port) => isPortFree(port) }
+		// a served caller's port is the far end of a `-R`: only a port its grant may listen on is ever free for it
+		{
+			now: ctx.now,
+			pidAlive: processAlive,
+			isPortFree: async (port) => (owner.kind !== "host" || isTunnelPort(port)) && (await isPortFree(port)),
+		}
 	);
 	if (!res.success) return fail(ctx, "claim", res.error);
 	emit(ctx, opts.json === true, res.data, res.data.map((l) => String(portOf(l))).join("\n"));
@@ -122,13 +128,13 @@ async function release(ctx: CommandContext, ports: string[], opts: PortReleaseOp
 	if (!selector.success) return fail(ctx, "release", selector.error);
 	const res = releasePorts(ctx.store(), selector.data, opts.force ? {} : { onlyOwner: me() });
 	const lines = res.released.map((l) => color.green(`released ${portOf(l)} (${l.id})`));
-	const view = ownerViewOf(ctx.env);
+	const view = ownerViewOf(ctx.env, ctx.store());
 	const shown = { ...res, denied: res.denied.map((l) => viewLease(l, view)) };
 	emit(ctx, opts.json === true, shown, lines.length > 0 ? lines.join("\n") : color.dim("nothing released"));
 	for (const l of res.denied) {
 		warn(
 			ctx,
-			`port ${portOf(l)} is leased by ${describeOwnerFor(l.owner, ownerViewOf(ctx.env))} — use --force to release it`
+			`port ${portOf(l)} is leased by ${describeOwnerFor(l.owner, ownerViewOf(ctx.env, ctx.store()))} — use --force to release it`
 		);
 	}
 	for (const m of res.missing) reportError(ctx, "port release", `no port lease for ${m}`);
@@ -152,7 +158,7 @@ function lsRow(ctx: CommandContext, lease: Lease, shown: ViewedLease, now: numbe
 
 function ls(ctx: CommandContext, json: boolean): number {
 	const { color } = ctx.ui;
-	const view = ownerViewOf(ctx.env);
+	const view = ownerViewOf(ctx.env, ctx.store());
 	const stored = listPortLeases(ctx.store());
 	const leases = stored.map((l) => viewLease(l, view));
 	const now = ctx.now();

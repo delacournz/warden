@@ -1,3 +1,4 @@
+import type { DeviceKey, FingerTouch, Orientation, TouchGesture } from "@delacour/warden-embed/input-frame";
 import type { InputFrame } from "../../core/api/device.api.ts";
 import { classifyFlick } from "./flick.ts";
 import { selectTransport, type Transport } from "./transport.ts";
@@ -11,10 +12,6 @@ import { selectTransport, type Transport } from "./transport.ts";
 
 export type SwipeDirection = "up" | "down" | "left" | "right";
 export type PinchScale = "zoom_in" | "zoom_out";
-export type TouchGesture = "tap" | "drag" | "long_press";
-export type Orientation = "portrait" | "landscape";
-export type DeviceKey = "ENTER" | "BACKSPACE";
-export type FingerTouch = { id: number; x: number; y: number };
 
 export type DeviceAction =
 	| { kind: "touchDown"; x: number; y: number }

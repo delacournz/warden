@@ -22,7 +22,11 @@ export async function runMcp(ctx: CommandContext): Promise<number> {
 		import("../mcp/ui-run"),
 		import("../update/build-info"),
 	]);
-	const tools = wardenTools({ now: ctx.now, ui: runUiInProcess(ctx) });
+	const tools = wardenTools({
+		now: ctx.now,
+		ui: runUiInProcess(ctx),
+		leaseOwner: (leaseId) => ctx.store().getLease(leaseId)?.owner,
+	});
 	const server = createWardenMcp(ctx.env, tools, currentBuild().version);
 	await serveWardenMcp(server, new StdioServerTransport(), process);
 	return 0;

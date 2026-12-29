@@ -46,18 +46,59 @@ export function parseKeyComment(comment: string | undefined): { machineId: strin
  * authorized_keys (it rejects the whole key), and one permitopen limits every `-L`, TCP and Unix socket alike.
  */
 export const NO_LOCAL_FORWARD = "192.0.2.1:9";
-/** Where a granted key's `-R` may listen: the host's loopback (`warden dev --host` binds `127.0.0.1:<port>`). */
-export const REMOTE_LISTEN = "127.0.0.1:*";
+/**
+ * The host ports a forwarded Metro may listen on: where `warden dev --host` asks first (`HOST_METRO_FROM`) and the
+ * 31 after it. A host leases a served caller no port outside them ({@link isTunnelPort}), so a grant lists exactly
+ * these: one session takes one port, and 32 is several times the devices one runner hosts.
+ */
+export const TUNNEL_PORTS = { from: 8091, count: 32 } as const;
+/** the one port a bare React Native app on an Android emulator dials (`BARE_ANDROID_PORT`): listed only when asked for */
+export const BARE_ANDROID_LISTEN_PORT = 8081;
+
+/** Whether a host may lease `port` to a served caller for a `-R` forward. */
+export function isTunnelPort(port: number): boolean {
+	return (
+		port === BARE_ANDROID_LISTEN_PORT || (port >= TUNNEL_PORTS.from && port < TUNNEL_PORTS.from + TUNNEL_PORTS.count)
+	);
+}
+
+/**
+ * Where a `-R` may listen, as `127.0.0.1:<port>` (`warden dev --host` binds exactly that): the tunnel ports, and
+ * 8081 first when `bareAndroid`.
+ */
+export function remoteListen(opts: { bareAndroid?: boolean } = {}): string[] {
+	const ports = Array.from({ length: TUNNEL_PORTS.count }, (_, i) => TUNNEL_PORTS.from + i);
+	return [...(opts.bareAndroid === true ? [BARE_ANDROID_LISTEN_PORT] : []), ...ports].map((p) => `127.0.0.1:${p}`);
+}
 
 /**
  * The `authorized_keys` line a grant writes: the key may only run `__host-serve --key <fingerprint>` (`restrict`
  * turns off pty, agent and X11 forwarding). Port forwarding is back on for `warden dev --host`'s one `-R`, held to
- * the host's loopback; no `-L` can reach anything. A remote Unix-socket `-R` is not limited by authorized_keys: the
- * host's sshd needs `AllowStreamLocalForwarding no` for that.
+ * the host's loopback on {@link remoteListen}'s ports, one `permitlisten` each (never `127.0.0.1:*`: any other
+ * loopback port belongs to another lease or to the host's own tools); no `-L` can reach anything. A remote
+ * Unix-socket `-R` is not limited by authorized_keys: the host's sshd needs `AllowStreamLocalForwarding no` for that.
  */
-export function authorizedLine(self: readonly string[], fingerprint: string, key: PublicKey): string {
+export function authorizedLine(
+	self: readonly string[],
+	fingerprint: string,
+	key: PublicKey,
+	opts: { bareAndroid?: boolean } = {}
+): string {
 	const command = [...self.map(shellQuote), "__host-serve", "--key", fingerprint].join(" ").replaceAll('"', '\\"');
-	return `command="${command}",restrict,port-forwarding,permitopen="${NO_LOCAL_FORWARD}",permitlisten="${REMOTE_LISTEN}" ${formatPublicKey(key)}`;
+	const listen = remoteListen(opts)
+		.map((at) => `permitlisten="${at}"`)
+		.join(",");
+	return `command="${command}",restrict,port-forwarding,permitopen="${NO_LOCAL_FORWARD}",${listen} ${formatPublicKey(key)}`;
+}
+
+/** Whether an `authorized_keys` line was written to let its key listen on 8081 (a `127.0.0.1:*` line was not). */
+export function allowsBareAndroid(line: string): boolean {
+	return line.includes(`permitlisten="127.0.0.1:${BARE_ANDROID_LISTEN_PORT}"`);
+}
+
+/** The line(s) of `text` that hold key `blob`. */
+export function authorizedLinesOf(text: string, blob: string): string[] {
+	return text.split("\n").filter((l) => l.split(/\s+/).includes(blob));
 }
 
 function linesWithout(text: string, blob: string): { kept: string[]; removed: number } {

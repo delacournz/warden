@@ -1,3 +1,4 @@
+import { HOST_OWNER_ENV, hostOwnerEnv, parseHostOwner } from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
@@ -23,7 +24,12 @@ async function recv(ctx: CommandContext, deps: HostRecvDeps, opts: RecvOpts): Pr
 		emit(ctx, json, found, found.present ? found.path : `${name} not here`);
 		return 0;
 	}
-	const got = await receiveUpload(home, { hash, name }, (deps.input ?? (() => Bun.stdin.stream()))());
+	const sender = parseHostOwner(ctx.env[HOST_OWNER_ENV]);
+	const owner = sender === undefined ? "" : hostOwnerEnv(sender);
+	const got = await receiveUpload(home, { hash, name }, (deps.input ?? (() => Bun.stdin.stream()))(), undefined, {
+		owner,
+		exclusive: (fn) => ctx.store().transaction(fn),
+	});
 	if (!got.success) {
 		reportError(ctx, SCOPE, got.error);
 		return 1;

@@ -12,6 +12,7 @@ const TUNING = "long-tail tuning; `--help` has it";
 export const SKILL_OMITTED_COMMANDS: Readonly<Record<string, string>> = {
 	hook: HOOK,
 	"hook session-end": HOOK,
+	"hook mcp-session": HOOK,
 	completion: "shell completion, set up by `warden install`",
 };
 

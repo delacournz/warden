@@ -1,4 +1,4 @@
-import type { Point } from "./geometry.ts";
+import type { Point } from "@delacour/warden-embed/geometry";
 import type { TouchOverlay } from "./touch-state.ts";
 
 /**

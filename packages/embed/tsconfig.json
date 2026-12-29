@@ -1,0 +1,5 @@
+{
+	"extends": "@delacour/warden-tsconfig/tsconfig.base.json",
+	"compilerOptions": { "outDir": "./dist", "types": ["bun"], "lib": ["ES2022", "DOM", "DOM.Iterable"] },
+	"include": ["src"]
+}

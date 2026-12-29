@@ -213,7 +213,7 @@ What differs from iOS:
 
 ## Lease rules
 
-`warden ui` checks the lease on every call, in its own process. There is no PreToolUse hook to install or forget:
+`warden ui` checks the lease on every call, in its own process. There is no hook to install or forget:
 
 - **Your lease:** the call proceeds and heartbeats the lease, so a device you keep driving does not expire.
 - **Your own running `warden dev`:** the call shares that device instead of failing with `device_busy`, no `--force` needed. The `--json` envelope carries `"attachedTo": "<leaseId>"` and `open` prints `sharing <leaseId> with warden dev (pid N)`. With no device named and several leased, the live `warden dev` device is picked. `close --release` stops the helper but keeps the lease, with a warning: `warden dev` releases it when you stop it (Ctrl-C). A running `warden e2e`, `batch` or `run` is still refused (`device_busy`).

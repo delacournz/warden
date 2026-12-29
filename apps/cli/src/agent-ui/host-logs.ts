@@ -12,6 +12,7 @@ import { logLines, shortenLine } from "@delacour/warden-e2e/devtools/native-log-
 import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
+import { sanitizeEntry } from "../dev-tui/ansi";
 import { parseSince } from "./broker-client";
 import type { UiDevice } from "./device";
 import { DEFAULT_TAIL } from "./devtools-register";
@@ -184,7 +185,8 @@ export async function hostLogs(
 		},
 		text:
 			lines.length > 0
-				? lines.map((line) => shortenLine(line, grep)).join("\n")
+				? // the host's text: sanitised after the cut, so a cut sequence is dropped too (`lines` keeps it whole)
+					lines.map((line) => sanitizeEntry(shortenLine(line, grep))).join("\n")
 				: `no matching lines (full log: ${file})`,
 		warnings: logWarnings(written.problems, log, missing),
 	});

@@ -499,6 +499,23 @@ describe("warden cloud runners (GET /v1/hosts)", () => {
 		expect(r.success && r.data.map((h) => h.network)).toEqual(["tailnet", undefined, undefined]);
 	});
 
+	test("whether a runner can be dialled over Tailscale; an unknown value or none is left out, the runner kept", async () => {
+		const row = { name: "a", status: "online", relayUrl: "wss://relay.test", network: "tailnet" };
+		const states = ["ready", "update_required", "no_address", "later", 7, undefined];
+		const api = authed({
+			"GET /v1/hosts": () => Response.json(states.map((direct, i) => ({ ...row, id: `h${i}`, direct }))),
+		});
+		const r = await api.listHosts();
+		expect(r.success && r.data.map((h) => h.direct)).toEqual([
+			"ready",
+			"update_required",
+			"no_address",
+			undefined,
+			undefined,
+			undefined,
+		]);
+	});
+
 	test("a direct ticket is asked for with this machine's id; an answer without one is an error", async () => {
 		const calls: Call[] = [];
 		const answers = [

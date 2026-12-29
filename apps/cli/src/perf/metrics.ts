@@ -11,6 +11,7 @@ import { HARD_MAX_DURATION_MS } from "@delacour/warden-perf/shared/caps";
 import type { Finding } from "@delacour/warden-perf/shared/findings.types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { UI_EXIT, type UiError, type UiSuccess, uiError } from "../agent-ui/output";
+import { type LeaseWatch, servedLeaseWatch } from "../commands/driver-serve";
 import type { CommandContext } from "../context";
 import { resolveApp } from "./app";
 import type { PerfTarget } from "./device";
@@ -60,6 +61,8 @@ export type SeriesResult = {
 	aborted: boolean;
 	/** why sampling ended early (the app went away) */
 	stopped?: UiError;
+	/** why the caller's lease no longer covers the device: sampling ended and the run is an error */
+	lost?: string;
 };
 
 const fixed = (n: number, digits = 1): string => n.toFixed(digits);
@@ -109,12 +112,15 @@ async function runSeries(
 		startMs: number;
 		file: string;
 		onSample: (s: MetricSample, all: readonly MetricSample[]) => void;
+		/** a host caller's lease, asked before every sample */
+		lease?: LeaseWatch;
 	}
 ): Promise<SeriesResult> {
 	const samples: MetricSample[] = [];
 	const runStart = ctx.now();
 	while (!io.signal.aborted) {
 		const tickStart = ctx.now();
+		if (opts.lease?.held() === false) return { samples, aborted: false, lost: opts.lease.lost() ?? "lease lost" };
 		const read = await sampler.sample();
 		if (!read.success) return { samples, aborted: false, stopped: read.error };
 		const fps = await io.fps?.({ atMs: read.data.atMs, wallMs: read.data.wallMs });
@@ -203,8 +209,10 @@ async function metricsWork(
 
 	const title = `${app.data.id} on ${describeTarget(target)}`;
 	const redraw = display.live ? createRedraw(io, ctx.ui.columns, ctx.ui.color.dim) : undefined;
+	const lease = servedLeaseWatch(ctx, opts.lease);
 	const series = await runSeries(ctx, io, sampler.data, {
 		...planned.data,
+		...(lease !== undefined ? { lease } : {}),
 		startMs: out.startMs,
 		file: out.file,
 		onSample: (sample, all) => {
@@ -212,6 +220,9 @@ async function metricsWork(
 			else if (display.ndjson) ctx.out(JSON.stringify({ type: "sample", ...sample }));
 		},
 	});
+	if (series.lost !== undefined) {
+		return { success: false, error: uiError("LEASE_LOST", `${series.lost}: sampling stopped (samples: ${out.file})`) };
+	}
 	return seriesSuccess(ctx, target, app.data.id, planned.data.intervalMs, out, series);
 }
 
@@ -219,7 +230,8 @@ async function metricsWork(
  * `warden perf metrics [--interval 1s] [--duration 10s] [--watch]`: CPU % and memory of the app as a time
  * series. Observe-only: never leases the device. Samples land in the running session's `metrics/samples.jsonl`,
  * else a one-shot dir under `$WARDEN_HOME/perf`. `--watch` redraws sparklines on stderr (a TTY) or streams one
- * NDJSON line per sample on stdout (piped, or `--json`); Ctrl-C ends it with the summary and exit 130.
+ * NDJSON line per sample on stdout (piped, or `--json`); Ctrl-C ends it with the summary and exit 130. Served to a
+ * host caller, the caller's `--lease` is asked before every sample: once it is gone the run ends `LEASE_LOST` (exit 11).
  */
 export function perfMetrics(
 	ctx: CommandContext,

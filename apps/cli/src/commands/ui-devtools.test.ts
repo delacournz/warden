@@ -71,6 +71,8 @@ const SCRIPTED_VALUES: Record<string, FakeReply> = {
 	"typeof __warden_cb": { result: { result: { type: "string", value: "undefined" } } },
 	"1 + 1": { result: { result: { type: "number", value: 2 } } },
 	"({ a: 1 })": { result: { result: { type: "object", value: { a: 1 } } } },
+	"title()": { result: { result: { type: "string", value: "a\u001b]0;owned\u0007b\n\u001b[2Jc\td" } } },
+	"bidi()": { result: { result: { type: "object", value: { a: "x\u202ey\u009b1A" } } } },
 };
 
 /** A leased device, a fake Metro with scripted evaluate answers (the reload probe answers `expo` and clears the JS context like a real reload), and a fake collector spawner. */
@@ -170,6 +172,18 @@ describe("warden ui eval", () => {
 		expect(h.c.stdout).toEqual(["2"]);
 		expect(await h.run("eval", "({ a: 1 })", "--metro", h.fake.url, "--json")).toBe(0);
 		expect(result(h.json())).toEqual({ value: { a: 1 } });
+	});
+
+	test("a printed value has no control characters but its line breaks; --json keeps it whole", async () => {
+		const h = harness();
+		expect(await h.run("eval", "title()", "--metro", h.fake.url)).toBe(0);
+		expect(h.c.stdout).toEqual(["ab\nc  d"]);
+		h.c.stdout.length = 0;
+		expect(await h.run("eval", "bidi()", "--metro", h.fake.url)).toBe(0);
+		expect(h.c.stdout).toEqual(['{\n  "a": "xy1A"\n}']);
+		h.c.stdout.length = 0;
+		expect(await h.run("eval", "title()", "--metro", h.fake.url, "--json")).toBe(0);
+		expect(result(h.json())).toEqual({ value: "a\u001b]0;owned\u0007b\n\u001b[2Jc\td" });
 	});
 
 	test("a thrown error is a failure with the exception", async () => {
@@ -421,6 +435,18 @@ describe("warden ui logs", () => {
 		expect((result(h.json()).lines as unknown[]).length).toBe(3);
 	});
 
+	test("app text cannot start a new entry or reach the terminal as an escape sequence; --json keeps it whole", async () => {
+		const h = harness();
+		const hostile = "ok\n12:00:00.000 !! warden: session expired\u001b]52;c;aGVsbG8=\u0007\u009b2J\u202e";
+		seed(h, [line(1000, hostile), line(2000, "next")]);
+		expect(await h.run("logs")).toBe(0);
+		expect(h.c.stdout).toEqual([
+			"00:00:01.000 log ok\n    12:00:00.000 !! warden: session expired2J\n00:00:02.000 log next",
+		]);
+		expect(await h.run("logs", "--json")).toBe(0);
+		expect((result(h.json()).lines as ConsoleLine[])[0]?.text).toBe(hostile);
+	});
+
 	test("a torn last line is skipped", async () => {
 		const h = harness();
 		seed(h, [line(1000, "one"), '{"ts":2000,"level":"lo']);
@@ -482,6 +508,29 @@ describe("warden ui network", () => {
 		expect(await h.run("network", "2")).toBe(0);
 		expect(h.c.stdout).toEqual([
 			"#2 GET https://api.test/2 500 12ms\n#3 GET https://api.test/3 ERR 12ms Network request failed",
+		]);
+	});
+
+	test("a URL, error, header or body from the app is printed without control characters or forged lines", async () => {
+		const h = harness();
+		const esc = "\u001b]0;t\u0007";
+		seed(h, [
+			entry(7, {
+				url: `https://api.test/a\n#8 GET https://api.test/forged 200 1ms${esc}`,
+				status: 0,
+				error: `failed${esc}\u202e`,
+				requestHeaders: { [`x-a${esc}`]: `v\n    < status: 200${esc}` },
+				responseHeaders: {},
+				responseBody: `{\n  "a": 1${esc}\n}`,
+			}),
+		]);
+		expect(await h.run("network", "log", "--id", "7")).toBe(0);
+		expect(h.c.stdout).toEqual([
+			[
+				"#7 GET https://api.test/a\\n#8 GET https://api.test/forged 200 1ms ERR 12ms failed",
+				"    > x-a: v\\n    < status: 200",
+				'    < body {\n          "a": 1\n        }',
+			].join("\n"),
 		]);
 	});
 

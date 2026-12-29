@@ -4,7 +4,6 @@ import { isPhysicalIosId } from "@delacour/warden-core/types";
 import type { Driver, DriverError, DriverResult } from "@delacour/warden-e2e/driver/driver.types";
 import { driverError } from "@delacour/warden-e2e/driver/errors";
 import { locateHelper } from "@delacour/warden-e2e/driver/ios/locate-helper";
-import type { StreamService } from "@delacour/warden-e2e/driver/remote/remote-server";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { ConditionsDeps } from "../agent-ui/conditions-types";
 import type { UiDevice } from "../agent-ui/device";
@@ -12,6 +11,7 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { isTailnetIp, STREAM_TAILNET_ENV } from "../hosts/tailscale";
 import { type IceMode, type ResolvedIce, resolveIce, type StreamIceMode } from "../stream/ice";
+import { type OpenedStream, openLeasedDriver, openStreamService } from "../stream/open-device";
 import {
 	locateStreamPublisher,
 	type PublisherError,
@@ -22,10 +22,7 @@ import {
 import type { PublisherProcess } from "../stream/relay";
 import { currentBuild } from "../update/build-info";
 import { importDirFor } from "./doctor-helper";
-import { leasedDevice, viewPicked } from "./driver-serve";
-
-/** The device's `stream.*` and whatever must be closed after it (the iOS helper client). */
-export type OpenedStream = { service: StreamService; close(): Promise<void> };
+import { LEASE_CHECK_MS, type LeaseWatch, leasedDevice, leaseWatch, viewPicked } from "./driver-serve";
 
 /** What `__device-stream` reaches the outside world through; tests inject every one. */
 export type DeviceStreamDeps = {
@@ -43,6 +40,8 @@ export type DeviceStreamDeps = {
 	conditions?: ConditionsDeps;
 	/** `stream.ice` of the nearest `warden.config.ts` */
 	config?: (ctx: CommandContext) => Promise<IceMode | undefined>;
+	/** how often the lease is checked again while the stream runs (default {@link LEASE_CHECK_MS}) */
+	leaseCheckMs?: number;
 };
 
 type Opts = {
@@ -105,31 +104,6 @@ function stdoutWrite(): (bytes: Uint8Array) => void {
 	};
 }
 
-async function defaultOpenDriver(ctx: CommandContext, device: UiDevice): Promise<Result<Driver, string>> {
-	const { uiDriver } = await import("../agent-ui/ui-driver");
-	const opened = await uiDriver(ctx, device);
-	return opened.success ? ok(opened.data) : { success: false, error: opened.error.message };
-}
-
-/**
- * iOS: a second client on the device's resident `warden-simd` (the driver open started it), whose `stream.*` belongs
- * to the helper's device session. Android: the in-process stream service `__android-host` also serves.
- */
-async function defaultOpenStream(ctx: CommandContext, device: UiDevice): Promise<Result<OpenedStream, DriverError>> {
-	if (device.platform === "android") {
-		const { defaultOpenStream: androidStream } = await import("./android-host");
-		return ok({ service: androidStream(ctx, device.udid), close: async () => undefined });
-	}
-	const { readState } = await import("../agent-ui/state");
-	const { socketPathFor } = await import("../agent-ui/helper");
-	const { connectSimd } = await import("@delacour/warden-e2e/driver/ios/simd-client");
-	const { iosStreamService } = await import("@delacour/warden-e2e/driver/ios/stream/ios-stream");
-	const socketPath = readState(ctx, device.udid).helper?.socket ?? socketPathFor(ctx, device.udid);
-	const client = await connectSimd({ socketPath });
-	if (!client.success) return client;
-	return ok({ service: iosStreamService(client.data), close: () => client.data.close() });
-}
-
 function defaultLocatePublisher(ctx: CommandContext): Result<PublisherLocation, PublisherError> {
 	return locateStreamPublisher({
 		env: ctx.env,
@@ -172,18 +146,18 @@ function parseFps(raw: string | undefined): number | undefined {
 	return Number.isInteger(fps) && fps >= 1 && fps <= 60 ? fps : undefined;
 }
 
-type RelayRun = Omit<Parameters<typeof relay>[2], "service">;
+type RelayRun = Omit<Parameters<typeof relay>[2], "opened">;
 
 /** Open the device's stream service, relay, and close the service's client whatever happens. */
 async function withStream(ctx: CommandContext, deps: DeviceStreamDeps, run: RelayRun): Promise<number> {
-	const opened = await (deps.openStream ?? defaultOpenStream)(ctx, run.device);
+	const opened = await (deps.openStream ?? openStreamService)(ctx, run.device);
 	if (!opened.success) {
 		return opened.error.code === "E_UNSUPPORTED"
 			? run.fail("UNSUPPORTED", opened.error.message, EXIT_REFUSED)
 			: run.fail("SOURCE", opened.error.message, EXIT_FAILED);
 	}
 	try {
-		return await relay(ctx, deps, { ...run, service: opened.data.service });
+		return await relay(ctx, deps, { ...run, opened: opened.data });
 	} finally {
 		await opened.data.close().catch(() => undefined);
 	}
@@ -301,10 +275,12 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 	const publisher = locate();
 	if (!publisher.success) return fail("UNSUPPORTED", publisher.error.message, EXIT_REFUSED);
 
-	const driver = await (deps.openDriver ?? defaultOpenDriver)(ctx, device.data);
+	const driver = await (deps.openDriver ?? openLeasedDriver)(ctx, device.data);
 	if (!driver.success) return fail("SOURCE", `cannot open ${device.data.udid}: ${driver.error}`, EXIT_ENGINE);
 	return withStopSignals(driver.data, (signal) =>
 		withStream(ctx, deps, {
+			// the lease `warden view` picked on this machine is another owner's by design: the view's to end
+			...(viewPicked(ctx, lease) ? {} : { lease: leaseWatch(ctx, lease) }),
 			device: device.data,
 			driver: driver.data,
 			publisher: publisher.data.path,
@@ -370,13 +346,27 @@ async function viewerConditions(
 	});
 }
 
+/**
+ * Calls `stop` once `lease` is no longer held. Video leaves through the publisher, not through this process, so the
+ * lease is asked every `everyMs` as well as before each input frame (`stillHeld`). No lease = never stops.
+ */
+function leaseGuard(lease: LeaseWatch | undefined, stop: () => void, everyMs: number) {
+	const stillHeld = (): boolean => {
+		if (lease === undefined || lease.held()) return true;
+		stop();
+		return false;
+	};
+	const timer = lease === undefined ? undefined : setInterval(stillHeld, everyMs);
+	return { stillHeld, dispose: () => clearInterval(timer) };
+}
+
 async function relay(
 	ctx: CommandContext,
 	deps: DeviceStreamDeps,
 	run: {
 		device: UiDevice;
 		driver: Driver;
-		service: StreamService;
+		opened: OpenedStream;
 		publisher: string;
 		mode: StreamIceMode;
 		servers: Parameters<typeof publisherEnv>[1];
@@ -385,6 +375,8 @@ async function relay(
 		fail: (code: ErrorCode, message: string, exit: number) => number;
 		input: ReadableStream<Uint8Array>;
 		watch: boolean;
+		/** the caller's lease, checked again as the stream runs; absent = not checked */
+		lease?: LeaseWatch;
 		/** aborted by a {@link STOP_SIGNALS} signal */
 		signal: AbortSignal;
 	}
@@ -392,7 +384,7 @@ async function relay(
 	const line = (message: object) => run.write(new TextEncoder().encode(`${JSON.stringify(message)}\n`));
 	const log = (line: string) => ctx.err(`warden ${SCOPE}: ${line}`);
 	const { openDeviceStream } = await import("@delacour/warden-e2e/driver/device-stream");
-	const stream = await openDeviceStream(run.device.platform, run.service, { fps: run.fps });
+	const stream = await openDeviceStream(run.device.platform, run.opened.service, { fps: run.fps });
 	if (!stream.success) {
 		return stream.error.code === "E_UNSUPPORTED"
 			? run.fail("UNSUPPORTED", stream.error.message, EXIT_REFUSED)
@@ -445,17 +437,32 @@ async function relay(
 			EXIT_FAILED
 		);
 	}
-	return await relayStream({
-		input: run.input,
-		write: run.write,
-		...(tailnet !== undefined ? { filter: tailnetOnly } : {}),
-		publisher,
-		stream: stream.data,
-		onInput: (data) => input.apply(data),
-		onEnd: () => input.end(),
-		log,
-		signal: run.signal,
-	});
+	// the lease check ends the relay the way a stop signal does
+	const abort = new AbortController();
+	const stop = () => abort.abort();
+	run.signal.addEventListener("abort", stop, { once: true });
+	const guard = leaseGuard(run.lease, stop, deps.leaseCheckMs ?? LEASE_CHECK_MS);
+	try {
+		const code = await relayStream({
+			input: run.input,
+			write: run.write,
+			...(tailnet !== undefined ? { filter: tailnetOnly } : {}),
+			publisher,
+			stream: stream.data,
+			...(run.opened.encoder === undefined ? {} : { encoder: run.opened.encoder }),
+			onInput: async (data) => {
+				if (guard.stillHeld()) await input.apply(data);
+			},
+			onEnd: () => input.end(),
+			log,
+			signal: abort.signal,
+		});
+		const lost = run.lease?.lost();
+		return lost === undefined ? code : run.fail("LEASE", `${lost}: the stream is closed`, EXIT_REFUSED);
+	} finally {
+		guard.dispose();
+		run.signal.removeEventListener("abort", stop);
+	}
 }
 
 /**
@@ -468,7 +475,9 @@ async function relay(
  * `keyframe-request` (also sent to the encoder). It adds one `{"t":"screen","platform","width","height"}` line (device
  * points) once the device answers. `--ice-servers-stdin`: the first stdin line is `{"t":"config","iceServers":[…]}`,
  * so BYO TURN credentials never reach argv. Run by `warden view` (`viewer/view-live.ts`): here for a local lease, on
- * the host over `ssh` for a host lease. A refusal is one `{"t":"error","code"}` line.
+ * the host over `ssh` for a host lease. A refusal is one `{"t":"error","code"}` line. The caller's own lease is checked
+ * again every second and before each input frame: once it is released, expired or another owner's the stream stops
+ * with a `LEASE` error line, exit 2 (the lease `warden view` picked on this machine is not re-checked).
  * `--check` prints `{"t":"check","publisher","source"}` (what `warden host doctor` asks). Exit 0 ended · 1 the stream
  * or the publisher failed · 2 usage (`--ice turn` needs warden cloud), unsupported, or the lease · 3 no driver.
  */

@@ -1,3 +1,4 @@
+import type { InputFrame as DeviceInputFrame } from "@delacour/warden-embed/input-frame";
 import { invoke } from "@tauri-apps/api/core";
 import type { ConditionFrame } from "./conditions.types.ts";
 
@@ -50,23 +51,5 @@ export const viewerStreaming = () => call<void>("viewer_streaming");
 export const fitWindow = (aspect: number, chromeHeight: number, padX: number) =>
 	call<void>("fit_window", { aspect, chromeHeight, padX });
 
-export type DeviceKey = "ENTER" | "BACKSPACE";
-export type TouchPhase = "down" | "move" | "up";
-export type TouchGesture = "tap" | "drag" | "long_press";
-export type PinchGesture = "zoom_in" | "zoom_out";
-export type Orientation = "portrait" | "landscape";
-export type TouchPoint = { id: number; x: number; y: number };
-
-/** One input frame (the live input vocabulary every kind's frame transport carries; condition frames ride it too). `id` is echoed in acks. */
-export type InputFrame =
-	| { type: "touch"; id?: string; phase: TouchPhase; x: number; y: number; durationMs?: number; gesture?: TouchGesture }
-	| { type: "multiTouch"; id?: string; phase: TouchPhase; touches: TouchPoint[]; gesture?: PinchGesture }
-	| { type: "goHome"; id?: string }
-	| { type: "shake"; id?: string }
-	| { type: "orientation"; id?: string; orientation: Orientation }
-	| { type: "openUrl"; id?: string; url: string }
-	| { type: "location"; id?: string; latitude: number; longitude: number }
-	| { type: "input"; id?: string; text: string; clearFirst?: boolean; paste?: boolean }
-	| { type: "key"; id?: string; key: DeviceKey }
-	| { type: "screenshot"; id: string }
-	| ConditionFrame;
+/** One input frame: the vocabulary shared with every other host (`warden-embed`), plus the frames only this viewer sends. */
+export type InputFrame = DeviceInputFrame | { type: "screenshot"; id: string } | ConditionFrame;

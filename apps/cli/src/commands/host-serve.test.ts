@@ -22,6 +22,8 @@ function setup(line: string | undefined, opts: { grant?: boolean; exit?: number 
 		...ctx.env,
 		WARDEN_SESSION_ID: "laptop-session",
 		CLAUDE_CODE_SESSION_ID: "x",
+		CODEX_SESSION_ID: "y",
+		CODEX_THREAD_ID: "z",
 		CI: "true",
 		...(line !== undefined ? { SSH_ORIGINAL_COMMAND: line } : {}),
 	};
@@ -53,6 +55,8 @@ describe("warden __host-serve", () => {
 		expect(first?.env.WARDEN_HOST_OWNER).toBe('{"machineId":"m1","user":"chris"}');
 		expect(first?.env.WARDEN_SESSION_ID).toBeUndefined();
 		expect(first?.env.CLAUDE_CODE_SESSION_ID).toBeUndefined();
+		expect(first?.env.CODEX_SESSION_ID).toBeUndefined();
+		expect(first?.env.CODEX_THREAD_ID).toBeUndefined();
 		expect(first?.env.CI).toBeUndefined();
 		expect(first?.env.SSH_ORIGINAL_COMMAND).toBeUndefined();
 	});

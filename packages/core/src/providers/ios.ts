@@ -279,6 +279,11 @@ export function timedOutError(cmd: readonly string[], timeoutMs: number): string
 	return `\`${cmd.join(" ")}\` did not finish within ${Math.round(timeoutMs / 1000)}s`;
 }
 
+/** Whether `error` is a {@link timedOutError}: the command gave no answer, which says nothing about what it lists. */
+export function isTimedOutError(error: string): boolean {
+	return /` did not finish within \d+s$/.test(error);
+}
+
 /**
  * Run `cmd`; with `timeoutMs`, a call still running then is an error (and the process is killed). `onLine` sees
  * each output line as it arrives.

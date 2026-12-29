@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { wardenHome } from "@delacour/warden-core/store";
 import { sameOwner } from "@delacour/warden-core/types";
@@ -10,7 +9,9 @@ import { writeFileAtomic } from "../agent-ui/state";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
 import { hostTransportFailure, lookupHost, wardenArgv } from "./remote";
+import { safeUnpack } from "./safe-unpack";
 import { sshArgv } from "./ssh";
+import { UPLOAD_MAX_BYTES, UPLOAD_MAX_ENTRIES, type UploadLimits } from "./upload";
 
 /**
  * Evidence back from a host: `warden host fetch <name> perf <id>` pulls a perf session's directory (report,
@@ -64,30 +65,25 @@ export function packPerfSession(ctx: CommandContext, id: string): ReadableStream
 }
 
 /**
- * On the laptop: unpack a tar that holds exactly one top-level directory, named `id`, into `dir`, replacing an
- * earlier copy. tar's own guards refuse absolute paths and `..`; a tar with anything else (another name, a file or
- * symlink in its place, a second entry) leaves nothing, so a host can never replace a sibling of `id`.
+ * On the laptop: unpack a tar that holds exactly one top-level directory, named `id`, into `dir`, through
+ * {@link safeUnpack}: plain files and directories under `id` only, within `limits` (an upload's caps; a session is
+ * far smaller). An earlier copy is replaced only once the new one passed; a refused tar leaves nothing and changes
+ * nothing, so a host can never plant a link, fill the disk or replace a sibling of `id`.
  */
-export async function unpackInto(dir: string, id: string, input: ReadableStream<Uint8Array>): Promise<Result<string>> {
-	mkdirSync(dir, { recursive: true });
-	const scratch = join(dir, `.fetch-${randomUUID()}`);
-	mkdirSync(scratch, { mode: 0o700 });
-	try {
-		const proc = Bun.spawn(["tar", "-x", "-f", "-", "-C", scratch], { stdin: input, stdout: "ignore", stderr: "pipe" });
-		const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-		if (code !== 0) return err(`tar: ${stderr.trim() || `exited ${code}`}`);
-		const entries = readdirSync(scratch);
-		const [only] = entries;
-		if (entries.length !== 1 || only === undefined) return err(`expected one directory, got ${entries.length} entries`);
-		if (only !== id) return err(`expected ${id}, got ${only}`);
-		if (!lstatSync(join(scratch, id)).isDirectory()) return err(`${id} is not a directory`);
-		const final = join(dir, id);
-		if (existsSync(final)) rmSync(final, { recursive: true, force: true });
-		renameSync(join(scratch, id), final);
-		return ok(final);
-	} finally {
-		rmSync(scratch, { recursive: true, force: true });
-	}
+export async function unpackInto(
+	dir: string,
+	id: string,
+	input: ReadableStream<Uint8Array>,
+	limits: UploadLimits = { maxBytes: UPLOAD_MAX_BYTES, maxEntries: UPLOAD_MAX_ENTRIES }
+): Promise<Result<string>> {
+	return safeUnpack(input, {
+		scratchDir: dir,
+		final: join(dir, id),
+		expectName: id,
+		...limits,
+		replace: true,
+		verify: async (path) => (lstatSync(path).isDirectory() ? ok(undefined) : err(`${id} is not a directory`)),
+	});
 }
 
 export type FetchProc = { stdout: ReadableStream<Uint8Array>; stderr: Promise<string>; exited: Promise<number> };

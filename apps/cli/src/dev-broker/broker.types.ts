@@ -21,6 +21,7 @@ export type BrokerErrorCode =
 	| "bad_request"
 	| "unknown_method"
 	| "broker_unreachable"
+	| "device_foreign"
 	| "timeout"
 	| "logpoints_unsupported";
 

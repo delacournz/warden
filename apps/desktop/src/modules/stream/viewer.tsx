@@ -1,8 +1,9 @@
+import type { Size } from "@delacour/warden-embed/geometry";
+import type { Orientation } from "@delacour/warden-embed/input-frame";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as core from "../../core/api/device.api.ts";
-import { createDeviceActions, type Orientation } from "../interaction/device-actions.ts";
-import type { Size } from "../interaction/geometry.ts";
+import { createDeviceActions } from "../interaction/device-actions.ts";
 import { InteractionLayer } from "../interaction/interaction-layer.tsx";
 import { actionAvailability } from "../toolbar/availability.ts";
 import { Dock } from "../toolbar/dock.tsx";

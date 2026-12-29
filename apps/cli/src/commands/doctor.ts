@@ -8,7 +8,7 @@ import { ok, type Result } from "@delacour/warden-types/result";
 import { type Command, defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { codexDetected } from "../hooks/agents";
-import { hasWardenHook } from "../hooks/claude-settings";
+import { hasWardenHook, WARDEN_HOOKS } from "../hooks/claude-settings";
 import { codexConfigPath, codexHooksPath, codexTomlHasWardenHook } from "../hooks/codex-hooks";
 import { errorMessage } from "../hooks/json";
 import { NPM_PACKAGE } from "../npm/platforms";
@@ -23,6 +23,7 @@ import { describePackageInstall, detectPackageInstall, upgradeCommand } from "..
 import { type HelperDeps, helperChecks, realHelperDeps, streamPublisherChecks } from "./doctor-helper";
 import type { LeaseDoctorDeps } from "./doctor-leases";
 import { physicalChecks } from "./doctor-physical";
+import { sshdChecks } from "./doctor-sshd";
 import { xcodeChecks } from "./doctor-xcode";
 
 export type CheckStatus = "ok" | "warn" | "fail";
@@ -124,7 +125,7 @@ function claudeHook(home: string): Probe {
 	const path = join(home, ".claude", "settings.json");
 	return attempt(() => {
 		const settings: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
-		const missing = (["session-end"] as const).filter((name) => !hasWardenHook(settings, name));
+		const missing = WARDEN_HOOKS.map((h) => h.name).filter((name) => !hasWardenHook(settings, name));
 		return missing.length === 0
 			? { ok: true, detail: path }
 			: { ok: false, detail: `missing warden hook ${missing.join(", ")} — run \`warden install --claude\`` };
@@ -208,7 +209,7 @@ export function ccacheProject(cwd: string): Probe {
 export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHelperDeps()): Promise<DoctorCheck[]> {
 	const home = ctx.env.HOME ?? "";
 	const { adb, emulator } = androidTools(ctx.env);
-	const [simctl, adbProbe, emulatorProbe, ccache, simHelper, xcode, physical] = await Promise.all([
+	const [simctl, adbProbe, emulatorProbe, ccache, simHelper, xcode, physical, sshd] = await Promise.all([
 		tool(ctx, ["xcrun", "simctl", "help"], "xcrun simctl not available (install Xcode) — iOS disabled"),
 		tool(ctx, [adb, "version"], `${adb} not found (set ANDROID_HOME) — Android disabled`),
 		tool(ctx, [emulator, "-version"], `${emulator} not found (set ANDROID_HOME) — Android disabled`),
@@ -220,6 +221,7 @@ export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHe
 		helperChecks(ctx, helper),
 		xcodeChecks(ctx.exec, ctx.env),
 		physicalChecks(ctx),
+		sshdChecks(ctx),
 	]);
 	return [
 		check("home", "core", homeWritable(wardenHome(ctx.env))),
@@ -244,6 +246,7 @@ export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHe
 		check("rule", "optional", ruleProbe(home)),
 		check("stale-leases", "optional", staleLeases(ctx)),
 		...physical,
+		...sshd,
 	];
 }
 

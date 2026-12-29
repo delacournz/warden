@@ -259,3 +259,16 @@ describe("barrel files", () => {
 		expect(onlyReexports("")).toBe(false);
 	});
 });
+
+describe("owner env lists", () => {
+	test("the desktop dashboard scrubs every session env var warden reads an owner from", () => {
+		const list = (path: string, name: string): string[] => {
+			const body = new RegExp(`${name}[^=]*= &?\\[([^\\]]*)\\]`).exec(read(path))?.[1] ?? "";
+			return [...body.matchAll(/"([A-Z_]+)"/g)].map((m) => m[1] ?? "");
+		};
+		const session = list("packages/core/src/owner.ts", "export const SESSION_ENV");
+		const scrubbed = list("apps/desktop/src-tauri/src/dashboard/cli.rs", "pub const OWNER_ENV: &\\[&str\\]");
+		expect(session).toContain("WARDEN_SESSION_ID");
+		expect(session.filter((key) => !scrubbed.includes(key))).toEqual([]);
+	});
+});

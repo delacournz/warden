@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { hasWardenHook, mergeClaudeSettings, WARDEN_HOOKS } from "./claude-settings";
 
+/** What `warden install --claude` puts on PreToolUse. */
+const MCP_GROUP = {
+	matcher: "^mcp__(plugin_.+_)?warden__.*$",
+	hooks: [{ type: "command", command: "$HOME/.local/bin/warden hook mcp-session", timeout: 10 }],
+};
+
 const BIN = "$HOME/.local/bin/warden";
 
 function ok(existing: unknown) {
@@ -16,9 +22,10 @@ describe("mergeClaudeSettings", () => {
 		expect(settings).toEqual({
 			hooks: {
 				SessionEnd: [{ hooks: [{ type: "command", command: `${BIN} hook session-end`, timeout: 30 }] }],
+				PreToolUse: [MCP_GROUP],
 			},
 		});
-		expect(WARDEN_HOOKS.map((h) => h.event)).toEqual(["SessionEnd"]);
+		expect(WARDEN_HOOKS.map((h) => h.event)).toEqual(["SessionEnd", "PreToolUse"]);
 	});
 
 	test("preserves other settings and existing hooks, appends without clobbering", () => {
@@ -37,7 +44,7 @@ describe("mergeClaudeSettings", () => {
 		expect(settings.permissions).toEqual({ allow: ["Bash(ls)"] });
 		const hooks = settings.hooks as Record<string, unknown[]>;
 		expect(hooks.Stop).toEqual(before.hooks.Stop);
-		expect(hooks.PreToolUse).toEqual(before.hooks.PreToolUse);
+		expect(hooks.PreToolUse).toEqual([...before.hooks.PreToolUse, MCP_GROUP]);
 		expect(hooks.SessionEnd).toHaveLength(1);
 	});
 
@@ -50,7 +57,10 @@ describe("mergeClaudeSettings", () => {
 
 	test("an existing warden hook with a bare `warden` command counts as installed", () => {
 		const existing = {
-			hooks: { SessionEnd: [{ hooks: [{ type: "command", command: "warden hook session-end" }] }] },
+			hooks: {
+				SessionEnd: [{ hooks: [{ type: "command", command: "warden hook session-end" }] }],
+				PreToolUse: [{ matcher: "mcp__warden__.*", hooks: [{ type: "command", command: "warden hook mcp-session" }] }],
+			},
 		};
 		const { settings, changed } = ok(existing);
 		expect(changed).toBe(false);
@@ -79,16 +89,17 @@ describe("mergeClaudeSettings", () => {
 		expect((settings.hooks as Record<string, unknown>).PreToolUse).toEqual([
 			{ matcher: "Bash", hooks: [{ type: "command", command: "rtk-rewrite" }] },
 			{ matcher: "mixed", hooks: [{ type: "command", command: "keep-me" }] },
+			MCP_GROUP,
 		]);
 		expect((settings.hooks as Record<string, unknown[]>).SessionEnd).toHaveLength(1);
 	});
 
-	test("a PreToolUse event left empty is dropped", () => {
+	test("an event left empty is dropped", () => {
 		const existing = {
-			hooks: { PreToolUse: [{ matcher: "x", hooks: [{ type: "command", command: "warden hook pretool" }] }] },
+			hooks: { PostToolUse: [{ matcher: "x", hooks: [{ type: "command", command: "warden hook pretool" }] }] },
 		};
 		const { settings } = ok(existing);
-		expect(Object.keys(settings.hooks as object)).toEqual(["SessionEnd"]);
+		expect(Object.keys(settings.hooks as object)).toEqual(["SessionEnd", "PreToolUse"]);
 	});
 
 	test("rejects non-object settings / hooks", () => {

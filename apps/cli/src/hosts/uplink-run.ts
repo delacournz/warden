@@ -11,7 +11,7 @@ import { readEnrollment, validateRelayUrl } from "./enroll-store";
 import { createMeasurer } from "./measure";
 import { saveDirectState, saveMeasured, savePolicy, saveStatSent } from "./policy";
 import type { RelayStat } from "./relay-protocol";
-import { buildStat, readStatInput } from "./stat";
+import { readStat, steadyStat } from "./stat";
 import { DIRECT_PORT, DIRECT_PORT_ENV, directPort, STREAM_TAILNET_ENV, tailnetIp } from "./tailscale";
 import { runUplink, type UplinkOptions } from "./uplink";
 
@@ -56,7 +56,10 @@ export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
 	return async () => {
 		const sample = await measurer.sample();
 		saveMeasured(ctx.store(), sample.average, ctx.now());
-		return buildStat(await readStatInput(relayCtx, owner, sample.latest, processAlive));
+		const stat = await readStat(relayCtx, owner, sample.latest, processAlive);
+		// the uplink's contract: a rejected read is a beat with no fresh figures
+		if (!stat.success) throw new Error(stat.error);
+		return stat.data;
 	};
 }
 
@@ -87,7 +90,8 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 		...target.data,
 		env,
 		hello: { version: currentBuild().version, os: process.platform, arch: process.arch },
-		stat: statSource(ctx),
+		// one source for every redial: a link that drops mid-read still has figures to send when it is back
+		stat: steadyStat(statSource(ctx), { now: ctx.now, log: (line) => note(ctx, `${SCOPE}: ${line}`) }),
 		onStatSent: () => saveStatSent(ctx.store(), ctx.now()),
 		onPolicy: (policy) => savePolicy(ctx.store(), policy),
 		direct: {

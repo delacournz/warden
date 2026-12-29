@@ -17,6 +17,8 @@ export type RelayDeps = {
 	filter?: (line: Uint8Array) => Uint8Array | undefined;
 	publisher: PublisherProcess;
 	stream: { keyframe(): DriverResult<unknown>; stop(): Promise<void> };
+	/** who has the encoder behind `stream` (`OpenedStream.encoder`); anything but `device` is always stopped */
+	encoder?: "device" | "own";
 	/** one data channel text message (`input.data`), called in order, one at a time */
 	onInput: (data: string) => Promise<void>;
 	/** after the last input, before the stream stops (lift any held finger) */
@@ -67,13 +69,15 @@ export function tagged(line: Uint8Array): { t: string; message: Record<string, u
  * except `input` (a data channel message: handed to `onInput`, in order, never passed on); a `keyframe-request` also
  * asks the device's encoder for an IDR (`stream.keyframe`). The caller's lines go to its stdin verbatim (or through `filter`); stdin EOF,
  * `close` or `signal` end the publisher's stdin, and one that has not exited `killAfterMs` later is killed. Always
- * ends with `onEnd` and `stream.stop()`. Resolves 0 when the publisher exited 0, else 1.
+ * ends with `onEnd` and `stream.stop()`, except on a `device` encoder whose stream the device closed (the publisher's
+ * `SOURCE` error): a newer viewer started its own there, and a stop would end that one. Resolves 0 when the publisher exited 0, else 1.
  */
 export async function relayStream(deps: RelayDeps): Promise<number> {
 	const { publisher, stream, log } = deps;
 	let inputs: Promise<void> = Promise.resolve();
 	let killTimer: ReturnType<typeof setTimeout> | undefined;
 	let stdinEnded = false;
+	let sourceGone = false;
 	const endPublisherStdin = () => {
 		if (stdinEnded) return;
 		stdinEnded = true;
@@ -101,6 +105,7 @@ export async function relayStream(deps: RelayDeps): Promise<number> {
 				inputs = inputs.then(() => deps.onInput(data).catch((error: unknown) => log(`input failed: ${String(error)}`)));
 				continue;
 			}
+			if (message?.t === "error" && message.message.code === "SOURCE") sourceGone = true;
 			if (message?.t === "keyframe-request") {
 				void stream.keyframe().then(
 					(result) => {
@@ -136,7 +141,7 @@ export async function relayStream(deps: RelayDeps): Promise<number> {
 		deps.signal?.removeEventListener("abort", endPublisherStdin);
 		await inputs;
 		await deps.onEnd?.().catch((error: unknown) => log(`ending input failed: ${String(error)}`));
-		await stream.stop();
+		if (!(sourceGone && deps.encoder === "device")) await stream.stop();
 	}
 	return code === 0 ? 0 : 1;
 }
