@@ -3,8 +3,11 @@ import type { Touch } from "@delacour/warden-embed/view/touch";
 
 /** Less than this is not a scroll yet: a press that hardly moves would be a tap. */
 const START_PX = 14;
-/** The wheel stopped. A trackpad's own run-out is over by then, so the finger lifts at rest. */
-const IDLE_MS = 140;
+/**
+ * The wheel stopped. A trackpad runs out by itself, so the finger must not flick: it lifts once the worker's glide to
+ * its last point is over and it has rested there.
+ */
+const IDLE_MS = 280;
 const LINE_PX = 16;
 /** The finger stays off the edges, where a drag means something else to a phone. */
 const EDGE = 0.12;
