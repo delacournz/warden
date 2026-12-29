@@ -4,7 +4,7 @@
 	"id": "warden-devices",
 	"name": "Warden devices",
 	"version": "0.1.0",
-	"description": "Lists the simulators and emulators this workspace leases with warden, starts one, opens it in Orca's Mobile Emulator tab, and detaches it when the lease ends.",
+	"description": "Lists the simulators and emulators this workspace leases with warden, starts one, opens it in Orca's Mobile Emulator tab or live in the panel, and detaches it when the lease ends.",
 	"author": { "name": "Delacour", "url": "https://warden.co.nz" },
 	"repository": "https://github.com/delacournz/warden",
 	"homepage": "https://warden.co.nz",
