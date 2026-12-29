@@ -18,7 +18,7 @@ Undo with `orca plugin dev unload plugins/orca/dist/plugin`. The plugin runs wit
 ## What it shows
 
 - **Whose devices.** A lease belongs to a workspace when its session id is one of the agents Orca reports there. A lease without a session id (claimed from a plain shell) belongs to the workspace whose folder it was claimed in. Everything else is hidden.
-- **Time left.** A lease held by a running command, or by the terminal it was claimed in, has no countdown. The panel extends only devices it started, while they are open in the tab or in the live view.
+- **Time left.** A lease held by a running command, or by the terminal it was claimed in, has no countdown. The panel extends only devices it started, while they are open in the tab or in the live view; a live view of an agent's device keeps that lease alive too.
 - **Not running.** A lease outlives a simulator that was shut down or an emulator that crashed. Such a device cannot be opened.
 - **Open** and **Show** bring the Mobile Emulator tab to the front. A workspace has one active device, so opening another replaces it. **Detach** takes the device out of the tab and leaves it running.
 - **Someone else's device.** When the tab shows a device this workspace does not lease, the panel names it and the workspace that leases it, or says that nothing reserves it. It does not touch that device.
@@ -32,7 +32,7 @@ warden's own picture of the device, in the panel: tap, drag, scroll, type, **Hom
 - It runs only while you look at it. Hide the panel and it stops; it never starts again by itself. The one time it opens without a click on it is for a device you just started (below).
 - A device has one live view, and the newest wins. The other says so and offers **Show here**.
 - It ends within 2 seconds of the lease. `warden release --shutdown` keeps the lease until the device is off, so the picture stops first.
-- For an agent's lease it runs as that agent's session. For a lease that belongs to the folder it borrows the device (`warden stream --force`), which by itself does not extend the lease; the panel extends it for a device started here.
+- For an agent's lease it runs as that agent's session, and warden keeps the lease alive while it runs, as for any stream by the lease's owner. For a lease that belongs to the folder it borrows the device (`warden stream --force`), which by itself does not extend the lease; the panel extends it for a device started here.
 
 ## Start a device
 
