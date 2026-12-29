@@ -35,6 +35,8 @@ import {
  * yet waits in its `Outbox`, never in Bun's own buffer. (Past its `backpressureLimit` Bun drops the message and only
  * says so in the return value: an upload arrived with a hole in it.)
  *
+ * A runner that goes away ends every channel with `HOST_OFFLINE`.
+ *
  * `network: "tailnet"` makes the runner Tailscale only: it is told once its `hello` lists the cap, laptops get tickets
  * at `POST /v1/hosts/<id>/direct-tickets`, each `direct-check` is answered from those, and every dial here is refused.
  */
@@ -91,6 +93,12 @@ type Toward = "runner" | "caller";
 /** one channel's part in `flowReport`, kept after it ended */
 type ChannelLog = { bytes: Record<Toward, number>; told: number; eof: boolean; end?: string };
 
+const PROTOCOL_ERROR = 1002;
+
+/** 1002 = the peer could not read ours; Bun reports its own reader's complaint as 1006 with the reason (a cut has none) */
+const framingBroke = (code: number, reason: string) =>
+	code === PROTOCOL_ERROR || (code === 1006 && reason.startsWith("Received "));
+
 export type FakeRelay = {
 	/** the http base (`GET /v1/hosts`, laptop dials) */
 	url: string;
@@ -107,6 +115,8 @@ export type FakeRelay = {
 	directChecks: string[];
 	/** the bytes queued for the runner, then a line per channel: data forwarded, whether it waits, how it ended */
 	flowReport: () => string;
+	/** sockets that ended because one side could not read the other's framing: `<role>: <code> <reason>` */
+	brokenSockets: string[];
 	stop: () => void;
 };
 
@@ -185,6 +195,7 @@ export function startFakeRelay(o: {
 	const dials: string[][] = [];
 	const hostFrames: RelayControl[] = [];
 	const dataFrames: FakeRelay["dataFrames"] = [];
+	const brokenSockets: string[] = [];
 	const org = o.org === undefined ? "org-1" : o.org;
 	const bufferMaxBytes = o.bufferMaxBytes ?? DEFAULT_BUFFER_MAX_BYTES;
 	const lowMarkBytes = bufferMaxBytes / 4;
@@ -235,6 +246,16 @@ export function startFakeRelay(o: {
 		dial.send(encodeControl({ t: "error", code: "RELAY", message }));
 		dial.close(1011, message.slice(0, 120));
 		host?.send(encodeControl({ t: "exit", ch, code: 255 }));
+	};
+	/** the runner is gone, and every channel with it */
+	const endDials = () => {
+		for (const [ch, dial] of dialsByCh) {
+			endLog(ch, "the runner went away");
+			dialsByCh.delete(ch);
+			forget(ch);
+			dial.send(encodeControl({ t: "error", code: "HOST_OFFLINE", message: `${hostId} went away` }));
+			dial.close(1000, "");
+		}
 	};
 	/** tell every channel feeding the socket that channel `ch` sends `to` to wait */
 	const holdFeeders = (ch: number, to: Toward) => {
@@ -405,8 +426,12 @@ export function startFakeRelay(o: {
 					release();
 				});
 			},
-			close(ws) {
-				if (ws.data.role === "host") host = undefined;
+			close(ws, code, reason) {
+				if (framingBroke(code, reason)) brokenSockets.push(`${ws.data.role}: ${code} ${reason}`.trim());
+				if (ws.data.role === "host" && host === outboxOf(ws)) {
+					host = undefined;
+					endDials();
+				}
 				// the caller left while its command still ran: the relay ends that channel on the host
 				if (ws.data.role === "dial" && ws.data.ch !== undefined && dialsByCh.delete(ws.data.ch)) {
 					endLog(ws.data.ch, "the caller left");
@@ -425,6 +450,7 @@ export function startFakeRelay(o: {
 		dataFrames,
 		directChecks: direct.checks,
 		flowReport,
+		brokenSockets,
 		stop: () => {
 			clearInterval(releasing);
 			server.stop(true);

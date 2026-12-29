@@ -190,6 +190,7 @@ async function allWhole(
 		[
 			results === undefined ? "the uploads stopped" : "an upload failed",
 			`relay: ${relayed}`,
+			`broken framing: ${relay.brokenSockets.join("; ") || "none"}`,
 			`runner: ${ran}`,
 			...sent.map((line, i) => `upload ${i + 1}: ${line}`),
 		].join("\n")
@@ -264,6 +265,7 @@ describe("fake relay uploads", () => {
 		await slowRunner(relay);
 		// the channel's exit code says whether every byte arrived
 		expect(await upload(relay, 300)).toEqual({ code: 0, err: "" });
+		expect(relay.brokenSockets).toEqual([]);
 	}, 60_000);
 
 	test("a bulk upload does not end the other channel of the same runner", async () => {
@@ -273,6 +275,7 @@ describe("fake relay uploads", () => {
 		await until(() => relay.dataFrames.length > 32);
 		expect(await upload(relay, 2)).toEqual({ code: 0, err: "" });
 		expect(await bulk).toEqual({ code: 0, err: "" });
+		expect(relay.brokenSockets).toEqual([]);
 	}, 60_000);
 
 	test.each([2, 4, 8])(
@@ -280,6 +283,7 @@ describe("fake relay uploads", () => {
 		async (count) => {
 			const relay = relayOf();
 			await allWhole(relay, await slowRunner(relay), count, 100);
+			expect(relay.brokenSockets).toEqual([]);
 		},
 		60_000
 	);
@@ -326,6 +330,29 @@ describe("fake relay uploads", () => {
 		expect(relay.flowReport()).toMatch(
 			/channel 1: .* ended by the relay: \d+ bytes queued, \d+ sent since told to wait/
 		);
+	}, 30_000);
+
+	test("a socket whose framing broke is told apart from one that closed or was cut off", async () => {
+		const relay = relayOf();
+		const cut = await stalledHost(relay);
+		cut.destroy();
+		deafUpload(relay, 0);
+		const broken = await stalledSocket(relay, `/v1/hosts/${relay.hostId}/dial`, "user-token");
+		expect(relay.brokenSockets).toEqual([]);
+		// a text frame with a reserved bit set
+		broken.write(Buffer.from([0xc1, 0x80, 0, 0, 0, 0]));
+		await until(() => relay.brokenSockets.length > 0);
+		expect(relay.brokenSockets).toEqual([expect.stringMatching(/^dial: 1006 Received /)]);
+	}, 30_000);
+
+	test("uploads end when their runner goes away, instead of waiting for it", async () => {
+		const relay = relayOf();
+		const host = await stalledHost(relay);
+		const dial = upload(relay, 64);
+		await until(() => relay.dataFrames.length > 4);
+		host.destroy();
+		const ended = await Promise.race([dial, Bun.sleep(5000).then(() => "still waiting")]);
+		expect(ended).toMatchObject({ code: 255, err: expect.stringContaining("relay[offline]") });
 	}, 30_000);
 
 	test("every channel feeding a socket that is behind is told to wait, a new one at once", async () => {
