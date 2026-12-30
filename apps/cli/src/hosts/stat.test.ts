@@ -372,12 +372,12 @@ describe("readStat", () => {
 			},
 			{ now: () => NOW, log: (line) => lines.push(line) }
 		);
-		expect((await stat()).usage.ios.booted).toBe(2);
+		expect((await stat()).stat.usage.ios.booted).toBe(2);
 		answers = false;
-		expect((await stat()).usage.ios.booted).toBe(2);
+		expect((await stat()).stat.usage.ios.booted).toBe(2);
 		expect(lines.join("\n")).toContain("ios device listing got no answer");
 		answers = true;
-		expect((await stat()).usage.ios.booted).toBe(2);
+		expect((await stat()).stat.usage.ios.booted).toBe(2);
 		expect(lines).toHaveLength(1);
 	});
 });
@@ -449,7 +449,7 @@ describe("steadyStat", () => {
 		expect(r.pending()).toHaveLength(0);
 		expect(await settled(first)).toBe("pending");
 		r.reads[0]?.resolve(figures(1));
-		expect((await first).activeOwners).toBe(1);
+		expect(await first).toEqual({ stat: figures(1), fresh: true });
 	});
 
 	test("a first read that fails rejects, so that beat is skipped", async () => {
@@ -467,7 +467,7 @@ describe("steadyStat", () => {
 		const second = r.stat();
 		expect(r.pending().map((t) => t.ms)).toEqual([STAT_READ_WAIT_MS]);
 		r.reads[1]?.resolve(figures(2));
-		expect((await second).activeOwners).toBe(2);
+		expect(await second).toEqual({ stat: figures(2), fresh: true });
 		expect(r.pending()).toHaveLength(0);
 		expect(r.lines).toEqual([]);
 	});
@@ -481,14 +481,14 @@ describe("steadyStat", () => {
 		const second = r.stat();
 		expect(await settled(second)).toBe("pending");
 		r.fire();
-		expect((await second).activeOwners).toBe(1);
+		expect(await second).toEqual({ stat: figures(1), fresh: false });
 		expect(r.lines).toHaveLength(1);
 
 		// the slow read is still running: the next beat waits on it, it does not start another
 		const third = r.stat();
 		expect(r.reads).toHaveLength(2);
 		r.fire();
-		expect((await third).activeOwners).toBe(1);
+		expect((await third).stat.activeOwners).toBe(1);
 
 		// it lands between beats: its figures are the ones repeated from then on
 		r.reads[1]?.resolve(figures(2));
@@ -496,7 +496,7 @@ describe("steadyStat", () => {
 		const fourth = r.stat();
 		expect(r.reads).toHaveLength(3);
 		r.fire();
-		expect((await fourth).activeOwners).toBe(2);
+		expect((await fourth).stat.activeOwners).toBe(2);
 	});
 
 	test("a read that fails repeats the last figures", async () => {
@@ -506,7 +506,7 @@ describe("steadyStat", () => {
 		await first;
 		const second = r.stat();
 		r.reads[1]?.reject(new Error("simctl did not finish"));
-		expect((await second).activeOwners).toBe(1);
+		expect(await second).toEqual({ stat: figures(1), fresh: false });
 		expect(r.pending()).toHaveLength(0);
 		expect(r.lines.join("\n")).toContain("simctl did not finish");
 	});
@@ -521,7 +521,7 @@ describe("steadyStat", () => {
 		expect(r.pending()).toHaveLength(0);
 		expect(await settled(second)).toBe("pending");
 		r.reads[1]?.resolve(figures(2));
-		expect((await second).activeOwners).toBe(2);
+		expect((await second).stat.activeOwners).toBe(2);
 	});
 
 	test("a slow read that fails after its beat was answered is not reported twice", async () => {

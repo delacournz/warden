@@ -156,6 +156,9 @@ export type SteadyStatOptions = {
 	maxAgeMs?: number;
 };
 
+/** What one beat sends. `fresh` is false for the last figures sent again. */
+export type StatReading = { stat: RelayStat; fresh: boolean };
+
 /**
  * A `stat` source that answers in time whatever its read does. The relay takes a runner offline after
  * `STAT_MISSED_OFFLINE` beats without a `stat`, which ends every channel on it, and the read lists devices: slow for
@@ -164,7 +167,7 @@ export type SteadyStatOptions = {
  * A read that fails (a listing with no answer, see {@link readStat}) repeats them too.
  * No figures yet, or only ones older than `maxAgeMs`: the beat waits for the read, and a failed read rejects.
  */
-export function steadyStat(read: () => Promise<RelayStat>, o: SteadyStatOptions): () => Promise<RelayStat> {
+export function steadyStat(read: () => Promise<RelayStat>, o: SteadyStatOptions): () => Promise<StatReading> {
 	const waitMs = o.waitMs ?? STAT_READ_WAIT_MS;
 	const maxAgeMs = o.maxAgeMs ?? STAT_REPEAT_MAX_AGE_MS;
 	const schedule =
@@ -192,14 +195,14 @@ export function steadyStat(read: () => Promise<RelayStat>, o: SteadyStatOptions)
 		running ??= start();
 		const current = running;
 		const kept = last;
-		if (kept === undefined || o.now() - kept.at > maxAgeMs) return current;
-		return new Promise<RelayStat>((resolve) => {
+		if (kept === undefined || o.now() - kept.at > maxAgeMs) return current.then((stat) => ({ stat, fresh: true }));
+		return new Promise<StatReading>((resolve) => {
 			let answered = false;
 			const repeat = (why: string) => {
 				if (answered) return;
 				answered = true;
 				o.log?.(`stat: ${why}; sent the last figures again`);
-				resolve(kept.stat);
+				resolve({ stat: kept.stat, fresh: false });
 			};
 			const cancel = schedule(() => repeat(`the figures took over ${Math.round(waitMs / 1000)}s to read`), waitMs);
 			current.then(
@@ -207,7 +210,7 @@ export function steadyStat(read: () => Promise<RelayStat>, o: SteadyStatOptions)
 					cancel();
 					if (answered) return;
 					answered = true;
-					resolve(stat);
+					resolve({ stat, fresh: true });
 				},
 				(e: unknown) => {
 					cancel();

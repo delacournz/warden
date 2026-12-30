@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { relayFailureOfFrame } from "./relay-dial";
 import golden from "./relay-frames.golden.json";
 import {
+	CHECK_CAP,
 	DIRECT_CAP,
 	decodeControl,
 	decodeData,
@@ -148,6 +149,8 @@ describe("golden frames (copied verbatim by the server)", () => {
 		expect(golden.proto).toBe(RELAY_PROTO);
 		const types = new Set(golden.control.map((c) => c.json.t));
 		expect([...types].sort()).toEqual([
+			"check-now",
+			"checked",
 			"direct-check",
 			"direct-closed",
 			"direct-deny",
@@ -244,6 +247,18 @@ describe("runners that update themselves", () => {
 
 	test("the cap is its own word", () => {
 		expect(UPDATE_CAP).toBe("update");
+	});
+});
+
+describe("runners that answer a check", () => {
+	test("a check can carry nothing but its number: extra keys are dropped", () => {
+		expect(decodeControl('{"t":"check-now","id":3,"cmd":["ls"]}')).toStrictEqual({ t: "check-now", id: 3 });
+		const wide = { t: "checked" as const, id: 3, fresh: true, addr: "100.64.0.1:1" };
+		expect(encodeControl(wide)).toBe('{"t":"checked","id":3,"fresh":true}');
+	});
+
+	test("the cap is its own word", () => {
+		expect(CHECK_CAP).toBe("check");
 	});
 });
 
