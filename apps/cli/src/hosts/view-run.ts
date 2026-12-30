@@ -50,7 +50,7 @@ export function leaseAliveBeat(ctx: CommandContext, lease: ViewLease): boolean {
 }
 
 /**
- * Whether closing the view (window, Ctrl-C) releases `lease`: only the caller's own lease, and not with `--keep`. A
+ * Whether a view that ends with no answer from the close prompt (Ctrl-C, the screenshot page) releases `lease`: only the caller's own lease, and not with `--keep`. A
  * host lease is released by default; a lease on this Mac only with `release` (`--release`). Another terminal's lease
  * viewed by id is always kept.
  */
@@ -61,7 +61,7 @@ export function releasesOnClose(ctx: CommandContext, lease: ViewLease, keep: boo
 	return row !== undefined && sameOwner(row.owner, resolveOwner(ctx));
 }
 
-/** What a view says it does with the lease (and its device on the host) when it is closed. */
+/** What a view says it does with the lease (and its device on the host) when it ends with no close prompt (Ctrl-C). */
 export function closeHint(releaseOnClose: boolean, shutdownOnClose = false): string {
 	if (!releaseOnClose) return "the lease is kept";
 	return shutdownOnClose

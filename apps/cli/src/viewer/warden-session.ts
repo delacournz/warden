@@ -5,7 +5,7 @@
  * the screenshot page, so this module only reports why.
  */
 import type { CommandContext } from "../context";
-import { launchViewer, type ViewerEvent } from "./launch";
+import { type CloseChoice, closeChoice, launchViewer, type ViewerEvent } from "./launch";
 
 /** `__device-stream` as a child process (`Bun.spawn` with piped stdio fits). */
 export type StreamProc = {
@@ -25,8 +25,8 @@ export type SpawnStream = (argv: string[], env: Record<string, string | undefine
 export type Phases = { ready?: number; offer?: number; answer?: number; connected?: number; firstFrame?: number };
 
 export type WardenSessionResult =
-	/** the user closed the window */
-	| { kind: "closed"; phases: Phases }
+	/** the user closed the window; `choice` = the close prompt's answer (absent: a viewer without the prompt) */
+	| { kind: "closed"; choice?: CloseChoice; phases: Phases }
 	/** another `warden view` of the same device took the window over */
 	| { kind: "superseded"; phases: Phases }
 	/** the viewer exited without the user closing the window (a crash, an error, a host that went away) */
@@ -85,7 +85,10 @@ function viewerExit(code: number, events: readonly ViewerEvent[], phases: Phases
 	}
 	const closed = events.find((e) => e.event === "closed");
 	const reason = closed?.event === "closed" ? closed.reason : undefined;
-	if (reason === "window") return { kind: "closed", phases };
+	if (reason === "window") {
+		const choice = closeChoice(events);
+		return { kind: "closed", ...(choice ? { choice } : {}), phases };
+	}
 	if (reason === "superseded") return { kind: "superseded", phases };
 	return {
 		kind: "viewer_failed",

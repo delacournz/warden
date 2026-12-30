@@ -6,7 +6,7 @@ import { activeConditions, recordCondition } from "@delacour/warden-core/conditi
 import type { Exec } from "@delacour/warden-core/exec";
 import { leaseEnding } from "@delacour/warden-core/lease-ending";
 import type { Lease, Owner } from "@delacour/warden-core/types";
-import { shutdownReleasedDevices } from "./device-shutdown";
+import { keepRunningReason, shutdownReleasedDevices } from "./device-shutdown";
 import { fakeSimctl } from "./simctl.testing";
 import { type TestContext, testContext } from "./testing";
 
@@ -33,6 +33,17 @@ function physicalLease(c: TestContext, id: string): Lease {
 		c.now()
 	);
 }
+
+describe("keepRunningReason", () => {
+	test("says why Shut down would leave a device on, and nothing for one it would stop", () => {
+		ctx = testContext([], { exec: fakeSimctl([], []) });
+		ctx.db.recordDevice({ platform: "ios", id: "W", name: "warden-iphone-17-1" }, 0);
+		expect(keepRunningReason(ctx, lease(ctx, "USERS"))).toBe("it was already running when leased");
+		expect(keepRunningReason(ctx, physicalLease(ctx, "P1"))).toBe("physical device: never shut down");
+		expect(keepRunningReason(ctx, lease(ctx, "BOOTED-BY-ME", true))).toBeUndefined();
+		expect(keepRunningReason(ctx, lease(ctx, "W"))).toBeUndefined();
+	});
+});
 
 describe("shutdownReleasedDevices", () => {
 	test("a physical device is never shut down, even booted by the owner and recorded; no provider call is made", async () => {

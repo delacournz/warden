@@ -9,6 +9,7 @@ import { emitLine, note, reportError } from "../output";
 import { selfCommand } from "../self-command";
 import { type IceServer, iceServersFor, type ResolvedIce } from "../stream/ice";
 import { ensureViewer, type ViewerBinary } from "./ensure";
+import type { CloseChoice } from "./launch";
 import {
 	FIRST_CONNECT_TIMEOUT_MS,
 	type Phases,
@@ -37,9 +38,11 @@ export type ViewLiveDeps = {
 	connectTimeoutMs?: number;
 };
 
-/** `done`: the view ended with `code`. `fallback`: the stream never connected; show the page and say `reason`. */
-/** `kept`: the view ended without the user closing it (another view took the device over): never release on it. */
-export type LiveOutcome = { kind: "done"; code: number; kept?: true } | { kind: "fallback"; reason: string };
+/**
+ * `done`: the view ended with `code`; `choice` = what the user answered when closing the window, or `keep` when another
+ * view took the device over (never release on it). `fallback`: the stream never connected; show the page and say `reason`.
+ */
+export type LiveOutcome = { kind: "done"; code: number; choice?: CloseChoice } | { kind: "fallback"; reason: string };
 
 /** What the ICE policy tried, for the fallback message. */
 export function triedPaths(ice: ResolvedIce): string {
@@ -66,7 +69,7 @@ const seconds = (ms: number | undefined) => (ms === undefined ? "?" : (ms / 1000
 
 /**
  * The live view: the desktop viewer playing `__device-stream`'s WebRTC stream of `lease`. Holds until the window
- * closes, Ctrl-C or the lease ends (exit 11); the lease is never released. No viewer for this OS, or no connection,
+ * closes, Ctrl-C or the lease ends (exit 11); the caller acts on `choice`, no lease is released here. No viewer for this OS, or no connection,
  * is a `fallback` for the caller to turn into the screenshot page.
  */
 export async function viewLive(
@@ -96,7 +99,7 @@ export async function viewLive(
 			ctx,
 			opts.json,
 			{ leaseId: lease.id, ...(host ? { host } : {}), mode: "stream", watch: opts.watch, phases },
-			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window or Ctrl-C to stop viewing; ${closeHint(opts.releaseOnClose === true, opts.shutdownOnClose === true)})`
+			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window to keep the device running or shut it down, or Ctrl-C to stop viewing: ${closeHint(opts.releaseOnClose === true, opts.shutdownOnClose === true)})`
 		);
 	};
 	const result = await (deps.run ?? runWardenSession)(ctx, {
@@ -150,13 +153,14 @@ function outcome(
 	if (result.kind === "superseded") {
 		if (!opts.json)
 			note(ctx, `another warden view opened ${lease.resource.name}; this one closed and lease ${lease.id} is kept`);
-		return { kind: "done", code: 0, kept: true };
+		return { kind: "done", code: 0, choice: "keep" };
 	}
 	if (result.kind === "lease_gone") {
 		reportError(ctx, "view", `lease ${lease.id} ended; the view closed`);
 		return { kind: "done", code: 11 };
 	}
-	if (!opts.json && !opts.releaseOnClose)
-		note(ctx, `stopped viewing ${lease.resource.name}; lease ${lease.id} is kept`);
-	return { kind: "done", code: 0 };
+	const choice = result.kind === "closed" ? result.choice : undefined;
+	const kept = choice === undefined ? !opts.releaseOnClose : choice === "keep";
+	if (!opts.json && kept) note(ctx, `stopped viewing ${lease.resource.name}; lease ${lease.id} is kept`);
+	return { kind: "done", code: 0, ...(choice ? { choice } : {}) };
 }

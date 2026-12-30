@@ -2,7 +2,7 @@
 //!
 //! The webview is the WebRTC peer. Rust only relays signalling: later stdin lines (the publisher's
 //! `offer`, `candidate`, `end-of-candidates`, `state`, `stats`, and `__device-stream`'s own `screen`,
-//! `input-error` and `screenshot`) go to the window, and the window's `answer`, `candidate`, `end-of-candidates`
+//! `stays-running`, `input-error` and `screenshot`) go to the window, and the window's `answer`, `candidate`, `end-of-candidates`
 //! and `close` come back out as `{"event":"signal","data":…}` for the CLI to pipe to the publisher.
 //! No token, no API, no media in Rust.
 

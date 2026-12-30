@@ -51,6 +51,7 @@ commands::command_set!(
     WARDEN_COMMANDS, warden_handler;
     warden_commands::warden_subscribe,
     warden_commands::warden_signal,
+    warden_commands::warden_close,
     warden_commands::warden_save_screenshot,
     warden_commands::warden_save_recording,
 );
@@ -338,6 +339,7 @@ mod tests {
             [
                 "warden_subscribe",
                 "warden_signal",
+                "warden_close",
                 "warden_save_screenshot",
                 "warden_save_recording"
             ]

@@ -405,8 +405,8 @@ describe("warden __device-stream: the relay", () => {
 		w.stdin.end();
 		expect(await run).toBe(0);
 
-		expect(lines(w.stdout).map((l) => l.t)).toEqual(["screen", "offer", "keyframe-request", "stats"]);
-		expect(lines(w.stdout)[0]).toMatchObject({ t: "screen", platform: "ios" });
+		expect(lines(w.stdout).map((l) => l.t)).toEqual(["stays-running", "screen", "offer", "keyframe-request", "stats"]);
+		expect(lines(w.stdout)[1]).toMatchObject({ t: "screen", platform: "ios" });
 		expect(w.ops).toEqual(['start {"fps":30}', "keyframe", "stop", "close-client"]);
 		expect(w.touches).toEqual(["down 10,20", "up 10,20"]);
 		const [spawned] = w.spawned;
@@ -414,6 +414,23 @@ describe("warden __device-stream: the relay", () => {
 		expect(spawned?.stdin).toEqual(['{"t":"answer","sdp":"x"}\n']);
 		expect(JSON.parse(spawned?.env.WARDEN_STREAM_ICE_SERVERS ?? "[]")[0].credential).toBe("hunter2");
 		expect([...w.stdout, ...ctx.stderr, ...(spawned?.argv ?? [])].join("\n")).not.toContain("hunter2");
+	});
+
+	test("says up front that Shut down would leave a sim already running when leased on, and nothing otherwise", async () => {
+		const streamed = async (bootedByOwner: boolean) => {
+			const ctx = context();
+			const resource = { kind: "device", platform: "ios", id: "SIM-1", name: "warden-iphone-1" } as const;
+			const lease = ctx.db.insertLease({ resource, owner: ME, ttlMs: 60_000, bootedByOwner }, ctx.now());
+			ctx.argv = ["--lease", lease.id];
+			const w = wire();
+			const run = createDeviceStreamCommand(w.deps).run(ctx);
+			await Bun.sleep(20);
+			w.stdin.end();
+			expect(await run).toBe(0);
+			return lines(w.stdout).filter((l) => l.t === "stays-running");
+		};
+		expect(await streamed(false)).toEqual([{ t: "stays-running", reason: "it was already running when leased" }]);
+		expect(await streamed(true)).toEqual([]);
 	});
 
 	test("once the lease is released the stream ends with a LEASE error line, exit 2, and takes no more input", async () => {

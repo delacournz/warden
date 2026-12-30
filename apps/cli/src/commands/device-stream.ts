@@ -11,6 +11,7 @@ import type { ConditionsDeps } from "../agent-ui/conditions-types";
 import type { UiDevice } from "../agent-ui/device";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
+import { keepRunningReason } from "../device-shutdown";
 import { isTailnetIp, STREAM_TAILNET_ENV } from "../hosts/tailscale";
 import { type IceMode, type ResolvedIce, resolveIce, type StreamIceMode } from "../stream/ice";
 import {
@@ -345,6 +346,7 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 			withStream(ctx, deps, {
 				// the lease `warden view` picked on this machine is another owner's by design: the view's to end
 				...(viewPicked(ctx, lease) ? {} : { lease: leaseWatch(ctx, lease), leaseLost: () => leaseLost(ctx, lease) }),
+				leaseId: lease,
 				device: device.data,
 				driver: driver.data,
 				publisher: publisher.data.path,
@@ -427,10 +429,18 @@ function leaseGuard(lease: LeaseWatch | undefined, stop: () => void, everyMs: nu
 	return { stillHeld, dispose: () => clearInterval(timer) };
 }
 
+/** Tells the viewer's close prompt when shutting the device down on release would leave it on, and why. */
+function sayIfStaysRunning(ctx: CommandContext, leaseId: string, line: (message: object) => void): void {
+	const lease = ctx.store().getLease(leaseId);
+	const reason = lease && keepRunningReason(ctx, lease);
+	if (reason !== undefined) line({ t: "stays-running", reason });
+}
+
 async function relay(
 	ctx: CommandContext,
 	deps: DeviceStreamDeps,
 	run: {
+		leaseId: string;
 		device: UiDevice;
 		driver: Driver;
 		service: StreamService;
@@ -463,6 +473,7 @@ async function relay(
 	const { liveInput, touchScreenOf } = await import("../stream/input");
 	const { relayStream } = await import("../stream/relay");
 	const { tailnetOnly } = await import("../stream/tailnet-only");
+	sayIfStaysRunning(ctx, run.leaseId, line);
 	const health = await run.driver.health();
 	const screen = health.success
 		? touchScreenOf(run.device.platform, health.data.screen)
@@ -542,7 +553,8 @@ async function relay(
  * driver calls, anything else refused as an `{"t":"input-error","type","message"}` line; `--watch` refuses all but `screenshot`, which
  * answers with the native-resolution PNG as `{"t":"screenshot","id","seq","last","data"}` base64 lines) and
  * `keyframe-request` (also sent to the encoder). It adds one `{"t":"screen","platform","width","height"}` line (device
- * points) once the device answers. `--ice-servers-stdin`: the first stdin line is `{"t":"config","iceServers":[…]}`,
+ * points) once the device answers, and `{"t":"stays-running","reason"}` when shutting the device down on release would
+ * leave it on (`keepRunningReason`), for the viewer's close prompt. `--ice-servers-stdin`: the first stdin line is `{"t":"config","iceServers":[…]}`,
  * so BYO TURN credentials never reach argv. Run by `warden view` (`viewer/view-live.ts`): here for a local lease, on
  * the host over `ssh` for a host lease. A refusal is one `{"t":"error","code"}` line. The caller's own lease is checked
  * again every second and before each input frame: once it is released, expired or another owner's the stream stops

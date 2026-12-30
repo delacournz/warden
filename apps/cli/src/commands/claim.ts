@@ -589,7 +589,7 @@ export function createClaimCommand(deps: ClaimDeps = {}) {
 				)
 				.option(
 					"--view",
-					"with --remote or --host (or ios off macOS): open the device in the warden viewer and stay until it closes (closing releases it)"
+					"with --remote or --host (or ios off macOS): open the device in the warden viewer and stay until it closes (closing asks to keep it running or shut it down)"
 				)
 				.option(
 					"--host <name>",

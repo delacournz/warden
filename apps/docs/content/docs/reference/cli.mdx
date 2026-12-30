@@ -77,7 +77,7 @@ Lease iOS sims / Android emulators — reuse, boot or create — booted and read
 | `--headless` / `--no-headless` | `WARDEN_HEADLESS`, else off | iOS: close the claimed sims' Simulator.app windows instead of tiling them; `--no-headless` overrides config and env. See [Headless e2e](/docs/sims/headless) |
 | `--host <name\|auto\|cloud>` | `auto` for `ios` on Linux and WSL2, else this machine | claim on another Mac: a host you added (`warden host add`), your organization's runner of that name, `auto` (the least busy online runner, else for `ios` a [Warden Mac](/docs/sims/remote#warden-macs)) or `cloud` (`ios`: always a Warden Mac). A Warden Mac that has to start is waited for up to `--wait` (default 10 minutes). See [Hosts and runners](/docs/sims/hosts) |
 | `--remote` | | a device that is not on this machine: `ios` is claimed as with `--host auto`, `android` leases a [hosted device](/docs/sims/remote). With `--json`, `ios` answers `udids` on a runner or Warden Mac, and `remoteIds` only for a hosted simulator: [handle both](/docs/sims/remote#warden-macs) |
-| `--view` | | with `--host` or `--remote` (or `ios` off macOS): open the device in the viewer and stay until it closes; closing releases it. One device; with `--host`, no `--json` |
+| `--view` | | with `--host` or `--remote` (or `ios` off macOS): open the device in the viewer and stay until it closes; closing the window asks to keep the device running or shut it down. One device; with `--host`, no `--json` |
 
 ### `warden capacity` / `warden queue`
 
@@ -207,7 +207,7 @@ List leases: resource, state, owner, repo/worktree, age, heartbeat.
 
 ### `warden desktop`
 
-Opens the dashboard of the **Warden** desktop app (the same app `warden view` opens): every device lease on this machine, live, whoever took it. A claim or release in any terminal or agent shows up within a second; a host lease, or one that ends without its release being logged, within 10 seconds. macOS only for now. **New iOS / Android session** claims a device and opens its window; closing that window releases the lease (`warden view <id> --release`). **View** opens any lease's window, and **Release** runs `warden release <id>`, asking first when the dashboard didn't take that lease. On macOS, opening `Warden.app` from Finder, Spotlight or the Dock with no device window up opens the dashboard too.
+Opens the dashboard of the **Warden** desktop app (the same app `warden view` opens): every device lease on this machine, live, whoever took it. A claim or release in any terminal or agent shows up within a second; a host lease, or one that ends without its release being logged, within 10 seconds. macOS only for now. **New iOS / Android session** claims a device and opens its window; closing that window asks to keep the device running or shut it down. **View** opens any lease's window, and **Release** runs `warden release <id>`, asking first when the dashboard didn't take that lease. On macOS, opening `Warden.app` from Finder, Spotlight or the Dock with no device window up opens the dashboard too.
 
 - `--install`: copies `Warden.app` into `~/Applications`, so Spotlight, Launchpad and the Dock can open it. `warden view` then uses that copy while it is from the same warden version, and `warden desktop` refreshes it after an update.
 - `--json`: `{ "schemaVersion": 1, "app": "<path>", "installed": boolean }` ([`warden.desktop`](/schemas/warden.desktop/1.json)).

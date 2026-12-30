@@ -4,7 +4,8 @@ import type { ScreenshotChunk } from "./screenshot.ts";
 
 /**
  * The lines a `warden` window gets from Rust (`warden_subscribe`): the publisher's signalling and stats
- * (`crates/warden-stream/AGENTS.md`), plus `__device-stream`'s own `screen`, `input-error` and `screenshot`.
+ * (`crates/warden-stream/AGENTS.md`), plus `__device-stream`'s own `screen`, `stays-running`, `input-error`
+ * and `screenshot`.
  */
 export type PeerState = "new" | "connecting" | "connected" | "disconnected" | "failed" | "closed";
 export type CandidatePath = "host" | "srflx" | "prflx" | "relay";
@@ -25,6 +26,8 @@ export type Inbound =
 	| { t: "state"; state: PeerState }
 	| ({ t: "stats" } & PublisherStats)
 	| { t: "screen"; width: number; height: number }
+	/** Shut down would leave the device on, and why; never sent by an older warden, so absent says nothing */
+	| { t: "stays-running"; reason: string }
 	| { t: "input-error"; type: string; message: string }
 	| ScreenshotChunk
 	| { t: "conditions"; conditions: DeviceConditions }
@@ -78,6 +81,7 @@ const READERS: Readonly<Record<string, Reader>> = {
 		num(o.width) && num(o.height) && o.width > 0 && o.height > 0
 			? { t: "screen", width: o.width, height: o.height }
 			: undefined,
+	"stays-running": (o) => (str(o.reason) && o.reason ? { t: "stays-running", reason: o.reason } : undefined),
 	"input-error": (o) =>
 		str(o.type) && str(o.message) ? { t: "input-error", type: o.type, message: o.message } : undefined,
 	screenshot: (o) => {

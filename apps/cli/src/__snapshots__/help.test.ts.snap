@@ -186,7 +186,7 @@ Options:
                            device
   --view                   with --remote or --host (or ios off macOS): open the
                            device in the warden viewer and stay until it closes
-                           (closing releases it)
+                           (closing asks to keep it running or shut it down)
   --host <name>            claim on a warden host: one you added (warden host
                            add), your organization's runner of that name, auto
                            (the least busy online runner, else a Warden Mac; the
@@ -5766,11 +5766,11 @@ Options:
   --watch               read-only: no taps, swipes or typing
   --browser             the screenshot page in a browser tab instead of the live
                         viewer
-  --keep                keep a host lease when the view closes (default: release
-                        it, here and on the host)
-  --release             also release a lease on this Mac when the window closes
-                        (default: kept)
-  --no-shutdown         on close, release the host lease but leave its device
+  --keep                on Ctrl-C, keep a host lease (default: release it, here
+                        and on the host); closing the window asks
+  --release             on Ctrl-C, also release a lease on this Mac (default:
+                        kept); closing the window asks
+  --no-shutdown         on Ctrl-C, release the host lease but leave its device
                         running (default: shut down one warden created or the
                         claim booted)
   --ice <mode>          auto (LAN, tailnet + Cloudflare STUN, + warden cloud
