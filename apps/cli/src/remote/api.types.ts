@@ -182,6 +182,8 @@ export type RelayHost = {
 	direct?: RelayHostDirect;
 	/** the warden version the runner last reported */
 	version?: string;
+	/** its `process.platform` (`darwin`, `linux`); left out by an older API */
+	os?: string;
 	expiresAt?: number;
 	/** `managed` = a Warden Mac, started and stopped by warden; left out = a Mac somebody enrolled */
 	provider?: "managed" | "unknown";

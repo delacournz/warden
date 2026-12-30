@@ -9,6 +9,7 @@ import { releaseExpiredElsewhere } from "../far-release";
 import { note, plural, reportError } from "../output";
 import { currentBuild } from "../update/build-info";
 import { appendActivity, servedCommand } from "./activity-log";
+import { thisMachine } from "./background-service";
 import { readEnrollment, validateRelayUrl } from "./enroll-store";
 import { createMeasurer } from "./measure";
 import { saveDirectState, saveMeasured, savePolicy, saveStatSent } from "./policy";
@@ -51,7 +52,8 @@ export type UplinkTarget = { relayUrl: string; organizationId: string; hostToken
 
 export function uplinkTarget(ctx: CommandContext, flags: UplinkFlags): Result<UplinkTarget> {
 	const enrollment = readEnrollment(ctx);
-	if (enrollment === undefined) return err("this Mac is not enrolled as a runner: run warden host enroll first");
+	if (enrollment === undefined)
+		return err(`${thisMachine(ctx.os)} is not enrolled as a runner: run warden host enroll first`);
 	const relay = validateRelayUrl(enrollment.relayUrl);
 	if (!relay.success) return relay;
 	const token = hostToken(flags.tokenFile ?? enrollment.tokenFile);
@@ -114,15 +116,15 @@ function blamesVersion(outcome: UplinkOutcome): boolean {
 /**
  * `warden host uplink`: hold the uplink (redialling) until Ctrl-C / SIGTERM or the relay ends it for good. A final
  * close (credential refused or revoked, replaced by another uplink, session over) or a relay too old exits 0 with
- * the reason on stderr, so the LaunchAgent (`KeepAlive` → `SuccessfulExit: false`) does not restart it into the
- * same refusal; a crash exits non-zero and is restarted. So does an update ({@link RESTART_EXIT}): launchd then starts
+ * the reason on stderr, so the background service (a LaunchAgent's `SuccessfulExit: false`, systemd's `Restart=on-failure`) does not restart it into the
+ * same refusal; a crash exits non-zero and is restarted. So does an update ({@link RESTART_EXIT}): the service then starts
  * the version that was installed.
  */
 export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promise<number> {
 	if (flags.preflight) return uplinkPreflight(ctx, hostToken);
 	const target = uplinkTarget(ctx, flags);
 	if (!target.success) {
-		// exit 0: a restart cannot fix a missing enrollment or credential, so the LaunchAgent (SuccessfulExit false) stops here
+		// exit 0: a restart cannot fix a missing enrollment or credential, so the background service stops here
 		reportError(ctx, SCOPE, `not starting: ${target.error}`);
 		record(ctx, `not starting: ${target.error}`);
 		return 0;

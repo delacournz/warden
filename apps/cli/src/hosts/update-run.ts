@@ -13,10 +13,11 @@ import { type Fetch, npmRegistry } from "../update/npm-registry";
 import { detectSelfInstall, installVersion, newestForChannel, type SelfInstall } from "../update/self-update";
 import { appendActivity } from "./activity-log";
 import { type AutoUpdater, createAutoUpdater } from "./auto-update";
+import { thisMachine } from "./background-service";
 import { readEnrollment, validateRelayUrl } from "./enroll-store";
 import { isRelayOwner, POLICY_META } from "./policy";
 import type { UpdateReason } from "./relay-protocol";
-import { SERVICE_LABEL } from "./service";
+import { runsAsService } from "./service";
 import {
 	currentUpdateRecord,
 	policyAutoUpdate,
@@ -28,9 +29,9 @@ import {
 	updatesOffHere,
 } from "./update-record";
 
-/** `warden host uplink` with the updater's outside world: this Mac's store, npm and launchd. */
+/** `warden host uplink` with the updater's outside world: this machine's store, npm and its background service. */
 
-/** What the uplink exits with to be started again: the LaunchAgent restarts it on any exit but 0. */
+/** What the uplink exits with to be started again: the background service restarts it on any exit but 0. */
 export const RESTART_EXIT = 75;
 
 const SCOPE = "host uplink";
@@ -56,9 +57,9 @@ export function macInUse(
 	return live.length > 0 || store.listQueue().some((row) => row.pid === undefined || pidAlive(row.pid));
 }
 
-/** Only the LaunchAgent starts warden again after it exits, so an uplink run by hand never replaces itself. */
+/** Only the background service starts warden again after it exits, so an uplink run by hand never replaces itself. */
 function installHere(ctx: CommandContext): SelfInstall {
-	if (ctx.env.XPC_SERVICE_NAME !== SERVICE_LABEL) return { kind: "unsupported", reason: "install-kind" };
+	if (!runsAsService(ctx.env)) return { kind: "unsupported", reason: "install-kind" };
 	return detectSelfInstall({ execPath: process.execPath, channel: currentBuild().channel });
 }
 
@@ -139,7 +140,7 @@ export function uplinkPreflight(ctx: CommandContext, token: (file: string) => Re
 			db = new Database(join(wardenHome(ctx.env), "warden.db"), { readonly: true });
 			const meta = db.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?");
 			const enrollment = readEnrollment({ env: ctx.env, store: () => ({ getMeta: (key) => meta.get(key)?.value }) });
-			if (enrollment === undefined) return err("this Mac is not enrolled as a runner");
+			if (enrollment === undefined) return err(`${thisMachine(ctx.os)} is not enrolled as a runner`);
 			const relay = validateRelayUrl(enrollment.relayUrl);
 			if (!relay.success) return relay;
 			const credential = token(enrollment.tokenFile);
@@ -160,7 +161,7 @@ export function uplinkPreflight(ctx: CommandContext, token: (file: string) => Re
 const REASONS: Record<UpdateReason, string> = {
 	"registry-unreachable": "npm did not answer",
 	integrity: "the download did not match its checksum",
-	preflight: "the new version did not start on this Mac",
+	preflight: "the new version did not start here",
 	install: "the install failed",
 	"not-writable": "this user cannot write where warden is installed",
 	"install-kind":
@@ -172,7 +173,7 @@ const REASONS: Record<UpdateReason, string> = {
 export function describeUpdates(record: UpdateRecord, o: { offHere: boolean; policy: boolean | undefined }): string {
 	const why = record.reason === null ? "" : `: ${REASONS[record.reason]}`;
 	const latest = record.latest ?? "a newer version";
-	if (o.offHere) return "off on this Mac (warden host auto-update on)";
+	if (o.offHere) return "off on this machine (warden host auto-update on)";
 	if (record.state === "unsupported") return `cannot update itself${why}; run warden update`;
 	if (record.state === "failed") return `the last update failed${why}; see the service log`;
 	if (record.state === "installing") return `installing ${latest}`;
@@ -185,14 +186,18 @@ export function describeUpdates(record: UpdateRecord, o: { offHere: boolean; pol
 	return record.checkedAt === null ? `${on}, not checked yet` : `${on}, up to date`;
 }
 
-/** `warden host auto-update [on|off|status]` on the runner Mac. Off here beats the web app. */
+/** `warden host auto-update [on|off|status]` on the runner. Off here beats the web app. */
 export function hostAutoUpdate(ctx: CommandContext, action: string, flags: { json?: true }): number {
 	if (action !== "on" && action !== "off" && action !== "status") {
 		reportError(ctx, "host auto-update", `${sanitizeLine(action)}: use on, off or status`);
 		return 1;
 	}
 	if (readEnrollment(ctx) === undefined) {
-		reportError(ctx, "host auto-update", "this Mac is not enrolled as a runner: run warden host enroll first");
+		reportError(
+			ctx,
+			"host auto-update",
+			`${thisMachine(ctx.os)} is not enrolled as a runner: run warden host enroll first`
+		);
 		return 1;
 	}
 	const store = ctx.store();

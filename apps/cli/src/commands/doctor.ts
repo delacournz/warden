@@ -366,7 +366,11 @@ async function doctor(
 		...(count("warn") > 0 ? [plural(count("warn"), "warning")] : []),
 		...(count("fail") > 0 ? [`${count("fail")} failed`] : []),
 	].join(" · ");
-	emit(ctx, opts.json, { ok, checks, ...(fetched ? { helperFetch: fetched } : {}) }, text, { scope: "doctor", detail });
+	const os = ctx.os ?? process.platform;
+	emit(ctx, opts.json, { ok, os, checks, ...(fetched ? { helperFetch: fetched } : {}) }, text, {
+		scope: "doctor",
+		detail,
+	});
 	return ok ? 0 : 1;
 }
 

@@ -1,3 +1,4 @@
+import { claimError } from "@delacour/warden-core/claim-errors";
 import { BARE_CLAIM_AGENT_TTL_MS, DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
 import { formatDuration } from "@delacour/warden-core/duration";
 import { resolveHeadless } from "@delacour/warden-core/headless";
@@ -90,6 +91,12 @@ export function routesToRunner(ctx: CommandContext, platform: Platform, owner: O
 	return opts.host === undefined && !opts.remote && !opts.physical && !opts.serial && !opts.udid;
 }
 
+/** An iOS simulator another machine asked this one for, which only a Mac has: it is sent no further, so it ends here. */
+function needsMac(ctx: CommandContext, platform: Platform, owner: Owner, opts: ClaimOpts): boolean {
+	if (platform !== "ios" || (ctx.os ?? process.platform) === "darwin" || owner.kind !== "host") return false;
+	return !opts.physical && !opts.serial && !opts.udid;
+}
+
 /** `claim ios --remote`: an iOS simulator anywhere but here, which is what `--host auto` finds. */
 function iosRemote(platform: Platform, opts: ClaimOpts): boolean {
 	return platform === "ios" && opts.remote === true && !opts.physical && !opts.serial && !opts.udid;
@@ -156,6 +163,11 @@ async function placeOf(
 	}
 	if (opts.host !== undefined) return { kind: "host", name: opts.host };
 	if (remoteIos) return remoteIosRoute(ctx, waitMs);
+	if (needsMac(ctx, platform, owner, opts)) {
+		const message = "this host runs Android emulators only: iOS simulators need a Mac";
+		const refusal = claimError({ code: "NO_CAPACITY", capacityReason: "no-runner" }, message);
+		return { kind: "failed", code: reportClaimFailure(ctx, "claim", refusal) };
+	}
 	if (!routed) return { kind: "local" };
 	return (await import("../hosts/auto-route")).routeIosClaim(ctx, { json: opts.json, count, waitMs });
 }
