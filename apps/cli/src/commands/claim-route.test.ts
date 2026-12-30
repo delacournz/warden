@@ -202,9 +202,21 @@ describe("a host that is not a Mac", () => {
 		const { ctx, argvs, errText } = setup(["ios", "--json"]);
 		ctx.env.WARDEN_HOST_OWNER = JSON.stringify({ kind: "host", machineId: "m1", user: "dev" });
 		expect(await claimCommand.run(ctx)).toBe(7);
-		expect(JSON.parse(ctx.stdout.join("")).error).toMatchObject({ code: "NO_CAPACITY", capacityReason: "no-runner" });
+		const { error } = JSON.parse(ctx.stdout.join(""));
+		expect(error).toMatchObject({ code: "NO_CAPACITY", capacityReason: "no-runner" });
+		expect(error.hint).toContain("use another runner");
+		expect(error.hint).not.toContain("retry");
 		expect(errText()).toContain("runs Android emulators only");
 		expect(argvs).toEqual([]);
+	});
+
+	test("a Warden Mac on the list is not a runner somebody enrolled: the ways to get a Mac are still offered", async () => {
+		const stopped = runner("warden-mac", { status: "offline", provider: "managed", managed: { state: "stopped" } });
+		for (const hosts of [[stopped], [stopped, runner("box", { os: "linux" })]]) {
+			const { ctx } = setup(["ios", "--json"], { hosts });
+			expect(await claimCommand.run(ctx)).toBe(7);
+			expect(JSON.parse(ctx.stdout.join("")).error.hint).toContain(ADD_RUNNER);
+		}
 	});
 
 	test("an organization with only Linux runners has no runner for iOS: the ways to get a Mac are offered", async () => {

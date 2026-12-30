@@ -383,6 +383,12 @@ function toolRow(json: unknown, name: ToolRow["name"]): ToolRow {
 	return { name, status: Reflect.get(row, "status") === "ok" ? "ok" : "missing" };
 }
 
+/** A host that says it is not a Mac: it has no `simctl`, and nothing to install would give it one. */
+function runsNoIos(json: unknown): boolean {
+	const os: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "os") : undefined;
+	return typeof os === "string" && os !== "darwin";
+}
+
 /** Why the host's tool report cannot be used, when it cannot. */
 function unreadable(ran: Awaited<ReturnType<typeof wardenJson>>): string | undefined {
 	if (!ran.success) return ran.error;
@@ -398,6 +404,7 @@ function toolChecks(ran: Awaited<ReturnType<typeof wardenJson>>): Check[] {
 	const why = unreadable(ran);
 	const json = ran.success && why === undefined ? ran.data.json : undefined;
 	return PLATFORM_TOOLS.map(({ name, platform, tools, found, fix }): Check => {
+		if (name === "ios" && runsNoIos(json)) return { name, ok: true, detail: "not a Mac: Android emulators only" };
 		const rows = tools.map((tool) => toolRow(json, tool));
 		const missing = rows.filter((r) => r.status === "missing").map((r) => r.name);
 		if (missing.length > 0) {
@@ -770,7 +777,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 			cmd
 				.command("uplink")
 				.description(
-					"on an enrolled runner Mac: keep an outbound link to the relay so laptops reach it with no inbound at all"
+					"on an enrolled runner: keep an outbound link to the relay so laptops reach it with no inbound at all"
 				)
 				.option("--token-file <file>", "the host credential (default: the one warden host enroll saved)")
 				.addOption(
@@ -820,7 +827,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 			}
 			cmd
 				.command("auto-update")
-				.description("on the runner Mac: whether it may update warden by itself; off here beats the web app's setting")
+				.description("on the runner: whether it may update warden by itself; off here beats the web app's setting")
 				.argument("[action]", "on | off | status", "status")
 				.option("--json", "machine-readable output")
 				.action(async (action, opts) => done((await import("../hosts/update-run")).hostAutoUpdate(ctx, action, opts)));
@@ -853,7 +860,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.description(
 					"check a host: reachable, key accepted, same warden version, iOS / Android tools, lease drift there; no name = this enrolled runner (service, sleep, auto-login, Remote Login)"
 				)
-				.argument("[name]", "host name (omit on an enrolled runner Mac)")
+				.argument("[name]", "host name (omit on an enrolled runner)")
 				.option("--json", "machine-readable output")
 				.action(async (name, opts) =>
 					done(name === undefined ? await localDoctor(ctx, deps, opts) : await doctor(ctx, name, opts))

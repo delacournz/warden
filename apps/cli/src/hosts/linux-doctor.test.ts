@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { fakeExec } from "../testing";
+import { fakeExec, testContext } from "../testing";
 import { emulatorCheck, linuxChecks, wslKeepaliveCheck } from "./linux-doctor";
 import { runsAsService, SERVICE_LABEL } from "./service";
+import { installUnit } from "./service-systemd";
 
 const ENV = { ANDROID_HOME: "/sdk", USER: "ci" };
 const ACCEL = "/sdk/emulator/emulator -accel-check";
@@ -20,6 +21,17 @@ describe("a Linux runner's own checks", () => {
 		expect(await ask(8, { ...ENV, WSL_DISTRO_NAME: "Ubuntu" })).toMatchObject({
 			detail: expect.stringContaining("nestedVirtualization=true"),
 		});
+	});
+
+	test("the emulator is the installed service's, not the one this shell knows", async () => {
+		const ctx = testContext([]);
+		const exec = fakeExec([[ACCEL, {}]]);
+		const s = { env: { HOME: ctx.cwd, ANDROID_HOME: "/old" }, exec, uid: 1000 };
+		installUnit(s, ["/opt/warden"]);
+		expect(await emulatorCheck({ env: { ...s.env, ANDROID_HOME: "/sdk" }, exec })).toMatchObject({ warning: true });
+		installUnit({ ...s, env: { ...s.env, ANDROID_HOME: "/sdk" } }, ["/opt/warden"]);
+		expect((await emulatorCheck(s)).warning).toBeUndefined();
+		ctx.cleanup();
 	});
 
 	test("lingering off warns with the command; the Windows task is asked about in WSL only", async () => {

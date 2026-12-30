@@ -106,9 +106,8 @@ export type ParsedClaimError = ClaimErrorKind & ClaimErrorEntry & { message: str
 
 const TAG = /^([A-Z_]+)(?:\[([a-z-]+)\])?: ([\s\S]*)$/;
 
-/** `NO_CAPACITY`'s own hint is about a full host: no freed device helps when no runner can take the claim at all. */
-export const NO_RUNNER_HINT =
-	"warden host ls shows each runner's status: start or resume one, or retry once devices free up";
+/** `NO_CAPACITY`'s own hint is about a full host: no freed device helps when this one can never take the claim. */
+export const NO_RUNNER_HINT = "use another runner: warden host ls shows each one's status";
 
 /** The coded claim error at the front of `error`, or undefined for an uncoded failure. */
 export function parseClaimError(error: string): ParsedClaimError | undefined {

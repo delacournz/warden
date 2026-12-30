@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { err, ok, type Result } from "@delacour/warden-types/result";
@@ -35,6 +35,20 @@ export function systemdPaths(env: Record<string, string | undefined>): SystemdPa
 function quoted(value: string): string {
 	const text = value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%").replaceAll("\n", "\\n");
 	return `"${text}"`;
+}
+
+const ENVIRONMENT_LINE = /^Environment="((?:[^"\\]|\\.)*)"$/gm;
+
+/** What {@link quoted} wrote, read back. */
+const unquoted = (text: string): string =>
+	text.replace(/\\(.)/g, (_, c: string) => (c === "n" ? "\n" : c)).replaceAll("%%", "%");
+
+/** The environment the installed unit runs with, which claims get too; undefined with no unit. */
+export function unitEnvironment(env: Record<string, string | undefined>): Record<string, string> | undefined {
+	const { unit } = systemdPaths(env);
+	if (!existsSync(unit)) return undefined;
+	const pairs = [...readFileSync(unit, "utf8").matchAll(ENVIRONMENT_LINE)].map(([, text = ""]) => unquoted(text));
+	return Object.fromEntries(pairs.map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
 }
 
 /** An `ExecStart=` word: `$` would expand there, and only there. */

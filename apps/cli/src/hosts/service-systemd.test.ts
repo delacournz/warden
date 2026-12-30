@@ -15,6 +15,7 @@ import {
 	systemdProblem,
 	systemdUnit,
 	uninstallUnit,
+	unitEnvironment,
 	unitStatus,
 } from "./service-systemd";
 
@@ -145,6 +146,14 @@ describe("the unit's life", () => {
 		expect(statSync(unit).mode & 0o777).toBe(0o644);
 		expect(existsSync(logDir)).toBe(true);
 		expect(readFileSync(unit, "utf8")).toContain("[Service]");
+	});
+
+	test("its environment reads back as it was written, not as this shell has it", () => {
+		const s = env();
+		expect(unitEnvironment(s.env)).toBeUndefined();
+		const PATH = '/a b:/50%:/$x:/q"\\n';
+		installUnit({ ...s, env: { ...s.env, PATH, ANDROID_HOME: "/old/sdk" } }, SELF);
+		expect(unitEnvironment({ ...s.env, ANDROID_HOME: "/new/sdk" })).toMatchObject({ PATH, ANDROID_HOME: "/old/sdk" });
 	});
 
 	test("start reloads, enables for the next boot, restarts onto the unit as written, then says how it is", async () => {

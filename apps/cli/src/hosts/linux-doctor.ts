@@ -3,7 +3,7 @@ import { androidTools } from "@delacour/warden-core/providers/android";
 import { isWsl } from "../npm/viewer";
 import { type DoctorCheck, warning } from "./doctor-check";
 import type { ServiceEnv } from "./service";
-import { lingerCommand, lingers } from "./service-systemd";
+import { lingerCommand, lingers, unitEnvironment } from "./service-systemd";
 
 /**
  * `warden host doctor`'s checks for a Linux or WSL2 runner: can it run an emulator, and what takes it offline unseen
@@ -19,11 +19,19 @@ export const WSL_TASK = "Warden runner";
 const SCHTASKS = "/mnt/c/Windows/System32/schtasks.exe";
 export const WSL_KEEPALIVE_DOCS = "https://warden.co.nz/docs/sims/hosts#a-windows-machine";
 
-/** `emulator -accel-check` answers both questions: is there an emulator, and can it use KVM. */
+/**
+ * `emulator -accel-check` answers both questions: is there an emulator, and can it use KVM. Looked for as a claim does,
+ * with the installed service's environment: this shell may name an SDK the service does not know.
+ */
 export async function emulatorCheck(s: Pick<ServiceEnv, "env" | "exec">): Promise<DoctorCheck> {
 	const name = "android-emulator";
-	const { emulator } = androidTools(s.env);
-	const r = await s.exec([emulator, "-accel-check"], { timeoutMs: ACCEL_TIMEOUT_MS });
+	const service = unitEnvironment(s.env);
+	const env = service === undefined ? s.env : { HOME: s.env.HOME, ...service };
+	const { emulator } = androidTools(env);
+	const r = await s.exec([emulator, "-accel-check"], {
+		timeoutMs: ACCEL_TIMEOUT_MS,
+		...(service?.PATH !== undefined ? { env: { PATH: service.PATH } } : {}),
+	});
 	if (r.exitCode === 0) return { name, ok: true, detail: "installed, with KVM acceleration" };
 	if (r.exitCode === NOT_FOUND) {
 		return warning(
