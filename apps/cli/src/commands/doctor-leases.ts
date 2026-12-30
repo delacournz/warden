@@ -13,9 +13,9 @@ import type { InventoryDevice, Owner, Platform } from "@delacour/warden-core/typ
 import type { AsyncResult } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
-import { emit, plural } from "../output";
+import { type DoctorGroup, type DoctorRow, emitDoctor } from "../doctor-report";
+import { plural } from "../output";
 import { providerFor } from "../providers";
-import { SYMBOLS } from "../ui";
 
 /** Outside world for `warden doctor --leases`, injectable for tests. */
 export type LeaseDoctorDeps = {
@@ -47,6 +47,34 @@ function viewFinding(f: LeaseFinding, view: OwnerView, queueOwners: ReadonlyMap<
 	if (owner !== undefined && seesOwner(owner, view)) return f;
 	const { pid: _pid, ...rest } = f;
 	return rest;
+}
+
+/** Findings by kind, the name the docs explain them under. Piped, each line says for itself what `--fix` did or can do. */
+function leaseGroups(rows: readonly Row[], skipped: readonly string[], rich: boolean): DoctorGroup[] {
+	const view = (r: Row): DoctorRow => {
+		const tail = r.fixed ? " (fixed)" : r.fixable && !rich ? " (fixable: --fix)" : "";
+		return {
+			status: r.fixed ? "ok" : r.severity === "drift" ? "fail" : "warn",
+			detail: `${r.message}${tail}`,
+		};
+	};
+	const kinds = [...new Set(rows.map((r) => r.kind))];
+	return [
+		...(rows.length === 0 ? [{ title: "Registry", rows: [{ status: "ok", detail: "no lease drift" } as const] }] : []),
+		...kinds.map((kind) => ({ title: kind, rows: rows.filter((r) => r.kind === kind).map(view) })),
+		{ title: "skipped", rows: skipped.map((detail) => ({ status: "warn", detail }) as const) },
+	];
+}
+
+/** `7 findings · 7 fixable: warden doctor --leases --fix`. */
+function leaseClosing(rows: readonly Row[], fix: boolean): string {
+	const fixed = rows.filter((r) => r.fixed).length;
+	const fixable = rows.filter((r) => r.fixable && !r.fixed).length;
+	return [
+		plural(rows.length, "finding"),
+		...(fix ? [`${fixed} fixed`] : []),
+		...(fixable > 0 && !fix ? [`${fixable} fixable: warden doctor --leases --fix (deletes registry rows only)`] : []),
+	].join(" · ");
 }
 
 /**
@@ -94,24 +122,12 @@ export async function doctorLeases(
 	});
 	const drift = rows.filter((r) => r.severity === "drift" && !r.fixed);
 	const ok = drift.length === 0;
-	const { color } = ctx.ui;
-	const line = (r: Row): string => {
-		const glyph = r.fixed
-			? color.green(SYMBOLS.ok)
-			: r.severity === "drift"
-				? color.red(SYMBOLS.fail)
-				: color.yellow(SYMBOLS.warn);
-		const tail = r.fixed ? color.dim(" (fixed)") : r.fixable ? color.dim(" (fixable: --fix)") : "";
-		return `${glyph} ${r.message}${tail}`;
-	};
-	const text = [
-		...(rows.length === 0 ? [`${color.green(SYMBOLS.ok)} no lease drift`] : rows.map(line)),
-		...skipped.map((s) => color.yellow(`${SYMBOLS.warn} ${s}`)),
-	].join("\n");
-	const detail = `${plural(rows.length, "finding")}${opts.fix ? ` · ${outcome.fixed.length} fixed` : ""}`;
-	emit(ctx, opts.json, { ok, findings: rows, fixed: outcome.fixed.length, skipped }, text, {
+	emitDoctor(ctx, {
+		json: opts.json,
+		data: { ok, findings: rows, fixed: outcome.fixed.length, skipped },
 		scope: "doctor --leases",
-		detail,
+		groups: leaseGroups(rows, skipped, ctx.ui.rich),
+		closing: leaseClosing(rows, opts.fix),
 	});
 	return ok ? 0 : 1;
 }

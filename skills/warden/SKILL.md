@@ -90,7 +90,7 @@ Open the reference file for details before acting; this file only routes.
 | a sim's real memory | `warden sim measure [udid\|--booted]` · `warden devices --mem` |
 | clone / golden / disk | `warden clone <udid\|name> [--name <n>]` · `warden golden ensure --profile iphone-17` (`golden ls`, `golden prune`; CI cache: `golden key`, `golden export <dir>`, `golden import <dir>`; every key + path: `warden ci cache --json [--suite <name>]`, suites.md; e2e suites skip the golden unless `golden: true`) · `warden sims` (= `audit`; `prune --dry-run`, then `--yes`; `delete <udid…>`) |
 | reclaim dead leases | `warden gc` (auto every 10 min; deletes shut-down ephemeral warden sims; once a day prunes stale goldens, `WARDEN_GOLDEN_PRUNE=0` off; `--no-boot` starts no warm-pool or Android snapshot device; never touches foreign devices) |
-| setup / helper problems | `warden doctor [--fetch-helper]` |
+| setup / helper problems | `warden doctor [--fetch-helper] [--json]` (every doctor, `host` and `perf` too: `checks[].hint` = the fix, when known) |
 | lease registry drift | `warden doctor --leases [--fix] [--json]` (exit 1 on drift; `--fix` deletes registry rows only; suites.md "Lease drift") |
 | version / channel | `warden version [--json]` |
 | anonymous usage telemetry (on by default; command and flag names only) | `warden telemetry [status\|enable\|disable] [--json]`; off with `WARDEN_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` |

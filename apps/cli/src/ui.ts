@@ -18,8 +18,8 @@ function lazy<T>(load: () => T): () => T {
 const loadOra = lazy(() => (require("ora") as typeof import("ora")).default);
 const loadClack = lazy(() => require("@clack/prompts") as typeof import("@clack/prompts"));
 
-/** The glyphs every command shares with the `warden batch` grid. */
-export const SYMBOLS = { ok: "✓", fail: "✗", warn: "!", run: "▶", idle: "·" } as const;
+/** The glyphs every command shares with the `warden batch` grid; `next` leads what to do about a problem. */
+export const SYMBOLS = { ok: "✓", fail: "✗", warn: "!", run: "▶", idle: "·", next: "→" } as const;
 
 /** A long-running step: shows as a spinner on an interactive stderr, one line otherwise. */
 export type Spinner = {

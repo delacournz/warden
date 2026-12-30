@@ -18,13 +18,17 @@ import type { CheckStatus, DoctorCheck } from "./doctor";
  * `devicectl list` / `lockState`, `adb devices`, `security find-identity` and `ps`. Never a `fail`.
  */
 
+/** Between phones in the `ios-devices` detail. */
+export const PHONE_SEPARATOR = " | ";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const row = (name: string, status: CheckStatus, detail: string): DoctorCheck => ({
+const row = (name: string, status: CheckStatus, detail: string, hint?: string): DoctorCheck => ({
 	name,
 	level: "optional",
 	status,
 	detail,
+	...(hint ? { hint } : {}),
 });
 
 type IosFacts = Extract<NonNullable<InventoryDevice["physical"]>, { platform: "ios" }>;
@@ -75,9 +79,10 @@ async function teamRow(ctx: CommandContext, hasPhones: boolean): Promise<{ row?:
 	}
 	const { error } = resolved;
 	if (error.code === "ios_team_ambiguous") {
-		return { row: row("ios-team", "warn", `ambiguous: ${error.teams.length} teams, set WARDEN_IOS_TEAM_ID`) };
+		const hint = "set WARDEN_IOS_TEAM_ID";
+		return { row: row("ios-team", "warn", `ambiguous: ${error.teams.length} teams, ${hint}`, hint) };
 	}
-	return hasPhones ? { row: row("ios-team", "warn", `${error.message}. ${error.hint}`) } : {};
+	return hasPhones ? { row: row("ios-team", "warn", `${error.message}. ${error.hint}`, error.hint) } : {};
 }
 
 type CachedBuild = { dir: string; meta: RunnerMeta };
@@ -151,7 +156,7 @@ async function iosRows(ctx: CommandContext): Promise<DoctorCheck[]> {
 				return facts === undefined ? [] : [describeIos(ctx, d, facts)];
 			})
 		);
-		rows.push(row("ios-devices", phones.some(isReady) ? "ok" : "warn", lines.join(" | ")));
+		rows.push(row("ios-devices", phones.some(isReady) ? "ok" : "warn", lines.join(PHONE_SEPARATOR)));
 	}
 	const runner = runnerRow(ctx, team.team, phones);
 	if (runner) rows.push(runner);
