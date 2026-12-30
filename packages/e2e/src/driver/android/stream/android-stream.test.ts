@@ -305,7 +305,9 @@ describe("androidStreamService (gRPC)", () => {
 			socketScope: { tmp: () => own },
 		});
 		const started = await service.start({});
-		expect(started.success && started.data).toMatchObject({ path: join(own, "wand-emulator-5554.sock") });
+		expect(started.success && started.data).toMatchObject({
+			path: join(own, `wand-emulator-5554-${process.pid}.sock`),
+		});
 		expect(statSync(own).mode & 0o777).toBe(0o700);
 		await service.stop();
 	});

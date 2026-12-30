@@ -20,6 +20,7 @@ import {
 	publisherEnv,
 } from "../stream/publisher";
 import type { PublisherProcess } from "../stream/relay";
+import { joinViewers, MAX_VIEWERS, type ViewerProcess, viewersDir } from "../stream/viewers";
 import { currentBuild } from "../update/build-info";
 import { importDirFor } from "./doctor-helper";
 import { LEASE_CHECK_MS, type LeaseWatch, leasedDevice, leaseWatch, viewPicked } from "./driver-serve";
@@ -45,6 +46,8 @@ export type DeviceStreamDeps = {
 	config?: (ctx: CommandContext) => Promise<IceMode | undefined>;
 	/** how often the lease is checked again while the stream runs (default {@link LEASE_CHECK_MS}) */
 	leaseCheckMs?: number;
+	/** who takes the device's viewer place, and how the others are checked (default: this process) */
+	viewers?: ViewerProcess;
 };
 
 type Opts = {
@@ -91,10 +94,10 @@ async function splitFirstLine(
 	return { first: head.done ? undefined : head.value, rest };
 }
 
-type ErrorCode = "USAGE" | "LEASE" | "UNSUPPORTED" | "SOURCE";
+type ErrorCode = "USAGE" | "LEASE" | "UNSUPPORTED" | "VIEWERS" | "SOURCE";
 
 const SCOPE = "__device-stream";
-/** exit codes: 0 ended · 1 the stream or the publisher failed · 2 usage, unsupported, or the lease · 3 no driver */
+/** exit codes: 0 ended · 1 the stream or the publisher failed · 2 usage, unsupported, the lease, or no viewer place left · 3 no driver */
 const EXIT_FAILED = 1;
 const EXIT_REFUSED = 2;
 const EXIT_ENGINE = 3;
@@ -115,7 +118,7 @@ async function defaultOpenDriver(ctx: CommandContext, device: UiDevice): Promise
 
 /**
  * iOS: a second client on the device's resident `warden-simd` (the driver open started it), whose `stream.*` belongs
- * to the helper's device session. Android: the in-process stream service `__android-host` also serves.
+ * to that client alone: other viewers have their own. Android: the in-process stream service `__android-host` also serves.
  */
 async function defaultOpenStream(ctx: CommandContext, device: UiDevice): Promise<Result<OpenedStream, DriverError>> {
 	if (device.platform === "android") {
@@ -303,25 +306,34 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 	const publisher = locate();
 	if (!publisher.success) return fail("UNSUPPORTED", publisher.error.message, EXIT_REFUSED);
 
-	const driver = await (deps.openDriver ?? defaultOpenDriver)(ctx, device.data);
-	if (!driver.success) return fail("SOURCE", `cannot open ${device.data.udid}: ${driver.error}`, EXIT_ENGINE);
-	return withStopSignals(driver.data, (signal) =>
-		withStream(ctx, deps, {
-			// the lease `warden view` picked on this machine is another owner's by design: the view's to end
-			...(viewPicked(ctx, lease) ? {} : { lease: leaseWatch(ctx, lease) }),
-			device: device.data,
-			driver: driver.data,
-			publisher: publisher.data.path,
-			mode: ice.mode,
-			servers: ice.servers,
-			fps,
-			write,
-			fail,
-			input,
-			watch: opts.watch === true,
-			signal,
-		})
-	);
+	const place = joinViewers(viewersDir(ctx, device.data.udid), deps.viewers);
+	if (!place.success) {
+		const message = `${MAX_VIEWERS} viewers are already watching ${device.data.udid} (the most at once): close one first`;
+		return fail("VIEWERS", message, EXIT_REFUSED);
+	}
+	try {
+		const driver = await (deps.openDriver ?? defaultOpenDriver)(ctx, device.data);
+		if (!driver.success) return fail("SOURCE", `cannot open ${device.data.udid}: ${driver.error}`, EXIT_ENGINE);
+		return await withStopSignals(driver.data, (signal) =>
+			withStream(ctx, deps, {
+				// the lease `warden view` picked on this machine is another owner's by design: the view's to end
+				...(viewPicked(ctx, lease) ? {} : { lease: leaseWatch(ctx, lease) }),
+				device: device.data,
+				driver: driver.data,
+				publisher: publisher.data.path,
+				mode: ice.mode,
+				servers: ice.servers,
+				fps,
+				write,
+				fail,
+				input,
+				watch: opts.watch === true,
+				signal,
+			})
+		);
+	} finally {
+		place.data.leave();
+	}
 }
 
 /** The device's screenshot at native resolution as PNG bytes: the driver's own bytes, or the file it wrote. */
@@ -505,6 +517,8 @@ async function relay(
  * the host over `ssh` for a host lease. A refusal is one `{"t":"error","code"}` line. The caller's own lease is checked
  * again every second and before each input frame: once it is released, expired or another owner's the stream stops
  * with a `LEASE` error line, exit 2 (the lease `warden view` picked on this machine is not re-checked).
+ * Up to `MAX_VIEWERS` run at once on one device (`stream/viewers.ts`), each with its own encoder; one more is refused
+ * with a `VIEWERS` error line, exit 2.
  * `--check` prints `{"t":"check","publisher","source"}` (what `warden host doctor` asks). Exit 0 ended · 1 the stream
  * or the publisher failed · 2 usage (`--ice turn` needs warden cloud), unsupported, or the lease · 3 no driver.
  */

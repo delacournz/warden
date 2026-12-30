@@ -33,6 +33,8 @@ export type WardenSessionResult =
 	| { kind: "viewer_failed"; reason: string; phases: Phases }
 	| { kind: "stopped"; phases: Phases }
 	| { kind: "lease_gone"; phases: Phases }
+	/** the device already has every viewer it takes: say `reason`, and no screenshot page either */
+	| { kind: "refused"; reason: string; phases: Phases }
 	/** the stream never connected, or died: show the screenshot page instead, saying `reason` */
 	| { kind: "fallback"; reason: string; phases: Phases };
 
@@ -202,6 +204,10 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 		const message = tagged(line);
 		if (message === undefined) return;
 		if (message.t === "offer") mark("offer");
+		if (message.t === "error" && message.code === "VIEWERS") {
+			settle({ kind: "refused", reason: errorOf(message), phases });
+		}
+		if (message.t === "error" && message.code === "LEASE" && connected) settle({ kind: "lease_gone", phases });
 		if (message.t === "error" && !connected) fallback(errorOf(message));
 		if (message.t === "state" && message.state === "connected" && !connected) {
 			connected = true;
@@ -223,6 +229,8 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 	});
 	// Whatever ends first wins: a window close or Ctrl-C settles before the stream we then close exits.
 	void stream.exited.then((code) => {
+		// another viewer released the device: the stream dies with it, and a page would have nothing to show
+		if (connected && !input.leaseAlive()) return settle({ kind: "lease_gone", phases });
 		const why = stream.stderrTail();
 		const when = connected ? "ended" : "ended before it connected";
 		settle({

@@ -143,7 +143,7 @@ function outcome(
 	result: WardenSessionResult
 ): LiveOutcome {
 	if (result.kind === "fallback") return { kind: "fallback", reason: result.reason };
-	if (result.kind === "viewer_failed") {
+	if (result.kind === "viewer_failed" || result.kind === "refused") {
 		reportError(ctx, "view", `${result.reason}; lease ${lease.id} is kept`);
 		return { kind: "done", code: 1 };
 	}

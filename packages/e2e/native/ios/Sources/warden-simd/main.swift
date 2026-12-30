@@ -77,7 +77,7 @@ func runSocket(session: Session, path: String, idleTimeout: Int, output: OutputC
   let tracker = IdleTracker(timeout: TimeInterval(idleTimeout))
   let server = SocketServer(
     path: path, dispatcher: Dispatcher<Session>.standard(), context: session, tracker: tracker,
-    ready: { session.readyFields() })
+    ready: { session.readyFields() }, onDisconnect: { session.streams.disconnected($0) })
   session.socket.attach(path: path, tracker: tracker)
   do {
     try server.start()

@@ -201,6 +201,35 @@ describe("runWardenSession", () => {
 		expect(await run).toMatchObject({ kind: "fallback", reason: "physical iPhone" });
 	});
 
+	test("a full device (VIEWERS) is refused, never a fallback to the page", async () => {
+		const t = setup();
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		t.stream.say({ t: "error", code: "VIEWERS", message: "5 viewers are already watching" });
+		t.stream.exit(2);
+		expect(await run).toMatchObject({ kind: "refused", reason: "5 viewers are already watching" });
+	});
+
+	test("a stream that dies because the lease was released is lease_gone, not a fallback", async () => {
+		const t = setup({ tickMs: 60_000 });
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		await connect(t);
+		t.endLease();
+		t.stream.exit(1);
+		expect((await run).kind).toBe("lease_gone");
+	});
+
+	test("the host ending the lease mid-view (a LEASE line) is lease_gone, though this machine's copy lives on", async () => {
+		const t = setup();
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		await connect(t);
+		t.stream.say({ t: "error", code: "LEASE", message: "no lease R1: the stream is closed" });
+		t.stream.exit(2);
+		expect((await run).kind).toBe("lease_gone");
+	});
+
 	test("a stream that exits before connecting (old host warden) → fallback with its stderr", async () => {
 		const t = setup({ where: "mini" });
 		const run = runWardenSession(t.ctx, t.input);

@@ -86,6 +86,37 @@ final class SocketServerTests: XCTestCase {
     }
   }
 
+  func testAnOpKnowsItsConnectionAndADisconnectNamesTheSameOne() async throws {
+    let gone = expectation(description: "disconnect reported")
+    let ids = AsyncStream<String>.makeStream()
+    let server = SocketServer(
+      path: path,
+      dispatcher: Dispatcher<Int>(handlers: ["whoami": { _, _ in .string(ServedConnection.id) }]), context: 0,
+      tracker: IdleTracker(timeout: 0), ready: { [:] },
+      onDisconnect: { id in
+        ids.continuation.yield(id)
+        gone.fulfill()
+      }, pollInterval: 0.02)
+    try server.start()
+    defer { server.stop() }
+    let a = try XCTUnwrap(TestClient(path: path))
+    let b = try XCTUnwrap(TestClient(path: path))
+    defer { b.close() }
+    var seen: [JSON?] = []
+    for client in [a, b] {
+      _ = client.readJSON()
+      // a timeout moves the handler onto another task: the id must follow it there
+      client.send(#"{"id":"1","op":"whoami","timeoutMs":2000}"#)
+      seen.append(client.readJSON()?["data"])
+    }
+    XCTAssertNotEqual(seen[0], seen[1])
+    a.close()
+    await fulfillment(of: [gone], timeout: 2)
+    var reported = ids.stream.makeAsyncIterator()
+    let id = await reported.next()
+    XCTAssertEqual(id.map(JSON.string), seen[0])
+  }
+
   func testTwoConcurrentClientsCanBothUseTheSameRequestId() async throws {
     let started = expectation(description: "both handlers running")
     started.expectedFulfillmentCount = 2
