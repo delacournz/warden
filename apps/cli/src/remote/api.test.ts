@@ -570,6 +570,20 @@ describe("warden cloud runners (GET /v1/hosts)", () => {
 		expect(r.data[1]?.version).toBeUndefined();
 	});
 
+	test("a runner's OS; null or absent = not known", async () => {
+		const row = { status: "online", relayUrl: "wss://relay.test" };
+		const api = authed({
+			"GET /v1/hosts": () =>
+				Response.json([
+					{ ...row, id: "h1", name: "a", os: "linux" },
+					{ ...row, id: "h2", name: "b", os: null },
+					{ ...row, id: "h3", name: "c" },
+				]),
+		});
+		const r = await api.listHosts();
+		expect(r.success && r.data.map((h) => h.os)).toEqual(["linux", undefined, undefined]);
+	});
+
 	test("a Tailscale-only runner is marked; any other network value is not", async () => {
 		const row = { status: "online", relayUrl: "wss://relay.test" };
 		const api = authed({

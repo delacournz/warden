@@ -116,10 +116,21 @@ describe("readMemUsedPct", () => {
 		expect(calls).toEqual([["vm_stat"]]);
 	});
 
-	test("non-darwin, a failed run or a throwing exec → null, and nothing runs off darwin", async () => {
+	test("Linux: what MemAvailable leaves of MemTotal, from /proc/meminfo", async () => {
+		const calls: string[][] = [];
+		const meminfo = "MemTotal:       16000000 kB\nMemFree:         1000000 kB\nMemAvailable:   12000000 kB\n";
+		const read = (stdout: string) =>
+			readMemUsedPct({ exec: exec(stdout, 0, calls), platform: "linux", totalMem: ARM_TOTAL });
+		expect(await read(meminfo)).toBe(25);
+		expect(calls).toEqual([["cat", "/proc/meminfo"]]);
+		expect(await read("MemTotal: 16000000 kB\n")).toBeNull();
+		expect(await read("")).toBeNull();
+	});
+
+	test("an OS with no reading, a failed run or a throwing exec → null, and nothing runs there", async () => {
 		const calls: string[][] = [];
 		expect(
-			await readMemUsedPct({ exec: exec(VM_STAT_ARM, 0, calls), platform: "linux", totalMem: ARM_TOTAL })
+			await readMemUsedPct({ exec: exec(VM_STAT_ARM, 0, calls), platform: "win32", totalMem: ARM_TOTAL })
 		).toBeNull();
 		expect(calls).toEqual([]);
 		expect(await readMemUsedPct({ exec: exec(VM_STAT_ARM, 1), platform: "darwin", totalMem: ARM_TOTAL })).toBeNull();
@@ -189,14 +200,14 @@ describe("createCpuSampler", () => {
 		expect(sampler()).toBe(30);
 	});
 
-	test("off darwin it never reads", () => {
+	test("on an OS with no reading it never reads", () => {
 		let reads = 0;
 		const sampler = createCpuSampler({
 			cpus: () => {
 				reads++;
 				return [cpu(0, 0, 0)];
 			},
-			platform: "linux",
+			platform: "win32",
 		});
 		expect(sampler()).toBeNull();
 		expect(sampler()).toBeNull();

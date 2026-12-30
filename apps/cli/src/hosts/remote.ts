@@ -1,4 +1,4 @@
-import { CLAIM_ERRORS, claimError, parseClaimError } from "@delacour/warden-core/claim-errors";
+import { CLAIM_ERRORS, claimError, NO_RUNNER_HINT, parseClaimError } from "@delacour/warden-core/claim-errors";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { getHost, type HostRecord, type HostRelay, listHosts, putHost } from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
@@ -10,7 +10,7 @@ import { note, reportError } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import { isUnavailable, type RelayHost } from "../remote/api.types";
 import { currentBuild } from "../update/build-info";
-import { AUTO_HOST, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
+import { AUTO_HOST, cannotRun, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
 import { dialUrl, parseRelayFailureLine, RELAY_FAILED, type RelayFailureKind, relayKindOfCopy } from "./relay-dial";
 import { learnNetwork } from "./runner-network";
 import { classifySshFailure, sshArgv } from "./ssh";
@@ -396,7 +396,7 @@ export type AutoHostWhy = "session" | "unlisted" | "no-runners" | "none-free" | 
 /** The runner-side hints (`NO_CAPACITY`'s and `HOST_UNKNOWN`'s own are about one host). */
 const AUTO_HINT: Record<Extract<NonNullable<AutoHostError["code"]>, "HOST_UNKNOWN" | "NO_CAPACITY">, string> = {
 	HOST_UNKNOWN: "sign in with warden login; warden host ls lists the runners you can use",
-	NO_CAPACITY: "warden host ls shows each runner's status: start or resume one, or retry once devices free up",
+	NO_CAPACITY: NO_RUNNER_HINT,
 };
 
 /** Print a `--host auto` failure (`--json`: its code, `capacityReason` `no-runner`, hint) and return its exit code. */
@@ -419,6 +419,13 @@ export function reportAutoHostFailure(ctx: CommandContext, scope: string, error:
 	);
 	note(ctx, hint);
 	return CLAIM_ERRORS[error.code].exit;
+}
+
+/** Why no runner could ever take a `platform` device, however long the wait: there is none, or none is a Mac. */
+function noRunnerFor(runners: readonly RelayHost[], platform: Platform): string | undefined {
+	if (runners.length === 0) return runnerList([]);
+	if (!runners.every((r) => cannotRun(r, platform))) return undefined;
+	return "your organization's runners run Android emulators only";
 }
 
 /**
@@ -448,7 +455,8 @@ export async function resolveAutoHost(
 	}
 	const picked = pickAutoRunner(runners.data, platform);
 	if (picked.kind === "none") {
-		if (picked.reasons.length === 0) return fail("no-runners", runnerList([]), "NO_CAPACITY");
+		const never = noRunnerFor(runners.data, platform);
+		if (never !== undefined) return fail("no-runners", never, "NO_CAPACITY");
 		const why = picked.reasons.map((r) => `${r.name}: ${r.why}`).join("; ");
 		return fail("none-free", `no runner can take an ${platform} device now: ${why}`, "NO_CAPACITY");
 	}

@@ -50,7 +50,7 @@ export type HostDeps = {
 	upload?: UploadFile;
 	passthrough?: PassthroughSpawn;
 	fetch?: FetchSpawn;
-	/** `host enroll` / `unenroll` / `service` / local `doctor`: hidden prompt, uid, the argv the LaunchAgent runs */
+	/** `host enroll` / `unenroll` / `service` / local `doctor`: hidden prompt, uid, the argv the background service runs */
 	enroll?: EnrollDeps;
 	bootstrap?: BootstrapDeps;
 };
@@ -780,14 +780,14 @@ export function createHostCommand(deps: HostDeps = {}) {
 			cmd
 				.command("enroll")
 				.description(
-					"on the runner Mac: join an org with a one-time code from the web app, then run the uplink as a LaunchAgent"
+					"on the runner (a Mac, Linux or WSL2): join an org with a one-time code from the web app, then run the uplink in the background"
 				)
 				.option("--token-file <file>", "read the enrollment code from this file (default: hidden prompt, or stdin)")
 				.option(
 					"--api <url>",
 					"the warden-api that made the code (default: $WARDEN_API_URL, else your login's, else the hosted one)"
 				)
-				.option("--no-service", "do not install or start the LaunchAgent (run warden host uplink yourself)")
+				.option("--no-service", "do not install or start the background service (run warden host uplink yourself)")
 				.option("--json", "machine-readable output")
 				.allowExcessArguments()
 				.action(async (opts, command) => done(await enroll(ctx, deps, opts, command.args)));
@@ -800,14 +800,16 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.action(async (opts) => done(await bootstrap(ctx, deps, opts)));
 			cmd
 				.command("unenroll")
-				.description("on the runner Mac: stop and remove the uplink service, delete the credential and the pin")
+				.description("on the runner: stop and remove the uplink service, delete the credential and the pin")
 				.option("--json", "machine-readable output")
 				.action(async (opts) => done(await unenroll(ctx, deps, opts)));
-			const svc = cmd.command("service").description("on the runner Mac: the uplink LaunchAgent");
+			const svc = cmd
+				.command("service")
+				.description("on the runner: the uplink's background service (a LaunchAgent, or a systemd user service)");
 			for (const [action, about] of [
-				["status", "show whether the uplink LaunchAgent is installed and running (exit 1 when not running)"],
-				["start", "install (from the enrollment) and start the uplink LaunchAgent; already running = restart it"],
-				["stop", "stop the uplink LaunchAgent until the next login or service start"],
+				["status", "show whether the uplink service is installed and running (exit 1 when not running)"],
+				["start", "install (from the enrollment) and start the uplink service; already running = restart it"],
+				["stop", "stop the uplink service until the next login, boot or service start"],
 			] as const) {
 				const sub = svc
 					.command(action)

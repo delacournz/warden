@@ -25,7 +25,7 @@ export function pickRelayHost(
 	if (hosts.length === 1 && hosts[0]) return ok(hosts[0]);
 	if (hosts.length === 0) {
 		return err(
-			"this account has no runners yet: enroll a Mac with warden host enroll (the code is in the web app), or start a hosted one"
+			"this account has no runners yet: enroll a machine with warden host enroll (the code is in the web app), or start a hosted one"
 		);
 	}
 	return err(`which host? pick one with --host-id: ${known}`);
@@ -107,8 +107,14 @@ function unreachableWhy(h: RelayHost): string | undefined {
 	return undefined;
 }
 
+/** Whether the runner can never run `platform`: iOS simulators need a Mac. An OS it has not named is taken for one. */
+export function cannotRun(h: RelayHost, platform: Platform): boolean {
+	return platform === "ios" && h.os !== undefined && h.os !== "darwin";
+}
+
 /** Why `--host auto` cannot use this runner for `platform`, or undefined when it can. */
 export function unusableWhy(h: RelayHost, platform: Platform): string | undefined {
+	if (cannotRun(h, platform)) return "runs Android emulators only";
 	if (h.status === "offline") return "offline";
 	if (h.status === "pending") return "not connected yet";
 	if (h.status === "paused") return "paused by an organization admin";

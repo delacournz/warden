@@ -197,6 +197,24 @@ describe("claims that are never routed", () => {
 	});
 });
 
+describe("a host that is not a Mac", () => {
+	test("refuses an iOS simulator another machine asked it for, before anything runs", async () => {
+		const { ctx, argvs, errText } = setup(["ios", "--json"]);
+		ctx.env.WARDEN_HOST_OWNER = JSON.stringify({ kind: "host", machineId: "m1", user: "dev" });
+		expect(await claimCommand.run(ctx)).toBe(7);
+		expect(JSON.parse(ctx.stdout.join("")).error).toMatchObject({ code: "NO_CAPACITY", capacityReason: "no-runner" });
+		expect(errText()).toContain("runs Android emulators only");
+		expect(argvs).toEqual([]);
+	});
+
+	test("an organization with only Linux runners has no runner for iOS: the ways to get a Mac are offered", async () => {
+		const { ctx, dials } = setup(["ios", "--json"], { hosts: [runner("box", { os: "linux" })] });
+		expect(await claimCommand.run(ctx)).toBe(7);
+		expect(JSON.parse(ctx.stdout.join("")).error.hint).toContain(ADD_RUNNER);
+		expect(dials()).toEqual([]);
+	});
+});
+
 describe("no runner set up", () => {
 	test("no terminal: NO_CAPACITY naming both ways on, and nothing is rented", async () => {
 		const { ctx, server } = setup(["ios", "--json"]);

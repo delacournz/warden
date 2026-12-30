@@ -18,6 +18,14 @@ import { DIRECT_PORT_ENV } from "./tailscale";
 
 export const SERVICE_LABEL = "nz.co.warden.host-uplink";
 
+/** Holds {@link SERVICE_LABEL} in a systemd unit's environment, as launchd's own `XPC_SERVICE_NAME` does on a Mac. */
+export const HOST_SERVICE_ENV = "WARDEN_HOST_SERVICE";
+
+/** Whether this process was started by the background service, which starts it again after a non-zero exit. */
+export function runsAsService(env: Record<string, string | undefined>): boolean {
+	return env.XPC_SERVICE_NAME === SERVICE_LABEL || env[HOST_SERVICE_ENV] === SERVICE_LABEL;
+}
+
 /** What the service code reaches the outside world through. */
 export type ServiceEnv = {
 	env: Record<string, string | undefined>;
@@ -70,10 +78,10 @@ const SERVICE_ENV_KEYS = [
 	"WARDEN_EPHEMERAL",
 ] as const;
 
-/** `https://user:password@host`: a login in a file anyone on the Mac can read. */
+/** `https://user:password@host`: a login in a file anyone on the machine can read. */
 const URL_WITH_LOGIN = /^[a-z]+:\/\/[^/]*@/i;
 
-function serviceEnvironment(env: Record<string, string | undefined>): Array<[string, string]> {
+export function serviceEnvironment(env: Record<string, string | undefined>): Array<[string, string]> {
 	const picked: Array<[string, string]> = [];
 	for (const key of SERVICE_ENV_KEYS) {
 		const value = key === "WARDEN_HOME" ? wardenHome(env) : env[key];
@@ -92,7 +100,7 @@ const str = (value: string, indent: string) => `${indent}<string>${xml(value)}</
  * Seconds from SIGTERM to SIGKILL. The uplink exits within seconds unless an update is being installed, which it finishes first;
  * launchd's default (about 5 s for an agent) would cut the package manager off halfway.
  */
-const EXIT_TIMEOUT_S = 120;
+export const EXIT_TIMEOUT_S = 120;
 
 /** The agent's plist: `<self> host uplink --token-file <path>`, kept alive, logging under `$WARDEN_HOME/logs`. */
 export function servicePlist(o: {
@@ -194,12 +202,15 @@ const START_POLL_MS = 200;
 const START_POLLS = 15;
 
 /** launchctl returns before the process is up, so a service just started reads as stopped (3 s at most to come up). */
-async function startedStatus(s: ServiceEnv): Promise<ServiceState> {
+export async function untilRunning(
+	s: Pick<ServiceEnv, "sleep">,
+	status: () => Promise<ServiceState>
+): Promise<ServiceState> {
 	const sleep = s.sleep ?? ((ms: number) => Bun.sleep(ms));
-	let state = await serviceStatus(s);
+	let state = await status();
 	for (let i = 0; i < START_POLLS && state.kind !== "running"; i++) {
 		await sleep(START_POLL_MS);
-		state = await serviceStatus(s);
+		state = await status();
 	}
 	return state;
 }
@@ -235,7 +246,7 @@ export async function startService(s: ServiceEnv): Promise<Result<ServiceState>>
 		const replaced = await replaceService(s, plist);
 		if (!replaced.success) return replaced;
 	}
-	return ok(await startedStatus(s));
+	return ok(await untilRunning(s, () => serviceStatus(s)));
 }
 
 /** `bootout`'s "Operation now in progress": launchd has taken the job out and is still ending its process. */

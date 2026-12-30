@@ -2179,15 +2179,16 @@ Commands:
                             user-level sshd that lets one laptop key in
   uplink                    on an enrolled runner Mac: keep an outbound link to
                             the relay so laptops reach it with no inbound at all
-  enroll                    on the runner Mac: join an org with a one-time code
-                            from the web app, then run the uplink as a
-                            LaunchAgent
+  enroll                    on the runner (a Mac, Linux or WSL2): join an org
+                            with a one-time code from the web app, then run the
+                            uplink in the background
   bootstrap                 on a Mac a server started: enroll with the code
                             piped on stdin, start the uplink service, report how
                             it went
-  unenroll                  on the runner Mac: stop and remove the uplink
-                            service, delete the credential and the pin
-  service                   on the runner Mac: the uplink LaunchAgent
+  unenroll                  on the runner: stop and remove the uplink service,
+                            delete the credential and the pin
+  service                   on the runner: the uplink's background service (a
+                            LaunchAgent, or a systemd user service)
   auto-update [action]      on the runner Mac: whether it may update warden by
                             itself; off here beats the web app's setting
   logs                      on the host: commands other machines ran here, the
@@ -2288,16 +2289,16 @@ Options:
 $ warden host enroll --help
 Usage: warden host enroll [options]
 
-on the runner Mac: join an org with a one-time code from the web app, then run
-the uplink as a LaunchAgent
+on the runner (a Mac, Linux or WSL2): join an org with a one-time code from the
+web app, then run the uplink in the background
 
 Options:
   --token-file <file>  read the enrollment code from this file (default: hidden
                        prompt, or stdin)
   --api <url>          the warden-api that made the code (default:
                        $WARDEN_API_URL, else your login's, else the hosted one)
-  --no-service         do not install or start the LaunchAgent (run warden host
-                       uplink yourself)
+  --no-service         do not install or start the background service (run
+                       warden host uplink yourself)
   --json               machine-readable output
   -h, --help           display help for command
 
@@ -2314,8 +2315,8 @@ Options:
 $ warden host unenroll --help
 Usage: warden host unenroll [options]
 
-on the runner Mac: stop and remove the uplink service, delete the credential and
-the pin
+on the runner: stop and remove the uplink service, delete the credential and the
+pin
 
 Options:
   --json      machine-readable output
@@ -2324,24 +2325,25 @@ Options:
 $ warden host service --help
 Usage: warden host service [options] [command]
 
-on the runner Mac: the uplink LaunchAgent
+on the runner: the uplink's background service (a LaunchAgent, or a systemd user
+service)
 
 Options:
   -h, --help      display help for command
 
 Commands:
-  status          show whether the uplink LaunchAgent is installed and running
-                  (exit 1 when not running)
-  start|restart   install (from the enrollment) and start the uplink
-                  LaunchAgent; already running = restart it
-  stop            stop the uplink LaunchAgent until the next login or service
+  status          show whether the uplink service is installed and running (exit
+                  1 when not running)
+  start|restart   install (from the enrollment) and start the uplink service;
+                  already running = restart it
+  stop            stop the uplink service until the next login, boot or service
                   start
   help [command]  display help for command
 
 $ warden host service status --help
 Usage: warden host service status [options]
 
-show whether the uplink LaunchAgent is installed and running (exit 1 when not
+show whether the uplink service is installed and running (exit 1 when not
 running)
 
 Options:
@@ -2351,8 +2353,8 @@ Options:
 $ warden host service start --help
 Usage: warden host service start|restart [options]
 
-install (from the enrollment) and start the uplink LaunchAgent; already running
-= restart it
+install (from the enrollment) and start the uplink service; already running =
+restart it
 
 Options:
   --json      machine-readable output
@@ -2361,7 +2363,7 @@ Options:
 $ warden host service stop --help
 Usage: warden host service stop [options]
 
-stop the uplink LaunchAgent until the next login or service start
+stop the uplink service until the next login, boot or service start
 
 Options:
   --json      machine-readable output
