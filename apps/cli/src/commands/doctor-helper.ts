@@ -241,8 +241,8 @@ export async function helperChecks(ctx: CommandContext, deps: HelperDeps): Promi
 	if (!located.success) {
 		// the driver's own hint says "run `warden doctor`", which is what is running: keep only the WARDEN_SIMD half
 		const message = located.error.message.replace(DOCTOR_HINT, "set WARDEN_SIMD=/path/to/warden-simd");
-		const hint = "or fetch it: `warden doctor --fetch-helper`";
-		return [row("sim-helper", "warn", `${message} — ${hint}`, hint)];
+		const hint = "fetch it: `warden doctor --fetch-helper`";
+		return [row("sim-helper", "warn", `${message} — or ${hint}`, hint)];
 	}
 	const { path, source } = located.data;
 	const info = helperInfo(deps, path);

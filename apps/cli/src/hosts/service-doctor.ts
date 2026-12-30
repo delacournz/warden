@@ -29,7 +29,7 @@ const failure = (name: string, detail: string, hint?: string): HostCheck => ({
 
 const NO_SLEEP = "System Settings → Energy → Prevent automatic sleeping (or sudo pmset -a sleep 0)";
 const AUTO_LOGIN = "System Settings → Users & Groups → Automatically log in as; FileVault must be off for it";
-const REMOTE_LOGIN = "System Settings → General → Sharing → Remote Login";
+const REMOTE_LOGIN = "turn it off unless you use it (System Settings → General → Sharing → Remote Login)";
 const START_UPLINK = "warden host service start (or warden host uplink, if this runner was enrolled with --no-service)";
 
 /** `pmset -g`: `SleepDisabled 1` or `sleep 0` = stays awake; `sleep N` = sleeps after N idle minutes. */
@@ -62,7 +62,7 @@ export function remoteLoginCheck(r: ExecResult): HostCheck {
 	if (/"com\.openssh\.sshd"\s*=>\s*(enabled|false)/.test(r.stdout)) {
 		return warning(
 			"remote-login",
-			`Remote Login (ssh) is on: an enrolled runner needs no inbound ssh, so turn it off unless you use it (${REMOTE_LOGIN})`,
+			`Remote Login (ssh) is on: an enrolled runner needs no inbound ssh, so ${REMOTE_LOGIN}`,
 			REMOTE_LOGIN
 		);
 	}
@@ -78,8 +78,8 @@ function tokenFileProblem(path: string): HostCheck | undefined {
 	return mode & 0o077
 		? failure(
 				"enrollment",
-				`credential file ${path} is mode ${mode.toString(8)}, not 600: chmod 600 it`,
-				"chmod 600 it"
+				`credential file ${path} is mode ${mode.toString(8)}, not 600: chmod 600 ${path}`,
+				`chmod 600 ${path}`
 			)
 		: undefined;
 }

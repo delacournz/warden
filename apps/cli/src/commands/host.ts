@@ -342,7 +342,7 @@ function leasesCheck(ran: Awaited<ReturnType<typeof wardenJson>>): HostCheck {
 	if (found === undefined || found.count === 0) {
 		return { name: "leases", ok: false, detail: `doctor --leases exited ${ran.data.exitCode}` };
 	}
-	const hint = "there: warden doctor --leases --fix";
+	const hint = "run warden doctor --leases --fix on the host";
 	return hostWarning("leases", `${found.count} finding(s) on the host: ${found.kinds} (${hint})`, hint);
 }
 

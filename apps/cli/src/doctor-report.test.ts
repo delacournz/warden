@@ -40,6 +40,8 @@ describe("whatOf: the problem without its fix", () => {
 		["missing hook — run `x`", "run `x`", "missing hook"],
 		["not enrolled: warden host enroll", "warden host enroll", "not enrolled"],
 		["adb not found (set ANDROID_HOME) — claims will fail", "set ANDROID_HOME", "adb not found — claims will fail"],
+		["not found; set X — or fetch it: `y`", "fetch it: `y`", "not found; set X"],
+		["needs no ssh, so turn it off (Settings)", "turn it off (Settings)", "needs no ssh"],
 		["a separate detail", "another hint", "a separate detail"],
 		["run `x`", "run `x`", ""],
 	])("%s", (detail, hint, what) => {

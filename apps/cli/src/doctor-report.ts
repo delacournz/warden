@@ -56,10 +56,13 @@ const INDENT = "  ";
 /** Below this many columns for the detail it goes under the name instead of beside it. */
 const MIN_DETAIL = 40;
 
-/** The detail without the fix it carries: `not enrolled: warden host enroll` → `not enrolled`. */
+/**
+ * The detail without the fix it carries: `not enrolled: warden host enroll` → `not enrolled`. The word that joined them
+ * (`… — or fetch it`, `…, so turn it off`) goes too: a hint has to make sense by itself, in `--json`.
+ */
 export function whatOf({ detail, hint }: DoctorRow): string {
 	if (!hint) return detail;
-	if (detail.endsWith(hint)) return detail.slice(0, -hint.length).replace(/\s*[—:;,.]?\s*$/, "");
+	if (detail.endsWith(hint)) return detail.slice(0, -hint.length).replace(/(?:\s*[—;:,.])?(?:\s+(?:or|so))?\s*$/, "");
 	return detail.replace(` (${hint})`, "");
 }
 
