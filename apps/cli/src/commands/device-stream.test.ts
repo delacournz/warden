@@ -12,6 +12,7 @@ import type { PublisherProcess } from "../stream/relay";
 import { joinViewers, MAX_VIEWERS, viewersDir } from "../stream/viewers";
 import { type TestContext, testContext } from "../testing";
 import { createDeviceStreamCommand, type DeviceStreamDeps } from "./device-stream";
+import { LEASE_CHECK_MS } from "./driver-serve";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -417,17 +418,19 @@ describe("warden __device-stream: the relay", () => {
 
 	test("once the lease is released the stream ends with a LEASE error line, exit 2, and takes no more input", async () => {
 		const ctx = context();
-		ctx.now = () => Date.now();
+		let now = Date.now();
+		ctx.now = () => now;
 		const lease = leaseFor(ctx);
 		ctx.argv = ["--lease", lease.id];
 		const w = wire(['{"t":"offer","sdp":"v=0"}']);
 		const run = createDeviceStreamCommand({ ...w.deps, leaseCheckMs: 10 }).run(ctx);
+		for (let i = 0; i < 200 && w.spawned.length === 0; i++) await Bun.sleep(5);
 		await Bun.sleep(40);
 		expect(w.ops).not.toContain("stop");
 		ctx.db.deleteLeases([lease.id]);
 		leaseFor(ctx, { owner: OTHER });
-		const code = await Promise.race([run, Bun.sleep(1000).then(() => "still streaming")]);
-		expect(code).toBe(2);
+		now += LEASE_CHECK_MS; // one answer about the lease is reused this long
+		expect(await run).toBe(2);
 		expect(lines(w.stdout).at(-1)).toMatchObject({ t: "error", code: "LEASE" });
 		expect(String(lines(w.stdout).at(-1)?.message)).toContain(`no lease ${lease.id}`);
 		expect(w.ops).toContain("stop");
@@ -461,14 +464,17 @@ describe("warden __device-stream: the relay", () => {
 
 	test("the lease warden view picked is streamed until the view ends, whatever becomes of the lease", async () => {
 		const ctx = context();
-		ctx.now = () => Date.now();
+		let now = Date.now();
+		ctx.now = () => now;
 		const lease = leaseFor(ctx, { owner: OTHER });
 		ctx.env.WARDEN_VIEW_LEASE = lease.id;
 		ctx.argv = ["--lease", lease.id];
 		const w = wire(['{"t":"offer","sdp":"v=0"}']);
 		const run = createDeviceStreamCommand({ ...w.deps, leaseCheckMs: 10 }).run(ctx);
+		for (let i = 0; i < 200 && w.spawned.length === 0; i++) await Bun.sleep(5);
 		await Bun.sleep(40);
 		ctx.db.deleteLeases([lease.id]);
+		now += LEASE_CHECK_MS;
 		expect(await Promise.race([run, Bun.sleep(100).then(() => "still streaming")])).toBe("still streaming");
 		w.stdin.end();
 		expect(await run).toBe(0);
