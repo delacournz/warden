@@ -13,7 +13,7 @@ import type { InventoryDevice, Owner, Platform } from "@delacour/warden-core/typ
 import type { AsyncResult } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
-import { type DoctorGroup, type DoctorRow, emitDoctor } from "../doctor-report";
+import { type DoctorGroup, type DoctorRow, emitDoctor, whileChecking } from "../doctor-report";
 import { plural } from "../output";
 import { providerFor } from "../providers";
 
@@ -66,14 +66,15 @@ function leaseGroups(rows: readonly Row[], skipped: readonly string[], rich: boo
 	];
 }
 
-/** `7 findings · 7 fixable: warden doctor --leases --fix`. */
-function leaseClosing(rows: readonly Row[], fix: boolean): string {
+/** `7 findings · 7 fixable: warden doctor --leases --fix`, and the platforms whose inventory could not be read. */
+function leaseClosing(rows: readonly Row[], fix: boolean, unread: readonly Platform[]): string {
 	const fixed = rows.filter((r) => r.fixed).length;
 	const fixable = rows.filter((r) => r.fixable && !r.fixed).length;
 	return [
 		plural(rows.length, "finding"),
 		...(fix ? [`${fixed} fixed`] : []),
 		...(fixable > 0 && !fix ? [`${fixable} fixable: warden doctor --leases --fix (deletes registry rows only)`] : []),
+		...(unread.length > 0 ? [`${unread.join(" and ")} not checked`] : []),
 	].join(" · ");
 }
 
@@ -90,12 +91,14 @@ export async function doctorLeases(
 	const store = ctx.store();
 	const inventories: Partial<Record<Platform, InventoryDevice[]>> = {};
 	const skipped: string[] = [];
-	await Promise.all(
-		PLATFORMS.map(async (platform) => {
-			const read = await deps.inventory(platform, ctx);
-			if (read.success) inventories[platform] = read.data;
-			else skipped.push(`${platform}: inventory unavailable (${read.error}) — its device checks were skipped`);
-		})
+	await whileChecking(ctx, opts.json, "checking leases…", (c) =>
+		Promise.all(
+			PLATFORMS.map(async (platform) => {
+				const read = await deps.inventory(platform, c);
+				if (read.success) inventories[platform] = read.data;
+				else skipped.push(`${platform}: inventory unavailable (${read.error}) — its device checks were skipped`);
+			})
+		)
 	);
 	const now = ctx.now();
 	const found = diagnoseLeases({
@@ -127,7 +130,11 @@ export async function doctorLeases(
 		data: { ok, findings: rows, fixed: outcome.fixed.length, skipped },
 		scope: "doctor --leases",
 		groups: leaseGroups(rows, skipped, ctx.ui.rich),
-		closing: leaseClosing(rows, opts.fix),
+		closing: leaseClosing(
+			rows,
+			opts.fix,
+			PLATFORMS.filter((platform) => inventories[platform] === undefined)
+		),
 	});
 	return ok ? 0 : 1;
 }

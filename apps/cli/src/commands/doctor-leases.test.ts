@@ -179,6 +179,15 @@ describe("warden doctor --leases", () => {
 		expect(c.stderr.at(-1)).toContain("1 finding · 1 fixable: warden doctor --leases --fix");
 	});
 
+	test("at a terminal: a spinner while the inventories are read; an unread platform is named in the last line", async () => {
+		const { c, command } = run(["--leases"], deps({ android: [] }));
+		const ui = scriptedUi({ rich: true, columns: 120 });
+		c.ui = ui;
+		expect(await command.run(c)).toBe(0);
+		expect(ui.events).toEqual(["spin: checking leases…", "stop"]);
+		expect(c.stderr.at(-1)).toBe("! 0 findings · ios not checked");
+	});
+
 	test("--fix without --leases is a usage error", async () => {
 		const { c, command } = run(["--fix"], deps({}));
 		expect(await command.run(c)).toBe(2);
