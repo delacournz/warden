@@ -16,11 +16,14 @@ function billingLines(ctx: CommandContext, account: Billing | null): string[] {
 	];
 }
 
-/** The owner's Revyl connect code while the workspace awaits approval; none otherwise. */
+/**
+ * The owner's code while the hosted-device workspace awaits approval; none otherwise. The text does not name the device
+ * provider: only the link does.
+ */
 function approvalLines(ctx: CommandContext, approval: RevylApproval | null): string[] {
 	if (!approval) return [];
 	const { color } = ctx.ui;
-	return [`              ${color.yellow(`approve in Revyl with code ${approval.userCode}`)}  ${approval.uri}`];
+	return [`              ${color.yellow(`approve hosted devices with code ${approval.userCode}`)}  ${approval.uri}`];
 }
 
 /** Why this directory uses this account: the linked path / remote, `WARDEN_ACCOUNT`, a lease, or the default. */

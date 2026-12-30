@@ -270,7 +270,7 @@ describe("warden whoami / org / logout", () => {
 		expect(JSON.parse(c.stdout.join("\n")).billing).toBeNull();
 	});
 
-	test("whoami shows the Revyl approval code while the workspace awaits approval", async () => {
+	test("whoami shows the approval code while the workspace awaits approval", async () => {
 		const server = fakeServer();
 		const c = await loggedIn(server);
 		const approval = {
@@ -291,7 +291,9 @@ describe("warden whoami / org / logout", () => {
 		c.argv = [];
 		expect(await whoamiCommand.run(c)).toBe(0);
 		const text = c.stdout.join("\n");
-		expect(text).toContain("approve in Revyl with code WDN-4821");
+		expect(text).toContain("approve hosted devices with code WDN-4821");
+		// only the link itself may name the provider: it is where the owner approves
+		expect(text.replaceAll("https://app.revyl.ai/connect?code=WDN-4821", "")).not.toMatch(/revyl/i);
 		expect(text).toContain(approval.uri);
 	});
 
