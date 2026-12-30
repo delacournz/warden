@@ -25,7 +25,7 @@ let dir: string;
 let store: Store;
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "warden-ldoc-"));
-	store = openStore(join(dir, "warden.db"));
+	store = new Store(openStore(join(dir, "warden.db")).db, () => "bootsession:now");
 });
 afterEach(() => {
 	store.close();

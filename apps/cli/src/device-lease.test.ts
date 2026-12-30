@@ -22,7 +22,7 @@ let alive: boolean;
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "warden-devlease-"));
-	store = openStore(join(dir, "warden.db"));
+	store = new Store(openStore(join(dir, "warden.db")).db, () => "bootsession:now");
 	now = 1_000_000;
 	alive = false;
 });

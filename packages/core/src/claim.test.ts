@@ -32,7 +32,7 @@ const other: Owner = { kind: "agent", sessionId: "s2", cwd: "/x" };
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "warden-claim-"));
-	store = openStore(join(dir, "warden.db"));
+	store = new Store(openStore(join(dir, "warden.db")).db, () => "bootsession:now");
 });
 
 afterEach(() => {

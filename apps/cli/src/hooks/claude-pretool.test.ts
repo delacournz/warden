@@ -17,7 +17,7 @@ let shutdowns: string[][];
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "warden-hook-"));
-	store = openStore(join(dir, "warden.db"));
+	store = new Store(openStore(join(dir, "warden.db")).db, () => "bootsession:now");
 	now = 1_000_000;
 	pidAlive = () => false;
 	shutdowns = [];
