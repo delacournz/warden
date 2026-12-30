@@ -54,6 +54,18 @@ describe("touch session", () => {
 		expect(log.at(-1)).toMatchObject({ kind: "touchUp", gesture: "drag" });
 	});
 
+	test("lift ends a held press where the finger last was, once", () => {
+		const { log, actions } = recorder();
+		const session = createTouchSession(actions);
+		session.down({ x: 10, y: 10 }, { x: 5, y: 5 }, 0);
+		session.move({ x: 40, y: 10 }, { x: 35, y: 5 }, 2);
+		session.lift(600);
+		session.lift(601);
+		expect(log.filter((a) => a.kind === "touchUp")).toEqual([
+			{ kind: "touchUp", x: 40, y: 10, durationMs: 600, gesture: "drag" },
+		]);
+	});
+
 	test("up without a down does nothing", () => {
 		const { log, actions } = recorder();
 		expect(createTouchSession(actions).up({ x: 0, y: 0 }, { x: 0, y: 0 }, 5)).toBeNull();
@@ -75,6 +87,18 @@ describe("multi-touch session", () => {
 		expect(session.up(two(0, 30), 60)).toBe("zoom_in");
 		expect(log.map((a) => a.kind)).toEqual(["multiTouchDown", "multiTouchMove", "multiTouchUp"]);
 		expect(log[2]).toEqual({ kind: "multiTouchUp", touches: two(0, 30), gesture: "zoom_in" });
+	});
+
+	test("lift ends a held pinch where the fingers last were, once", () => {
+		const { log, actions } = recorder();
+		const session = createMultiTouchSession(actions);
+		session.down(two(10, 20), 20, 0);
+		session.move(two(5, 25), 40, 2);
+		session.lift();
+		session.lift();
+		expect(log.filter((a) => a.kind === "multiTouchUp")).toEqual([
+			{ kind: "multiTouchUp", touches: two(5, 25), gesture: "zoom_in" },
+		]);
 	});
 
 	test("zoom_out when fingers end closer", () => {
