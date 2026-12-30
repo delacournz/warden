@@ -22,6 +22,14 @@ describe("createApiClient", () => {
 		expect(calls[0]?.headers).toEqual({ accept: "application/json", "content-type": "application/json" });
 	});
 
+	test("drops only the trailing slashes of the base URL, however long a run of them is", async () => {
+		const calls: Call[] = [];
+		const run = "/".repeat(500_000);
+		const api = createApiClient({ baseUrl: `https://api.test/a${run}b${run}`, fetch: recorder(calls) });
+		await api.GET("/v1/me");
+		expect(calls[0]?.url === `https://api.test/a${run}b/v1/me`).toBe(true);
+	});
+
 	test("a request without a body has no body and no content type", async () => {
 		const calls: Call[] = [];
 		const api = createApiClient({ baseUrl: "https://api.test", fetch: recorder(calls) });

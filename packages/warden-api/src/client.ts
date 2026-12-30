@@ -27,6 +27,13 @@ async function sendRequest(send: ApiFetch, request: Request): Promise<Response> 
 	});
 }
 
+/** The URL without its trailing slashes. A loop, not `/\/+$/`: that takes quadratic time on a long run of slashes. */
+function withoutTrailingSlashes(url: string): string {
+	let end = url.length;
+	while (end > 0 && url[end - 1] === "/") end--;
+	return url.slice(0, end);
+}
+
 /**
  * A client for warden-api. It checks nothing at runtime: read a reply with `parseAs: "text"` and parse it, as an older
  * or newer server may answer something else. It throws whatever the fetch throws, and never retries.
@@ -34,7 +41,7 @@ async function sendRequest(send: ApiFetch, request: Request): Promise<Response> 
 export function createApiClient(options: ApiClientOptions): ApiClient {
 	const send: ApiFetch = options.fetch ?? ((input, init) => fetch(input, init));
 	return createClient<paths>({
-		baseUrl: options.baseUrl.replace(/\/+$/, ""),
+		baseUrl: withoutTrailingSlashes(options.baseUrl),
 		fetch: (request) => sendRequest(send, request),
 		headers: {
 			accept: "application/json",
