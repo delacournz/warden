@@ -20,13 +20,17 @@ export type RunnerClaimDeps = {
 const RUNNER_HINT = "warden host ls shows the runners you can use; warden claim ios says what is missing";
 
 function noHost({ message, code, billingUrl }: AutoHostError): UiError {
+	const billing = billingUrl !== undefined ? { details: { billingUrl } } : {};
 	switch (code) {
 		case "HOST_UNKNOWN":
 			return uiError(code, message, { hint: "sign in with warden login" });
 		case "NO_CAPACITY":
 			return uiError(code, message, { hint: RUNNER_HINT, details: { capacityReason: "no-runner" } });
+		case "credits_exhausted":
+		case "machine_required_for_trial":
+			return uiError(code, message, billing);
 		default:
-			return uiError("failed", message, billingUrl !== undefined ? { details: { billingUrl } } : {});
+			return uiError("failed", message);
 	}
 }
 

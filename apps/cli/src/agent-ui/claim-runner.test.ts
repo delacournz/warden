@@ -77,11 +77,19 @@ describe("warden ui --claim off macOS", () => {
 				{ status: 402, body: { code: "CREDITS_EXHAUSTED", error: "no credit", billingUrl } },
 			];
 			const got = await resolveUiDevice(ctx, { claim: true });
-			expect(!got.success && got.error).toMatchObject({ code: "failed", details: { billingUrl } });
+			expect(!got.success && got.error).toMatchObject({ code: "credits_exhausted", details: { billingUrl } });
 			expect(!got.success && got.error.message).toContain("The organization has no credit");
 			expect(ctx.db.listLeases()).toEqual([]);
 		}
 	);
+
+	test("a trial this machine cannot unlock is coded too", async () => {
+		const { ctx, server } = setup();
+		server.acquire = [{ status: 403, body: { code: "MACHINE_REQUIRED_FOR_TRIAL", error: "machine required" } }];
+		const got = await resolveUiDevice(ctx, { claim: true });
+		expect(!got.success && got.error.code).toBe("machine_required_for_trial");
+		expect(ctx.db.listLeases()).toEqual([]);
+	});
 
 	test("nowhere to claim, or not signed in: coded, never a question", async () => {
 		const none = setup();
