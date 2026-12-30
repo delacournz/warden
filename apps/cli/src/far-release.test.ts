@@ -6,6 +6,7 @@ import type { Lease, Owner, Resource } from "@delacour/warden-core/types";
 import { kickFarReleases, maybeAutoGc } from "./autogc";
 import { claimCommand } from "./commands/claim";
 import { gcCommand } from "./commands/gc";
+import { hookCommand } from "./commands/hook";
 import { releaseCommand } from "./commands/release";
 import { releaseExpiredElsewhere } from "./far-release";
 import { fakeServer } from "./remote/api.testing";
@@ -339,6 +340,28 @@ describe("warden release with the far side away", () => {
 		ctx.db.deleteLeases([host.id]);
 		expect(ctx.db.farReleasesDue(w.now + FAR_RELEASE_GIVE_UP_MS)).toBe(1);
 	});
+});
+
+describe("warden hook session-end", () => {
+	for (const [reason, sent] of [
+		["clear", ["release", "R1", "--json"]],
+		["exit", RELEASED],
+	] as const) {
+		test(`${reason}, with no background work: asks no far side itself, and gc's pass releases there`, async () => {
+			const { w, ctx, server, take, stops } = world();
+			take(ON_HOST, START);
+			take(HOSTED, START);
+			ctx.argv = ["session-end"];
+			ctx.readStdin = async () => JSON.stringify({ session_id: "gone", reason });
+			expect(await hookCommand.run(ctx)).toBe(0);
+			expect(ctx.db.listLeases()).toEqual([]);
+			expect(w.onHost).toEqual([]);
+			expect(server.calls).toEqual([]);
+			expect(await releaseExpiredElsewhere(ctx)).toEqual([]);
+			expect(w.onHost).toEqual([[...sent]]);
+			expect(stops()).toEqual([STOPPED]);
+		});
+	}
 });
 
 describe("warden gc", () => {

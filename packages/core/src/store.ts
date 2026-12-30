@@ -771,9 +771,12 @@ export class Store {
 		return this.transaction(() => contestFarReleases(this.db, resources, now));
 	}
 
-	/** Record the release a lease that was lost, not expired, owes its far side: a later pass sends it. */
-	queueFarRelease(lease: Lease, now: number): void {
-		queueFarRelease(this.db, lease, now);
+	/**
+	 * Record the release a lease owes its far side when nobody is asking it now (lost, or released by a caller that
+	 * cannot wait): a later pass sends it.
+	 */
+	queueFarRelease(lease: Lease, now: number, opts: { shutdown?: boolean } = {}): void {
+		queueFarRelease(this.db, lease, now, opts);
 	}
 
 	/** These have ended on the far side: nothing is owed for them any more. */

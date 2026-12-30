@@ -54,15 +54,16 @@ export type FarReleaseBatch = {
 const DUE = `ended_at IS NULL AND next_at <= ?1 AND (sending_until IS NULL OR sending_until <= ?1)
 	AND resource_key NOT IN (SELECT resource_key FROM leases)`;
 
-/** Record the release `lease` owes its far side, due at once (nothing for a resource of this machine). */
-export function queueFarRelease(db: Database, lease: Lease, now: number): void {
+/**
+ * Record the release `lease` owes its far side, due at once (nothing for a resource of this machine). `shutdown: false`
+ * leaves a host's device up; a hosted device always stops.
+ */
+export function queueFarRelease(db: Database, lease: Lease, now: number, opts: { shutdown?: boolean } = {}): void {
 	if (!isElsewhere(lease.resource)) return;
-	db.query("INSERT OR REPLACE INTO far_releases (resource_key, resource, queued_at, next_at) VALUES (?, ?, ?, ?)").run(
-		resourceKey(lease.resource),
-		JSON.stringify(lease.resource),
-		now,
-		now
-	);
+	const shutdown = lease.resource.kind === "remote-device" || opts.shutdown !== false;
+	db.query(
+		"INSERT OR REPLACE INTO far_releases (resource_key, resource, queued_at, next_at, shutdown) VALUES (?, ?, ?, ?, ?)"
+	).run(resourceKey(lease.resource), JSON.stringify(lease.resource), now, now, shutdown ? 1 : 0);
 }
 
 /** Record releases their caller is about to send itself: that is the first try, so a later pass waits its backoff. */

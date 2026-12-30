@@ -244,6 +244,11 @@ export type ReleaseOptions = {
 	only?: (lease: Lease) => boolean;
 	/** a condition reset that failed (the release still goes ahead) */
 	onNote?: (note: string) => void;
+	/**
+	 * Nobody has asked the far side of a lease on a device elsewhere: record its release as owed, in the same
+	 * transaction as the delete. `shutdown: false` leaves a host's device up there.
+	 */
+	owe?: { shutdown: boolean };
 	/** what the lease history records: `released` (default), or `expired` for leases gc reclaims as stale */
 	end?: "released" | "expired";
 	/**
@@ -299,6 +304,12 @@ function switchOffKeychainAclFor(host: ReleaseHost, leaseIds: readonly string[],
 	}
 }
 
+/** `ReleaseOptions.owe`, for the leases being deleted (call inside the delete's transaction). */
+function oweFarSides(host: ReleaseHost, leases: readonly Lease[], owe: ReleaseOptions["owe"]): void {
+	if (owe === undefined) return;
+	for (const lease of leases) host.store().queueFarRelease(lease, host.now(), owe);
+}
+
 /**
  * The single CLI choke point for deleting leases (devices, ports …). A device lease with conditions set
  * (network, location …) has them undone first, while it is still held; without any, the delete happens
@@ -330,6 +341,7 @@ export async function releaseDevices(
 			found.map((l) => l.id),
 			{ type: opts.end ?? "released", now: host.now() }
 		);
+		oweFarSides(host, found, opts.owe);
 		if (opts.touch !== false) {
 			const now = host.now();
 			for (const l of found)
