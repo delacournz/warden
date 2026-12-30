@@ -100,7 +100,7 @@ describe("statDevices", () => {
 		expect(held({ kind: "host", machineId: "m2", user: id })).toEqual({ by: "ssh", since: NOW - 1000 });
 	});
 
-	test("an ended lease and this Mac's own gc hold nothing", () => {
+	test("an ended lease and this machine's own gc hold nothing", () => {
 		const ended = lease("a", member, { heartbeatAt: NOW - 10 * 60_000 });
 		const gc = lease("b", agent, { label: "gc-shutdown" });
 		expect(list([sim("a"), sim("b")], [ended, gc]).map((d) => d.held)).toEqual([null, null]);

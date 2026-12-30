@@ -37,8 +37,8 @@ function heldBy(owner: Owner, since: number): NonNullable<StatDevice["held"]> {
 }
 
 /**
- * The simulators and emulators running on this Mac, for a `stat`: held ones first, longest held first. Phones are left
- * out, and one this Mac's own `gc` is tidying counts as free. The relay refuses a whole `stat` over one bad row, and
+ * The simulators and emulators running on this machine, for a `stat`: held ones first, longest held first. Phones are left
+ * out, and one this machine's own `gc` is tidying counts as free. The relay refuses a whole `stat` over one bad row, and
  * takes the runner offline after a few, so a value it would refuse is null here and the list is cut to its maximum.
  */
 export function statDevices(

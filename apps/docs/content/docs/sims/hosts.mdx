@@ -275,7 +275,7 @@ While it is connected, the runner sends the relay a short status report every 15
 | `measured` | measured RAM and CPU use, 0–100 % |
 | `activeOwners` | how many different people hold a simulator or emulator there |
 | `memberDevices` | how many simulators and emulators members hold there: what **Max devices** counts |
-| `devices` | each running simulator and emulator, 64 at most: `platform`, `model`, OS version (`os`), `state`, and `held`: what kind of session holds it (a member, an ssh laptop, or an agent, terminal or CI run on the Mac), since when and, for a member, their warden user id. Only owners and admins see which member |
+| `devices` | each running simulator and emulator, 64 at most: `platform`, `model`, OS version (`os`), `state`, and `held`: what kind of session holds it (a member, an ssh laptop, or an agent, terminal or CI run on the runner), since when and, for a member, their warden user id. Only owners and admins see which member |
 
 It never sends user names, labels, paths, process ids, device ids or names, or lease ids. A model is sent only when it is a standard one such as `iphone-17` or `pixel-9`, never a name you chose. When it connects it also says its protocol version, warden version, operating system and processor type. The relay marks a runner offline when the connection closes, or after four report intervals with nothing.
 

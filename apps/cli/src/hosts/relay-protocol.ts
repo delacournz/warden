@@ -97,7 +97,7 @@ export type StatPressure = MemoryPressure | "unknown";
 /** Most devices one `stat` lists; a host with more lists the first ones and its counts stay whole. */
 export const STAT_DEVICES_MAX = 64;
 
-/** What kind of session holds a device: a member through warden, someone's own ssh, or one on the Mac itself. */
+/** What kind of session holds a device: a member through warden, someone's own ssh, or one on the runner itself. */
 export const STAT_HOLDERS = ["member", "ssh", "agent", "user", "ci"] as const;
 export type StatHolder = (typeof STAT_HOLDERS)[number];
 
