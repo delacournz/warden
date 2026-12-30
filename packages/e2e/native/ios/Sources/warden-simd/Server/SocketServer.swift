@@ -202,6 +202,8 @@ final class SocketServer<Context: Sendable>: @unchecked Sendable {
   private let ready: @Sendable () -> [String: JSON]
   private let tracker: IdleTracker
   private let mapError: @Sendable (any Error) -> WireError
+  /// A client went away, after its last op was answered; gets its `ServedConnection.id`.
+  private let onDisconnect: @Sendable (String) -> Void
   private let pollInterval: TimeInterval
   private let gate = StopGate()
 
@@ -215,6 +217,7 @@ final class SocketServer<Context: Sendable>: @unchecked Sendable {
     path: String, dispatcher: Dispatcher<Context>, context: Context, tracker: IdleTracker,
     ready: @escaping @Sendable () -> [String: JSON],
     mapError: @escaping @Sendable (any Error) -> WireError = { WireError.from($0) },
+    onDisconnect: @escaping @Sendable (String) -> Void = { _ in },
     pollInterval: TimeInterval = 0.1
   ) {
     self.path = path
@@ -223,6 +226,7 @@ final class SocketServer<Context: Sendable>: @unchecked Sendable {
     self.tracker = tracker
     self.ready = ready
     self.mapError = mapError
+    self.onDisconnect = onDisconnect
     self.pollInterval = pollInterval
   }
 
@@ -299,6 +303,7 @@ final class SocketServer<Context: Sendable>: @unchecked Sendable {
       output.send(.ready(ready()))
       _ = await server.run(input: stdinChunks(fd: fd, onExit: { readerExited.signal() }))
       output.close()
+      onDisconnect(id)
       tracker.connectionClosed()
       // Wake a reader still blocked in read(2), then close only once it can no longer touch the descriptor.
       Darwin.shutdown(fd, SHUT_RDWR)

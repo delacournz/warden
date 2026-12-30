@@ -64,7 +64,11 @@ function firstLineDoc(ctx: TestContext): unknown {
 
 type PageCall = { leaseId: string; watch: boolean; reason?: string };
 
-function harness(argv: string[], live: "connect" | "fallback" | "no-viewer" | "crash" | "superseded", fresh = false) {
+function harness(
+	argv: string[],
+	live: "connect" | "fallback" | "no-viewer" | "crash" | "superseded" | "full",
+	fresh = false
+) {
 	const ctx = context(argv);
 	putHost(ctx.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
 	const lease = ctx.db.insertLease(
@@ -96,6 +100,7 @@ function harness(argv: string[], live: "connect" | "fallback" | "no-viewer" | "c
 			run: async (_c, input) => {
 				runs.push(input);
 				if (live === "fallback") return { kind: "fallback", reason: "no direct path to mac in 5 s", phases: {} };
+				if (live === "full") return { kind: "refused", reason: "5 viewers are already watching", phases: {} };
 				if (live === "crash") return { kind: "viewer_failed", reason: "the viewer exited with code 1", phases: {} };
 				input.onConnected?.({ connected: 900 });
 				if (live === "superseded") return { kind: "superseded", phases: { connected: 900 } };
@@ -128,6 +133,14 @@ describe("warden view: live", () => {
 		expect(h.released).toEqual([]);
 		expect(h.ctx.db.getLease(h.lease.id)).toBeDefined();
 		expect(h.ctx.stderr.join("\n")).toContain(`the viewer exited with code 1; lease ${h.lease.id} is kept`);
+	});
+
+	test("a device with no room for another viewer: exit 1 saying so, no page, the lease is kept", async () => {
+		const h = harness([], "full");
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		expect(h.pages).toEqual([]);
+		expect(h.released).toEqual([]);
+		expect(h.ctx.stderr.join("\n")).toContain(`5 viewers are already watching; lease ${h.lease.id} is kept`);
 	});
 
 	test("a view another warden view took over exits 0 and keeps the lease", async () => {

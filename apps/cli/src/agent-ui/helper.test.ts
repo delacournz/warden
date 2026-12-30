@@ -5,6 +5,7 @@ import type { Owner } from "@delacour/warden-core/types";
 import type { DriverError } from "@delacour/warden-e2e/driver/driver.types";
 import type { SimdClient } from "@delacour/warden-e2e/driver/ios/simd-client";
 import type { Result } from "@delacour/warden-types/result";
+import { joinViewers, viewersDir } from "../stream/viewers";
 import { type TestContext, testContext } from "../testing";
 import { currentBuild } from "../update/build-info";
 import {
@@ -804,6 +805,21 @@ describe("ensureHelper: a resident helper", () => {
 		});
 		expect(reused.success && reused.data.spawned).toBe(false);
 		expect(same.s.spawns).toEqual([]);
+	});
+
+	test("the binary changed but someone is watching the device live: kept, their stream runs on it", async () => {
+		const t = resident(agentA, { owner: ownerKey(agentA), binary: { path: "/h/w", mtimeMs: 100 } });
+		t.s.mtimes.set("/h/w", 200);
+		const ensure = () => ensureHelper(t.host, UDID, { socketPath: t.socketPath, helperPath: "/h/w", deps: t.s.deps });
+		t.s.alive.add(4242);
+		const viewer = joinViewers(viewersDir(t.c, UDID), { pid: 4242, alive: () => true });
+		const watched = await ensure();
+		expect(watched.success && watched.data.spawned).toBe(false);
+		expect(t.s.requests).toEqual([]);
+
+		if (viewer.success) viewer.data.leave();
+		const after = await ensure();
+		expect(after.success && after.data.spawned).toBe(true);
 	});
 
 	test("another caller already replacing it (live spawn row): waits for the new helper, never stops it twice", async () => {

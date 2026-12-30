@@ -1,3 +1,4 @@
+import { clearLeaseEnding, markLeaseEnding } from "@delacour/warden-core/lease-ending";
 import { deleteSim } from "@delacour/warden-core/providers/ios";
 import { deleteAfterShutdown, ephemeralEnabled, shouldShutdown } from "@delacour/warden-core/shutdown-policy";
 import { ownerKey } from "@delacour/warden-core/store";
@@ -75,6 +76,8 @@ export async function shutdownReleasedDevices(
 		try {
 			const veto = await guard?.(lease);
 			if (veto !== undefined) return { kind: "kept", id: r.id, note: `left ${r.name} (${r.id}) running: ${veto}` };
+			// before anything stops: a live view whose stream dies first asks this why (`leaseEnding`)
+			markLeaseEnding(ctx.store(), lease.id, ctx.now());
 			// the device is about to stop answering: reset what the lease set on it first
 			undoNotes.push(...(await undoLeaseConditions(ctx, lease)));
 			const result = await providerFor(r.platform, ctx, owner).shutdown(r.id);
@@ -91,8 +94,10 @@ export async function shutdownReleasedDevices(
 				});
 				return { kind: "shutdown", id: r.id, ...(r.platform === "ios" ? { sim: { udid: r.id, name: r.name } } : {}) };
 			}
+			clearLeaseEnding(ctx.store(), lease.id);
 			return { kind: "failed", note: `shutdown ${r.id} failed: ${result.error}` };
 		} catch (error) {
+			clearLeaseEnding(ctx.store(), lease.id);
 			return { kind: "failed", note: `shutdown ${r.id} failed: ${errorMessage(error)}` };
 		}
 	};

@@ -1,4 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { markLeaseEnding } from "@delacour/warden-core/lease-ending";
 import type { Owner } from "@delacour/warden-core/types";
 import { el, fakeDriver, snapshotOf } from "@delacour/warden-e2e/driver/driver.testing";
 import type { Driver, DriverResult } from "@delacour/warden-e2e/driver/driver.types";
@@ -7,6 +9,7 @@ import type { LiveTouch } from "@delacour/warden-e2e/driver/live-touch";
 import type { StreamService } from "@delacour/warden-e2e/driver/remote/remote-server";
 import { ok } from "@delacour/warden-types/result";
 import type { PublisherProcess } from "../stream/relay";
+import { joinViewers, MAX_VIEWERS, viewersDir } from "../stream/viewers";
 import { type TestContext, testContext } from "../testing";
 import { createDeviceStreamCommand, type DeviceStreamDeps } from "./device-stream";
 
@@ -58,6 +61,7 @@ function wire(script: string[] = []) {
 	const ops: string[] = [];
 	const spawned: Spawned[] = [];
 	const touches: string[] = [];
+	let kill: (code: number) => void = () => undefined;
 	const driver: Driver & LiveTouch = Object.assign(
 		fakeDriver({
 			screens: [snapshotOf([el("button", { id: "go" })], { platform: "ios" })],
@@ -104,6 +108,10 @@ function wire(script: string[] = []) {
 			const exited = new Promise<number>((r) => {
 				resolve = r;
 			});
+			kill = (code) => {
+				out.end();
+				resolve(code);
+			};
 			for (const line of script) out.push(`${line}\n`);
 			const proc: PublisherProcess = {
 				stdin: {
@@ -123,7 +131,7 @@ function wire(script: string[] = []) {
 		write: (bytes) => stdout.push(dec.decode(bytes)),
 		config: async () => undefined,
 	};
-	return { deps, stdin, stdout, ops, spawned, touches, driver };
+	return { deps, stdin, stdout, ops, spawned, touches, driver, kill: (code: number) => kill(code) };
 }
 
 const lines = (out: string[]) =>
@@ -320,6 +328,62 @@ describe("warden __device-stream on a direct channel (WARDEN_STREAM_TAILNET)", (
 	});
 });
 
+describe("warden __device-stream: several viewers", () => {
+	/** A context on a full device whose waits are counted, not slept; `onWait` runs in each. */
+	function fullDevice(onWait: (first: { leave: () => void }) => void = () => undefined) {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const dir = viewersDir(ctx, "SIM-1");
+		const [first] = Array.from({ length: MAX_VIEWERS }, (_, i) =>
+			joinViewers(dir, { pid: 900_000 + i, alive: () => true })
+		);
+		if (!first?.success) throw new Error("no place");
+		const waits: number[] = [];
+		ctx.sleep = async (ms) => {
+			waits.push(ms);
+			onWait(first.data);
+		};
+		return { ctx, dir, waits };
+	}
+	const viewers = { pid: 1, alive: () => true };
+
+	test("a 6th viewer waits 5 s, then is refused with VIEWERS before anything starts; the five keep their place", async () => {
+		const { ctx, dir, waits } = fullDevice();
+		const w = wire();
+		expect(await createDeviceStreamCommand({ ...w.deps, viewers }).run(ctx)).toBe(2);
+		expect(waits.reduce((a, b) => a + b, 0)).toBe(5_000);
+		expect(lines(w.stdout)).toEqual([
+			{ t: "error", code: "VIEWERS", message: expect.stringContaining("5 viewers are already watching") },
+		]);
+		expect(w.ops).toEqual([]);
+		expect(w.spawned).toEqual([]);
+		expect(readdirSync(dir)).toHaveLength(MAX_VIEWERS);
+	});
+
+	test("a full device is waited on: the view this one replaces on the same machine gives its place up", async () => {
+		const { ctx, waits } = fullDevice((first) => first.leave());
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const run = createDeviceStreamCommand({ ...w.deps, viewers }).run(ctx);
+		for (let i = 0; i < 400 && w.spawned.length === 0; i++) await Bun.sleep(5);
+		expect(w.spawned).toHaveLength(1);
+		expect(waits).toHaveLength(1);
+		w.stdin.end();
+		expect(await run).toBe(0);
+	});
+
+	test("a viewer holds a place while it streams and gives it back when it ends", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		for (let i = 0; i < 200 && w.spawned.length === 0; i++) await Bun.sleep(5);
+		expect(readdirSync(viewersDir(ctx, "SIM-1"))).toEqual([String(process.pid)]);
+		w.stdin.end();
+		expect(await run).toBe(0);
+		expect(readdirSync(viewersDir(ctx, "SIM-1"))).toEqual([]);
+	});
+});
+
 describe("warden __device-stream: the relay", () => {
 	test("starts the stream, relays the publisher, takes input and keyframes, stops on stdin EOF", async () => {
 		const ctx = context();
@@ -369,6 +433,30 @@ describe("warden __device-stream: the relay", () => {
 		expect(w.ops).toContain("stop");
 		expect(w.ops.at(-1)).toBe("close-client");
 		w.stdin.end();
+	});
+
+	test("a stream that dies while its lease is being released says LEASE, before the lease row is gone", async () => {
+		const ctx = context();
+		const lease = leaseFor(ctx);
+		ctx.argv = ["--lease", lease.id];
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		for (let i = 0; i < 200 && w.spawned.length === 0; i++) await Bun.sleep(5);
+		markLeaseEnding(ctx.db, lease.id, ctx.now());
+		w.kill(1);
+		expect(await run).toBe(2);
+		expect(lines(w.stdout).at(-1)).toMatchObject({ t: "error", code: "LEASE" });
+	});
+
+	test("a stream that dies while its lease lives on is not a LEASE end", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		for (let i = 0; i < 200 && w.spawned.length === 0; i++) await Bun.sleep(5);
+		w.kill(1);
+		expect(await run).toBe(1);
+		expect(lines(w.stdout).some((l) => l.code === "LEASE")).toBe(false);
 	});
 
 	test("the lease warden view picked is streamed until the view ends, whatever becomes of the lease", async () => {

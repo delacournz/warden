@@ -16,6 +16,7 @@ import {
 	unsentFarReleases,
 } from "./far-releases";
 import { wardenHome } from "./home";
+import { leaseEndingKey } from "./lease-ending";
 import {
 	type EventFilter,
 	INTERNAL_LEASE_LABELS,
@@ -612,6 +613,7 @@ export class Store {
 			ids.reduce((n, id) => {
 				const lease = end ? this.getLease(id) : undefined;
 				const changes = stmt.run(id).changes;
+				this.deleteMeta(leaseEndingKey(id));
 				if (changes > 0 && lease && end) {
 					this.recordLeaseEnd(lease, end);
 					if (end.type === "expired") queueFarRelease(this.db, lease, end.now);

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activeConditions, recordCondition } from "@delacour/warden-core/conditions/conditions";
 import type { Exec } from "@delacour/warden-core/exec";
+import { leaseEnding } from "@delacour/warden-core/lease-ending";
 import type { Lease, Owner } from "@delacour/warden-core/types";
 import { shutdownReleasedDevices } from "./device-shutdown";
 import { fakeSimctl } from "./simctl.testing";
@@ -62,6 +63,39 @@ describe("shutdownReleasedDevices", () => {
 		expect(verbs.indexOf("location")).toBeLessThan(verbs.indexOf("shutdown"));
 		expect(result.shutdown).toEqual(["W"]);
 		expect(activeConditions(ctx.db, w.id)).toEqual([]);
+	});
+
+	test("the lease is marked as ending before its device goes down, so its live views know why their stream died", async () => {
+		const seen: boolean[] = [];
+		const simctl = fakeSimctl([], []);
+		const c = testContext([], {
+			exec: async (cmd, opts) => {
+				if (cmd.includes("shutdown")) seen.push(leaseEnding(c.db, w.id, c.now()));
+				return simctl(cmd, opts);
+			},
+		});
+		ctx = c;
+		c.db.recordDevice({ platform: "ios", id: "W", name: "warden-iphone-17-1" }, 0);
+		const w = lease(c, "W");
+		const f = lease(c, "USERS");
+		await shutdownReleasedDevices(c, [w, f], owner);
+		expect(seen).toEqual([true]);
+		expect(leaseEnding(c.db, w.id, c.now())).toBe(true);
+		expect(leaseEnding(c.db, f.id, c.now())).toBe(false);
+	});
+
+	test("a failed or vetoed shutdown leaves no ending mark: the device still runs", async () => {
+		const c = testContext([], {
+			exec: fakeSimctl([], [], [["xcrun simctl shutdown", { exitCode: 1, stderr: "nope" }]]),
+		});
+		ctx = c;
+		for (const id of ["W", "V"]) c.db.recordDevice({ platform: "ios", id, name: `warden-${id}` }, 0);
+		const w = lease(c, "W");
+		const v = lease(c, "V");
+		const result = await shutdownReleasedDevices(c, [w, v], owner, async (l) => (l.id === v.id ? "in use" : undefined));
+		expect(result.shutdown).toEqual([]);
+		expect(leaseEnding(c.db, w.id, c.now())).toBe(false);
+		expect(leaseEnding(c.db, v.id, c.now())).toBe(false);
 	});
 
 	test("a foreign device keeps its conditions untouched (never reset what warden doesn't shut down)", async () => {
