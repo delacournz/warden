@@ -484,7 +484,17 @@
 			"direction": "host->relay",
 			"json": {
 				"t": "checked",
-				"id": 3
+				"id": 3,
+				"fresh": true
+			}
+		},
+		{
+			"name": "checked.not-fresh",
+			"direction": "host->relay",
+			"json": {
+				"t": "checked",
+				"id": 3,
+				"fresh": false
 			}
 		},
 		{
@@ -866,11 +876,19 @@
 		},
 		{
 			"name": "checked.missing-id",
-			"text": "{\"t\":\"checked\"}"
+			"text": "{\"t\":\"checked\",\"fresh\":true}"
 		},
 		{
 			"name": "checked.id-not-a-number",
-			"text": "{\"t\":\"checked\",\"id\":\"3\"}"
+			"text": "{\"t\":\"checked\",\"id\":\"3\",\"fresh\":true}"
+		},
+		{
+			"name": "checked.missing-fresh",
+			"text": "{\"t\":\"checked\",\"id\":3}"
+		},
+		{
+			"name": "checked.fresh-not-a-boolean",
+			"text": "{\"t\":\"checked\",\"id\":3,\"fresh\":\"yes\"}"
 		}
 	]
 }

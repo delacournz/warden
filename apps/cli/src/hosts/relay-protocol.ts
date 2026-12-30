@@ -169,8 +169,11 @@ export type UpdateStateFrame = {
 
 /** relay → host: measure and report now, not at the next beat. `id` is the relay's own number for the question. */
 export type CheckNow = { t: "check-now"; id: number };
-/** host → relay: everything the `check-now` with this `id` asked for has been sent */
-export type Checked = { t: "checked"; id: number };
+/**
+ * host → relay: everything the `check-now` with this `id` asked for has been sent. `fresh` is false when part of it could
+ * not be read just now, so the relay holds what was known before: the last figures, or the last address.
+ */
+export type Checked = { t: "checked"; id: number; fresh: boolean };
 
 /** host → relay: where laptops reach this host on its tailnet; null = Tailscale is down */
 export type DirectReady = { t: "direct-ready"; addr: string | null };
@@ -642,9 +645,14 @@ export function decodeControl(text: string): RelayControl | undefined {
 	if (t === "error") return decodeError(o);
 	if (t === "update-now") return { t };
 	if (t === "update-state") return decodeUpdateState(o);
-	if (t === "check-now" || t === "checked") {
+	if (t === "check-now") {
 		const id = count(o, "id");
 		return id === undefined ? undefined : { t, id };
+	}
+	if (t === "checked") {
+		const id = count(o, "id");
+		const fresh = bool(o, "fresh");
+		return id === undefined || fresh === undefined ? undefined : { t, id, fresh };
 	}
 	if (typeof t === "string" && t.startsWith("direct-")) return decodeDirect(t, o);
 	const ch = channel(o);
@@ -729,7 +737,7 @@ function wireShape(frame: RelayControl): RelayControl {
 		case "check-now":
 			return { t: "check-now", id: frame.id };
 		case "checked":
-			return { t: "checked", id: frame.id };
+			return { t: "checked", id: frame.id, fresh: frame.fresh };
 		case "direct-ready":
 			return { t: "direct-ready", addr: frame.addr };
 		case "direct-check":

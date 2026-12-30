@@ -79,8 +79,11 @@ export type Direct = {
 	start: () => void;
 	policy: (policy: RelayPolicy) => void;
 	frame: (frame: RelayDirect) => void;
-	/** look the address up now, not at the next poll; resolves once the door and the relay have what it found */
-	check: () => Promise<void>;
+	/**
+	 * Look the address up now, not at the next poll; resolves once the door and the relay have what it found. False when
+	 * Tailscale did not answer and laptops need the address: the one known before still stands.
+	 */
+	check: () => Promise<boolean>;
 	/** the uplink is gone: every dial ends and the door closes */
 	close: () => void;
 };
@@ -124,7 +127,7 @@ export function createDirect(o: DirectDeps): Direct {
 	let reported: string | null | undefined;
 	let state: DirectState | undefined;
 	let cancelPoll = () => {};
-	let looking: Promise<void> | undefined;
+	let looking: Promise<boolean> | undefined;
 	const checks = { since: 0, total: 0, byPeer: new Map<string, number>() };
 
 	const tell = (dial: Dial, frame: RelayControl) => {
@@ -376,20 +379,21 @@ export function createDirect(o: DirectDeps): Direct {
 		noteState(refused);
 		report(ip === null || refused ? null : `${ip}:${o.port}`);
 	};
-	/** What the lookup finds, acted on. One at a time: a check that comes during a poll takes that poll's answer. */
-	const look = (): Promise<void> => {
+	/** What the lookup finds, acted on; false when it found nothing out. One at a time: a check that comes during a poll takes that poll's answer. */
+	const look = (): Promise<boolean> => {
 		looking ??= lookOnce().finally(() => {
 			looking = undefined;
 		});
 		return looking;
 	};
-	const lookOnce = async () => {
+	const lookOnce = async (): Promise<boolean> => {
 		const found = await o.lookup().catch((): TailnetLookup => ({ kind: "unknown" }));
-		if (closed) return;
+		if (closed) return false;
 		if (found.kind === "up") ip = found.ip;
 		else if (found.kind !== "unknown") ip = null;
 		else ip ??= null;
 		apply();
+		return found.kind !== "unknown";
 	};
 	const poll = async () => {
 		await look();
@@ -398,7 +402,7 @@ export function createDirect(o: DirectDeps): Direct {
 
 	return {
 		start: () => void poll(),
-		check: look,
+		check: async () => (await look()) || network !== "tailnet",
 		policy: (policy) => {
 			network = policy.network ?? "any";
 			apply();

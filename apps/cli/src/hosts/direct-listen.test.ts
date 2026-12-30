@@ -119,6 +119,19 @@ describe("where it listens", () => {
 		expect(sent.lastIndexOf("direct-ready")).toBeLessThan(sent.indexOf("checked"));
 	});
 
+	test.each([
+		["tailnet", { kind: "unknown" }, false],
+		["tailnet", { kind: "down" }, true],
+		[undefined, { kind: "unknown" }, true],
+	] as const)("network %s, lookup %o: the check is fresh = %p", async (network, lookup, fresh) => {
+		const h = runner({ ...(network ? { network } : {}), lookup: { kind: "up", ip: IP } });
+		await until("a report", () => h.sentOf("direct-ready")[0]);
+		h.net.lookup = lookup;
+		h.relay({ t: "check-now", id: 6 });
+		const answer = await until("the answer", () => h.sent().find((f) => f?.t === "checked"));
+		expect(answer).toEqual({ t: "checked", id: 6, fresh });
+	});
+
 	test("the address goes: dials end, the door shuts, null; a slow lookup changes nothing", async () => {
 		const h = await listening();
 		const { l, proc } = await granted(h);

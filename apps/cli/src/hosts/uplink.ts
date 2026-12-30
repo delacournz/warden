@@ -17,11 +17,10 @@ import {
 	type RelayControl,
 	type RelayOwner,
 	type RelayPolicy,
-	type RelayStat,
 	STREAM,
 	UPDATE_CAP,
 } from "./relay-protocol";
-import { nextStatDelayMs } from "./stat";
+import { nextStatDelayMs, type StatReading } from "./stat";
 
 /**
  * Host side of a relayed runner: `warden host uplink` keeps one outbound WebSocket to the relay named in the
@@ -103,7 +102,7 @@ export type UplinkOptions = {
 	spawn?: ChannelSpawn;
 	connect?: Connect;
 	/** builds one `stat`; a throw or rejection skips that beat */
-	stat?: () => Promise<RelayStat>;
+	stat?: () => Promise<StatReading>;
 	onStatSent?: () => void;
 	/** a `policy` the codec accepted (an invalid one never reaches here) */
 	onPolicy?: (policy: RelayPolicy) => void;
@@ -183,16 +182,18 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		? createDirect({ ...o.direct, table, control, schedule, ...(o.log ? { log: o.log } : {}) })
 		: undefined;
 
-	const sendStat = async () => {
+	/** False when the figures it sent are the last ones again, or there were none to send. */
+	const sendStat = async (): Promise<boolean> => {
+		if (!o.stat) return true;
 		try {
-			if (o.stat) {
-				const stat = await o.stat();
-				if (!open) return;
-				control(stat);
-				o.onStatSent?.();
-			}
+			const { stat, fresh } = await o.stat();
+			if (!open) return false;
+			control(stat);
+			o.onStatSent?.();
+			return fresh;
 		} catch (e) {
 			o.log?.(`stat skipped: ${e instanceof Error ? e.message : String(e)}`);
+			return false;
 		}
 	};
 
@@ -204,14 +205,15 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 	};
 
 	/** The check running now: one that arrives meanwhile gets the same answer, so asking often costs one measurement. */
-	let checking: Promise<unknown> | undefined;
+	let checking: Promise<boolean> | undefined;
 	/** `checked` comes after what was found, and also when a reading failed: the relay is waiting for it. */
 	const onCheck = async (id: number) => {
-		checking ??= Promise.allSettled([sendStat(), direct?.check()]).finally(() => {
-			checking = undefined;
-		});
-		await checking;
-		control({ t: "checked", id });
+		checking ??= Promise.allSettled([sendStat(), direct?.check() ?? true])
+			.then((parts) => parts.every((part) => part.status === "fulfilled" && part.value))
+			.finally(() => {
+				checking = undefined;
+			});
+		control({ t: "checked", id, fresh: await checking });
 	};
 
 	const start = (ch: number, owner: RelayOwner, cmd: readonly string[]) => {

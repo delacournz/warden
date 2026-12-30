@@ -19,6 +19,7 @@ import {
 	STREAM,
 	UPDATE_CAP,
 } from "./relay-protocol";
+import type { StatReading } from "./stat";
 import {
 	bunChannel,
 	type ChannelProc,
@@ -220,7 +221,7 @@ function harness(over: Partial<UplinkOptions> & { throwOn?: (argv: readonly stri
 		hello: { version: "1.2.3", os: "darwin", arch: "arm64" },
 		spawn: stub.spawn,
 		connect: () => sock.socket,
-		stat: async () => fakeStat(),
+		stat: async () => ({ stat: fakeStat(), fresh: true }),
 		onStatSent: () => {
 			h.statsSent += 1;
 		},
@@ -306,7 +307,7 @@ describe("stat loop", () => {
 			stat: async () => {
 				n += 1;
 				if (n === 1) throw new Error("boom");
-				return fakeStat();
+				return { stat: fakeStat(), fresh: true };
 			},
 		});
 		h.open();
@@ -328,17 +329,17 @@ describe("check-now", () => {
 		h.control({ t: "check-now", id: 7 });
 		await flush();
 		expect(types(h)).toEqual(["hello", "stat", "stat", "checked"]);
-		expect(h.controls().at(-1)).toEqual({ t: "checked", id: 7 });
+		expect(h.controls().at(-1)).toEqual({ t: "checked", id: 7, fresh: true });
 		expect(h.clock.pending().map((t) => t.ms)).toEqual([15_000]);
 	});
 
 	test("one that arrives while another runs shares its measurement and is still answered", async () => {
-		const reading = Promise.withResolvers<RelayStat>();
+		const reading = Promise.withResolvers<StatReading>();
 		let reads = 0;
 		const h = harness({
 			stat: async () => {
 				reads += 1;
-				return reads === 1 ? fakeStat() : reading.promise;
+				return reads === 1 ? { stat: fakeStat(), fresh: true } : reading.promise;
 			},
 		});
 		h.open();
@@ -347,12 +348,12 @@ describe("check-now", () => {
 		h.control({ t: "check-now", id: 2 });
 		await flush();
 		expect(types(h)).not.toContain("checked");
-		reading.resolve(fakeStat());
+		reading.resolve({ stat: fakeStat(), fresh: true });
 		await flush();
 		expect(reads).toBe(2);
 		expect(h.controls().slice(-2)).toEqual([
-			{ t: "checked", id: 1 },
-			{ t: "checked", id: 2 },
+			{ t: "checked", id: 1, fresh: true },
+			{ t: "checked", id: 2, fresh: true },
 		]);
 	});
 
@@ -367,6 +368,17 @@ describe("check-now", () => {
 		h.control({ t: "check-now", id: 4 });
 		await flush();
 		expect(types(h)).toEqual(["hello", "checked"]);
+		expect(h.controls().at(-1)).toEqual({ t: "checked", id: 4, fresh: false });
+	});
+
+	test("the last figures sent again are not called fresh", async () => {
+		const h = harness({ stat: async () => ({ stat: fakeStat(), fresh: false }) });
+		h.open();
+		await flush();
+		h.control({ t: "check-now", id: 5 });
+		await flush();
+		expect(types(h)).toEqual(["hello", "stat", "stat", "checked"]);
+		expect(h.controls().at(-1)).toEqual({ t: "checked", id: 5, fresh: false });
 	});
 });
 
