@@ -10,7 +10,7 @@ import { note, reportError } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import { isUnavailable, type RelayHost } from "../remote/api.types";
 import { currentBuild } from "../update/build-info";
-import { AUTO_HOST, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
+import { AUTO_HOST, cannotRun, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
 import { dialUrl, parseRelayFailureLine, RELAY_FAILED, type RelayFailureKind, relayKindOfCopy } from "./relay-dial";
 import { learnNetwork } from "./runner-network";
 import { classifySshFailure, sshArgv } from "./ssh";
@@ -399,6 +399,10 @@ const AUTO_HINT: Record<Extract<NonNullable<AutoHostError["code"]>, "HOST_UNKNOW
 	NO_CAPACITY: "warden host ls shows each runner's status: start or resume one, or retry once devices free up",
 };
 
+/** There is no runner to start, resume or wait for. */
+const NO_RUNNERS_HINT =
+	"warden host ls lists the runners you can use; an owner or admin adds one in the web app, and iOS needs a Mac";
+
 /** Print a `--host auto` failure (`--json`: its code, `capacityReason` `no-runner`, hint) and return its exit code. */
 export function reportAutoHostFailure(ctx: CommandContext, scope: string, error: AutoHostError): number {
 	if (error.code === undefined) {
@@ -410,7 +414,7 @@ export function reportAutoHostFailure(ctx: CommandContext, scope: string, error:
 		reportError(ctx, scope, error.message, { code, ...(billingUrl !== undefined ? { billingUrl } : {}) });
 		return 1;
 	}
-	const hint = AUTO_HINT[error.code];
+	const hint = error.why === "no-runners" ? NO_RUNNERS_HINT : AUTO_HINT[error.code];
 	reportError(
 		ctx,
 		scope,
@@ -419,6 +423,17 @@ export function reportAutoHostFailure(ctx: CommandContext, scope: string, error:
 	);
 	note(ctx, hint);
 	return CLAIM_ERRORS[error.code].exit;
+}
+
+/**
+ * Why no runner could ever take a `platform` device, however long the wait: there is none, or none is a Mac. Only
+ * runners somebody enrolled count, as in `pickAutoRunner`: a Warden Mac is asked for, not waited on.
+ */
+function noRunnerFor(listed: readonly RelayHost[], platform: Platform): string | undefined {
+	const runners = listed.filter((r) => r.provider === undefined);
+	if (runners.length === 0) return runnerList([]);
+	if (!runners.every((r) => cannotRun(r, platform))) return undefined;
+	return "your organization's runners run Android emulators only";
 }
 
 /**
@@ -448,7 +463,8 @@ export async function resolveAutoHost(
 	}
 	const picked = pickAutoRunner(runners.data, platform);
 	if (picked.kind === "none") {
-		if (picked.reasons.length === 0) return fail("no-runners", runnerList([]), "NO_CAPACITY");
+		const never = noRunnerFor(runners.data, platform);
+		if (never !== undefined) return fail("no-runners", never, "NO_CAPACITY");
 		const why = picked.reasons.map((r) => `${r.name}: ${r.why}`).join("; ");
 		return fail("none-free", `no runner can take an ${platform} device now: ${why}`, "NO_CAPACITY");
 	}

@@ -114,6 +114,16 @@ describe("--host auto", () => {
 		expect(runnerFreeSlots(runner("a"))).toBeUndefined();
 	});
 
+	test("an iOS claim skips a runner that is not a Mac; one whose API names no OS counts as a Mac", () => {
+		const linux = runner("linux", { os: "linux", capacity: stat({}) });
+		const mac = runner("mac", { os: "darwin", capacity: stat({ units: 4 }) });
+		expect(unusableWhy(linux, "ios")).toBe("runs Android emulators only");
+		expect(unusableWhy(linux, "android")).toBeUndefined();
+		expect(unusableWhy(runner("older"), "ios")).toBeUndefined();
+		expect(pickAutoRunner([linux, mac], "ios")).toMatchObject({ kind: "picked", host: { name: "mac" } });
+		expect(pickAutoRunner([linux, mac], "android")).toMatchObject({ kind: "picked", host: { name: "linux" } });
+	});
+
 	test("online over offline; paused and blocked for the platform are skipped", () => {
 		const list = [
 			runner("off", { status: "offline", capacity: stat({}) }),

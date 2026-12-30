@@ -50,7 +50,7 @@ export type HostDeps = {
 	upload?: UploadFile;
 	passthrough?: PassthroughSpawn;
 	fetch?: FetchSpawn;
-	/** `host enroll` / `unenroll` / `service` / local `doctor`: hidden prompt, uid, the argv the LaunchAgent runs */
+	/** `host enroll` / `unenroll` / `service` / local `doctor`: hidden prompt, uid, the argv the background service runs */
 	enroll?: EnrollDeps;
 	bootstrap?: BootstrapDeps;
 };
@@ -383,6 +383,12 @@ function toolRow(json: unknown, name: ToolRow["name"]): ToolRow {
 	return { name, status: Reflect.get(row, "status") === "ok" ? "ok" : "missing" };
 }
 
+/** A host that says it is not a Mac: it has no `simctl`, and nothing to install would give it one. */
+function runsNoIos(json: unknown): boolean {
+	const os: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "os") : undefined;
+	return typeof os === "string" && os !== "darwin";
+}
+
 /** Why the host's tool report cannot be used, when it cannot. */
 function unreadable(ran: Awaited<ReturnType<typeof wardenJson>>): string | undefined {
 	if (!ran.success) return ran.error;
@@ -398,6 +404,7 @@ function toolChecks(ran: Awaited<ReturnType<typeof wardenJson>>): Check[] {
 	const why = unreadable(ran);
 	const json = ran.success && why === undefined ? ran.data.json : undefined;
 	return PLATFORM_TOOLS.map(({ name, platform, tools, found, fix }): Check => {
+		if (name === "ios" && runsNoIos(json)) return { name, ok: true, detail: "not a Mac: Android emulators only" };
 		const rows = tools.map((tool) => toolRow(json, tool));
 		const missing = rows.filter((r) => r.status === "missing").map((r) => r.name);
 		if (missing.length > 0) {
@@ -770,7 +777,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 			cmd
 				.command("uplink")
 				.description(
-					"on an enrolled runner Mac: keep an outbound link to the relay so laptops reach it with no inbound at all"
+					"on an enrolled runner: keep an outbound link to the relay so laptops reach it with no inbound at all"
 				)
 				.option("--token-file <file>", "the host credential (default: the one warden host enroll saved)")
 				.addOption(
@@ -780,14 +787,14 @@ export function createHostCommand(deps: HostDeps = {}) {
 			cmd
 				.command("enroll")
 				.description(
-					"on the runner Mac: join an org with a one-time code from the web app, then run the uplink as a LaunchAgent"
+					"on the runner (a Mac, Linux or WSL2): join an org with a one-time code from the web app, then run the uplink in the background"
 				)
 				.option("--token-file <file>", "read the enrollment code from this file (default: hidden prompt, or stdin)")
 				.option(
 					"--api <url>",
 					"the warden-api that made the code (default: $WARDEN_API_URL, else your login's, else the hosted one)"
 				)
-				.option("--no-service", "do not install or start the LaunchAgent (run warden host uplink yourself)")
+				.option("--no-service", "do not install or start the background service (run warden host uplink yourself)")
 				.option("--json", "machine-readable output")
 				.allowExcessArguments()
 				.action(async (opts, command) => done(await enroll(ctx, deps, opts, command.args)));
@@ -800,14 +807,16 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.action(async (opts) => done(await bootstrap(ctx, deps, opts)));
 			cmd
 				.command("unenroll")
-				.description("on the runner Mac: stop and remove the uplink service, delete the credential and the pin")
+				.description("on the runner: stop and remove the uplink service, delete the credential and the pin")
 				.option("--json", "machine-readable output")
 				.action(async (opts) => done(await unenroll(ctx, deps, opts)));
-			const svc = cmd.command("service").description("on the runner Mac: the uplink LaunchAgent");
+			const svc = cmd
+				.command("service")
+				.description("on the runner: the uplink's background service (a LaunchAgent, or a systemd user service)");
 			for (const [action, about] of [
-				["status", "show whether the uplink LaunchAgent is installed and running (exit 1 when not running)"],
-				["start", "install (from the enrollment) and start the uplink LaunchAgent; already running = restart it"],
-				["stop", "stop the uplink LaunchAgent until the next login or service start"],
+				["status", "show whether the uplink service is installed and running (exit 1 when not running)"],
+				["start", "install (from the enrollment) and start the uplink service; already running = restart it"],
+				["stop", "stop the uplink service until the next login, boot or service start"],
 			] as const) {
 				const sub = svc
 					.command(action)
@@ -818,7 +827,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 			}
 			cmd
 				.command("auto-update")
-				.description("on the runner Mac: whether it may update warden by itself; off here beats the web app's setting")
+				.description("on the runner: whether it may update warden by itself; off here beats the web app's setting")
 				.argument("[action]", "on | off | status", "status")
 				.option("--json", "machine-readable output")
 				.action(async (action, opts) => done((await import("../hosts/update-run")).hostAutoUpdate(ctx, action, opts)));
@@ -851,7 +860,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.description(
 					"check a host: reachable, key accepted, same warden version, iOS / Android tools, lease drift there; no name = this enrolled runner (service, sleep, auto-login, Remote Login)"
 				)
-				.argument("[name]", "host name (omit on an enrolled runner Mac)")
+				.argument("[name]", "host name (omit on an enrolled runner)")
 				.option("--json", "machine-readable output")
 				.action(async (name, opts) =>
 					done(name === undefined ? await localDoctor(ctx, deps, opts) : await doctor(ctx, name, opts))

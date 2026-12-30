@@ -397,6 +397,7 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 	if (expiresAt !== undefined && typeof expiresAt !== "number") return undefined;
 	const relayUrl = str(value.relayUrl);
 	const version = str(value.version);
+	const os = str(value.os);
 	const capacity = parseCapacity(value.capacity);
 	const policy = parsePolicy(value.policy);
 	const direct = oneOf(RELAY_HOST_DIRECT, value.direct);
@@ -412,6 +413,7 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 		...(value.network === "tailnet" ? { network: value.network } : {}),
 		...(direct !== undefined ? { direct } : {}),
 		...(version !== undefined ? { version } : {}),
+		...(os !== undefined ? { os } : {}),
 		...(typeof expiresAt === "number" ? { expiresAt } : {}),
 		...(provider !== undefined ? { provider } : {}),
 		...(managed !== undefined ? { managed } : {}),

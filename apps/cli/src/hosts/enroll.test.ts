@@ -9,6 +9,7 @@ import { currentBuild } from "../update/build-info";
 import { checkHostCommand } from "./allowlist";
 import { ENROLLMENT_META, readEnrollment, uplinkTokenPath } from "./enroll-store";
 import { servicePaths } from "./service";
+import { systemdPaths } from "./service-systemd";
 import type { Connect, UplinkSocket } from "./uplink";
 
 const CODE = "wre_Q2xhdWRlRW5yb2xtZW50Q29kZQ";
@@ -440,13 +441,77 @@ describe("warden host enroll", () => {
 		expect(printed(again)).toContain("warden host unenroll");
 	});
 
-	test("the service is macOS only: elsewhere enrollment needs --no-service", async () => {
-		const calls: Call[] = [];
-		const ctx = context(["enroll", "--api", API], { stdin: CODE, fetch: fakeApi(200, REPLY, calls) });
+	test("no background service here: refused before the one-time code is read or spent", async () => {
+		for (const os of ["linux", "win32"] as const) {
+			const calls: Call[] = [];
+			const ctx = context(["enroll", "--api", API], { stdin: CODE, fetch: fakeApi(200, REPLY, calls) });
+			ctx.os = os;
+			ctx.readStdin = async () => {
+				throw new Error("the code was read");
+			};
+			expect(await run(ctx)).toBe(1);
+			expect(calls).toHaveLength(0);
+			expect(printed(ctx)).toContain("--no-service");
+		}
+	});
+});
+
+describe("on Linux and WSL2 the service is a systemd user unit", () => {
+	const SHOWN = "LoadState=loaded\nActiveState=active\nMainPID=88\nExecMainStatus=0\n";
+
+	function linux(argv: string[], o: { linger?: boolean; wsl?: boolean } = {}, calls: string[][] = []): TestContext {
+		const ctx = context(argv, {
+			stdin: CODE,
+			exec: fakeExec(
+				[
+					["systemctl --user show nz", { stdout: SHOWN }],
+					["systemctl", {}],
+					["loginctl show-user", { stdout: "no\n" }],
+					["loginctl", { exitCode: o.linger === false ? 1 : 0 }],
+				],
+				calls
+			),
+		});
 		ctx.os = "linux";
-		expect(await run(ctx)).toBe(1);
-		expect(calls).toHaveLength(0);
-		expect(printed(ctx)).toContain("--no-service");
+		ctx.env.USER = "ci";
+		if (o.wsl) ctx.env.WSL_DISTRO_NAME = "Ubuntu";
+		return ctx;
+	}
+
+	test("enroll writes and starts it, then status, stop and unenroll act on it; launchctl never runs", async () => {
+		const calls: string[][] = [];
+		const ctx = linux(["enroll", "--api", API, "--json"], {}, calls);
+		expect(await run(ctx)).toBe(0);
+		expect(JSON.parse(ctx.stdout.join("")).service).toEqual({ kind: "running", pid: 88 });
+		const { unit } = systemdPaths(ctx.env);
+		expect(readFileSync(unit, "utf8")).toContain('ExecStart="/usr/local/bin/warden" "host" "uplink"');
+		expect(printed(ctx)).not.toContain("enable-linger");
+
+		const again = (argv: string[]) => {
+			ctx.argv = argv;
+			ctx.stdout.length = 0;
+			return run(ctx);
+		};
+		expect(await again(["service", "status", "--json"])).toBe(0);
+		expect(JSON.parse(ctx.stdout.join(""))).toEqual({ unit, state: { kind: "running", pid: 88 } });
+		expect(await again(["service", "stop"])).toBe(0);
+		expect(await again(["unenroll"])).toBe(0);
+		expect(ctx.stdout.join("")).toContain("this machine only");
+		expect(existsSync(unit)).toBe(false);
+		expect(calls.filter((c) => c[0] === "launchctl")).toEqual([]);
+	});
+
+	test("lingering refused: still enrolled, with the command an administrator runs", async () => {
+		const ctx = linux(["enroll", "--api", API], { linger: false });
+		expect(await run(ctx)).toBe(0);
+		expect(printed(ctx)).toContain("sudo loginctl enable-linger ci");
+		expect(printed(ctx)).not.toContain("Windows");
+	});
+
+	test("in WSL2 it says Windows stops the distro, and where the fix is", async () => {
+		const ctx = linux(["enroll", "--api", API], { wsl: true });
+		expect(await run(ctx)).toBe(0);
+		expect(printed(ctx)).toContain("hosts#a-windows-machine");
 	});
 });
 

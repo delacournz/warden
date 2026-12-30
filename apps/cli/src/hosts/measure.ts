@@ -2,8 +2,8 @@ import type { CpuInfo } from "node:os";
 import type { Exec } from "@delacour/warden-core/exec";
 
 /**
- * What this Mac measures in use, for the uplink `stat` (`measured.*`) and the policy's ceilings: RAM from
- * `vm_stat`, CPU from `os.cpus()` time deltas between two beats. darwin only; everything else, and any reading
+ * What this machine measures in use, for the uplink `stat` (`measured.*`) and the policy's ceilings: RAM from
+ * `vm_stat` (a Mac) or `/proc/meminfo` (Linux), CPU from `os.cpus()` time deltas between two beats. Any other OS, and any reading
  * that cannot be parsed, is null ("no reading"), never a guess. Side effects are injected.
  */
 
@@ -42,14 +42,26 @@ export function parseVmStat(text: string, totalMem: number): number | null {
 	return clampPct(((active + wired + compressed) * pageSize * 100) / totalMem);
 }
 
+/** RAM in use, % of `MemTotal`, from `/proc/meminfo`: what no new program could have (`MemAvailable`), page cache left out. */
+export function parseMeminfo(text: string): number | null {
+	const kb = (name: string) => Number(new RegExp(`^${name}:\\s*(\\d+) kB$`, "m").exec(text)?.[1] ?? Number.NaN);
+	const total = kb("MemTotal");
+	const available = kb("MemAvailable");
+	return total > 0 ? clampPct(((total - available) * 100) / total) : null;
+}
+
+/** The OSes with a reading. */
+const measures = (platform: NodeJS.Platform): boolean => platform === "darwin" || platform === "linux";
+
 export type MemDeps = { exec: Exec; platform: NodeJS.Platform; totalMem: number };
 
-/** Run `vm_stat` and parse it; null off darwin, on a failed or throwing run, or on output it cannot read. */
+/** Read and parse the RAM in use; null on an OS with no reading, on a failed or throwing run, or on output it cannot read. */
 export async function readMemUsedPct({ exec, platform, totalMem }: MemDeps): Promise<number | null> {
-	if (platform !== "darwin") return null;
+	if (!measures(platform)) return null;
 	try {
-		const result = await exec(["vm_stat"]);
-		return result.exitCode === 0 ? parseVmStat(result.stdout, totalMem) : null;
+		const result = await exec(platform === "linux" ? ["cat", "/proc/meminfo"] : ["vm_stat"]);
+		if (result.exitCode !== 0) return null;
+		return platform === "linux" ? parseMeminfo(result.stdout) : parseVmStat(result.stdout, totalMem);
 	} catch {
 		return null;
 	}
@@ -96,7 +108,7 @@ export type CpuDeps = { cpus: () => readonly CpuInfo[]; platform: NodeJS.Platfor
 export function createCpuSampler({ cpus, platform }: CpuDeps): () => number | null {
 	let previous: CpuTicks | undefined;
 	return () => {
-		if (platform !== "darwin") return null;
+		if (!measures(platform)) return null;
 		const now = cpuTicks(cpus());
 		const pct = previous === undefined ? null : cpuPctBetween(previous, now);
 		previous = now;
