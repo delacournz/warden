@@ -83,21 +83,21 @@ function sizeOf(path: string): number {
 	return statSync(path, { throwIfNoEntry: false })?.size ?? 0;
 }
 
-/** Take the lock file, or undefined while another process holds it. */
-function takeLock(path: string): number | undefined {
+/** Take the lock file, or undefined while another process holds it; one that is stale at `now` is cleared for the next writer. */
+function takeLock(path: string, now: number): number | undefined {
 	try {
 		return openSync(path, "wx", 0o600);
 	} catch {
 		const held = statSync(path, { throwIfNoEntry: false });
-		if (held && Date.now() - held.mtimeMs > STALE_LOCK_MS) rmSync(path, { force: true });
+		if (held && now - held.mtimeMs > STALE_LOCK_MS) rmSync(path, { force: true });
 		return undefined;
 	}
 }
 
 /** Every served command is its own process: the lock keeps a second one from moving the fresh file over the full one. */
-function rotate(path: string, maxBytes: number): void {
+function rotate(path: string, maxBytes: number, now: number): void {
 	if (sizeOf(path) < maxBytes) return;
-	const lock = takeLock(`${path}.lock`);
+	const lock = takeLock(`${path}.lock`, now);
 	if (lock === undefined) return;
 	try {
 		if (sizeOf(path) >= maxBytes) renameSync(path, `${path}.1`);
@@ -107,11 +107,12 @@ function rotate(path: string, maxBytes: number): void {
 	}
 }
 
+/** Add `entry`, written now: its `at` is the clock the rotation goes by. */
 export function appendActivity(env: Env, entry: ActivityEntry, maxBytes = MAX_BYTES): void {
 	const path = activityLogPath(env);
 	try {
 		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-		rotate(path, maxBytes);
+		rotate(path, maxBytes, entry.at);
 		appendFileSync(path, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
 	} catch {}
 }

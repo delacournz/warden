@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type TestContext, testContext } from "../testing";
 import { type ActivityEntry, activityLogPath, appendActivity, readActivity, servedCommand } from "./activity-log";
@@ -42,6 +42,23 @@ describe("appendActivity", () => {
 		writeFileSync(`${activityLogPath(e)}.lock`, "");
 		appendActivity(e, uplink(2), 10);
 		expect(ats(readActivity(e).entries)).toEqual([1, 2]);
+	});
+
+	test("a lock left by a process that died is cleared once it is stale by the writer's clock", () => {
+		const e = env();
+		const path = activityLogPath(e);
+		const lock = `${path}.lock`;
+		appendActivity(e, uplink(1), 10);
+		writeFileSync(lock, "");
+		const left = statSync(lock).mtimeMs;
+		appendActivity(e, uplink(left + 9_000), 10);
+		expect(existsSync(lock)).toBe(true);
+		appendActivity(e, uplink(left + 11_000), 10);
+		expect(existsSync(lock)).toBe(false);
+		expect(existsSync(`${path}.1`)).toBe(false);
+		appendActivity(e, uplink(left + 11_001), 10);
+		expect(existsSync(`${path}.1`)).toBe(true);
+		expect(readActivity(e).entries).toHaveLength(4);
 	});
 
 	test("a home that cannot be written never throws", () => {

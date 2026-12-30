@@ -167,10 +167,8 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 		await updater.settled();
 		if (restarting && outcome.kind === "stopped") return RESTART_EXIT;
 		if (blamesVersion(outcome) && (await updater.refused())) return RESTART_EXIT;
-		if (outcome.kind !== "stopped") {
-			reportError(ctx, SCOPE, outcome.message);
-			record(ctx, outcome.message);
-		}
+		// `runUplink` already logged it, so `warden host logs` has it
+		if (outcome.kind !== "stopped") reportError(ctx, SCOPE, outcome.message);
 		return 0;
 	} finally {
 		updater.stop();
