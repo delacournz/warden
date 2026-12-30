@@ -186,9 +186,11 @@ describe("a runner starting after a reboot", () => {
 	test("the uplink releases expired leases on other machines' devices there, and dials without waiting for it", async () => {
 		const c = ctx();
 		const asked: string[][] = [];
+		const releasing = Promise.withResolvers<void>();
 		c.exec = async (cmd) => {
 			if (cmd[0] !== "ssh") return { exitCode: 0, stdout: "", stderr: "" };
 			asked.push(cmd.slice(cmd.indexOf("--") + 2));
+			releasing.resolve();
 			return new Promise<never>(() => undefined);
 		};
 		putHost(c.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
@@ -208,7 +210,9 @@ describe("a runner starting after a reboot", () => {
 		const relay = Bun.serve({
 			port: 0,
 			hostname: "127.0.0.1",
-			fetch: () => {
+			// the release loads its code on first use: stop only once it is under way (it never ends here)
+			fetch: async () => {
+				await releasing.promise;
 				process.emit("SIGTERM");
 				return new Response("no", { status: 503 });
 			},
