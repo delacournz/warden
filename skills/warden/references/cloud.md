@@ -31,7 +31,7 @@ Org (sent as `X-Warden-Organization`): lease > `WARDEN_ORG=<slug|id>` > link > t
 
 - $0.20 per device-minute, billed per second from start to stop (boot counts). Prepaid only; credits never expire.
 - Devices started directly in Revyl's dashboard are billed too: a nightly job debits that usage at the same rate.
-- Free trial: $2 per person, held until the first `claim --remote` from a machine you ran `warden login` on. A machine that already had a trial gets none (paid credit still works).
+- Free trial: $2 per person, held until the first claim of a hosted device or a Warden Mac from a machine you ran `warden login` on (both send the machine hash). A machine that already had a trial gets none (paid credit still works).
 - At ~2 min left: heartbeats warn, the viewer shows a low-balance banner. At $0 warden cloud stops the device; the viewer shows "You've run out of credits" with **Top up**.
 
 | Need | Command |

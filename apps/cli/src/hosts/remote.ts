@@ -376,10 +376,10 @@ export async function resolveHost(
 	return recorded.success ? ok({ host: recorded.data }) : recorded;
 }
 
-/** Why `--host auto` / `cloud` found no runner: `HOST_UNKNOWN` (not signed in, runners not listed, as for `--host <name>`), `NO_CAPACITY` (none can take the device), `credits_exhausted` (no credit for a Warden Mac), else uncoded. */
+/** Why `--host auto` / `cloud` found no runner: `HOST_UNKNOWN` (not signed in, runners not listed, as for `--host <name>`), `NO_CAPACITY` (none can take the device), `credits_exhausted` (no credit for a Warden Mac), `machine_required_for_trial` (a free trial this machine cannot unlock), else uncoded. */
 export type AutoHostError = {
 	message: string;
-	code?: "HOST_UNKNOWN" | "NO_CAPACITY" | "credits_exhausted";
+	code?: "HOST_UNKNOWN" | "NO_CAPACITY" | "credits_exhausted" | "machine_required_for_trial";
 	why: AutoHostWhy;
 	billingUrl?: string;
 };
@@ -392,7 +392,7 @@ export type AutoHostError = {
 export type AutoHostWhy = "session" | "unlisted" | "no-runners" | "none-free" | "unusable" | "mac";
 
 /** The runner-side hints (`NO_CAPACITY`'s and `HOST_UNKNOWN`'s own are about one host). */
-const AUTO_HINT: Record<Exclude<NonNullable<AutoHostError["code"]>, "credits_exhausted">, string> = {
+const AUTO_HINT: Record<Extract<NonNullable<AutoHostError["code"]>, "HOST_UNKNOWN" | "NO_CAPACITY">, string> = {
 	HOST_UNKNOWN: "sign in with warden login; warden host ls lists the runners you can use",
 	NO_CAPACITY: "warden host ls shows each runner's status: start or resume one, or retry once devices free up",
 };
@@ -403,7 +403,7 @@ export function reportAutoHostFailure(ctx: CommandContext, scope: string, error:
 		reportError(ctx, scope, error.message);
 		return 1;
 	}
-	if (error.code === "credits_exhausted") {
+	if (error.code === "credits_exhausted" || error.code === "machine_required_for_trial") {
 		const { code, billingUrl } = error;
 		reportError(ctx, scope, error.message, { code, ...(billingUrl !== undefined ? { billingUrl } : {}) });
 		return 1;

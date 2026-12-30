@@ -79,8 +79,11 @@ export type WardenApi = {
 	/** Macs reachable through the relay: self-hosted ones on `warden host serve --uplink`, and hosted ones */
 	listHosts: () => AsyncResult<RelayHost[], ApiError>;
 	getHost: (id: string) => AsyncResult<RelayHost, ApiError>;
-	/** a Warden Mac to claim iOS simulators on, started when none has room */
-	acquireMac: () => AsyncResult<MacAcquired, ApiError>;
+	/**
+	 * a Warden Mac to claim iOS simulators on, started when none has room. `machine` = hashed machine id, sent as
+	 * `X-Warden-Machine` as for `createDevice`
+	 */
+	acquireMac: (opts?: { machine?: string }) => AsyncResult<MacAcquired, ApiError>;
 	/** `machine` as on a relayed dial, so leases keep their owner whichever way the runner is reached */
 	createDirectTicket: (hostId: string, machine: string) => AsyncResult<DirectTicket, ApiError>;
 };
@@ -524,9 +527,10 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 				return b.map(parseRelayHost).filter((h) => h !== undefined);
 			}),
 		getHost: (id) => call("GET", `/v1/hosts/${encodeURIComponent(id)}`, parseRelayHost),
-		acquireMac: async () => {
+		acquireMac: async (opts) => {
 			const path = "/v1/runners/acquire";
-			const r = await send("POST", path, { platform: "ios" });
+			const headers: Record<string, string> = opts?.machine ? { "x-warden-machine": opts.machine } : {};
+			const r = await send("POST", path, { platform: "ios" }, headers);
 			if (!r.success) return r;
 			const { status, body } = r.data;
 			const answered = status >= 200 && status < 300;

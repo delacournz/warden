@@ -4,6 +4,8 @@ import { ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { note } from "../output";
 import type { ApiError, MacAcquired, MacInstance, ManagedMac, RelayHost } from "../remote/api.types";
+import { cloudFailure } from "../remote/errors";
+import { machineDepsFor, machineHash } from "../remote/machine";
 import type { Authed } from "../remote/session";
 import { withSpinner } from "../spinner-context";
 
@@ -26,9 +28,17 @@ export const MAC_DRAINING = "This Warden Mac is stopping and takes no new claims
 
 /**
  * Why there is no Mac to claim on. `absent`: this server has no Warden Macs at all. `not-offered`: it has, but not for
- * this organization now. `no-credit` / `suspended`: billing. `session`: the login. `none`: none could be had this time.
+ * this organization now. `no-credit` / `suspended`: billing. `machine-required`: a free trial that this machine cannot
+ * unlock. `session`: the login. `none`: none could be had this time.
  */
-export type MacErrorKind = "absent" | "not-offered" | "no-credit" | "suspended" | "session" | "none";
+export type MacErrorKind =
+	| "absent"
+	| "not-offered"
+	| "no-credit"
+	| "suspended"
+	| "machine-required"
+	| "session"
+	| "none";
 export type MacError = { kind: MacErrorKind; message: string; billingUrl?: string };
 
 const refuse = (kind: MacErrorKind, message: string, billingUrl?: string) => ({
@@ -51,8 +61,9 @@ function acquireRefusal(error: ApiError): { success: false; error: MacError } {
 		case "payment_required":
 			return refuse("no-credit", `The organization has no credit${at}`, link);
 		case "forbidden":
-			return error.code === "BILLING_SUSPENDED"
-				? refuse("suspended", `${error.message}${at}`, link)
+			if (error.code === "BILLING_SUSPENDED") return refuse("suspended", `${error.message}${at}`, link);
+			return error.code === "MACHINE_REQUIRED_FOR_TRIAL"
+				? refuse("machine-required", cloudFailure(error).message)
 				: refuse("none", error.message);
 		case "not_found":
 			return refuse("absent", "this warden server has no Warden Macs");
@@ -185,7 +196,9 @@ async function waitOnline(
 }
 
 async function acquireOnce(ctx: CommandContext, authed: Authed, waitMs: number): Promise<Result<Waited, MacError>> {
-	const acquired = await authed.api.acquireMac();
+	// the hashed machine id unlocks a held free trial, as it does for a hosted device; CI has none
+	const machine = await machineHash(machineDepsFor(ctx));
+	const acquired = await authed.api.acquireMac(machine.kind === "found" ? { machine: machine.hash } : {});
 	if (!acquired.success) return acquireRefusal(acquired.error);
 	const { full, host, instance } = acquired.data;
 	if (full) note(ctx, `every Warden Mac is busy: the claim queues on ${host.name}`);

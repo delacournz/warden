@@ -50,6 +50,8 @@ function macFailure({ kind, message, billingUrl }: MacError): AcquireError {
 	switch (kind) {
 		case "no-credit":
 			return { message, why: "mac", code: "credits_exhausted", ...link };
+		case "machine-required":
+			return { message, why: "mac", code: "machine_required_for_trial" };
 		case "suspended":
 			return { message, why: "mac", ...link };
 		case "session":

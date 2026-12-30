@@ -5,6 +5,7 @@ import { expectContract } from "../contracts/contracts.testing";
 import { MAC_POLL_MS, MAC_WAIT_MS } from "../hosts/warden-mac";
 import { acquires, macAcquired, macRow, relayRefuses, runnerRow, signedInTo } from "../hosts/warden-mac.testing";
 import { type FakeServer, fakeServer } from "../remote/api.testing";
+import { hashMachineId } from "../remote/machine";
 import { scriptedUi, type TestContext, testContext } from "../testing";
 import { claimCommand, createClaimCommand } from "./claim";
 import { hostCommand } from "./host";
@@ -18,6 +19,7 @@ afterEach(() => {
 
 const START = 1_000_000;
 const BILLING = "https://app.warden.test/billing";
+const MACHINE_UUID = "8F1C2D3E-4A5B-6C7D-8E9F-0A1B2C3D4E5F";
 
 const CLAIMED = JSON.stringify({
 	leases: [{ leaseId: "R1", platform: "ios", udid: "U1", name: "warden-iphone-1", action: "boot" }],
@@ -31,11 +33,13 @@ const refusal = (status: number, code: string, more: Record<string, unknown> = {
 type Opts = {
 	os?: NodeJS.Platform;
 	ui?: Parameters<typeof scriptedUi>[0];
+	/** this machine has an id to hash (`ioreg` answers on the default `darwin`) */
+	machine?: boolean;
 	/** the host warden's answer to a claim, by host id; undefined = it claims */
 	claim?: (hostId: string) => ExecResult | undefined;
 };
 
-function setup(argv: string[], { os = "darwin", ui, claim }: Opts = {}) {
+function setup(argv: string[], { os = "darwin", ui, claim, machine }: Opts = {}) {
 	const server: FakeServer = fakeServer();
 	const dialled: string[] = [];
 	const slept: number[] = [];
@@ -57,6 +61,8 @@ function setup(argv: string[], { os = "darwin", ui, claim }: Opts = {}) {
 			now += ms;
 		},
 		exec: async (cmd: readonly string[]): Promise<ExecResult> => {
+			if (machine && cmd[0] === "ioreg")
+				return { exitCode: 0, stdout: `"IOPlatformUUID" = "${MACHINE_UUID}"`, stderr: "" };
 			if (!cmd.includes("claim")) return { exitCode: 0, stdout: "{}", stderr: "" };
 			const hostId = cmd[cmd.indexOf("--host-id") + 1] ?? "?";
 			dialled.push(hostId);
@@ -196,6 +202,34 @@ describe("where an iOS claim ends up", () => {
 		expect(await s.run()).toBe(1);
 		expect(s.err()).toContain("drop --count");
 		expect(s.server.calls).toEqual([]);
+	});
+});
+
+describe("the free trial", () => {
+	test("asking for a Mac sends the hashed machine id as X-Warden-Machine, never the raw id", async () => {
+		const s = setup(["ios", "--remote", "--json"], { machine: true });
+		s.server.acquire = [macAcquired(200, "online")];
+		expect(await s.run()).toBe(0);
+		expect(s.asked().map((c) => c.machine)).toEqual([hashMachineId(MACHINE_UUID.toLowerCase())]);
+		expect(JSON.stringify(s.server.calls).toLowerCase()).not.toContain(MACHINE_UUID.toLowerCase());
+	});
+
+	test("no machine id: asks without the header", async () => {
+		const s = setup(["ios", "--host", "cloud", "--json"]);
+		s.server.acquire = [macAcquired(200, "online")];
+		expect(await s.run()).toBe(0);
+		expect(s.asked().map((c) => c.machine)).toEqual([undefined]);
+	});
+
+	test("a server that needs one says so, on every way in, and --remote does not fall back", async () => {
+		for (const flags of [["--remote"], ["--host", "auto"], ["--host", "cloud"]]) {
+			const s = setup(["ios", ...flags, "--json"]);
+			s.server.acquire = [refusal(403, "MACHINE_REQUIRED_FOR_TRIAL")];
+			expect(await s.run()).toBe(1);
+			expect(s.failure()).toMatchObject({ code: "machine_required_for_trial" });
+			expect(s.failure().message).toContain("run warden login on your own machine");
+			expect(s.server.devices.size).toBe(0);
+		}
 	});
 });
 
