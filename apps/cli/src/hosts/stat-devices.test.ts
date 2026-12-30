@@ -42,6 +42,8 @@ describe("modelOf", () => {
 		["android", "pixel-8a-api-35", "pixel-8a"],
 		["android", "medium-phone-api-36-0", "medium-phone"],
 		["android", "pixel-10+bio", "pixel-10"],
+		["android", "pixel-9+cam", "pixel-9"],
+		["android", "pixel-9+bio+cam", "pixel-9"],
 		["android", "acme-client-pixel", null],
 		["android", "pixel-9-acme", null],
 		["android", undefined, null],

@@ -1,4 +1,5 @@
 import { splitBiometricProfile } from "@delacour/warden-core/biometrics";
+import { splitCameraProfile } from "@delacour/warden-core/camera-profile";
 import { isLeaseAlive, type PidAlive } from "@delacour/warden-core/liveness";
 import type { InventoryDevice, Lease, Owner } from "@delacour/warden-core/types";
 import { isOwnGc, isRelayOwner } from "./policy";
@@ -17,7 +18,7 @@ const ANDROID_MODEL =
  */
 export function modelOf(device: Pick<InventoryDevice, "platform" | "profile">): string | null {
 	if (device.profile === undefined) return null;
-	const { profile } = splitBiometricProfile(device.profile);
+	const { profile } = splitBiometricProfile(splitCameraProfile(device.profile).profile);
 	const model = device.platform === "ios" ? IOS_MODEL.exec(profile)?.[0] : ANDROID_MODEL.exec(profile)?.[1];
 	return model !== undefined && isStatModel(model) ? model : null;
 }
