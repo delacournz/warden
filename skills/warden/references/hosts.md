@@ -91,7 +91,7 @@ Then `claim --host`, `ui`, `app ensure`, `host run`, `host fetch` and `host doct
 | Tailscale only: this computer is not on a tailnet | `Tailscale is not connected on this computer, and the runner only accepts connections over it: open Tailscale (or run tailscale up), then try again` | 12 | no |
 | Tailscale only: the runner has no tailnet address, or its `warden` is too old to take laptops there | `the runner only accepts connections over Tailscale and has reported no Tailscale address: check that Tailscale is connected on that Mac and that it runs the latest warden (warden host doctor there)` | 12 | once, after 3 s |
 | Tailscale only: nothing answers there (10 s) | `cannot reach the runner over Tailscale: check it is on your tailnet and its access rules allow port <port>` | 12 | once if refused, not on a timeout |
-| Tailscale only: the runner turned the dial away | `the runner: <its message>` | 12 | once, only if the command had not started |
+| Tailscale only: the runner turned the dial away | `the runner: <its message>`: the relay's reason when it gave one (no Pro or Team plan, billing suspended, too many commands open), which retrying does not fix; tell the person | 12 | once, only if the command had not started |
 | Tailscale only: the connection dropped | `the runner: the connection ended before the command did (<code>): try again` | 12 | no: the command may have run |
 | Tailscale only: the runner vanished (asleep, off the network) and answered nothing for about 2 min | `the runner: it stopped answering before the command ended: try again` | 12 | no: the command may have run |
 | Tailscale only: no ticket from warden's API | `warden's API gave no ticket for the runner (<why>): try again (retryable)` | 12 | 3 tries |

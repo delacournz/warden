@@ -145,6 +145,13 @@ describe("golden frames (copied verbatim by the server)", () => {
 		expect(RELAY_PROTO).toBe(2);
 	});
 
+	test("a direct-deny stands without its message when that is empty or not text", () => {
+		const bare = { t: "direct-deny", id: 7, code: "RELAY" } as const;
+		for (const message of ["", 5, null]) {
+			expect(decodeControl(JSON.stringify({ ...bare, message }))).toEqual(bare);
+		}
+	});
+
 	test("is proto 2 and covers every control frame type", () => {
 		expect(golden.proto).toBe(RELAY_PROTO);
 		const types = new Set(golden.control.map((c) => c.json.t));

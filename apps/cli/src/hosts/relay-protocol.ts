@@ -181,8 +181,8 @@ export type DirectReady = { t: "direct-ready"; addr: string | null };
 export type DirectCheck = { t: "direct-check"; id: number; ticket: string; word: string };
 /** relay → host: yes, as this owner (`org` always set) */
 export type DirectGrant = { t: "direct-grant"; id: number; owner: Required<RelayOwner> };
-/** relay → host: no */
-export type DirectDeny = { t: "direct-deny"; id: number; code: RelayErrorCode };
+/** relay → host: no; `message` = why, for the person who dialled (an older relay sends none) */
+export type DirectDeny = { t: "direct-deny"; id: number; code: RelayErrorCode; message?: string };
 /** relay → host: end a granted dial (access removed, paused, signed out) */
 export type DirectEnd = { t: "direct-end"; id: number; code: RelayErrorCode };
 /** host → relay: a granted dial is over; `exitCode` null = it was ended before the command finished */
@@ -594,7 +594,12 @@ function decodeDirectGrant(o: object): DirectGrant | undefined {
 function decodeDirectRefusal(o: object, t: "direct-deny" | "direct-end"): DirectDeny | DirectEnd | undefined {
 	const id = count(o, "id");
 	const code = field(o, "code");
-	return id !== undefined && isErrorCode(code) ? { t, id, code } : undefined;
+	if (id === undefined || !isErrorCode(code)) return undefined;
+	const message = field(o, "message");
+	// a refusal stands whatever its message is: dropped, the laptop would wait out the deadline instead
+	return t === "direct-deny" && typeof message === "string" && message !== ""
+		? { t, id, code, message }
+		: { t, id, code };
 }
 
 function decodeDirectClosed(o: object): DirectClosed | undefined {
@@ -747,7 +752,12 @@ function wireShape(frame: RelayControl): RelayControl {
 			return { t: "direct-grant", id: frame.id, owner: { machineId, user, org } };
 		}
 		case "direct-deny":
-			return { t: "direct-deny", id: frame.id, code: frame.code };
+			return {
+				t: "direct-deny",
+				id: frame.id,
+				code: frame.code,
+				...(frame.message === undefined ? {} : { message: frame.message }),
+			};
 		case "direct-end":
 			return { t: "direct-end", id: frame.id, code: frame.code };
 		case "direct-closed":
