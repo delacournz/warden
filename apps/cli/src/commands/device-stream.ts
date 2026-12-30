@@ -48,6 +48,8 @@ export type DeviceStreamDeps = {
 	leaseCheckMs?: number;
 	/** who takes the device's viewer place, and how the others are checked (default: this process) */
 	viewers?: ViewerProcess;
+	/** how long a full device is waited on (default {@link PLACE_WAIT_MS}) */
+	placeWaitMs?: number;
 };
 
 type Opts = {
@@ -273,6 +275,24 @@ async function withStopSignals(driver: Driver, use: (signal: AbortSignal) => Pro
 	}
 }
 
+/** How long a full device is waited on, and how often it is asked. */
+const PLACE_WAIT_MS = 5_000;
+const PLACE_POLL_MS = 250;
+
+/**
+ * A viewer place, waiting up to `waitMs` for one: a second `warden view` on one machine takes the first one's window
+ * over, which then gives its place up. No place is held while waiting, so two waiters cannot keep each other out.
+ */
+async function waitForPlace(dir: string, viewer: ViewerProcess | undefined, waitMs: number) {
+	const until = performance.now() + waitMs;
+	let place = joinViewers(dir, viewer);
+	while (!place.success && performance.now() < until) {
+		await Bun.sleep(PLACE_POLL_MS);
+		place = joinViewers(dir, viewer);
+	}
+	return place;
+}
+
 async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: Opts): Promise<number> {
 	const write = deps.write ?? stdoutWrite();
 	const fail = (code: ErrorCode, message: string, exit: number): number => {
@@ -306,7 +326,7 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 	const publisher = locate();
 	if (!publisher.success) return fail("UNSUPPORTED", publisher.error.message, EXIT_REFUSED);
 
-	const place = joinViewers(viewersDir(ctx, device.data.udid), deps.viewers);
+	const place = await waitForPlace(viewersDir(ctx, device.data.udid), deps.viewers, deps.placeWaitMs ?? PLACE_WAIT_MS);
 	if (!place.success) {
 		const message = `${MAX_VIEWERS} viewers are already watching ${device.data.udid} (the most at once): close one first`;
 		return fail("VIEWERS", message, EXIT_REFUSED);
@@ -517,8 +537,8 @@ async function relay(
  * the host over `ssh` for a host lease. A refusal is one `{"t":"error","code"}` line. The caller's own lease is checked
  * again every second and before each input frame: once it is released, expired or another owner's the stream stops
  * with a `LEASE` error line, exit 2 (the lease `warden view` picked on this machine is not re-checked).
- * Up to `MAX_VIEWERS` run at once on one device (`stream/viewers.ts`), each with its own encoder; one more is refused
- * with a `VIEWERS` error line, exit 2.
+ * Up to `MAX_VIEWERS` run at once on one device (`stream/viewers.ts`), each with its own encoder; one more waits 5 s for
+ * a place, then is refused with a `VIEWERS` error line, exit 2.
  * `--check` prints `{"t":"check","publisher","source"}` (what `warden host doctor` asks). Exit 0 ended · 1 the stream
  * or the publisher failed · 2 usage (`--ice turn` needs warden cloud), unsupported, or the lease · 3 no driver.
  */
