@@ -124,6 +124,28 @@ describe("handleSessionEnd", () => {
 		expect(store.listLeases()).toEqual([]);
 	});
 
+	test("/clear releases a host's lease from before a restart, though its pid is some live process now", async () => {
+		pidAlive = () => true;
+		new Store(store.db, () => "bootsession:before").insertLease(
+			{
+				resource: {
+					kind: "host-device",
+					host: "mac",
+					remoteLeaseId: "R1",
+					platform: "ios",
+					id: UDID,
+					name: "sim",
+				},
+				owner: { kind: "agent", sessionId: "s1", cwd: "/" },
+				ttlMs: DEFAULT_TTL_MS,
+				pid: 42,
+			},
+			now
+		);
+		await handleSessionEnd({ session_id: "s1", reason: "clear" }, deps());
+		expect(store.listLeases()).toEqual([]);
+	});
+
 	test("/clear keeps the leases of a live `warden e2e` / `batch` the session started; a dead holder's are released", async () => {
 		const run = (id: string, pid: number) =>
 			store.insertLease(

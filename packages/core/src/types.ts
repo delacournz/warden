@@ -121,6 +121,11 @@ export type Lease = {
 	 * (`isElsewhere`).
 	 */
 	endedByReboot?: true;
+	/**
+	 * `pid` was recorded in an earlier boot of this machine, on a lease a restart does not end (a device elsewhere): it
+	 * is no proof of life, since another process may have it now. Set by the store as it reads the row, never stored.
+	 */
+	pidFromEarlierBoot?: true;
 };
 
 export type DeviceState = "booted" | "shutdown" | "booting";

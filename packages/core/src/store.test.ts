@@ -868,6 +868,26 @@ describe("leases and reboots", () => {
 		expect(after.reclaimStale(110_001, dead).sort()).toEqual([...ids].sort());
 	});
 
+	test("a pid recorded in an earlier boot does not keep a lease elsewhere alive, even once renewed", () => {
+		const resource: Resource = {
+			kind: "host-device",
+			host: "mac",
+			remoteLeaseId: "R1",
+			platform: "ios",
+			id: "U1",
+			name: "warden-iphone-1",
+		};
+		const { id } = inBoot(BOOT_A).insertLease({ resource, owner, ttlMs: 60_000, pid: 42 }, 1_000);
+		expect(inBoot(BOOT_A).getLease(id)?.pidFromEarlierBoot).toBeUndefined();
+		const after = inBoot(BOOT_B);
+		expect(after.getLease(id)?.pidFromEarlierBoot).toBe(true);
+		expect(after.reclaimStale(61_000, () => true)).toEqual([]);
+		expect(after.heartbeat([id], 50_000)).toBe(1);
+		expect(after.getLease(id)?.pidFromEarlierBoot).toBe(true);
+		expect(after.reclaimStale(110_000, () => true)).toEqual([]);
+		expect(after.reclaimStale(110_001, () => true)).toEqual([id]);
+	});
+
 	test("a database from before boot_id upgrades: its leases still read, with no boot identity", () => {
 		const old = join(dir, "old-boot.db");
 		const db = new Database(old, { create: true });

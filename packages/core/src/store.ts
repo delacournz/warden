@@ -276,7 +276,7 @@ export const MIGRATIONS: readonly string[] = [
 	UPDATE lease_events SET owner_key = (SELECT l.owner_key FROM leases l WHERE l.id = lease_events.lease_id)
 	WHERE owner_key LIKE 'host:%' AND owner_key NOT LIKE 'host:[%'
 		AND lease_id IN (SELECT id FROM leases WHERE json_extract(owner, '$.kind') = 'host');`,
-	// the boot a lease was taken or last renewed in (`boot-id.ts`); NULL = written by an older warden
+	// the boot a lease was taken in, or a local one last renewed in (`boot-id.ts`); NULL = written by an older warden
 	`ALTER TABLE leases ADD COLUMN boot_id TEXT;`,
 	FAR_RELEASES_MIGRATION,
 	FAR_RELEASES_STATE_MIGRATION,
@@ -440,8 +440,9 @@ function toLease(row: LeaseRow, bootId: () => BootId | undefined): Lease {
 	if (row.heartbeat_ms !== null) lease.heartbeatMs = row.heartbeat_ms;
 	if (row.shared) lease.shared = true;
 	if (row.claim_id !== null) lease.claimId = row.claim_id;
-	if (row.boot_id !== null && !isElsewhere(lease.resource) && fromEarlierBoot(row.boot_id, bootId())) {
-		lease.endedByReboot = true;
+	if (row.boot_id !== null && fromEarlierBoot(row.boot_id, bootId())) {
+		if (!isElsewhere(lease.resource)) lease.endedByReboot = true;
+		else if (lease.pid !== undefined) lease.pidFromEarlierBoot = true;
 	}
 	return lease;
 }
@@ -709,6 +710,7 @@ export class Store {
 	 * were released). `periodMs` (the holder's heartbeat interval) marks them supervised: with a pid,
 	 * a dead pid makes them stale after `LOST_HEARTBEATS` periods instead of the TTL. A lease of an earlier boot is not
 	 * renewed (nor counted): a holder on another machine must not bring back a device that went down with this one.
+	 * A lease on a device elsewhere keeps the boot it was taken in: a renewal does not record its `pid` anew.
 	 */
 	heartbeat(ids: readonly string[], now: number, periodMs?: number): number {
 		if (ids.length === 0) return 0;
@@ -717,8 +719,10 @@ export class Store {
 		);
 		return this.transaction(() =>
 			ids.reduce((n, id) => {
-				if (this.getLease(id)?.endedByReboot) return n;
-				return n + stmt.run(now, periodMs ?? null, this.bootId() ?? null, id).changes;
+				const lease = this.getLease(id);
+				if (lease === undefined || lease.endedByReboot) return n;
+				const bootId = isElsewhere(lease.resource) ? null : (this.bootId() ?? null);
+				return n + stmt.run(now, periodMs ?? null, bootId, id).changes;
 			}, 0)
 		);
 	}

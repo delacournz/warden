@@ -65,6 +65,15 @@ describe("isLeaseAlive: supervised leases (pid + heartbeat period)", () => {
 	});
 });
 
+describe("isLeaseAlive: a pid recorded in an earlier boot", () => {
+	const reused: Lease = { ...base, pid: 42, pidFromEarlierBoot: true };
+
+	test("is no proof of life, so only the heartbeat keeps the lease", () => {
+		expect(isLeaseAlive(reused, 1_500, () => true)).toBe(true);
+		expect(isLeaseAlive(reused, 1_501, () => true)).toBe(false);
+	});
+});
+
 describe("isLeaseAlive: a lease of an earlier boot", () => {
 	const ended: Lease = { ...base, endedByReboot: true };
 

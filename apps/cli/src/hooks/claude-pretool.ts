@@ -47,7 +47,7 @@ function startWorker(deps: HookDeps, sessionId: string): boolean {
  * `warden e2e` / `batch` / `run` / `dev` the agent started in a background shell does.
  */
 function heldByLiveProcess(lease: Lease, now: number, pidAlive: PidAlive): boolean {
-	if (lease.endedByReboot || lease.pid === undefined) return false;
+	if (lease.endedByReboot || lease.pidFromEarlierBoot || lease.pid === undefined) return false;
 	return now - lease.heartbeatAt <= lease.ttlMs && pidAlive(lease.pid);
 }
 
