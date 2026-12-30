@@ -128,16 +128,19 @@ export async function acquireHost(
 	return wardenMac(ctx, waitMs);
 }
 
-/** Another Warden Mac, for a claim whose Mac went away before it arrived. The failure is {@link pickFailed}'s string. */
-export type ReplaceHost = () => Promise<Result<string>>;
+/**
+ * Another Warden Mac, for a claim whose Mac went away before it arrived. The failure is {@link pickFailed}'s string.
+ * `at`: the claim's context, so the start reports under whatever spinner the claim is running.
+ */
+export type ReplaceHost = (at?: CommandContext) => Promise<Result<string>>;
 
 /** `onNotOffered`: told when there is no other because Warden Macs are not to be had here (`AcquireError`). */
 export function replaceMac(
 	ctx: CommandContext,
 	{ waitMs, onNotOffered }: AcquireOptions & { onNotOffered?: () => void } = {}
 ): ReplaceHost {
-	return async () => {
-		const got = await wardenMac(ctx, waitMs);
+	return async (at = ctx) => {
+		const got = await wardenMac(at, waitMs);
 		if (got.success) return ok(got.data.host.name);
 		if (got.error.notOffered) onNotOffered?.();
 		return err(pickFailed(got.error));

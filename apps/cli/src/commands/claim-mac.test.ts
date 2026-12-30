@@ -51,6 +51,19 @@ function setup(argv: string[], { os = "darwin", ui, claim, machine }: Opts = {})
 		offered.push(...choices.map((c) => c.label));
 		return select(message, choices);
 	};
+	const spinners = { open: 0, most: 0 };
+	const { spinner } = scripted;
+	scripted.spinner = (text) => {
+		const made = spinner(text);
+		spinners.most = Math.max(spinners.most, ++spinners.open);
+		return {
+			...made,
+			stop: () => {
+				spinners.open--;
+				made.stop();
+			},
+		};
+	};
 	const ctx = testContext(argv, {
 		os,
 		ui: scripted,
@@ -81,6 +94,7 @@ function setup(argv: string[], { os = "darwin", ui, claim, machine }: Opts = {})
 		dialled,
 		slept,
 		offered,
+		spinners,
 		run: () => claimCommand.run(ctx),
 		asked: () => acquires(server),
 		/** stderr, with what was said while a spinner ran */
@@ -424,6 +438,20 @@ describe("a Mac that is going away", () => {
 			expect(s.ctx.db.listLeases()).toHaveLength(1);
 		});
 	}
+
+	test("moving to a Mac that has to start keeps one spinner, which carries its progress", async () => {
+		const s = setup(["ios", "--host", "cloud"], {
+			claim: (id) => (id === "h-warden-mac-1" ? relayRefuses() : undefined),
+		});
+		s.server.acquire = [macAcquired(200, "online"), macAcquired(202, "booting", 2)];
+		s.server.hostGet = () => macRow("online", 2);
+		expect(await s.run()).toBe(0);
+		expect(s.spinners).toEqual({ open: 0, most: 1 });
+		expect(s.err()).toContain("log: starting warden-mac-2");
+		expect(s.err()).toContain("warden-mac-2 is online");
+		expect(s.err()).toContain("billed per minute");
+		expect(s.err()).toContain("ok: claimed warden-iphone-1 on warden-mac-2");
+	});
 
 	test("Ctrl-C while the other Mac starts ends the claim at once", async () => {
 		const handlers: Array<() => void> = [];

@@ -306,7 +306,7 @@ export async function claimOnHost(
 	if (input.replace === undefined) return err(macRefusal(input.host, MAC_GOING));
 	if (input.signal?.aborted) return err(INTERRUPTED);
 	note(ctx, `${input.host} is stopping: getting another Warden Mac`);
-	const next = await unlessAborted(input.replace(), input.signal);
+	const next = await unlessAborted(input.replace(ctx), input.signal);
 	if (!next.success) return next;
 	const second = await claimOnce(ctx, { ...input, host: next.data }, deps);
 	return !second.success && isDrainingRefusal(second.error) ? err(macRefusal(next.data, MAC_GOING)) : second;
