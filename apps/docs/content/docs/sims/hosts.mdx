@@ -192,7 +192,7 @@ When two machines cannot connect directly, Tailscale passes the traffic through 
 
 ## What the runner reports
 
-While it is connected, the runner sends the relay a short status report every 15 seconds (give or take 3, so runners do not report in step). It holds counts and states only:
+While it is connected, the runner sends the relay a short status report every 15 seconds (give or take 3, so runners do not report in step). It holds counts, states and device models only:
 
 | Field | What it holds |
 |---|---|
@@ -206,10 +206,11 @@ While it is connected, the runner sends the relay a short status report every 15
 | `measured` | measured RAM and CPU use, 0–100 % |
 | `activeOwners` | how many different people hold a simulator or emulator there |
 | `memberDevices` | how many simulators and emulators members hold there: what **Max devices** counts |
+| `devices` | each running simulator and emulator, 64 at most: `platform`, `model`, OS version (`os`), `state`, and `held`: what kind of session holds it (a member, an ssh laptop, or an agent, terminal or CI run on the Mac), since when and, for a member, their warden user id. Only owners and admins see which member |
 
-It never sends user names, labels, paths, process ids, device ids or lease ids. When it connects it also says its protocol version, warden version, operating system and processor type. The relay marks a runner offline when the connection closes, or after four report intervals with nothing.
+It never sends user names, labels, paths, process ids, device ids or names, or lease ids. A model is sent only when it is a standard one such as `iphone-17` or `pixel-9`, never a name you chose. When it connects it also says its protocol version, warden version, operating system and processor type. The relay marks a runner offline when the connection closes, or after four report intervals with nothing.
 
-The runners page shows each runner's status, booted devices against its cap, RAM and CPU, and 30-day uptime; a runner's own page adds RAM and CPU over the last hour, day or week, and uptime over 24 hours, 7 days and 30 days. Uptime counts from the moment the runner was enrolled, and only time when warden's relay itself was up: an outage of the relay is not counted against your runner. With nothing to show yet, the page says "No data yet".
+The runners page shows each runner's status, booted devices against its cap, RAM and CPU, and 30-day uptime; a runner's own page adds the devices running on it, RAM and CPU over the last hour, day or week, and uptime over 24 hours, 7 days and 30 days. Uptime counts from the moment the runner was enrolled, and only time when warden's relay itself was up: an outage of the relay is not counted against your runner. With nothing to show yet, the page says "No data yet".
 
 ## When something goes wrong
 

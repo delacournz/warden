@@ -233,6 +233,15 @@ describe("memberDevices", () => {
 	});
 });
 
+describe("devices", () => {
+	test("one row per booted device, and the frame decodes to itself", async () => {
+		ctx = fakeHost(["--json"]);
+		const stat = await statOf(ctx);
+		expect(stat.devices).toHaveLength(stat.usage.ios.booted + stat.usage.android.booted);
+		expect(decodeControl(encodeControl(stat))).toEqual(stat);
+	});
+});
+
 describe("activeOwners", () => {
 	const device = (id: string): Resource => ({ kind: "device", platform: "ios", id, name: id });
 	const lease = (owner: Owner, resource: Resource, heartbeatAt = NOW): Lease => ({

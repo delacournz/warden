@@ -16,6 +16,7 @@ import type { CommandContext } from "../context";
 import { clampPct, type Measured } from "./measure";
 import { relayDeviceCount } from "./policy";
 import { type RelayStat, STAT_INTERVAL_MS, STAT_JITTER } from "./relay-protocol";
+import { statDevices } from "./stat-devices";
 
 /** What the host measured, 0–100, null = no reading: `createMeasurer().sample().latest` (`measure.ts`). */
 export type MeasuredUsage = Measured;
@@ -74,7 +75,7 @@ function withFiniteBudget(capacity: CapacityInputs): CapacityInputs {
 	return { ...capacity, basis: { ...capacity.basis, budget: hostBudget(host, config) } };
 }
 
-/** The `stat` frame: the `warden capacity --json` and `warden queue --json` figures as counts and enums only. */
+/** The `stat` frame: the `warden capacity --json` and `warden queue --json` figures as counts, enums and hardware models only. */
 export function buildStat(input: StatInput): RelayStat {
 	const capacity = withFiniteBudget(input.capacity);
 	const figures = capacityFigures(capacity);
@@ -99,6 +100,7 @@ export function buildStat(input: StatInput): RelayStat {
 		measured: { memUsedPct: clampPct(input.measured.memUsedPct), cpuUsedPct: clampPct(input.measured.cpuUsedPct) },
 		activeOwners: activeOwners(input.leases, input.now, input.pidAlive),
 		memberDevices: relayDeviceCount(input.leases, input.now, input.pidAlive),
+		devices: statDevices(input.capacity.devices, input.leases, input.now, input.pidAlive),
 	};
 }
 

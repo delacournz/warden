@@ -45,7 +45,7 @@ const MAIL = `[${CONTACT}](mailto:${CONTACT})`;
 const HISTORY = `https://github.com/${gitConfig.user}/${gitConfig.repo}/commits/${gitConfig.branch}/apps/docs/src/lib/privacy.ts`;
 
 export const PRIVACY = {
-	updated: "2026-12-28",
+	updated: "2026-12-30",
 	controller: "Delacour Limited",
 	contact: CONTACT,
 	title: "Privacy policy",
@@ -221,7 +221,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "So members of your organization can use the runner's simulators and emulators without any inbound access to the Mac. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The relay sends back your organization's limits for the runner (device cap, memory and processor ceilings, exclusive use), which the Mac stores and applies to members' claims, and whether the runner may update itself. The Mac keeps the commands members ran, and who ran them, in `~/.warden/logs/host-activity.jsonl`, readable by its user only and never sent anywhere, so its owner can see them with `warden host logs`. A live view's video goes directly between machines (or through the TURN relay above), not through this connection; the screenshot page and `warden ui` calls do go through it.",
 			},
 			{
-				what: "Every 15 seconds (give or take 3) while an enrolled runner is connected, a status report of counts and states only: `enforced`, `host` (`totalMemGb`, `perfCores`, `effCores`), `budget` (`memMb`, `cpu`, `maxUnits`), `usage` (`memMb`, `units`, `ios.booted`, `android.booted`), `pressure`, `blocked` (`ios`, `android`), `queue` (`depth`, `byReason`), `measured` (`memUsedPct`, `cpuUsedPct`), `activeOwners` and `memberDevices`. No user names, labels, paths, process ids, device ids or lease ids",
+				what: "Every 15 seconds (give or take 3) while an enrolled runner is connected, a status report of counts, states and device models only: `enforced`, `host` (`totalMemGb`, `perfCores`, `effCores`), `budget` (`memMb`, `cpu`, `maxUnits`), `usage` (`memMb`, `units`, `ios.booted`, `android.booted`), `pressure`, `blocked` (`ios`, `android`), `queue` (`depth`, `byReason`), `measured` (`memUsedPct`, `cpuUsedPct`), `activeOwners`, `memberDevices` and `devices` (for each running simulator or emulator: `platform`, `model`, `os`, `state`, and `held`, the kind of session holding it, since when and, when a member of your organization holds it through warden, their warden user id). Reports are kept for 7 days. Only owners and admins of the organization are shown which member holds a device. No user names, labels, paths, process ids, device ids or names, or lease ids",
 				to: "Our relay server, hosted by Railway",
 				why: "So your organization sees whether the runner is online, how busy it is and whether it has room for another device, and so warden can route members to a runner with room. It stops when the connection ends.",
 			},
