@@ -417,6 +417,98 @@ describe("warden org create", () => {
 		expect(savedOrg(c)).toBe("o1");
 	});
 
+	test("created since, with WARDEN_TOKEN: the second run takes it too, saved nowhere", async () => {
+		const server = fakeServer({ orgs: [ACME] });
+		ctx = testContext([], { fetch: server.fetch });
+		ctx.env = { ...ctx.env, WARDEN_API_URL: "https://api.test", WARDEN_TOKEN: server.token };
+		expect(await run(ctx, "create", "--json")).toBe(0);
+		expect(stdoutJson(ctx)).toEqual({ organization: ACME, saved: false });
+		expect(readAccounts(ctx.env)).toEqual({ success: true, data: undefined });
+	});
+
+	test("an account saved with an organization it is no longer in takes its only one", async () => {
+		const { c, server } = noOrg({ orgs: [ACME] });
+		seed(c, server, "work", "gone");
+		expect(await run(c, "create")).toBe(0);
+		expect(savedOrg(c)).toBe("o1");
+	});
+
+	/** Not logged in, at a terminal, for a person in no organization. */
+	function loggedOut(o: { confirm?: boolean[]; orgs?: FakeServer["orgs"] } = {}) {
+		const server = fakeServer({ orgs: o.orgs ?? [] });
+		server.me = { ...server.me, organization: null };
+		const c = testContext([], { fetch: server.fetch });
+		ctx = c;
+		c.env = { ...c.env, WARDEN_API_URL: "https://api.test" };
+		let clock = 0;
+		c.now = () => clock;
+		c.sleep = async (ms) => {
+			clock += ms;
+		};
+		c.ui = scriptedUi({ interactive: true, confirm: o.confirm ?? [] });
+		return { c, server };
+	}
+
+	const accountsOf = (c: TestContext) => {
+		const saved = readAccounts(c.env);
+		if (!saved.success) throw new Error(saved.error);
+		return saved.data?.accounts ?? {};
+	};
+
+	test("the login ends without an organization (declined, or nobody created one): exit 1, login kept", async () => {
+		for (const confirm of [[false], [true]]) {
+			const { c } = loggedOut({ confirm });
+			expect(await run(c, "create", "--no-browser")).toBe(1);
+			expect(c.stderr.join("\n")).toContain("run warden org create again");
+			expect(Object.keys(accountsOf(c))).toEqual(["default"]);
+			c.cleanup();
+		}
+		ctx = undefined;
+	});
+
+	test.each([
+		{ by: "--account", argv: ["--account", "work"], env: {}, others: ["personal"] },
+		{ by: "WARDEN_ACCOUNT", argv: [], env: { WARDEN_ACCOUNT: "work" }, others: ["personal"] },
+		{ by: "WARDEN_ACCOUNT, nothing saved", argv: [], env: { WARDEN_ACCOUNT: "work" }, others: [] },
+	])("an account that is not logged in is logged in under its name: $by", async ({ argv, env, others }) => {
+		const { c, server } = loggedOut({ orgs: [ACME] });
+		for (const name of others) seed(c, server, name, "o9");
+		c.env = { ...c.env, ...env };
+		expect(await run(c, "create", "--no-browser", ...argv)).toBe(0);
+		expect(Object.keys(accountsOf(c)).sort()).toEqual([...others, "work"]);
+		expect(accountsOf(c).work?.organizationId).toBe("o1");
+	});
+
+	test("an account that is not logged in, without a terminal: says how to log it in", async () => {
+		const { c, server } = loggedOut();
+		seed(c, server, "personal", "o9");
+		c.ui = scriptedUi();
+		expect(await run(c, "create", "--account", "work")).toBe(1);
+		expect(c.stderr.join("\n")).toContain("account work is not logged in; run warden login --account work");
+	});
+
+	test("never replaces a login saved for another server: asks for a name, with or without a terminal", async () => {
+		for (const interactive of [true, false]) {
+			const { c, server } = loggedOut({ orgs: [ACME] });
+			seed(c, server, "default", "o9");
+			const before = accountsOf(c);
+			c.env = { ...c.env, WARDEN_API_URL: "https://staging.test" };
+			c.ui = scriptedUi({ interactive });
+			expect(await run(c, "create", "--no-browser")).toBe(1);
+			expect(c.stderr.join("\n")).toContain("account default is logged in to https://api.test");
+			expect(c.stderr.join("\n")).toContain("--account <name>");
+			expect(server.calls).toEqual([]);
+			expect(accountsOf(c)).toEqual(before);
+			if (interactive) {
+				expect(await run(c, "create", "--no-browser", "--account", "staging")).toBe(0);
+				expect(accountsOf(c).default).toEqual(before.default);
+				expect(accountsOf(c).staging?.apiUrl).toBe("https://staging.test");
+			}
+			c.cleanup();
+		}
+		ctx = undefined;
+	});
+
 	test("not signed in and no terminal: says to log in", async () => {
 		const server = fakeServer();
 		ctx = testContext([], { fetch: server.fetch });

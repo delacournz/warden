@@ -18,7 +18,15 @@ import { machineDepsFor, machineHash } from "../remote/machine";
 import { createOrganizationInBrowser, createOrgPage } from "../remote/org-web";
 import { anonApi } from "../remote/session";
 
-export type LoginOpts = { account?: string; apiUrl?: string; browser?: boolean; org?: string; json?: true };
+export type LoginOpts = {
+	account?: string;
+	apiUrl?: string;
+	browser?: boolean;
+	org?: string;
+	json?: true;
+	/** a login that ends in no organization is saved, but exits 1 (`warden org create`) */
+	requireOrg?: true;
+};
 
 /** `registered`, `none` (no machine id here, e.g. CI) or `failed` (the server refused or was unreachable). */
 type MachineRegistration = "registered" | "none" | "failed";
@@ -235,7 +243,10 @@ export async function login(ctx: CommandContext, opts: LoginOpts): Promise<numbe
 	if (machine === "failed")
 		warn(ctx, "could not register this machine; the free trial unlocks once it is (run warden login again)");
 	if (organization) note(ctx, `organization: ${organization.name} (${organization.slug})`);
-	else note(ctx, "no organization yet: warden org create");
+	else if (opts.requireOrg) {
+		reportError(ctx, "org", "no organization yet; run warden org create again");
+		return 1;
+	} else note(ctx, "no organization yet: warden org create");
 	for (const p of profiles)
 		note(ctx, `profile ${p.organization.slug} → --account ${p.account} (${p.organization.name})`);
 	return 0;

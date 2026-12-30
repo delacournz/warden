@@ -6,7 +6,7 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { emit, note, reportError, success, table, warn } from "../output";
 import type { ApiError, Organization } from "../remote/api.types";
-import { writeAccount } from "../remote/credentials";
+import { DEFAULT_ACCOUNT, readAccounts, writeAccount } from "../remote/credentials";
 import {
 	type Link,
 	type LinkTarget,
@@ -114,7 +114,7 @@ function listFailure(ctx: CommandContext, authed: Authed, error: ApiError, opts:
 	const again = `warden login --account ${authed.account}`;
 	if (!ctx.ui.interactive || opts.json) return fail(ctx, `${error.message} (session expired? run ${again})`);
 	note(ctx, `the login of ${authed.account} ended: signing in again`);
-	return login(ctx, { account: authed.account, apiUrl: authed.apiUrl, ...browserOpt(opts) });
+	return login(ctx, { account: authed.account, apiUrl: authed.apiUrl, requireOrg: true, ...browserOpt(opts) });
 }
 
 const browserOpt = (opts: Opts) => (opts.browser === false ? { browser: false } : {});
@@ -135,26 +135,51 @@ async function adopt(ctx: CommandContext, authed: Authed, org: Organization, opt
 }
 
 /**
+ * `warden org create` with no login to use: sign in as the account named by `--account` or `WARDEN_ACCOUNT`, else
+ * `default`. Never over a saved login: that one is for another server, and the person asked for an organization.
+ */
+async function createLoggedOut(ctx: CommandContext, authError: string, opts: Opts): Promise<number> {
+	const saved = readAccounts(ctx.env);
+	if (!saved.success) return fail(ctx, saved.error);
+	const named = opts.account ?? (ctx.env.WARDEN_ACCOUNT?.trim() || undefined);
+	const account = named ?? DEFAULT_ACCOUNT;
+	const prior = saved.data?.accounts[account];
+	const missing = named !== undefined && prior === undefined;
+	if (authError !== NOT_LOGGED_IN && !missing) return fail(ctx, authError);
+	if (prior !== undefined) {
+		const why = `account ${account} is logged in to ${prior.apiUrl}, and a new login would replace it`;
+		return fail(ctx, `${why}; pass another name: warden org create --account <name>`);
+	}
+	if (!ctx.ui.interactive || opts.json) {
+		return fail(
+			ctx,
+			missing ? `account ${account} is not logged in; run warden login --account ${account}` : authError
+		);
+	}
+	note(ctx, "not logged in: sign in in the browser, create the organization there, then approve this login");
+	return login(ctx, { account, requireOrg: true, ...browserOpt(opts) });
+}
+
+/**
  * `warden org create`: send a person to the web app, the only place that creates an organization, and take the new one
  * for the account. Not signed in = a login, which gets them one too: the web app asks for an organization before it
  * approves a login. The web app creates a person's first organization only, so an account that has one is told so.
  */
 async function create(ctx: CommandContext, opts: Opts): Promise<number> {
-	const person = ctx.ui.interactive && !opts.json;
 	const authed = authedApi(ctx, pinFor(opts));
-	if (!authed.success) {
-		if (authed.error !== NOT_LOGGED_IN || !person) return fail(ctx, authed.error);
-		note(ctx, "not logged in: sign in in the browser, create the organization there, then approve this login");
-		return login(ctx, { ...pinFor(opts), ...browserOpt(opts) });
-	}
+	if (!authed.success) return createLoggedOut(ctx, authed.error, opts);
 	const orgs = await authed.data.api.listOrganizations();
 	if (!orgs.success) return listFailure(ctx, authed.data, orgs.error, opts);
 	const [first] = orgs.data;
 	if (first === undefined) return createFirst(ctx, authed.data, opts);
-	const unset = authed.data.source === "saved" && authed.data.credentials.organizationId === undefined;
-	if (unset && orgs.data.length === 1) return adopt(ctx, authed.data, first, opts);
+	if (orgs.data.length === 1 && !savedWith(authed.data, first)) return adopt(ctx, authed.data, first, opts);
 	const names = orgs.data.map((o) => o.slug).join(", ");
 	return fail(ctx, `already in ${names}: the web app only creates your first organization (warden org use <org>)`);
+}
+
+/** Whether `org` is already the one this login is saved with. A `WARDEN_TOKEN` is saved nowhere, so never. */
+function savedWith(authed: Authed, org: Organization): boolean {
+	return authed.source === "saved" && authed.credentials.organizationId === org.id;
 }
 
 /** Signed in, in no organization: open the create page and wait. Without a person there, say where the page is. */
