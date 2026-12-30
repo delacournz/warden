@@ -215,18 +215,20 @@ function triedFor(ice: ResolvedIce, triedPaths: (ice: ResolvedIce) => string): s
 
 /**
  * Shut down, chosen when closing the window of a device on this Mac: what `warden release --shutdown` does. The device
- * goes down while its lease is still held; one warden may not stop (already running when leased, a phone) is left
+ * goes down while its lease is still held, and an ephemeral sim is then deleted; one warden may not stop (already running when leased, a phone) is left
  * running and the note says why.
  */
 async function shutDownLocal(ctx: CommandContext, lease: LocalLease): Promise<string> {
-	const [{ shutdownReleasedDevices }, { releaseDevices }, { releaseAfter }] = await Promise.all([
+	const [{ shutdownReleasedDevices }, { releaseDevices }, { releaseAfter }, { DELETED_NOTE }] = await Promise.all([
 		import("../device-shutdown"),
 		import("../device-lease"),
 		import("../perf/release-after"),
+		import("../hosts/view-run"),
 	]);
 	const outcome = await shutdownReleasedDevices(ctx, [lease], resolveOwner(ctx));
 	await releaseDevices(ctx, [lease.id], { after: releaseAfter(ctx, { helper: true }) });
-	const down = outcome.shutdown.length > 0 ? [`shut down ${lease.resource.name}`] : [];
+	const deleted = outcome.deleted.length > 0 ? DELETED_NOTE : "";
+	const down = outcome.shutdown.length > 0 ? [`shut down ${lease.resource.name}${deleted}`] : [];
 	return [`released ${lease.id}`, ...down, ...outcome.notes].join("; ");
 }
 

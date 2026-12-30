@@ -72,6 +72,9 @@ export function closeHint(releaseOnClose: boolean, shutdownOnClose = false): str
 const REMOTE_TTL_NOTE =
 	"it ends there within its remote TTL (WARDEN_REMOTE_TTL, default 90 s) without this laptop's heartbeat";
 
+/** Added to "shut down <device>" when the shutdown also deleted the sim. */
+export const DELETED_NOTE = " and deleted it (ephemeral)";
+
 /**
  * Release a viewed host lease the way `warden release` does, here first and then on the host (`release <remote id>`
  * over ssh, up to 60 s): a second Ctrl-C during the ssh call (it reaches ssh too) leaves only the host's copy, which
@@ -96,7 +99,8 @@ export async function releaseViewedLease(
 		const released = `released ${lease.id} here and ${remoteLeaseId} on ${host}`;
 		if (opts.shutdown !== true) return released;
 		// the host's own `release --shutdown` decides (only a device warden created or this lease booted), and says why not
-		if (remote.shutdown.length > 0) return `${released}; shut down ${lease.resource.name}`;
+		if (remote.shutdown.length > 0)
+			return `${released}; shut down ${lease.resource.name}${remote.deleted.length > 0 ? DELETED_NOTE : ""}`;
 		const why = remote.hostNotes.length > 0 ? remote.hostNotes.join("; ") : "nothing to shut down";
 		return `${released}; ${lease.resource.name} left running (${why})`;
 	}

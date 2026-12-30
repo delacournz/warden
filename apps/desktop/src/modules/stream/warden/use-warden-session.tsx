@@ -4,6 +4,7 @@ import { DeviceError, type InputFrame, type ViewerInfo } from "../../../core/api
 import type { LiveInput } from "../../interaction/device-actions.ts";
 import type { Size } from "../../interaction/geometry.ts";
 import { type Answers, createAnswers } from "../../tools/answers.ts";
+import type { OnShutDown } from "../close-copy.ts";
 import type { SessionArgs, SessionUi } from "../session-ui.ts";
 import type { SessionHooks, StartSession } from "../stream-session.ts";
 import { useClosePrompt } from "../use-close-prompt.tsx";
@@ -58,7 +59,7 @@ type Callbacks = {
 	setConditions: (c: DeviceConditions) => void;
 	answers: Answers;
 	setRefused: (refused: boolean) => void;
-	setStaysRunning: (reason: string) => void;
+	setEffect: (effect: OnShutDown) => void;
 };
 
 /** One line from the publisher (or `__device-stream`), on the window. */
@@ -85,7 +86,10 @@ function onLine(line: Inbound, cb: Callbacks) {
 			live.setScreen({ width: line.width, height: line.height });
 			return;
 		case "stays-running":
-			cb.setStaysRunning(line.reason);
+			cb.setEffect({ kind: "stays", reason: line.reason });
+			return;
+		case "shutdown-deletes":
+			cb.setEffect({ kind: "deletes" });
 			return;
 		case "conditions":
 			cb.setRefused(false);
@@ -119,7 +123,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 	const [conditions, setConditions] = useState<DeviceConditions | null>(null);
 	const [answers] = useState(createAnswers);
 	const [refused, setRefused] = useState(false);
-	const [staysRunning, setStaysRunning] = useState<string | null>(null);
+	const [effect, setEffect] = useState<OnShutDown>();
 	const [screenshots] = useState(() =>
 		createScreenshotRequests({
 			send: async (id) => {
@@ -137,7 +141,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 		screenshots,
 		setConditions,
 		setRefused,
-		setStaysRunning,
+		setEffect,
 		answers,
 	});
 	callbacks.current = {
@@ -148,7 +152,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 		screenshots,
 		setConditions,
 		setRefused,
-		setStaysRunning,
+		setEffect,
 		answers,
 	};
 
@@ -255,7 +259,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 		asks: true,
 		close: closeWindow,
 		showNotice,
-		staysRunning,
+		...(effect ? { effect } : {}),
 	});
 	const onTopUp = useCallback(() => undefined, []);
 

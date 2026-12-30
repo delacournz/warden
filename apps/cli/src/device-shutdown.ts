@@ -57,6 +57,21 @@ export function keepRunningReason(
 	return shouldShutdown(lease, wardenDevices, ownedElsewhere(ctx)) ? undefined : "it was already running when leased";
 }
 
+/**
+ * Whether shutting this lease's device down also deletes it: an ephemeral sim, with its apps and logins. Only for a
+ * device {@link keepRunningReason} lets go down.
+ */
+export function deletedOnShutdown(ctx: CommandContext, lease: Lease): boolean {
+	const r = lease.resource;
+	if (r.kind !== "device" || r.platform !== "ios" || !ephemeralEnabled(ctx.env)) return false;
+	return deleteAfterShutdown(
+		ctx
+			.store()
+			.listDevices("ios")
+			.find((d) => d.id === r.id)
+	);
+}
+
 /** {@link keepRunningReason} as release's note. */
 function keepRunningNote(
 	ctx: CommandContext,

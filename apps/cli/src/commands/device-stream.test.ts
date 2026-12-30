@@ -433,6 +433,23 @@ describe("warden __device-stream: the relay", () => {
 		expect(await streamed(true)).toEqual([]);
 	});
 
+	test("says up front that Shut down would delete an ephemeral sim, and nothing with WARDEN_EPHEMERAL=0", async () => {
+		const streamed = async (ephemeral: string | undefined) => {
+			const ctx = context();
+			ctx.env.WARDEN_EPHEMERAL = ephemeral;
+			ctx.db.recordDevice({ platform: "ios", id: "SIM-1", name: "warden-iphone-1" }, 0);
+			ctx.argv = ["--lease", leaseFor(ctx).id];
+			const w = wire();
+			const run = createDeviceStreamCommand(w.deps).run(ctx);
+			await Bun.sleep(20);
+			w.stdin.end();
+			expect(await run).toBe(0);
+			return lines(w.stdout).filter((l) => l.t === "shutdown-deletes" || l.t === "stays-running");
+		};
+		expect(await streamed(undefined)).toEqual([{ t: "shutdown-deletes" }]);
+		expect(await streamed("0")).toEqual([]);
+	});
+
 	test("once the lease is released the stream ends with a LEASE error line, exit 2, and takes no more input", async () => {
 		const ctx = context();
 		let now = Date.now();

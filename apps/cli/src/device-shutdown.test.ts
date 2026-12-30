@@ -6,7 +6,7 @@ import { activeConditions, recordCondition } from "@delacour/warden-core/conditi
 import type { Exec } from "@delacour/warden-core/exec";
 import { leaseEnding } from "@delacour/warden-core/lease-ending";
 import type { Lease, Owner } from "@delacour/warden-core/types";
-import { keepRunningReason, shutdownReleasedDevices } from "./device-shutdown";
+import { deletedOnShutdown, keepRunningReason, shutdownReleasedDevices } from "./device-shutdown";
 import { fakeSimctl } from "./simctl.testing";
 import { type TestContext, testContext } from "./testing";
 
@@ -249,6 +249,19 @@ describe("shutdownReleasedDevices: ephemeral sims", () => {
 		const v = verbs(calls);
 		expect(v.indexOf("delete W")).toBeGreaterThan(v.indexOf("shutdown W"));
 		expect(ctx.db.listDevices("ios")).toEqual([]);
+	});
+
+	test("deletedOnShutdown says beforehand what the shutdown then deletes, and nothing it keeps", () => {
+		ctx = testContext([], { exec: fakeSimctl([], []) });
+		sim(ctx, "W");
+		sim(ctx, "Q", { quarantined: true });
+		const w = lease(ctx, "W");
+		expect(deletedOnShutdown(ctx, w)).toBe(true);
+		expect(deletedOnShutdown(ctx, lease(ctx, "Q"))).toBe(false);
+		expect(deletedOnShutdown(ctx, lease(ctx, "MINE", true))).toBe(false);
+		expect(deletedOnShutdown(ctx, physicalLease(ctx, "P1"))).toBe(false);
+		ctx.env = { ...ctx.env, WARDEN_EPHEMERAL: "0" };
+		expect(deletedOnShutdown(ctx, w)).toBe(false);
 	});
 
 	test("WARDEN_EPHEMERAL=0 keeps the sim for the pool", async () => {

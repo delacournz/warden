@@ -11,7 +11,7 @@ import type { ConditionsDeps } from "../agent-ui/conditions-types";
 import type { UiDevice } from "../agent-ui/device";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
-import { keepRunningReason } from "../device-shutdown";
+import { deletedOnShutdown, keepRunningReason } from "../device-shutdown";
 import { isTailnetIp, STREAM_TAILNET_ENV } from "../hosts/tailscale";
 import { type IceMode, type ResolvedIce, resolveIce, type StreamIceMode } from "../stream/ice";
 import {
@@ -429,11 +429,13 @@ function leaseGuard(lease: LeaseWatch | undefined, stop: () => void, everyMs: nu
 	return { stillHeld, dispose: () => clearInterval(timer) };
 }
 
-/** Tells the viewer's close prompt when shutting the device down on release would leave it on, and why. */
-function sayIfStaysRunning(ctx: CommandContext, leaseId: string, line: (message: object) => void): void {
+/** Tells the viewer's close prompt when shutting the device down would leave it on, and why, or delete it. */
+function sayWhatShutDownDoes(ctx: CommandContext, leaseId: string, line: (message: object) => void): void {
 	const lease = ctx.store().getLease(leaseId);
-	const reason = lease && keepRunningReason(ctx, lease);
+	if (lease === undefined) return;
+	const reason = keepRunningReason(ctx, lease);
 	if (reason !== undefined) line({ t: "stays-running", reason });
+	else if (deletedOnShutdown(ctx, lease)) line({ t: "shutdown-deletes" });
 }
 
 async function relay(
@@ -473,7 +475,7 @@ async function relay(
 	const { liveInput, touchScreenOf } = await import("../stream/input");
 	const { relayStream } = await import("../stream/relay");
 	const { tailnetOnly } = await import("../stream/tailnet-only");
-	sayIfStaysRunning(ctx, run.leaseId, line);
+	sayWhatShutDownDoes(ctx, run.leaseId, line);
 	const health = await run.driver.health();
 	const screen = health.success
 		? touchScreenOf(run.device.platform, health.data.screen)
@@ -554,7 +556,8 @@ async function relay(
  * answers with the native-resolution PNG as `{"t":"screenshot","id","seq","last","data"}` base64 lines) and
  * `keyframe-request` (also sent to the encoder). It adds one `{"t":"screen","platform","width","height"}` line (device
  * points) once the device answers, and `{"t":"stays-running","reason"}` when shutting the device down on release would
- * leave it on (`keepRunningReason`), for the viewer's close prompt. `--ice-servers-stdin`: the first stdin line is `{"t":"config","iceServers":[…]}`,
+ * leave it on (`keepRunningReason`), or `{"t":"shutdown-deletes"}` when it would also delete it (`deletedOnShutdown`), for
+ * the viewer's close prompt. `--ice-servers-stdin`: the first stdin line is `{"t":"config","iceServers":[…]}`,
  * so BYO TURN credentials never reach argv. Run by `warden view` (`viewer/view-live.ts`): here for a local lease, on
  * the host over `ssh` for a host lease. A refusal is one `{"t":"error","code"}` line. The caller's own lease is checked
  * again every second and before each input frame: once it is released, expired or another owner's the stream stops

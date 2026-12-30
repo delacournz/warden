@@ -729,6 +729,13 @@ describe("warden view: the close prompt's answer, the same for a lease here and 
 		expect(h.ctx.stderr.join("\n")).toContain(`released ${h.local.id}; shut down iPhone 17`);
 	});
 
+	test("Shut down of a sim warden created says it was deleted too", async () => {
+		const h = local([], "shutdown");
+		h.ctx.db.recordDevice({ platform: "ios", id: "UDID-L", name: "iPhone 17" }, 0);
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.ctx.stderr.join("\n")).toContain("shut down iPhone 17 and deleted it (ephemeral)");
+	});
+
 	test("Shut down on a lease another session holds does the same: the person at the window asked for it", async () => {
 		const h = local([], "shutdown", { owner: OTHER });
 		expect(await h.cmd.run(h.ctx)).toBe(0);

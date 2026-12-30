@@ -1,7 +1,7 @@
 import { Button } from "@delacournz/apogee/button";
 import { Power } from "@phosphor-icons/react";
 import { useEffect, useRef } from "react";
-import { type CloseCopy, closeCopy } from "./close-copy.ts";
+import { type CloseCopy, closeCopy, type OnShutDown } from "./close-copy.ts";
 import { EndingDevice } from "./stream-state.tsx";
 
 /** Where closing is: the prompt is up, Keep running is closing the window, or Shut down is stopping the device. */
@@ -69,14 +69,14 @@ export function ClosePrompt({ copy, busy, onKeep, onShutDown, onCancel }: CloseP
 
 type CloseOverlayProps = Omit<ClosePromptProps, "busy" | "copy"> & {
 	closing: Closing | null;
-	/** why warden would leave the device on, or null */
-	staysRunning: string | null;
+	/** what Shut down would do to the device */
+	effect: OnShutDown;
 };
 
 /** The close prompt while asking (disabled while Keep running closes), then the shutting-down screen. */
-export function CloseOverlay({ closing, staysRunning, ...handlers }: CloseOverlayProps) {
+export function CloseOverlay({ closing, effect, ...handlers }: CloseOverlayProps) {
 	if (closing === null) return null;
-	const copy = closeCopy(staysRunning);
+	const copy = closeCopy(effect);
 	if (closing === "shutting-down") return <EndingDevice {...copy.busy} />;
 	return <ClosePrompt copy={copy} busy={closing === "keeping"} {...handlers} />;
 }
