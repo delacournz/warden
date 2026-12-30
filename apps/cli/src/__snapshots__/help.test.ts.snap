@@ -2190,6 +2190,9 @@ Commands:
   service                   on the runner Mac: the uplink LaunchAgent
   auto-update [action]      on the runner Mac: whether it may update warden by
                             itself; off here beats the web app's setting
+  logs                      on the host: commands other machines ran here, the
+                            uplink's status and lease events, by time (--follow
+                            to tail)
   setup <name>              install this warden on the host (no sudo), fetch its
                             helper, grant this laptop's key
   doctor [name]             check a host: reachable, key accepted, same warden
@@ -2376,6 +2379,20 @@ Arguments:
 Options:
   --json      machine-readable output
   -h, --help  display help for command
+
+$ warden host logs --help
+Usage: warden host logs [options]
+
+on the host: commands other machines ran here, the uplink's status and lease
+events, by time (--follow to tail)
+
+Options:
+  --since <duration>  start this long ago, e.g. 1h (default: 24h; with --follow:
+                      new only)
+  --follow            keep printing new entries (polls every 1 s) until Ctrl-C;
+                      with --json, NDJSON
+  --json              machine-readable output
+  -h, --help          display help for command
 
 $ warden host setup --help
 Usage: warden host setup [options] <name>

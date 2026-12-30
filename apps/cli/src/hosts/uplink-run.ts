@@ -8,6 +8,7 @@ import type { CommandContext } from "../context";
 import { releaseExpiredElsewhere } from "../far-release";
 import { note, plural, reportError } from "../output";
 import { currentBuild } from "../update/build-info";
+import { appendActivity, servedCommand } from "./activity-log";
 import { readEnrollment, validateRelayUrl } from "./enroll-store";
 import { createMeasurer } from "./measure";
 import { saveDirectState, saveMeasured, savePolicy, saveStatSent } from "./policy";
@@ -20,6 +21,17 @@ import { runUplink, type UplinkOptions, type UplinkOutcome } from "./uplink";
 export type UplinkFlags = { tokenFile?: string; preflight?: true };
 
 const SCOPE = "host uplink";
+
+/** Keep a status line, with its time, for `warden host logs`. */
+function record(ctx: CommandContext, text: string): void {
+	appendActivity(ctx.env, { kind: "uplink", at: ctx.now(), text });
+}
+
+/** A status line on stderr (the service's log) and in `warden host logs`. */
+function say(ctx: CommandContext, line: string): void {
+	note(ctx, `${SCOPE}: ${line}`);
+	record(ctx, line);
+}
 
 /** The host credential from its file (never a flag value or env: argv and env are readable by other processes). */
 export function hostToken(tokenFile: string): Result<string> {
@@ -78,7 +90,7 @@ export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
  */
 export function clearEarlierBoots(ctx: CommandContext): number {
 	const cleared = ctx.store().reclaimEarlierBoots(ctx.now()).length;
-	note(ctx, `${SCOPE}: cleared ${plural(cleared, "lease")} from before this machine restarted`);
+	say(ctx, `cleared ${plural(cleared, "lease")} from before this machine restarted`);
 	return cleared;
 }
 
@@ -88,9 +100,9 @@ export function clearEarlierBoots(ctx: CommandContext): number {
  */
 async function releaseElsewhereInBackground(ctx: CommandContext): Promise<void> {
 	try {
-		for (const line of await releaseExpiredElsewhere(ctx)) note(ctx, `${SCOPE}: ${line}`);
+		for (const line of await releaseExpiredElsewhere(ctx)) say(ctx, line);
 	} catch (e) {
-		note(ctx, `${SCOPE}: releasing expired leases elsewhere failed: ${e instanceof Error ? e.message : String(e)}`);
+		say(ctx, `releasing expired leases elsewhere failed: ${e instanceof Error ? e.message : String(e)}`);
 	}
 }
 
@@ -112,6 +124,7 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	if (!target.success) {
 		// exit 0: a restart cannot fix a missing enrollment or credential, so the LaunchAgent (SuccessfulExit false) stops here
 		reportError(ctx, SCOPE, `not starting: ${target.error}`);
+		record(ctx, `not starting: ${target.error}`);
 		return 0;
 	}
 	clearEarlierBoots(ctx);
@@ -133,14 +146,14 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	const { WARDEN_HOST_TOKEN: _, [STREAM_TAILNET_ENV]: __, ...env } = ctx.env;
 	const port = directPort(ctx.env);
 	if (port === undefined) {
-		note(ctx, `${SCOPE}: ${DIRECT_PORT_ENV} is not a port from 1024 to 65535: using ${DIRECT_PORT}`);
+		say(ctx, `${DIRECT_PORT_ENV} is not a port from 1024 to 65535: using ${DIRECT_PORT}`);
 	}
 	const options: UplinkOptions = {
 		...target.data,
 		env,
 		hello: { version: currentBuild().version, os: process.platform, arch: process.arch },
 		// one source for every redial: a link that drops mid-read still has figures to send when it is back
-		stat: steadyStat(statSource(ctx), { now: ctx.now, log: (line) => note(ctx, `${SCOPE}: ${line}`) }),
+		stat: steadyStat(statSource(ctx), { now: ctx.now, log: (line) => say(ctx, line) }),
 		onStatSent: () => saveStatSent(ctx.store(), ctx.now()),
 		onPolicy: (policy) => savePolicy(ctx.store(), policy),
 		direct: {
@@ -150,7 +163,8 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 		},
 		updater,
 		signal: stop.signal,
-		log: (line) => note(ctx, `${SCOPE}: ${line}`),
+		log: (line) => say(ctx, line),
+		onRefused: (owner, cmd, reason) => appendActivity(ctx.env, servedCommand(ctx.now(), owner, cmd, reason)),
 	};
 	try {
 		const outcome = await runUplink(options);
@@ -159,6 +173,7 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 		await updater.settled();
 		if (restarting && outcome.kind === "stopped") return RESTART_EXIT;
 		if (blamesVersion(outcome) && (await updater.refused())) return RESTART_EXIT;
+		// `runUplink` already logged it, so `warden host logs` has it
 		if (outcome.kind !== "stopped") reportError(ctx, SCOPE, outcome.message);
 		return 0;
 	} finally {

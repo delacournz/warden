@@ -5,7 +5,9 @@ import { putHost } from "@delacour/warden-core/hosts/registry";
 import { Store } from "@delacour/warden-core/store";
 import type { Owner, Resource } from "@delacour/warden-core/types";
 import { type TestContext, testContext } from "../testing";
+import { readActivity } from "./activity-log";
 import { saveEnrollment, uplinkTokenPath } from "./enroll-store";
+import { encodeControl, RELAY_CLOSE } from "./relay-protocol";
 import { clearEarlierBoots, hostToken, uplinkHost, uplinkTarget } from "./uplink-run";
 
 const ctxs: TestContext[] = [];
@@ -87,6 +89,9 @@ describe("uplinkHost", () => {
 		expect(lines).toHaveLength(1);
 		expect(lines[0]).toContain("not starting");
 		expect(lines[0]).toContain("warden host enroll");
+		expect(readActivity(c.env).entries).toMatchObject([
+			{ kind: "uplink", text: expect.stringContaining("not starting") },
+		]);
 	});
 
 	test("an unreadable or empty credential: exit 0 with one line, the credential never printed", async () => {
@@ -103,6 +108,38 @@ describe("uplinkHost", () => {
 			expect(lines[0]).toContain("not starting");
 			// enroll refuses while the old enrollment is here: unenroll first
 			expect(lines[0]).toContain("warden host unenroll, then warden host enroll");
+		}
+	});
+
+	test.each([
+		{
+			name: "a revoked credential",
+			end: (ws: Bun.ServerWebSocket) => ws.close(RELAY_CLOSE.tokenRevoked),
+			text: `uplink closed for good (${RELAY_CLOSE.tokenRevoked})`,
+		},
+		{
+			name: "a relay that is too old",
+			end: (ws: Bun.ServerWebSocket) => {
+				ws.send(encodeControl({ t: "hello", proto: 1, version: "0", os: "linux", arch: "x64", caps: [] }));
+			},
+			text: "the relay speaks protocol 1",
+		},
+	])("$name ends the uplink: the reason is in host logs once", async ({ end, text }) => {
+		const c = ctx();
+		const relay = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch: (req, server) => (server.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+			websocket: { open: end, message: () => undefined },
+		});
+		try {
+			enroll(c, `ws://127.0.0.1:${relay.port}`);
+			expect(await uplinkHost(c, {})).toBe(0);
+			const lines = readActivity(c.env).entries.flatMap((e) => (e.kind === "uplink" ? [e.text] : []));
+			expect(lines.filter((l) => l.includes(text))).toHaveLength(1);
+			expect(lines.at(-1)).toContain(text);
+		} finally {
+			relay.stop(true);
 		}
 	});
 });

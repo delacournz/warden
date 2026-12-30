@@ -195,6 +195,8 @@ export type ChannelTableOptions = {
 	poll?: Sleep;
 	/** why nothing may start now, whoever asks (this warden is being replaced); undefined = go ahead */
 	closed?: () => string | undefined;
+	/** a command was refused here, before any `__host-serve` ran: who asked (as the relay said) and why */
+	onRefused?: (owner: RelayOwner | undefined, cmd: readonly string[], reason: string) => void;
 	/** a command started; `word` as {@link commandWord} */
 	onStart?: (word: string) => void;
 };
@@ -283,18 +285,24 @@ export function createChannelTable(o: ChannelTableOptions): ChannelTable {
 		return channel;
 	};
 
+	const refusal: ChannelTable["refusal"] = (owner, cmd) => {
+		const problem = openProblem(cmd, owner, o.organizationId);
+		if (problem !== undefined) return problem;
+		const closed = o.closed?.();
+		if (closed !== undefined) return closed;
+		if (live.size >= RELAY_LIMITS.maxChannelsPerHost) {
+			return "refused: this runner has no free channel now, try again shortly";
+		}
+		const mine = [...live].filter((c) => c.user === owner?.user).length;
+		if (mine < RELAY_LIMITS.maxChannelsPerUser) return undefined;
+		return `refused: you have ${RELAY_LIMITS.maxChannelsPerUser} channels open on this runner already`;
+	};
+
 	return {
 		refusal: (owner, cmd) => {
-			const problem = openProblem(cmd, owner, o.organizationId);
-			if (problem !== undefined) return problem;
-			const closed = o.closed?.();
-			if (closed !== undefined) return closed;
-			if (live.size >= RELAY_LIMITS.maxChannelsPerHost) {
-				return "refused: this runner has no free channel now, try again shortly";
-			}
-			const mine = [...live].filter((c) => c.user === owner?.user).length;
-			if (mine < RELAY_LIMITS.maxChannelsPerUser) return undefined;
-			return `refused: you have ${RELAY_LIMITS.maxChannelsPerUser} channels open on this runner already`;
+			const reason = refusal(owner, cmd);
+			if (reason !== undefined) o.onRefused?.(owner, cmd, reason);
+			return reason;
 		},
 		start,
 		commands: () => ({ claims: claims.size, others: live.size - claims.size }),

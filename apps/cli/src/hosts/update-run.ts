@@ -11,6 +11,7 @@ import { emit, note, reportError } from "../output";
 import { currentBuild } from "../update/build-info";
 import { type Fetch, npmRegistry } from "../update/npm-registry";
 import { detectSelfInstall, installVersion, newestForChannel, type SelfInstall } from "../update/self-update";
+import { appendActivity } from "./activity-log";
 import { type AutoUpdater, createAutoUpdater } from "./auto-update";
 import { readEnrollment, validateRelayUrl } from "./enroll-store";
 import { isRelayOwner, POLICY_META } from "./policy";
@@ -102,7 +103,11 @@ export function uplinkUpdater(ctx: CommandContext, o: { relayUrl: string; restar
 		hold: (until) => setUpdateHold(store, until),
 		relayUp: () => answers(o.relayUrl),
 		restart: o.restart,
-		log: (line) => note(ctx, `${SCOPE}: ${sanitizeLine(line)}`),
+		log: (line) => {
+			const text = sanitizeLine(line);
+			note(ctx, `${SCOPE}: ${text}`);
+			appendActivity(ctx.env, { kind: "uplink", at: ctx.now(), text });
+		},
 	});
 }
 
