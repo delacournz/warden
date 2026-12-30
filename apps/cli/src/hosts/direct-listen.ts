@@ -414,7 +414,7 @@ export function createDirect(o: DirectDeps): Direct {
 			}
 			if (frame.t !== "direct-deny" && frame.t !== "direct-end") return;
 			const dial = dials.get(frame.id);
-			if (dial !== undefined) fail(dial, frame.code);
+			if (dial !== undefined) fail(dial, frame.code, frame.t === "direct-deny" ? frame.message : undefined);
 		},
 		close: () => {
 			closed = true;
