@@ -284,6 +284,34 @@ describe("warden host enroll", () => {
 		expect(readEnrollment(ctx)).toBeUndefined();
 	});
 
+	test.each([
+		{ billingUrl: "https://app.test/billing", link: true },
+		{ billingUrl: "javascript:alert(1)", link: false },
+		{ billingUrl: undefined, link: false },
+	])(
+		"no paid plan (HTTP 402, billing page $billingUrl): the code still works, so no new one is asked for",
+		async (o) => {
+			const ctx = context(["enroll", "--api", API], {
+				stdin: CODE,
+				fetch: fakeApi(402, {
+					success: false,
+					error: "Self-hosted runners need a Pro or Team plan",
+					code: "PLAN_REQUIRED",
+					billingUrl: o.billingUrl,
+				}),
+			});
+			expect(await run(ctx)).toBe(1);
+			const all = printed(ctx);
+			expect(all).toContain("HTTP 402: Self-hosted runners need a Pro or Team plan");
+			expect(all).toContain("The code was not used");
+			expect(all).not.toContain("single-use");
+			expect(all).not.toContain("new one");
+			expect(all).not.toContain(CODE);
+			expect(all.includes(`at ${o.billingUrl}`)).toBe(o.link);
+			expect(readEnrollment(ctx)).toBeUndefined();
+		}
+	);
+
 	test("a refusal carries the API's own reason, names the API asked and says how to ask another", async () => {
 		const ctx = context(["enroll", "--api", API], {
 			stdin: CODE,

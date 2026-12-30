@@ -210,14 +210,27 @@ function serverMessage(body: unknown, secrets: readonly string[]): string {
 
 /** Why a code was not traded for a credential. No text here holds the code. */
 export type EnrollFailure =
-	/** `detail`: the API's own words, `: <text>` or empty */
-	| { kind: "http"; status: number; detail: string }
+	/** `detail`: the API's own words, `: <text>` or empty. `billingUrl`: where to pick a plan, on a 402 */
+	| { kind: "http"; status: number; detail: string; billingUrl?: string }
 	/** `unsent`: the request never left, so the code is certainly unspent */
 	| { kind: "unreachable"; why: string; unsent: boolean }
 	/** answered 200 with something unusable: the code is spent */
 	| { kind: "bad-reply"; why: string };
 
-function httpError(status: number, api: string, detail: string): string {
+/** The https page a refusal says to pay on. */
+function billingPage(body: unknown): string | undefined {
+	const url: unknown = typeof body === "object" && body !== null ? Reflect.get(body, "billingUrl") : undefined;
+	return typeof url === "string" && URL.canParse(url) && new URL(url).protocol === "https:" ? url : undefined;
+}
+
+type HttpFailure = Extract<EnrollFailure, { kind: "http" }>;
+
+function httpError(api: string, { status, detail, billingUrl }: HttpFailure): string {
+	// the API checks the plan before it uses the code
+	if (status === 402) {
+		const where = billingUrl === undefined ? "" : ` at ${billingUrl}`;
+		return `warden-api at ${api} did not enroll this Mac (HTTP 402${detail}). The code was not used: pick a plan${where}, then enroll with the same code (it lasts 15 minutes from when it was made)`;
+	}
 	if (status === 501) return `warden-api at ${api} does not support host enrollment yet (HTTP 501)`;
 	if (status === 429)
 		return `warden-api is limiting enrollment attempts (HTTP 429${detail}): wait a minute and try again`;
@@ -231,7 +244,7 @@ function httpError(status: number, api: string, detail: string): string {
 function describeEnrollFailure(api: string, failure: EnrollFailure): string {
 	switch (failure.kind) {
 		case "http":
-			return httpError(failure.status, api, failure.detail);
+			return httpError(api, failure);
 		case "unreachable": {
 			const spent = failure.unsent ? "" : `. The code may be spent: if it is refused next time, ${START_OVER}`;
 			return `cannot reach warden-api at ${api}: ${failure.why}${spent}`;
@@ -299,7 +312,9 @@ async function requestEnroll(ctx: CommandContext, api: string, code: string): As
 	if (!sent.success) return sent;
 	const answer = sent.data;
 	if (!answer.ok) {
-		return failed({ kind: "http", status: answer.status, detail: serverMessage(answer.body, [code]) });
+		const billingUrl = billingPage(answer.body);
+		const detail = serverMessage(answer.body, [code]);
+		return failed({ kind: "http", status: answer.status, detail, ...(billingUrl !== undefined ? { billingUrl } : {}) });
 	}
 	let json: unknown;
 	try {
