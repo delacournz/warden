@@ -70,6 +70,8 @@ export const FIRST_CONNECT_TIMEOUT_MS = 15_000;
 export const START_TIMEOUT_MS = 60_000;
 /** A closed stream gets this long to exit before it is killed. */
 const STREAM_GRACE_MS = 3_000;
+/** An exited stream's stdout gets this long to be read to the end, in case something else holds the pipe open. */
+const STDOUT_DRAIN_MS = 1_000;
 
 /**
  * What the viewer's exit means. Only `closed: window` is the user closing it: exit 0 also covers a view taken over by
@@ -121,7 +123,7 @@ export const bunSpawnStream: SpawnStream = (argv, env) => {
 		}
 		if (rest) each(rest);
 	};
-	void read(proc.stdout, (line) => {
+	const drained = read(proc.stdout, (line) => {
 		for (const listener of listeners) listener(line);
 	}).catch(() => undefined);
 	void read(proc.stderr, (line) => {
@@ -146,7 +148,11 @@ export const bunSpawnStream: SpawnStream = (argv, env) => {
 		},
 		onLine: (listener) => void listeners.push(listener),
 		stderrTail: () => tail.join(" | "),
-		exited: proc.exited,
+		// the stream prints why it ends (`LEASE`) and exits at once: read that line before the exit is reported
+		exited: proc.exited.then(async (code) => {
+			await Promise.race([drained, Bun.sleep(STDOUT_DRAIN_MS)]);
+			return code;
+		}),
 		kill: () => proc.kill(),
 	};
 };

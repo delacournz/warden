@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { type TestContext, testContext } from "../testing";
 import { fakeViewer } from "./launch.testing";
-import { runWardenSession, type SpawnStream, type WardenSessionInput } from "./warden-session";
+import { bunSpawnStream, runWardenSession, type SpawnStream, type WardenSessionInput } from "./warden-session";
 
 let ctx: TestContext | undefined;
 afterEach(() => {
@@ -263,5 +263,15 @@ describe("runWardenSession", () => {
 		b.stream.say({ t: "state", state: "connected" });
 		b.endLease();
 		expect((await run2).kind).toBe("lease_gone");
+	});
+});
+
+describe("bunSpawnStream", () => {
+	test("reports the exit only once the last line was read (a LEASE line right before it decides the view's end)", async () => {
+		const seen: string[] = [];
+		const proc = bunSpawnStream(["/bin/sh", "-c", "(sleep 0.2; echo last) & exit 2"], { PATH: "/usr/bin:/bin" });
+		proc.onLine((line) => seen.push(line));
+		expect(await proc.exited).toBe(2);
+		expect(seen).toEqual(["last"]);
 	});
 });

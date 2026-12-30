@@ -1,3 +1,4 @@
+import { leaseEnding } from "@delacour/warden-core/lease-ending";
 import { type DeviceResource, type Lease, sameOwner } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
@@ -38,12 +39,12 @@ export function pickViewLease(ctx: CommandContext, arg: string | undefined): Vie
 }
 
 /**
- * False once `lease` is gone; beats it while it lives only when it is the caller's. A lease viewed by id from another
+ * False once `lease` is gone or its device is being shut down for its release; beats it while it lives only when it is the caller's. A lease viewed by id from another
  * terminal (any owner on this Mac may be viewed) lives on its owner's terms, never kept alive by a view.
  */
 export function leaseAliveBeat(ctx: CommandContext, lease: ViewLease): boolean {
 	const row = ctx.store().getLease(lease.id);
-	if (row === undefined || row.endedByReboot) return false;
+	if (row === undefined || row.endedByReboot || leaseEnding(ctx.store(), lease.id, ctx.now())) return false;
 	if (sameOwner(row.owner, resolveOwner(ctx))) ctx.store().heartbeat([lease.id], ctx.now());
 	return true;
 }

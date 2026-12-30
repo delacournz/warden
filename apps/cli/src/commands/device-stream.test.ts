@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
+import { markLeaseEnding } from "@delacour/warden-core/lease-ending";
 import type { Owner } from "@delacour/warden-core/types";
 import { el, fakeDriver, snapshotOf } from "@delacour/warden-e2e/driver/driver.testing";
 import type { Driver, DriverResult } from "@delacour/warden-e2e/driver/driver.types";
@@ -60,6 +61,7 @@ function wire(script: string[] = []) {
 	const ops: string[] = [];
 	const spawned: Spawned[] = [];
 	const touches: string[] = [];
+	let kill: (code: number) => void = () => undefined;
 	const driver: Driver & LiveTouch = Object.assign(
 		fakeDriver({
 			screens: [snapshotOf([el("button", { id: "go" })], { platform: "ios" })],
@@ -106,6 +108,10 @@ function wire(script: string[] = []) {
 			const exited = new Promise<number>((r) => {
 				resolve = r;
 			});
+			kill = (code) => {
+				out.end();
+				resolve(code);
+			};
 			for (const line of script) out.push(`${line}\n`);
 			const proc: PublisherProcess = {
 				stdin: {
@@ -125,7 +131,7 @@ function wire(script: string[] = []) {
 		write: (bytes) => stdout.push(dec.decode(bytes)),
 		config: async () => undefined,
 	};
-	return { deps, stdin, stdout, ops, spawned, touches, driver };
+	return { deps, stdin, stdout, ops, spawned, touches, driver, kill: (code: number) => kill(code) };
 }
 
 const lines = (out: string[]) =>
@@ -425,6 +431,30 @@ describe("warden __device-stream: the relay", () => {
 		expect(w.ops).toContain("stop");
 		expect(w.ops.at(-1)).toBe("close-client");
 		w.stdin.end();
+	});
+
+	test("a stream that dies while its lease is being released says LEASE, before the lease row is gone", async () => {
+		const ctx = context();
+		const lease = leaseFor(ctx);
+		ctx.argv = ["--lease", lease.id];
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		for (let i = 0; i < 200 && w.spawned.length === 0; i++) await Bun.sleep(5);
+		markLeaseEnding(ctx.db, lease.id, ctx.now());
+		w.kill(1);
+		expect(await run).toBe(2);
+		expect(lines(w.stdout).at(-1)).toMatchObject({ t: "error", code: "LEASE" });
+	});
+
+	test("a stream that dies while its lease lives on is not a LEASE end", async () => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire(['{"t":"offer","sdp":"v=0"}']);
+		const run = createDeviceStreamCommand(w.deps).run(ctx);
+		for (let i = 0; i < 200 && w.spawned.length === 0; i++) await Bun.sleep(5);
+		w.kill(1);
+		expect(await run).toBe(1);
+		expect(lines(w.stdout).some((l) => l.code === "LEASE")).toBe(false);
 	});
 
 	test("the lease warden view picked is streamed until the view ends, whatever becomes of the lease", async () => {

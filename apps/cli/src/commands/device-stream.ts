@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
+import { leaseEnding } from "@delacour/warden-core/lease-ending";
 import { wardenHome } from "@delacour/warden-core/store";
 import { isPhysicalIosId } from "@delacour/warden-core/types";
 import type { Driver, DriverError, DriverResult } from "@delacour/warden-e2e/driver/driver.types";
@@ -275,6 +276,13 @@ async function withStopSignals(driver: Driver, use: (signal: AbortSignal) => Pro
 	}
 }
 
+/** Why device lease `id` is gone, no longer the caller's, or being released; undefined while it lives on. */
+function leaseLost(ctx: CommandContext, id: string): string | undefined {
+	const device = leasedDevice(ctx, id);
+	if (!device.success) return device.error;
+	return leaseEnding(ctx.store(), id, ctx.now()) ? `lease ${id} is being released` : undefined;
+}
+
 /** How long a full device is waited on, and how often it is asked. */
 const PLACE_WAIT_MS = 5_000;
 const PLACE_POLL_MS = 250;
@@ -337,7 +345,7 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 		return await withStopSignals(driver.data, (signal) =>
 			withStream(ctx, deps, {
 				// the lease `warden view` picked on this machine is another owner's by design: the view's to end
-				...(viewPicked(ctx, lease) ? {} : { lease: leaseWatch(ctx, lease) }),
+				...(viewPicked(ctx, lease) ? {} : { lease: leaseWatch(ctx, lease), leaseLost: () => leaseLost(ctx, lease) }),
 				device: device.data,
 				driver: driver.data,
 				publisher: publisher.data.path,
@@ -437,6 +445,8 @@ async function relay(
 		watch: boolean;
 		/** the caller's lease, checked again as the stream runs; absent = not checked */
 		lease?: LeaseWatch;
+		/** why that lease is no longer the caller's, or is about to end; read from the store each time */
+		leaseLost?: () => string | undefined;
 		/** aborted by a {@link STOP_SIGNALS} signal */
 		signal: AbortSignal;
 	}
@@ -516,7 +526,8 @@ async function relay(
 			log,
 			signal: abort.signal,
 		});
-		const lost = run.lease?.lost();
+		// asked afresh: a release stops the device, and so this stream, before it ends the lease
+		const lost = run.leaseLost?.();
 		return lost === undefined ? code : run.fail("LEASE", `${lost}: the stream is closed`, EXIT_REFUSED);
 	} finally {
 		guard.dispose();
