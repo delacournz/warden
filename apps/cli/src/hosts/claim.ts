@@ -394,7 +394,7 @@ function hostResource(host: HostRecord, r: RemoteClaimed): HostDeviceResource {
 
 /**
  * Record each remote lease here as a `host-device` lease. One already recorded for this owner (a repeat claim with
- * the same idempotency key) is handed back as is; one recorded for another owner fails the whole claim, and nothing
+ * the same idempotency key) is renewed and handed back; one recorded for another owner fails the whole claim, and nothing
  * is recorded (the caller then releases the remote leases it just took).
  */
 function recordClaimed(
@@ -414,7 +414,13 @@ function recordClaimed(
 			if (existing.resource.kind !== "host-device" || !sameOwner(existing.owner, input.owner)) {
 				throw new Error(`${host.name}: remote lease ${r.leaseId} is already recorded here for another owner`);
 			}
-			return { lease: { ...existing, resource: existing.resource }, action: r.action, existing: true };
+			// renewed as a local repeat claim is: handed back expired, it would be released there right after
+			store.heartbeat([existing.id], now);
+			return {
+				lease: { ...existing, heartbeatAt: now, resource: existing.resource },
+				action: r.action,
+				existing: true,
+			};
 		}
 		const lease = store.insertLease(
 			{

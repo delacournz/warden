@@ -5,6 +5,7 @@ import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import type { Owner } from "@delacour/warden-core/types";
 import { uiDir } from "../agent-ui/paths";
 import { readState, updateState } from "../agent-ui/state";
+import { releaseExpiredElsewhere } from "../far-release";
 import { INTERRUPTED } from "../lease-session";
 import { type TestContext, testContext } from "../testing";
 import { claimOnHost, heartbeatHostLeases, hostClaimArgs, hostLeases, releaseHostLeases, remoteTtl } from "./claim";
@@ -152,6 +153,22 @@ describe("claimOnHost", () => {
 		if (!first.success || !again.success) throw new Error("claim failed");
 		expect(again.data.claimed.map((c) => c.lease.id)).toEqual(first.data.claimed.map((c) => c.lease.id));
 		expect(hostLeases(ctx.db.listLeases())).toHaveLength(1);
+	});
+
+	test("a repeat claim renews the lease it hands back, so one that had expired here is not released there", async () => {
+		const remotes: string[][] = [];
+		const ctx = context(() => ({ stdout: claimed() }), remotes);
+		let now = 1_000_000;
+		ctx.now = () => now;
+		const repeat = () => claimOnHost(ctx, { ...input, idempotencyKey: "same", remoteArgs: [] });
+		const first = await repeat();
+		now += input.ttlMs + 1;
+		const again = await repeat();
+		if (!(first.success && again.success)) throw new Error("claim failed");
+		expect(again.data.claimed[0]?.lease.heartbeatAt).toBe(now);
+		expect(await releaseExpiredElsewhere(ctx)).toEqual([]);
+		expect(remotes.map((r) => r[0])).toEqual(["claim", "claim"]);
+		expect(hostLeases(ctx.db.listLeases()).map((l) => l.id)).toEqual(first.data.claimed.map((c) => c.lease.id));
 	});
 
 	test("a new claim forgets the app `ui open` left on that device id, not the rest; a repeat claim keeps it", async () => {
