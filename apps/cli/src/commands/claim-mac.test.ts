@@ -205,6 +205,67 @@ describe("where an iOS claim ends up", () => {
 	});
 });
 
+describe("--no-wait", () => {
+	const startsNone = (s: ReturnType<typeof setup>) => {
+		expect(s.asked()).toEqual([]);
+		expect(s.slept).toEqual([]);
+		expect(s.server.calls.some((c) => c.path === "/v1/billing")).toBe(false);
+		expect(s.err()).not.toContain("billed per minute");
+	};
+
+	test("claims on a Mac that is online, without asking for one", async () => {
+		for (const flags of [["--host", "cloud"], ["--host", "auto"], ["--remote"]]) {
+			const s = setup(["ios", ...flags, "--json", "--no-wait"]);
+			s.server.hosts = [macRow("booting", 2), macRow("online")];
+			s.server.acquire = [macAcquired(202, "requested", 3)];
+			expect(await s.run()).toBe(0);
+			expect(s.dialled).toEqual(["h-warden-mac-1"]);
+			startsNone(s);
+		}
+	});
+
+	test.each([
+		["booting", "warden-mac-1 is still starting (booting) and --no-wait was given"],
+		["stopped", "no Warden Mac is online"],
+		["draining", "no Warden Mac is online"],
+	])("the only Mac is %s: fails at once and starts none", async (state, said) => {
+		for (const flags of [["--host", "cloud"], ["--host", "auto"], ["--remote"]]) {
+			const s = setup(["ios", ...flags, "--json", "--no-wait"]);
+			s.server.hosts = [macRow(state)];
+			s.server.acquire = [macAcquired(202, "requested")];
+			expect(await s.run()).toBe(7);
+			expect(s.failure()).toMatchObject({ code: "NO_CAPACITY", capacityReason: "no-runner" });
+			expect(s.failure().message).toContain(said);
+			expect(s.dialled).toEqual([]);
+			expect(s.server.devices.size).toBe(0);
+			expect(listHosts(s.ctx.db)).toEqual([]);
+			startsNone(s);
+		}
+	});
+
+	test("no Warden Mac listed at all: --host cloud fails, --remote leases a hosted simulator as before", async () => {
+		const cloud = setup(["ios", "--host", "cloud", "--json", "--no-wait"]);
+		cloud.server.acquire = [macAcquired(202, "requested")];
+		expect(await cloud.run()).toBe(7);
+		startsNone(cloud);
+		const remote = setup(["ios", "--remote", "--json", "--no-wait"]);
+		remote.server.readyAfterGets = 0;
+		remote.server.acquire = [macAcquired(202, "requested")];
+		await remote.run();
+		expect(remote.asked()).toEqual([]);
+		expect(remote.err()).toContain("using a hosted simulator");
+		expect(remote.server.calls.some((c) => c.method === "POST" && c.path === "/v1/devices")).toBe(true);
+	});
+
+	test("a Mac that turns the claim away is not replaced by starting one", async () => {
+		const s = setup(["ios", "--host", "cloud", "--json", "--no-wait"], { claim: () => relayRefuses() });
+		s.server.hosts = [macRow("online")];
+		s.server.acquire = [macAcquired(202, "requested", 2)];
+		expect(await s.run()).toBe(7);
+		startsNone(s);
+	});
+});
+
 describe("the free trial", () => {
 	test("asking for a Mac sends the hashed machine id as X-Warden-Machine, never the raw id", async () => {
 		const s = setup(["ios", "--remote", "--json"], { machine: true });
@@ -271,11 +332,10 @@ describe("while the Mac starts", () => {
 		expect(await said(macAcquired(202, "booting", 2), 2)).toBe(true);
 	});
 
-	test("waits its default, --wait or not at all (--no-wait), and leaves nothing behind", async () => {
+	test("waits its default or --wait, and leaves nothing behind", async () => {
 		for (const [flags, waited] of [
 			[[], MAC_WAIT_MS],
 			[["--wait", "12s"], 12_000],
-			[["--no-wait"], 0],
 		] as const) {
 			const s = setup(["ios", "--host", "cloud", "--json", ...flags]);
 			s.server.acquire = [macAcquired(202, "booting")];

@@ -61,7 +61,7 @@ warden e2e mobile --host auto             # a whole suite there
 On Linux and in WSL2 a plain `warden claim ios`, and `warden ui open --claim`, go there with no flag. On a Mac a plain `warden claim ios` always stays on that Mac.
 
 - **It is billed per minute while it runs.** The first claim that waits for a Mac to start says so once, with the price when the server gives one.
-- **A start takes a few minutes.** The claim shows each step (`requested`, `creating`, `booting`) and then claims. `--wait` caps it (default 10 minutes); `--no-wait` fails at once when no Mac is online. Claiming again waits for the same Mac. If the start fails, the claim says why.
+- **A start takes a few minutes.** The claim shows each step (`requested`, `creating`, `booting`) and then claims. `--wait` caps it (default 10 minutes); `--no-wait` claims only on a Mac that is already online and never starts one, so it fails at once when none is. (`--remote` leases a hosted simulator instead when your organization has no Warden Mac listed at all.) Claiming again waits for the same Mac. If the start fails, the claim says why.
 - **When every Mac is busy** and your organization is at its limit, the claim queues on one of them.
 - **A Mac that is about to stop takes no new claims.** `--host auto`, `--host cloud` and `--remote` then get another one, once, and wait for it. With `--host warden-mac-1` the claim exits 7 and suggests `--host auto`.
 - **No credit** ends the claim with `The organization has no credit` and the link to top up (`--json`: `credits_exhausted`, `billingUrl`).

@@ -8,11 +8,13 @@ import { cloudFailure } from "../remote/errors";
 import { machineDepsFor, machineHash } from "../remote/machine";
 import type { Authed } from "../remote/session";
 import { withSpinner } from "../spinner-context";
+import { pickOnlineMac } from "./cloud";
 
 /**
  * Warden Macs: hosted Macs an organization's members share, which warden's API starts when a claim needs one and stops
- * once nobody uses them. A claim always asks the API for one (`POST /v1/runners/acquire`), even when a running one is
- * listed: the API keeps the Mac it answers running until the claim is there, and starts another when all are full.
+ * once nobody uses them. A claim asks the API for one (`POST /v1/runners/acquire`), even when a running one is listed:
+ * the API keeps the Mac it answers running until the claim is there, and starts another when all are full. The one
+ * exception is `--no-wait`, which must start none (`onlineMac`).
  */
 
 /** How long a start is waited for when `--wait` / `--no-wait` don't say. The API gives up a start that fails, and says why. */
@@ -178,10 +180,9 @@ async function waitOnline(
 		if (seen.kind === "failed") return refuse("none", seen.why);
 		const left = deadline - ctx.now();
 		if (left <= 0) {
-			const how = waitMs === 0 ? "and --no-wait was given" : `after ${formatDuration(waitMs)}`;
 			return refuse(
 				"none",
-				`${host.name} is still starting (${seen.state}) ${how}: claim again to wait for the same Mac`
+				`${host.name} is still starting (${seen.state}) after ${formatDuration(waitMs)}: claim again to wait for the same Mac`
 			);
 		}
 		if (seen.state !== shown) {
@@ -216,12 +217,42 @@ async function acquireOnce(ctx: CommandContext, authed: Authed, waitMs: number):
 	});
 }
 
+const STARTING: readonly string[] = ["requested", "creating", "booting"];
+
+/**
+ * `--no-wait`: a Warden Mac that takes claims now, off the list. Asking the API for one could start, and bill, a Mac.
+ * With none listed at all, whether they are offered here is not known, so it counts as not offered.
+ */
+async function onlineMac(authed: Authed): Promise<Result<RelayHost, MacError>> {
+	const listed = await authed.api.listHosts();
+	if (!listed.success) {
+		return listed.error.kind === "unauthorized"
+			? acquireRefusal(listed.error)
+			: refuse("none", `your organization's runners: ${listed.error.message}`);
+	}
+	const online = pickOnlineMac(listed.data);
+	if (online !== undefined) return ok(online);
+	const macs = listed.data.filter((h) => h.provider === "managed");
+	const starting = macs.find((h) => STARTING.includes(h.managed?.state ?? ""));
+	if (starting !== undefined) {
+		return refuse(
+			"none",
+			`${starting.name} is still starting (${starting.managed?.state}) and --no-wait was given: claim again without it to wait for the same Mac`
+		);
+	}
+	return refuse(
+		macs.length === 0 ? "not-offered" : "none",
+		"no Warden Mac is online, and --no-wait starts none: claim again without it to start one"
+	);
+}
+
 /** A Warden Mac that takes claims now, started and waited for when needed. One that goes away meanwhile is replaced once. */
 export async function acquireMac(
 	ctx: CommandContext,
 	authed: Authed,
 	waitMs: number = MAC_WAIT_MS
 ): Promise<Result<RelayHost, MacError>> {
+	if (waitMs === 0) return onlineMac(authed);
 	let got = await acquireOnce(ctx, authed, waitMs);
 	if (got.success && got.data.kind === "gone") {
 		note(ctx, `${got.data.why}: getting another Warden Mac`);

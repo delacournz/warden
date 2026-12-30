@@ -146,6 +146,12 @@ function byName(a: RelayHost, b: RelayHost): number {
 	return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
 
+/** The Warden Mac on the list that takes iOS claims now, ranked as runners are; undefined when none does. */
+export function pickOnlineMac(listed: readonly RelayHost[]): RelayHost | undefined {
+	const takes = (h: RelayHost) => h.managed?.state === "online" && unusableWhy(h, "ios") === undefined;
+	return listed.filter((h) => h.provider === "managed" && takes(h)).sort(compareRunners)[0];
+}
+
 /**
  * `--host auto`: the best online runner for `platform`, or why each one is unusable. Only Macs somebody enrolled: a
  * Warden Mac is asked for (`acquireMac`), never picked from the list, or it could stop before the claim arrives.
