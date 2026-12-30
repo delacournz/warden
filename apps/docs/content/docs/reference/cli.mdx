@@ -534,7 +534,7 @@ One active session per device, whoever holds the lease (`session_active` names t
 |---|---|
 | `ls` | recorded sessions, newest first (id, device, app, status `running\|stopped\|aborted\|overdue`, age, cap, marks); `--device <udid>` filters, `--devices` lists the warden devices a session could attach to; `--json` |
 | `mark <label...>` | annotate the device's running session (`session_not_found`, exit 1, when none): commits, hangs and jank are tagged with the last mark before them |
-| `doctor` | read-only checks, one line each: `xctrace` (macOS; fails when missing), `xcode` (warns on 26.4+, where `xctrace --device` deadlocks), `adb`, `device-tools` (`perfetto` and `simpleperf` on an Android device), `trace-processor` (cached under `$WARDEN_HOME/tools`), `metro`, `app` (Android: debuggable or `<profileable android:shell="true"/>`). Exit 1 only on a `fail`; with no resolvable device the device checks are `skip` |
+| `doctor` | read-only checks of this machine, then of the device and app: `xctrace` (macOS; fails when missing), `xcode` (warns on 26.4+, where `xctrace --device` deadlocks), `adb`, `device-tools` (`perfetto` and `simpleperf` on an Android device), `trace-processor` (cached under `$WARDEN_HOME/tools`), `metro`, `app` (Android: debuggable or `<profileable android:shell="true"/>`). Exit 1 only on a `fail`; with no resolvable device the device checks are `skip` |
 
 Errors carry `{code, message, hint?}`; the codes added for perf are `device_unknown`, `session_active`, `session_not_found`, `app_not_found`, `unsupported`, `not_profileable` (exit 1) and `tool_missing` (exit 3) (plus the `warden ui` lease codes). `--json` prints the `warden ui` envelope (`command` is `perf <sub>`); `ls` and `doctor` print their own document (`{sessions}` / `{devices}` / `{ok, device?, checks}`).
 
@@ -930,7 +930,9 @@ The SessionEnd hook entrypoint: shuts down what the session booted and releases 
 
 ### `warden doctor`
 
-Check home, db, device tools, the iOS simulator helper, install method (and its upgrade command), `PATH`, Claude/Codex hooks + skill, rule, and stale leases. `--fetch-helper` first downloads `warden-simd` for this version into `$WARDEN_HOME/simd/<version>/`. See [iOS driver helper](/docs/reference/e2e-driver).
+Check home, db, device tools, the iOS simulator helper, install method (and its upgrade command), `PATH`, Claude/Codex hooks + skill, rule, and stale leases. `--leases` checks the lease registry for drift instead (`--fix` deletes the rows that are safe to). `--fetch-helper` first downloads `warden-simd` for this version into `$WARDEN_HOME/simd/<version>/`. See [iOS driver helper](/docs/reference/e2e-driver).
+
+Every doctor (`warden doctor`, `warden host doctor`, `warden perf doctor`) prints the same way. `✓` passed, `!` is a warning, `✗` failed (exit 1), `·` was skipped. At a terminal, checks are grouped, what to do about a problem follows `→` on its own line, and the last line counts the results and names what failed. Piped, each check is one unwrapped line. With `--json`, a check that has a known fix carries it as `hint`.
 
 ### `warden update`
 

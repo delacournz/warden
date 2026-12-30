@@ -13,8 +13,7 @@ import {
 	xctraceDeviceDeadlock,
 } from "@delacour/warden-perf/shared/doctor-parse";
 import type { CommandContext } from "../context";
-import { emit } from "../output";
-import { SYMBOLS } from "../ui";
+import { type DoctorGroup, emitDoctor, whileChecking } from "../doctor-report";
 import { resolveApp } from "./app";
 import { type PerfTarget, resolvePerfDevice } from "./device";
 import { withPerfOptions } from "./options";
@@ -182,17 +181,27 @@ async function metroCheck(ctx: CommandContext, deps: PerfDeps, device: PerfTarge
 		: check("metro", "ok", url);
 }
 
-function line(ctx: CommandContext, c: DoctorCheck): string[] {
-	const { color } = ctx.ui;
-	const glyph =
-		c.status === "ok"
-			? color.green(SYMBOLS.ok)
-			: c.status === "fail"
-				? color.red(SYMBOLS.fail)
-				: c.status === "warn"
-					? color.yellow(SYMBOLS.warn)
-					: color.dim(SYMBOLS.idle);
-	return [`${glyph} ${c.id.padEnd(16)} ${c.detail}`, ...(c.hint !== undefined ? [color.dim(`    ${c.hint}`)] : [])];
+const DEVICE_CHECKS: ReadonlySet<string> = new Set(["device-tools", "metro", "app"]);
+
+/** Host checks, then the device's. Why there is no device is said once, on the `device` row, not on every skipped one. */
+function perfGroups(checks: readonly DoctorCheck[], found: string | undefined, why: string): DoctorGroup[] {
+	const row = ({ id, ...c }: DoctorCheck) => ({
+		...c,
+		name: id,
+		detail: found === undefined && c.status === "skip" && c.detail === why ? "needs a device" : c.detail,
+	});
+	return [
+		{ title: "This machine", rows: checks.filter((c) => !DEVICE_CHECKS.has(c.id)).map(row) },
+		{
+			title: "Device and app",
+			rows: [
+				found === undefined
+					? { name: "device", status: "skip", detail: `no device: ${why}` }
+					: { name: "device", status: "ok", detail: found },
+				...checks.filter((c) => DEVICE_CHECKS.has(c.id)).map(row),
+			],
+		},
+	];
 }
 
 /**
@@ -200,24 +209,32 @@ function line(ctx: CommandContext, c: DoctorCheck): string[] {
  * Read-only: it never leases or touches the device. Exit 1 only on a `fail` (xctrace missing on macOS).
  */
 export async function perfDoctor(ctx: CommandContext, deps: PerfDeps, opts: PerfOptionValues): Promise<number> {
-	const resolved = await resolvePerfDevice(ctx, opts, "observe", deps.device);
-	const device = resolved.success ? resolved.data : undefined;
-	const why = resolved.success ? "" : resolved.error.message;
-	const checks: DoctorCheck[] = [
-		await xctraceCheck(ctx, deps),
-		await xcodeCheck(ctx, deps),
-		await instrumentsCheck(ctx, deps),
-		await adbCheck(ctx),
-		await deviceToolsCheck(ctx, device, why),
-		traceProcessorCheck(ctx),
-		await metroCheck(ctx, deps, device),
-		await appCheck(ctx, device, opts.app, why),
-	];
+	const json = opts.json === true;
+	const { device, why, checks } = await whileChecking(ctx, json, "checking what profiling needs…", async (c) => {
+		const resolved = await resolvePerfDevice(c, opts, "observe", deps.device);
+		const device = resolved.success ? resolved.data : undefined;
+		const why = resolved.success ? "" : resolved.error.message;
+		const checks = await Promise.all([
+			xctraceCheck(c, deps),
+			xcodeCheck(c, deps),
+			instrumentsCheck(c, deps),
+			adbCheck(c),
+			deviceToolsCheck(c, device, why),
+			traceProcessorCheck(c),
+			metroCheck(c, deps, device),
+			appCheck(c, device, opts.app, why),
+		]);
+		return { device, why, checks };
+	});
 	const ok = checks.every((c) => c.status !== "fail");
 	const info = device && { udid: device.udid, platform: device.platform, name: device.name };
-	const header = info ? `${info.udid} ${info.name ?? ""} (${info.platform})`.trim() : `no device: ${why}`;
-	const text = [ctx.ui.color.dim(header), ...checks.flatMap((c) => line(ctx, c))].join("\n");
-	emit(ctx, opts.json === true, { ok, ...(info ? { device: info } : {}), checks }, text, { scope: "perf doctor" });
+	const found = info ? [info.udid, info.name, `(${info.platform})`].filter(Boolean).join(" ") : undefined;
+	emitDoctor(ctx, {
+		json,
+		data: { ok, ...(info ? { device: info } : {}), checks },
+		scope: "perf doctor",
+		groups: perfGroups(checks, found, why),
+	});
 	return ok ? 0 : 1;
 }
 

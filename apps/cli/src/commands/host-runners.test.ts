@@ -150,8 +150,8 @@ describe("a Tailscale-only runner", () => {
 	});
 
 	test.each([
-		["via DERP(syd) in 40ms", "warn path: Tailscale, through its DERP relay syd"],
-		["via 192.168.1.4:41641 in 3ms", "ok   path: Tailscale, direct"],
+		["via DERP(syd) in 40ms", /^! path +Tailscale, through its DERP relay syd/m],
+		["via 192.168.1.4:41641 in 3ms", /^✓ path +Tailscale, direct/m],
 	])("doctor reports the path: %s", async (pong, line) => {
 		const { ctx } = setup(["doctor", "mini"]);
 		// what the dial learned while the doctor ran must survive the doctor saving the version
@@ -168,7 +168,7 @@ describe("a Tailscale-only runner", () => {
 		};
 		expect(await hostCommand.run(ctx)).toBe(0);
 		const text = [...ctx.stdout, ...ctx.stderr].join("\n");
-		expect(text).toContain(line);
+		expect(text).toMatch(line);
 		expect(text).not.toContain("100.64.");
 		expect(pinged).toEqual(["100.64.0.7"]);
 		expect(getHost(ctx.db, "mini")).toMatchObject({ version: VERSION, relay: { network: "tailnet" } });

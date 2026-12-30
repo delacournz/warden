@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync } from "node:fs";
 import { createHostCommand } from "../commands/host";
 import { fakeExec, type TestContext, testContext } from "../testing";
-import { saveEnrollment, writeCredential } from "./enroll-store";
+import { readEnrollment, saveEnrollment, writeCredential } from "./enroll-store";
 import { saveStatSent } from "./policy";
 import { installService } from "./service";
 import { autoLoginCheck, remoteLoginCheck, sleepCheck, tailnetCheck, updatesCheck } from "./service-doctor";
@@ -206,6 +207,22 @@ describe("warden host doctor (no name)", () => {
 		expect(uplink).toMatchObject({ ok: false });
 		expect(String(uplink?.detail)).toContain("last stat sent 300s ago");
 		expect(String(uplink?.detail)).toContain("warden host service start");
+	});
+
+	test("a hint can be followed without reading the detail", async () => {
+		const ctx = enrolled(
+			fakeExec([
+				["launchctl print-disabled", { stdout: DISABLED_ON }],
+				["", {}],
+			])
+		);
+		const file = String(readEnrollment(ctx)?.tokenFile);
+		chmodSync(file, 0o644);
+		expect(await createHostCommand(deps).run(ctx)).toBe(1);
+		const { checks } = JSON.parse(ctx.stdout.join(""));
+		const hint = (name: string) => checks.find((c: { name: string }) => c.name === name)?.hint;
+		expect(hint("enrollment")).toBe(`chmod 600 ${file}`);
+		expect(hint("remote-login")).toStartWith("turn it off unless you use it");
 	});
 
 	test("Linux: the uplink line, the systemd unit and its own checks, none of the Mac's", async () => {
