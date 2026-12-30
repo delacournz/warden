@@ -89,9 +89,11 @@ function wrapWords(text: string, width: number): string[] {
 	return line === "" ? out : [...out, line];
 }
 
+/** `~` for the home directory where a path starts with it, never inside a longer one (`/Volumes/Backup/Users/me/…`). */
 function tildeHome(text: string, home: string | undefined): string {
 	if (!home || home === "/") return text;
-	return text.replaceAll(`${home}/`, "~/");
+	const start = home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	return text.replace(new RegExp(`(?<![^\\s"'\`(=:,;])${start}/`, "g"), "~/");
 }
 
 function glyph(color: Style["color"], status: DoctorStatus): string {

@@ -69,6 +69,13 @@ describe("renderDoctor at a terminal", () => {
 		for (const line of renderDoctor(groups, rich(columns)).split("\n")) expect(line.length).toBeLessThan(columns);
 	});
 
+	test("~ replaces the home directory only where a path starts with it", () => {
+		const detail = "/Users/me/a (/Users/me/b) x=/Users/me/c /Volumes/Backup/Users/me/sdk/adb";
+		expect(renderDoctor([{ title: "T", rows: [{ name: "a", status: "ok", detail }] }], rich(120))).toBe(
+			"T\n  ✓ a  ~/a (~/b) x=~/c /Volumes/Backup/Users/me/sdk/adb"
+		);
+	});
+
 	test("a narrow window puts the detail under the name", () => {
 		expect(renderDoctor(groups, rich(40))).toContain("  ✗ db\n    schema is newer\n    → run `warden update`");
 	});
