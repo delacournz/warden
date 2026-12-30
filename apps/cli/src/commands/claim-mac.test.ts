@@ -514,6 +514,36 @@ test("a repeated key whose Mac is about to stop starts no second one, and keeps 
 	expect(s.ctx.db.listLeases()).toHaveLength(1);
 });
 
+test("the advice for a held key works: release, then the same claim gets another Mac", async () => {
+	const flagSets = [["--host", "auto"], ["--host", "cloud"], ["--remote"], ["--host", "warden-mac-1"]];
+	for (const flags of flagSets) {
+		for (const where of ["the API says so", "the relay says so"]) {
+			let going = false;
+			const s = setup(["ios", "--host", "cloud", "--json", "--idempotency-key", "k1"], {
+				claim: (id) => (going && id === "h-warden-mac-1" ? relayRefuses() : undefined),
+			});
+			s.server.acquire = [macAcquired(200, "online")];
+			expect(await s.run()).toBe(0);
+			const held = s.lease().leaseId;
+			going = true;
+			s.server.hosts = [macRow(where === "the API says so" ? "stopped" : "online")];
+			s.server.acquire = [macAcquired(200, "online", 2)];
+			const again = createClaimCommand();
+			s.ctx.argv = ["ios", ...flags, "--json", "--idempotency-key", "k1"];
+			s.ctx.stdout.splice(0);
+			expect(await again.run(s.ctx)).toBe(7);
+			expect(s.failure().message).toContain(`warden release ${held}`);
+			expect(s.failure().message).not.toContain("--host auto gets another");
+			expect(s.ctx.db.listLeases()).toHaveLength(1);
+			s.ctx.db.deleteLeases([held]);
+			s.ctx.argv = ["ios", "--host", "cloud", "--json", "--idempotency-key", "k1"];
+			s.ctx.stdout.splice(0);
+			expect(await again.run(s.ctx)).toBe(0);
+			expect(s.lease().host).toBe("warden-mac-2");
+		}
+	}
+});
+
 describe("an acquire that fails is the same answer whether it is the first or the one after a stopping Mac", () => {
 	const answers = {
 		"402": refusal(402, "CREDITS_EXHAUSTED", { billingUrl: BILLING }),

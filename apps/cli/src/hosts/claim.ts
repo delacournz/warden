@@ -337,6 +337,8 @@ async function waitForClaimed(
 	);
 }
 
+export type KeyHeld = { host: string; leaseIds: string[] };
+
 /** Kept apart from the keys of claims on this machine, which would read the host's leases as their own. */
 const hostKey = (key: string): string => `host:${key}`;
 
@@ -357,16 +359,19 @@ function rememberKey(
 }
 
 /**
- * The host that holds the live leases of this owner's claim under `key`. Only that host knows the key, so a repeat
- * whose host is picked (`auto`) must go back there or it would lease a second device.
+ * The host that holds the live leases of this owner's claim under `key`, and those leases. Only that host knows the key,
+ * so a repeat whose host is picked (`auto`) must go back there or it would lease a second device.
  */
-export function hostOfKey(ctx: CommandContext, owner: Owner, key: string): string | undefined {
+export function heldByKey(ctx: CommandContext, owner: Owner, key: string): KeyHeld | undefined {
 	const store = ctx.store();
 	const claimId = store.getClaimKey(ownerKey(owner), hostKey(key))?.claimId;
 	if (claimId === undefined) return undefined;
 	const now = ctx.now();
-	return hostLeases(store.listLeases()).find((l) => l.claimId === claimId && isLeaseAlive(l, now, processAlive))
-		?.resource.host;
+	const live = hostLeases(store.listLeases()).filter(
+		(l) => l.claimId === claimId && isLeaseAlive(l, now, processAlive)
+	);
+	const host = live[0]?.resource.host;
+	return host === undefined ? undefined : { host, leaseIds: live.map((l) => l.id) };
 }
 
 function hostResource(host: HostRecord, r: RemoteClaimed): HostDeviceResource {

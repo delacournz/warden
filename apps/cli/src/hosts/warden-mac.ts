@@ -285,6 +285,16 @@ export function namedMacWhy(host: RelayHost): string | undefined {
 	}
 }
 
+/**
+ * `error` for a claim whose idempotency key already holds `leaseIds` on that Mac. Claiming again with the key comes back
+ * here until they are released, so that is the way to another Mac.
+ */
+export const releaseFirst = (error: string, leaseIds: readonly string[]): string =>
+	error.replace(
+		ANOTHER,
+		`your idempotency key holds a lease on it: run warden release ${leaseIds.join(" ")}, then claim again to get another`
+	);
+
 /** A claim error for a Mac that cannot take the claim (exit 7, `no-runner`). */
 export const macRefusal = (name: string, why: string): string =>
 	claimError({ code: "NO_CAPACITY", capacityReason: "no-runner" }, `${name}: ${why}`);

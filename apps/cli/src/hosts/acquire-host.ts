@@ -153,7 +153,7 @@ export async function hostForCommand(
 	scope: string,
 	name: string,
 	platform: Platform,
-	opts: AcquireOptions = {}
+	{ reword = (error) => error, ...opts }: AcquireOptions & { reword?: (error: string) => string } = {}
 ): Promise<CommandHost> {
 	if (isPickedHost(name)) {
 		const got = await acquireHost(ctx, name === CLOUD_HOST ? CLOUD_HOST : AUTO_HOST, platform, opts);
@@ -162,7 +162,7 @@ export async function hostForCommand(
 		return { ok: true, name: got.data.host.name, replace: replaceMac(ctx, opts) };
 	}
 	const resolved = await resolveHost(ctx, name, platform);
-	if (!resolved.success) return { ok: false, code: reportHostFailure(ctx, scope, resolved.error) };
+	if (!resolved.success) return { ok: false, code: reportHostFailure(ctx, scope, reword(resolved.error)) };
 	if (resolved.data.note !== undefined) note(ctx, resolved.data.note);
 	return { ok: true, name: resolved.data.host.name };
 }

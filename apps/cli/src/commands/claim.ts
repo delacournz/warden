@@ -146,7 +146,7 @@ async function placeOf(
 	const key = idempotencyKeyOf(ctx, opts);
 	// a repeat goes back to the host that holds its devices: it must not start another Mac
 	if (key !== undefined && (routed || remoteIos || (opts.host !== undefined && isPickedHost(opts.host)))) {
-		const name = (await import("../hosts/claim")).hostOfKey(ctx, owner, key);
+		const name = (await import("../hosts/claim")).heldByKey(ctx, owner, key)?.host;
 		if (name !== undefined) return { kind: "host", name };
 	}
 	if (opts.host !== undefined) return { kind: "host", name: opts.host };
@@ -445,17 +445,22 @@ async function claimHostCommand(
 	deps: ClaimDeps
 ): Promise<number | "hosted"> {
 	const { color } = ctx.ui;
-	const { hostForCommand } = await import("../hosts/acquire-host");
+	const [{ hostForCommand }, { claimOnHost, heldByKey, hostClaimArgs }, { releaseFirst }] = await Promise.all([
+		import("../hosts/acquire-host"),
+		import("../hosts/claim"),
+		import("../hosts/warden-mac"),
+	]);
+	const idempotencyKey = idempotencyKeyOf(ctx, opts);
+	const held = idempotencyKey === undefined ? undefined : heldByKey(ctx, owner, idempotencyKey);
+	const reword = (error: string) => (held?.host === place.name ? releaseFirst(error, held.leaseIds) : error);
 	const host =
 		place.picked !== undefined
 			? { ok: true as const, name: place.name, replace: place.picked.replace }
-			: await hostForCommand(ctx, "claim", place.name, platform, { waitMs });
+			: await hostForCommand(ctx, "claim", place.name, platform, { waitMs, reword });
 	if (!host.ok) return host.code;
 	let hostName = host.name;
 	if (!opts.json) heading(ctx, "claim", `${platform} · host ${hostName}`);
-	const { claimOnHost, hostClaimArgs } = await import("../hosts/claim");
 	const { reportHostFailure } = await import("../hosts/remote");
-	const idempotencyKey = idempotencyKeyOf(ctx, opts);
 	const pid = leasePidFor(owner);
 	// the wait for the device can take minutes: Ctrl-C then must not leave a lease the caller was never told about
 	const stop = new AbortController();
@@ -513,7 +518,7 @@ async function claimHostCommand(
 		return abandonHostClaim(ctx, hostName, claimed);
 	}
 	if (!outcome.success) {
-		return place.picked?.toHosted?.() ? "hosted" : reportHostFailure(ctx, "claim", outcome.error);
+		return place.picked?.toHosted?.() ? "hosted" : reportHostFailure(ctx, "claim", reword(outcome.error));
 	}
 	(await import("../hosts/keepalive")).ensureKeepalive(ctx, hostName);
 	const leases = outcome.data.claimed.map(({ lease, action }) => ({
