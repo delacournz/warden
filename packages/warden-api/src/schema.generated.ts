@@ -332,6 +332,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/hosts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a host
+         * @description One host plus its uptime over 1, 7 and 30 days: the share of the time the relay was up that the host was connected, counted from its enrolment (null for a window with no relay time). A revoked host or another organization's host, or one a member may not use (another member's restricted runner), is 404 `HOST_NOT_FOUND`, the same reply as an unknown id. 429 `rate_limited` past the per-user budget.
+         */
+        get: operations["getHost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/hosts/{id}/direct-tickets": {
         parameters: {
             query?: never;
@@ -406,6 +426,26 @@ export interface paths {
          * @description Short-lived Cloudflare STUN/TURN servers for a device stream (`ttlS` clamped to [60, 600], default 600), returned as Cloudflare minted them; refresh before `expiresAt`. 503 `RTC_UNAVAILABLE` when TURN is not configured or Cloudflare does not answer, 502 `RTC_ERROR` when it refuses, 403 `BILLING_SUSPENDED` for a suspended organization. Rate-limited per user and per organization.
          */
         post: operations["createIceServers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runners/acquire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a Warden Mac, starting one if needed
+         * @description Answers a host to claim on: 200 when a Warden Mac is online with room (it is kept running for the claim), 202 while one is starting; poll `GET /v1/hosts/:id` until `status` is `online`, and stop polling when `managed.state` is `draining`, `stopping`, `stopped` or `failed`, or the host answers 404 (removed). `managed.failure` says why a start was given up; a Mac stopped on purpose, by an admin for one, has none, so never wait on it alone. Members share a starting Mac; another starts only when every running one is full or draining and the plan allows it. 402 `CREDITS_EXHAUSTED` (with `billingUrl`) without 10 minutes of credit for each running Mac and one more, or, for an organization on its own workspace (charged nothing by warden), without any credit balance. Every plan alike, and granted or trial credit counts. Send `X-Warden-Machine` (the CLI's machine hash) to unlock the free trial first, as on `POST /v1/devices`; not on the organization's own workspace, where the trial stays held. 403 `BILLING_SUSPENDED`. 409 `REMOTE_NOT_READY` until the organization is set up, and while its Macs stop for a change of workspace; `POOL_DISABLED` when it turned Warden Macs off. 429 `POOL_AT_MAX` when all are full and no more may start: its body names a `host` to queue on, or it has `Retry-After`. 503 `MACS_UNAVAILABLE` when none can start right now. 503 `RELAY_NOT_CONFIGURED` when this server has no relay. 429 `rate_limited` past the per-user budget.
+         */
+        post: operations["acquireRunner"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2855,6 +2895,254 @@ export interface operations {
             };
         };
     };
+    getHost: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-warden-organization"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response for status 200 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The host's last `stat` frame; absent when it never reported one */
+                        capacity?: {
+                            activeOwners: number;
+                            /** @description Per platform, what one more boot would run out of now; null = it fits */
+                            blocked: {
+                                /** @enum {string|null} */
+                                android: "ram-budget" | "cpu-budget" | "memory-pressure" | "host-load" | null;
+                                /** @enum {string|null} */
+                                ios: "ram-budget" | "cpu-budget" | "memory-pressure" | "host-load" | null;
+                            };
+                            budget: {
+                                /** @description perfCores × 0.6, fractional */
+                                cpu: number;
+                                /** @description null = no cap */
+                                maxUnits: number | null;
+                                memMb: number;
+                            };
+                            /** @description `WARDEN_CAPACITY=on` on the host: the budget gates claims */
+                            enforced: boolean;
+                            host: {
+                                effCores: number;
+                                perfCores: number;
+                                /** @description To one decimal */
+                                totalMemGb: number;
+                            };
+                            /** @description What the host measures in use, 0-100; null until it has a reading */
+                            measured: {
+                                cpuUsedPct: number | null;
+                                memUsedPct: number | null;
+                            };
+                            /** @description Devices members hold on this host, over the relay or Tailscale: what `policy.maxDevices` limits. Left out by a warden too old to count them */
+                            memberDevices?: number;
+                            /**
+                             * @description The host's memory pressure; `unknown` when it could not be read
+                             * @enum {string}
+                             */
+                            pressure: "normal" | "warn" | "critical" | "unknown";
+                            queue: {
+                                /** @description Waiting claims per reason; a reason with none is left out */
+                                byReason: {
+                                    "behind-earlier"?: number;
+                                    "cpu-budget"?: number;
+                                    "device-limit"?: number;
+                                    "host-load"?: number;
+                                    "memory-pressure"?: number;
+                                    "ram-budget"?: number;
+                                    "requester-limit"?: number;
+                                    "waiting-for-device"?: number;
+                                };
+                                /** @description Claims waiting, device waits included */
+                                depth: number;
+                            };
+                            usage: {
+                                android: {
+                                    booted: number;
+                                };
+                                ios: {
+                                    booted: number;
+                                };
+                                memMb: number;
+                                /** @description CPU units booted; fractional with cost overrides */
+                                units: number;
+                            };
+                        };
+                        /**
+                         * @description Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`
+                         * @enum {string}
+                         */
+                        direct: "ready" | "update_required" | "no_address";
+                        /**
+                         * Format: starts_with
+                         * @description Where a laptop dials a `tailnet` runner: `ws://<Tailscale IPv4>:<port>`. Present only while the runner is online with a known address, and only for a caller who may use it (an admin off its access list may not)
+                         */
+                        directUrl?: string;
+                        /** @description Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host */
+                        expiresAt?: number;
+                        id: string;
+                        /**
+                         * Format: date-time
+                         * @description ISO 8601 timestamp
+                         */
+                        lastSeenAt: string | null;
+                        /** @description Warden Macs only */
+                        managed?: {
+                            /** @description Epoch ms its session ends */
+                            deadlineAt?: number;
+                            /** @description Why the last start was given up; absent when the Mac was stopped on purpose. Claiming again starts another Mac */
+                            failure?: {
+                                /** @description What went wrong, for a person; null when there is nothing to add */
+                                message: string | null;
+                                /**
+                                 * @description `boot_timeout` = it did not come up in time; `error` = anything else
+                                 * @enum {string}
+                                 */
+                                reason: "error" | "boot_timeout";
+                            };
+                            /** @description Stop it with `POST /v1/runners/instances/:id/stop` */
+                            instanceId: string;
+                            /** @description Epoch ms it came online; absent before that and once it has ended */
+                            startedAt?: number;
+                            /**
+                             * @description `requested`, `creating`, `booting`: starting. `online`: takes claims. `draining`: refuses new claims while the leases on it finish. `stopping`, `stopped`, `failed`: gone; the next claim that needs a Mac starts one. From `draining` on it does not come online again, so stop waiting for it
+                             * @enum {string}
+                             */
+                            state: "requested" | "creating" | "booting" | "online" | "draining" | "stopping" | "stopped" | "failed";
+                        };
+                        /** @description 1-64 characters after trimming; unique within the organization */
+                        name: string;
+                        /**
+                         * @description `any` = laptops reach the runner through the relay; `tailnet` = straight over Tailscale, never the relay
+                         * @enum {string}
+                         */
+                        network: "any" | "tailnet";
+                        /** @description Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh */
+                        policy: {
+                            /** @description One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued */
+                            exclusive: boolean;
+                            /** @description Ceiling on the host's own measured CPU use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through */
+                            maxCpuPct: number | null;
+                            /** @description Simulators and emulators members may hold at once, 1-64; null = no limit. Others booted on the host do not count. A claim that would go over it waits */
+                            maxDevices: number | null;
+                            /** @description Ceiling on the host's own measured RAM use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through */
+                            maxMemPct: number | null;
+                        };
+                        /**
+                         * @description `managed` = a Warden Mac, which starts on demand and stops when idle; absent = `self_hosted`
+                         * @enum {string}
+                         */
+                        provider?: "self_hosted" | "managed";
+                        /** @description Base URL of the relay. The host connects to `<relayUrl>/v1/hosts/uplink`; a laptop dials `<relayUrl>/v1/hosts/<id>/dial`. Clients must use this value and never derive it from the API URL. */
+                        relayUrl: string;
+                        /** @enum {string} */
+                        status: "pending" | "online" | "offline" | "paused";
+                        /** @description The runner updating its own warden. It picks the version itself; this API cannot name one */
+                        update: {
+                            /** @description true = it installs new releases by itself when nobody is using it */
+                            auto: boolean;
+                            /** @description The newest version it knows of for its own release channel */
+                            latest: string | null;
+                            /**
+                             * @description Why it `failed` or is `unsupported`
+                             * @enum {string|null}
+                             */
+                            reason: "registry-unreachable" | "integrity" | "preflight" | "install" | "not-writable" | "install-kind" | "rolled-back" | null;
+                            /**
+                             * Format: date-time
+                             * @description ISO 8601 timestamp
+                             */
+                            requestedAt: string | null;
+                            /**
+                             * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet
+                             * @enum {string}
+                             */
+                            state: "current" | "waiting" | "installing" | "failed" | "unsupported" | "off_on_host" | "update_required" | "unknown";
+                        };
+                        /** @description Share of the last 1, 7 and 30 days the host was online (0-1), counted only while the relay was up; null = no data */
+                        uptime: {
+                            d1: number | null;
+                            d30: number | null;
+                            d7: number | null;
+                        };
+                        /** @description The warden version the host last reported; null before it connects */
+                        version: string | null;
+                    };
+                };
+            };
+            /** @description Response for status 401 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billingUrl?: string;
+                        code?: string;
+                        error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
+            /** @description Response for status 403 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billingUrl?: string;
+                        code?: string;
+                        error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
+            /** @description Response for status 404 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billingUrl?: string;
+                        code?: string;
+                        error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
+            /** @description Response for status 429 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billingUrl?: string;
+                        code?: string;
+                        error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
+        };
+    };
     createHostDirectTicket: {
         parameters: {
             query?: never;
@@ -3196,6 +3484,663 @@ export interface operations {
                         billingUrl?: string;
                         code?: string;
                         error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
+            /** @description Response for status 503 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billingUrl?: string;
+                        code?: string;
+                        error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
+        };
+    };
+    acquireRunner: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-warden-organization"?: string;
+                "x-warden-machine"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    platform: "ios";
+                };
+                "application/x-www-form-urlencoded": {
+                    /** @enum {string} */
+                    platform: "ios";
+                };
+                "multipart/form-data": {
+                    /** @enum {string} */
+                    platform: "ios";
+                };
+            };
+        };
+        responses: {
+            /** @description Response for status 200 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description A runner: self-hosted, or a Warden Mac (`provider`). `capacity.activeOwners` = distinct users holding a live lease on the host; the 8-channel relay limit is per user per host. Revoked hosts are never returned. */
+                        host: {
+                            /** @description The host's last `stat` frame; absent when it never reported one */
+                            capacity?: {
+                                activeOwners: number;
+                                /** @description Per platform, what one more boot would run out of now; null = it fits */
+                                blocked: {
+                                    /** @enum {string|null} */
+                                    android: "ram-budget" | "cpu-budget" | "memory-pressure" | "host-load" | null;
+                                    /** @enum {string|null} */
+                                    ios: "ram-budget" | "cpu-budget" | "memory-pressure" | "host-load" | null;
+                                };
+                                budget: {
+                                    /** @description perfCores × 0.6, fractional */
+                                    cpu: number;
+                                    /** @description null = no cap */
+                                    maxUnits: number | null;
+                                    memMb: number;
+                                };
+                                /** @description `WARDEN_CAPACITY=on` on the host: the budget gates claims */
+                                enforced: boolean;
+                                host: {
+                                    effCores: number;
+                                    perfCores: number;
+                                    /** @description To one decimal */
+                                    totalMemGb: number;
+                                };
+                                /** @description What the host measures in use, 0-100; null until it has a reading */
+                                measured: {
+                                    cpuUsedPct: number | null;
+                                    memUsedPct: number | null;
+                                };
+                                /** @description Devices members hold on this host, over the relay or Tailscale: what `policy.maxDevices` limits. Left out by a warden too old to count them */
+                                memberDevices?: number;
+                                /**
+                                 * @description The host's memory pressure; `unknown` when it could not be read
+                                 * @enum {string}
+                                 */
+                                pressure: "normal" | "warn" | "critical" | "unknown";
+                                queue: {
+                                    /** @description Waiting claims per reason; a reason with none is left out */
+                                    byReason: {
+                                        "behind-earlier"?: number;
+                                        "cpu-budget"?: number;
+                                        "device-limit"?: number;
+                                        "host-load"?: number;
+                                        "memory-pressure"?: number;
+                                        "ram-budget"?: number;
+                                        "requester-limit"?: number;
+                                        "waiting-for-device"?: number;
+                                    };
+                                    /** @description Claims waiting, device waits included */
+                                    depth: number;
+                                };
+                                usage: {
+                                    android: {
+                                        booted: number;
+                                    };
+                                    ios: {
+                                        booted: number;
+                                    };
+                                    memMb: number;
+                                    /** @description CPU units booted; fractional with cost overrides */
+                                    units: number;
+                                };
+                            };
+                            /**
+                             * @description Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`
+                             * @enum {string}
+                             */
+                            direct: "ready" | "update_required" | "no_address";
+                            /**
+                             * Format: starts_with
+                             * @description Where a laptop dials a `tailnet` runner: `ws://<Tailscale IPv4>:<port>`. Present only while the runner is online with a known address, and only for a caller who may use it (an admin off its access list may not)
+                             */
+                            directUrl?: string;
+                            /** @description Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host */
+                            expiresAt?: number;
+                            id: string;
+                            /**
+                             * Format: date-time
+                             * @description ISO 8601 timestamp
+                             */
+                            lastSeenAt: string | null;
+                            /** @description Warden Macs only */
+                            managed?: {
+                                /** @description Epoch ms its session ends */
+                                deadlineAt?: number;
+                                /** @description Why the last start was given up; absent when the Mac was stopped on purpose. Claiming again starts another Mac */
+                                failure?: {
+                                    /** @description What went wrong, for a person; null when there is nothing to add */
+                                    message: string | null;
+                                    /**
+                                     * @description `boot_timeout` = it did not come up in time; `error` = anything else
+                                     * @enum {string}
+                                     */
+                                    reason: "error" | "boot_timeout";
+                                };
+                                /** @description Stop it with `POST /v1/runners/instances/:id/stop` */
+                                instanceId: string;
+                                /** @description Epoch ms it came online; absent before that and once it has ended */
+                                startedAt?: number;
+                                /**
+                                 * @description `requested`, `creating`, `booting`: starting. `online`: takes claims. `draining`: refuses new claims while the leases on it finish. `stopping`, `stopped`, `failed`: gone; the next claim that needs a Mac starts one. From `draining` on it does not come online again, so stop waiting for it
+                                 * @enum {string}
+                                 */
+                                state: "requested" | "creating" | "booting" | "online" | "draining" | "stopping" | "stopped" | "failed";
+                            };
+                            /** @description 1-64 characters after trimming; unique within the organization */
+                            name: string;
+                            /**
+                             * @description `any` = laptops reach the runner through the relay; `tailnet` = straight over Tailscale, never the relay
+                             * @enum {string}
+                             */
+                            network: "any" | "tailnet";
+                            /** @description Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh */
+                            policy: {
+                                /** @description One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued */
+                                exclusive: boolean;
+                                /** @description Ceiling on the host's own measured CPU use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through */
+                                maxCpuPct: number | null;
+                                /** @description Simulators and emulators members may hold at once, 1-64; null = no limit. Others booted on the host do not count. A claim that would go over it waits */
+                                maxDevices: number | null;
+                                /** @description Ceiling on the host's own measured RAM use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through */
+                                maxMemPct: number | null;
+                            };
+                            /**
+                             * @description `managed` = a Warden Mac, which starts on demand and stops when idle; absent = `self_hosted`
+                             * @enum {string}
+                             */
+                            provider?: "self_hosted" | "managed";
+                            /** @description Base URL of the relay. The host connects to `<relayUrl>/v1/hosts/uplink`; a laptop dials `<relayUrl>/v1/hosts/<id>/dial`. Clients must use this value and never derive it from the API URL. */
+                            relayUrl: string;
+                            /** @enum {string} */
+                            status: "pending" | "online" | "offline" | "paused";
+                            /** @description The runner updating its own warden. It picks the version itself; this API cannot name one */
+                            update: {
+                                /** @description true = it installs new releases by itself when nobody is using it */
+                                auto: boolean;
+                                /** @description The newest version it knows of for its own release channel */
+                                latest: string | null;
+                                /**
+                                 * @description Why it `failed` or is `unsupported`
+                                 * @enum {string|null}
+                                 */
+                                reason: "registry-unreachable" | "integrity" | "preflight" | "install" | "not-writable" | "install-kind" | "rolled-back" | null;
+                                /**
+                                 * Format: date-time
+                                 * @description ISO 8601 timestamp
+                                 */
+                                requestedAt: string | null;
+                                /**
+                                 * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet
+                                 * @enum {string}
+                                 */
+                                state: "current" | "waiting" | "installing" | "failed" | "unsupported" | "off_on_host" | "update_required" | "unknown";
+                            };
+                            /** @description The warden version the host last reported; null before it connects */
+                            version: string | null;
+                        };
+                        instance: {
+                            /** @description Stop it with `POST /v1/runners/instances/:id/stop` */
+                            id: string;
+                            /** @description While it starts: a rough number of seconds until its first simulator is usable */
+                            readyEtaS?: number;
+                            /** @enum {string} */
+                            state: "requested" | "creating" | "booting" | "online" | "draining" | "stopping" | "stopped" | "failed";
+                        };
+                    };
+                };
+            };
+            /** @description Response for status 202 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description A runner: self-hosted, or a Warden Mac (`provider`). `capacity.activeOwners` = distinct users holding a live lease on the host; the 8-channel relay limit is per user per host. Revoked hosts are never returned. */
+                        host: {
+                            /** @description The host's last `stat` frame; absent when it never reported one */
+                            capacity?: {
+                                activeOwners: number;
+                                /** @description Per platform, what one more boot would run out of now; null = it fits */
+                                blocked: {
+                                    /** @enum {string|null} */
+                                    android: "ram-budget" | "cpu-budget" | "memory-pressure" | "host-load" | null;
+                                    /** @enum {string|null} */
+                                    ios: "ram-budget" | "cpu-budget" | "memory-pressure" | "host-load" | null;
+                                };
+                                budget: {
+                                    /** @description perfCores × 0.6, fractional */
+                                    cpu: number;
+                                    /** @description null = no cap */
+                                    maxUnits: number | null;
+                                    memMb: number;
+                                };
+                                /** @description `WARDEN_CAPACITY=on` on the host: the budget gates claims */
+                                enforced: boolean;
+                                host: {
+                                    effCores: number;
+                                    perfCores: number;
+                                    /** @description To one decimal */
+                                    totalMemGb: number;
+                                };
+                                /** @description What the host measures in use, 0-100; null until it has a reading */
+                                measured: {
+                                    cpuUsedPct: number | null;
+                                    memUsedPct: number | null;
+                                };
+                                /** @description Devices members hold on this host, over the relay or Tailscale: what `policy.maxDevices` limits. Left out by a warden too old to count them */
+                                memberDevices?: number;
+                                /**
+                                 * @description The host's memory pressure; `unknown` when it could not be read
+                                 * @enum {string}
+                                 */
+                                pressure: "normal" | "warn" | "critical" | "unknown";
+                                queue: {
+                                    /** @description Waiting claims per reason; a reason with none is left out */
+                                    byReason: {
+                                        "behind-earlier"?: number;
+                                        "cpu-budget"?: number;
+                                        "device-limit"?: number;
+                                        "host-load"?: number;
+                                        "memory-pressure"?: number;
+                                        "ram-budget"?: number;
+                                        "requester-limit"?: number;
+                                        "waiting-for-device"?: number;
+                                    };
+                                    /** @description Claims waiting, device waits included */
+                                    depth: number;
+                                };
+                                usage: {
+                                    android: {
+                                        booted: number;
+                                    };
+                                    ios: {
+                                        booted: number;
+                                    };
+                                    memMb: number;
+                                    /** @description CPU units booted; fractional with cost overrides */
+                                    units: number;
+                                };
+                            };
+                            /**
+                             * @description Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`
+                             * @enum {string}
+                             */
+                            direct: "ready" | "update_required" | "no_address";
+                            /**
+                             * Format: starts_with
+                             * @description Where a laptop dials a `tailnet` runner: `ws://<Tailscale IPv4>:<port>`. Present only while the runner is online with a known address, and only for a caller who may use it (an admin off its access list may not)
+                             */
+                            directUrl?: string;
+                            /** @description Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host */
+                            expiresAt?: number;
+                            id: string;
+                            /**
+                             * Format: date-time
+                             * @description ISO 8601 timestamp
+                             */
+                            lastSeenAt: string | null;
+                            /** @description Warden Macs only */
+                            managed?: {
+                                /** @description Epoch ms its session ends */
+                                deadlineAt?: number;
+                                /** @description Why the last start was given up; absent when the Mac was stopped on purpose. Claiming again starts another Mac */
+                                failure?: {
+                                    /** @description What went wrong, for a person; null when there is nothing to add */
+                                    message: string | null;
+                                    /**
+                                     * @description `boot_timeout` = it did not come up in time; `error` = anything else
+                                     * @enum {string}
+                                     */
+                                    reason: "error" | "boot_timeout";
+                                };
+                                /** @description Stop it with `POST /v1/runners/instances/:id/stop` */
+                                instanceId: string;
+                                /** @description Epoch ms it came online; absent before that and once it has ended */
+                                startedAt?: number;
+                                /**
+                                 * @description `requested`, `creating`, `booting`: starting. `online`: takes claims. `draining`: refuses new claims while the leases on it finish. `stopping`, `stopped`, `failed`: gone; the next claim that needs a Mac starts one. From `draining` on it does not come online again, so stop waiting for it
+                                 * @enum {string}
+                                 */
+                                state: "requested" | "creating" | "booting" | "online" | "draining" | "stopping" | "stopped" | "failed";
+                            };
+                            /** @description 1-64 characters after trimming; unique within the organization */
+                            name: string;
+                            /**
+                             * @description `any` = laptops reach the runner through the relay; `tailnet` = straight over Tailscale, never the relay
+                             * @enum {string}
+                             */
+                            network: "any" | "tailnet";
+                            /** @description Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh */
+                            policy: {
+                                /** @description One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued */
+                                exclusive: boolean;
+                                /** @description Ceiling on the host's own measured CPU use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through */
+                                maxCpuPct: number | null;
+                                /** @description Simulators and emulators members may hold at once, 1-64; null = no limit. Others booted on the host do not count. A claim that would go over it waits */
+                                maxDevices: number | null;
+                                /** @description Ceiling on the host's own measured RAM use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through */
+                                maxMemPct: number | null;
+                            };
+                            /**
+                             * @description `managed` = a Warden Mac, which starts on demand and stops when idle; absent = `self_hosted`
+                             * @enum {string}
+                             */
+                            provider?: "self_hosted" | "managed";
+                            /** @description Base URL of the relay. The host connects to `<relayUrl>/v1/hosts/uplink`; a laptop dials `<relayUrl>/v1/hosts/<id>/dial`. Clients must use this value and never derive it from the API URL. */
+                            relayUrl: string;
+                            /** @enum {string} */
+                            status: "pending" | "online" | "offline" | "paused";
+                            /** @description The runner updating its own warden. It picks the version itself; this API cannot name one */
+                            update: {
+                                /** @description true = it installs new releases by itself when nobody is using it */
+                                auto: boolean;
+                                /** @description The newest version it knows of for its own release channel */
+                                latest: string | null;
+                                /**
+                                 * @description Why it `failed` or is `unsupported`
+                                 * @enum {string|null}
+                                 */
+                                reason: "registry-unreachable" | "integrity" | "preflight" | "install" | "not-writable" | "install-kind" | "rolled-back" | null;
+                                /**
+                                 * Format: date-time
+                                 * @description ISO 8601 timestamp
+                                 */
+                                requestedAt: string | null;
+                                /**
+                                 * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet
+                                 * @enum {string}
+                                 */
+                                state: "current" | "waiting" | "installing" | "failed" | "unsupported" | "off_on_host" | "update_required" | "unknown";
+                            };
+                            /** @description The warden version the host last reported; null before it connects */
+                            version: string | null;
+                        };
+                        instance: {
+                            /** @description Stop it with `POST /v1/runners/instances/:id/stop` */
+                            id: string;
+                            /** @description While it starts: a rough number of seconds until its first simulator is usable */
+                            readyEtaS?: number;
+                            /** @enum {string} */
+                            state: "requested" | "creating" | "booting" | "online" | "draining" | "stopping" | "stopped" | "failed";
+                        };
+                    };
+                };
+            };
+            /** @description Response for status 401 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billingUrl?: string;
+                        code?: string;
+                        error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
+            /** @description Response for status 402 */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billingUrl?: string;
+                        code?: string;
+                        error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
+            /** @description Response for status 403 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billingUrl?: string;
+                        code?: string;
+                        error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
+            /** @description Response for status 409 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billingUrl?: string;
+                        code?: string;
+                        error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
+            /** @description Response for status 422 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billingUrl?: string;
+                        code?: string;
+                        error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
+            /** @description Response for status 429 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code?: string;
+                        error: string;
+                        /** @description `POOL_AT_MAX` only: a running Warden Mac to queue a claim on, when there is one */
+                        host?: {
+                            /** @description The host's last `stat` frame; absent when it never reported one */
+                            capacity?: {
+                                activeOwners: number;
+                                /** @description Per platform, what one more boot would run out of now; null = it fits */
+                                blocked: {
+                                    /** @enum {string|null} */
+                                    android: "ram-budget" | "cpu-budget" | "memory-pressure" | "host-load" | null;
+                                    /** @enum {string|null} */
+                                    ios: "ram-budget" | "cpu-budget" | "memory-pressure" | "host-load" | null;
+                                };
+                                budget: {
+                                    /** @description perfCores × 0.6, fractional */
+                                    cpu: number;
+                                    /** @description null = no cap */
+                                    maxUnits: number | null;
+                                    memMb: number;
+                                };
+                                /** @description `WARDEN_CAPACITY=on` on the host: the budget gates claims */
+                                enforced: boolean;
+                                host: {
+                                    effCores: number;
+                                    perfCores: number;
+                                    /** @description To one decimal */
+                                    totalMemGb: number;
+                                };
+                                /** @description What the host measures in use, 0-100; null until it has a reading */
+                                measured: {
+                                    cpuUsedPct: number | null;
+                                    memUsedPct: number | null;
+                                };
+                                /** @description Devices members hold on this host, over the relay or Tailscale: what `policy.maxDevices` limits. Left out by a warden too old to count them */
+                                memberDevices?: number;
+                                /**
+                                 * @description The host's memory pressure; `unknown` when it could not be read
+                                 * @enum {string}
+                                 */
+                                pressure: "normal" | "warn" | "critical" | "unknown";
+                                queue: {
+                                    /** @description Waiting claims per reason; a reason with none is left out */
+                                    byReason: {
+                                        "behind-earlier"?: number;
+                                        "cpu-budget"?: number;
+                                        "device-limit"?: number;
+                                        "host-load"?: number;
+                                        "memory-pressure"?: number;
+                                        "ram-budget"?: number;
+                                        "requester-limit"?: number;
+                                        "waiting-for-device"?: number;
+                                    };
+                                    /** @description Claims waiting, device waits included */
+                                    depth: number;
+                                };
+                                usage: {
+                                    android: {
+                                        booted: number;
+                                    };
+                                    ios: {
+                                        booted: number;
+                                    };
+                                    memMb: number;
+                                    /** @description CPU units booted; fractional with cost overrides */
+                                    units: number;
+                                };
+                            };
+                            /**
+                             * @description Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`
+                             * @enum {string}
+                             */
+                            direct: "ready" | "update_required" | "no_address";
+                            /**
+                             * Format: starts_with
+                             * @description Where a laptop dials a `tailnet` runner: `ws://<Tailscale IPv4>:<port>`. Present only while the runner is online with a known address, and only for a caller who may use it (an admin off its access list may not)
+                             */
+                            directUrl?: string;
+                            /** @description Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host */
+                            expiresAt?: number;
+                            id: string;
+                            /**
+                             * Format: date-time
+                             * @description ISO 8601 timestamp
+                             */
+                            lastSeenAt: string | null;
+                            /** @description Warden Macs only */
+                            managed?: {
+                                /** @description Epoch ms its session ends */
+                                deadlineAt?: number;
+                                /** @description Why the last start was given up; absent when the Mac was stopped on purpose. Claiming again starts another Mac */
+                                failure?: {
+                                    /** @description What went wrong, for a person; null when there is nothing to add */
+                                    message: string | null;
+                                    /**
+                                     * @description `boot_timeout` = it did not come up in time; `error` = anything else
+                                     * @enum {string}
+                                     */
+                                    reason: "error" | "boot_timeout";
+                                };
+                                /** @description Stop it with `POST /v1/runners/instances/:id/stop` */
+                                instanceId: string;
+                                /** @description Epoch ms it came online; absent before that and once it has ended */
+                                startedAt?: number;
+                                /**
+                                 * @description `requested`, `creating`, `booting`: starting. `online`: takes claims. `draining`: refuses new claims while the leases on it finish. `stopping`, `stopped`, `failed`: gone; the next claim that needs a Mac starts one. From `draining` on it does not come online again, so stop waiting for it
+                                 * @enum {string}
+                                 */
+                                state: "requested" | "creating" | "booting" | "online" | "draining" | "stopping" | "stopped" | "failed";
+                            };
+                            /** @description 1-64 characters after trimming; unique within the organization */
+                            name: string;
+                            /**
+                             * @description `any` = laptops reach the runner through the relay; `tailnet` = straight over Tailscale, never the relay
+                             * @enum {string}
+                             */
+                            network: "any" | "tailnet";
+                            /** @description Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh */
+                            policy: {
+                                /** @description One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued */
+                                exclusive: boolean;
+                                /** @description Ceiling on the host's own measured CPU use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through */
+                                maxCpuPct: number | null;
+                                /** @description Simulators and emulators members may hold at once, 1-64; null = no limit. Others booted on the host do not count. A claim that would go over it waits */
+                                maxDevices: number | null;
+                                /** @description Ceiling on the host's own measured RAM use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through */
+                                maxMemPct: number | null;
+                            };
+                            /**
+                             * @description `managed` = a Warden Mac, which starts on demand and stops when idle; absent = `self_hosted`
+                             * @enum {string}
+                             */
+                            provider?: "self_hosted" | "managed";
+                            /** @description Base URL of the relay. The host connects to `<relayUrl>/v1/hosts/uplink`; a laptop dials `<relayUrl>/v1/hosts/<id>/dial`. Clients must use this value and never derive it from the API URL. */
+                            relayUrl: string;
+                            /** @enum {string} */
+                            status: "pending" | "online" | "offline" | "paused";
+                            /** @description The runner updating its own warden. It picks the version itself; this API cannot name one */
+                            update: {
+                                /** @description true = it installs new releases by itself when nobody is using it */
+                                auto: boolean;
+                                /** @description The newest version it knows of for its own release channel */
+                                latest: string | null;
+                                /**
+                                 * @description Why it `failed` or is `unsupported`
+                                 * @enum {string|null}
+                                 */
+                                reason: "registry-unreachable" | "integrity" | "preflight" | "install" | "not-writable" | "install-kind" | "rolled-back" | null;
+                                /**
+                                 * Format: date-time
+                                 * @description ISO 8601 timestamp
+                                 */
+                                requestedAt: string | null;
+                                /**
+                                 * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet
+                                 * @enum {string}
+                                 */
+                                state: "current" | "waiting" | "installing" | "failed" | "unsupported" | "off_on_host" | "update_required" | "unknown";
+                            };
+                            /** @description The warden version the host last reported; null before it connects */
+                            version: string | null;
+                        };
+                        instance?: {
+                            /** @description Stop it with `POST /v1/runners/instances/:id/stop` */
+                            id: string;
+                            /** @description While it starts: a rough number of seconds until its first simulator is usable */
+                            readyEtaS?: number;
+                            /** @enum {string} */
+                            state: "requested" | "creating" | "booting" | "online" | "draining" | "stopping" | "stopped" | "failed";
+                        };
                         /** @constant */
                         success: false;
                     };

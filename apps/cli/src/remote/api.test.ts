@@ -687,6 +687,26 @@ describe("Warden Macs", () => {
 		});
 	});
 
+	test("asks for an iOS Mac as this machine and organization, and reads a host by its escaped id", async () => {
+		const calls: Call[] = [];
+		const signedIn = createWardenApi({
+			baseUrl: "https://api.test/",
+			token: "tok",
+			organization: "acme",
+			fetch: fakeFetch({}, calls),
+		});
+		await signedIn.acquireMac({ machine: "m-1" });
+		await signedIn.acquireMac();
+		await signedIn.getHost("h/1");
+		const auth = { authorization: "Bearer tok", "x-warden-organization": "acme", accept: "application/json" };
+		const post = { method: "POST", url: "https://api.test/v1/runners/acquire", body: { platform: "ios" } };
+		expect(calls).toEqual([
+			{ ...post, headers: { ...auth, "content-type": "application/json", "x-warden-machine": "m-1" } },
+			{ ...post, headers: { ...auth, "content-type": "application/json" } },
+			{ method: "GET", url: "https://api.test/v1/hosts/h%2F1", headers: auth, body: undefined },
+		]);
+	});
+
 	test("a reply without a host or an instance is not an answer", async () => {
 		for (const body of [{ host }, { instance: { id: "i1", state: "online" } }, "soon"]) {
 			const r = await acquire(body, 200);

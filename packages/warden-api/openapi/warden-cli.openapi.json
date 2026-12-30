@@ -5317,6 +5317,759 @@
 				]
 			}
 		},
+		"/v1/hosts/{id}": {
+			"get": {
+				"description": "One host plus its uptime over 1, 7 and 30 days: the share of the time the relay was up that the host was connected, counted from its enrolment (null for a window with no relay time). A revoked host or another organization's host, or one a member may not use (another member's restricted runner), is 404 `HOST_NOT_FOUND`, the same reply as an unknown id. 429 `rate_limited` past the per-user budget.",
+				"operationId": "getHost",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"maxLength": 128,
+							"minLength": 1,
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$schema": "https://json-schema.org/draft/2020-12/schema",
+									"additionalProperties": false,
+									"properties": {
+										"capacity": {
+											"additionalProperties": false,
+											"description": "The host's last `stat` frame; absent when it never reported one",
+											"properties": {
+												"activeOwners": {
+													"maximum": 9007199254740991,
+													"minimum": 0,
+													"type": "integer"
+												},
+												"blocked": {
+													"additionalProperties": false,
+													"description": "Per platform, what one more boot would run out of now; null = it fits",
+													"properties": {
+														"android": {
+															"enum": [
+																"ram-budget",
+																"cpu-budget",
+																"memory-pressure",
+																"host-load"
+															],
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"ios": {
+															"enum": [
+																"ram-budget",
+																"cpu-budget",
+																"memory-pressure",
+																"host-load"
+															],
+															"type": [
+																"string",
+																"null"
+															]
+														}
+													},
+													"required": [
+														"ios",
+														"android"
+													],
+													"type": "object"
+												},
+												"budget": {
+													"additionalProperties": false,
+													"properties": {
+														"cpu": {
+															"description": "perfCores × 0.6, fractional",
+															"minimum": 0,
+															"type": "number"
+														},
+														"maxUnits": {
+															"description": "null = no cap",
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": [
+																"integer",
+																"null"
+															]
+														},
+														"memMb": {
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														}
+													},
+													"required": [
+														"memMb",
+														"cpu",
+														"maxUnits"
+													],
+													"type": "object"
+												},
+												"enforced": {
+													"description": "`WARDEN_CAPACITY=on` on the host: the budget gates claims",
+													"type": "boolean"
+												},
+												"host": {
+													"additionalProperties": false,
+													"properties": {
+														"effCores": {
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"perfCores": {
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"totalMemGb": {
+															"description": "To one decimal",
+															"minimum": 0,
+															"type": "number"
+														}
+													},
+													"required": [
+														"totalMemGb",
+														"perfCores",
+														"effCores"
+													],
+													"type": "object"
+												},
+												"measured": {
+													"additionalProperties": false,
+													"description": "What the host measures in use, 0-100; null until it has a reading",
+													"properties": {
+														"cpuUsedPct": {
+															"maximum": 100,
+															"minimum": 0,
+															"type": [
+																"number",
+																"null"
+															]
+														},
+														"memUsedPct": {
+															"maximum": 100,
+															"minimum": 0,
+															"type": [
+																"number",
+																"null"
+															]
+														}
+													},
+													"required": [
+														"memUsedPct",
+														"cpuUsedPct"
+													],
+													"type": "object"
+												},
+												"memberDevices": {
+													"description": "Devices members hold on this host, over the relay or Tailscale: what `policy.maxDevices` limits. Left out by a warden too old to count them",
+													"maximum": 9007199254740991,
+													"minimum": 0,
+													"type": "integer"
+												},
+												"pressure": {
+													"description": "The host's memory pressure; `unknown` when it could not be read",
+													"enum": [
+														"normal",
+														"warn",
+														"critical",
+														"unknown"
+													],
+													"type": "string"
+												},
+												"queue": {
+													"additionalProperties": false,
+													"properties": {
+														"byReason": {
+															"additionalProperties": false,
+															"description": "Waiting claims per reason; a reason with none is left out",
+															"properties": {
+																"behind-earlier": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"cpu-budget": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"device-limit": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"host-load": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"memory-pressure": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"ram-budget": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"requester-limit": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"waiting-for-device": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																}
+															},
+															"type": "object"
+														},
+														"depth": {
+															"description": "Claims waiting, device waits included",
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														}
+													},
+													"required": [
+														"depth",
+														"byReason"
+													],
+													"type": "object"
+												},
+												"usage": {
+													"additionalProperties": false,
+													"properties": {
+														"android": {
+															"additionalProperties": false,
+															"properties": {
+																"booted": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																}
+															},
+															"required": [
+																"booted"
+															],
+															"type": "object"
+														},
+														"ios": {
+															"additionalProperties": false,
+															"properties": {
+																"booted": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																}
+															},
+															"required": [
+																"booted"
+															],
+															"type": "object"
+														},
+														"memMb": {
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"units": {
+															"description": "CPU units booted; fractional with cost overrides",
+															"minimum": 0,
+															"type": "number"
+														}
+													},
+													"required": [
+														"memMb",
+														"units",
+														"ios",
+														"android"
+													],
+													"type": "object"
+												}
+											},
+											"required": [
+												"enforced",
+												"host",
+												"budget",
+												"usage",
+												"pressure",
+												"blocked",
+												"queue",
+												"measured",
+												"activeOwners"
+											],
+											"type": "object"
+										},
+										"direct": {
+											"description": "Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`",
+											"enum": [
+												"ready",
+												"update_required",
+												"no_address"
+											],
+											"type": "string"
+										},
+										"directUrl": {
+											"description": "Where a laptop dials a `tailnet` runner: `ws://<Tailscale IPv4>:<port>`. Present only while the runner is online with a known address, and only for a caller who may use it (an admin off its access list may not)",
+											"format": "starts_with",
+											"pattern": "^ws:\\/\\/.*",
+											"type": "string"
+										},
+										"expiresAt": {
+											"description": "Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host",
+											"maximum": 9007199254740991,
+											"minimum": -9007199254740991,
+											"type": "integer"
+										},
+										"id": {
+											"maxLength": 128,
+											"minLength": 1,
+											"type": "string"
+										},
+										"lastSeenAt": {
+											"description": "ISO 8601 timestamp",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"managed": {
+											"additionalProperties": false,
+											"description": "Warden Macs only",
+											"properties": {
+												"deadlineAt": {
+													"description": "Epoch ms its session ends",
+													"maximum": 9007199254740991,
+													"minimum": 0,
+													"type": "integer"
+												},
+												"failure": {
+													"additionalProperties": false,
+													"description": "Why the last start was given up; absent when the Mac was stopped on purpose. Claiming again starts another Mac",
+													"properties": {
+														"message": {
+															"description": "What went wrong, for a person; null when there is nothing to add",
+															"maxLength": 300,
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"reason": {
+															"description": "`boot_timeout` = it did not come up in time; `error` = anything else",
+															"enum": [
+																"error",
+																"boot_timeout"
+															],
+															"type": "string"
+														}
+													},
+													"required": [
+														"reason",
+														"message"
+													],
+													"type": "object"
+												},
+												"instanceId": {
+													"description": "Stop it with `POST /v1/runners/instances/:id/stop`",
+													"minLength": 1,
+													"type": "string"
+												},
+												"startedAt": {
+													"description": "Epoch ms it came online; absent before that and once it has ended",
+													"maximum": 9007199254740991,
+													"minimum": 0,
+													"type": "integer"
+												},
+												"state": {
+													"description": "`requested`, `creating`, `booting`: starting. `online`: takes claims. `draining`: refuses new claims while the leases on it finish. `stopping`, `stopped`, `failed`: gone; the next claim that needs a Mac starts one. From `draining` on it does not come online again, so stop waiting for it",
+													"enum": [
+														"requested",
+														"creating",
+														"booting",
+														"online",
+														"draining",
+														"stopping",
+														"stopped",
+														"failed"
+													],
+													"type": "string"
+												}
+											},
+											"required": [
+												"instanceId",
+												"state"
+											],
+											"type": "object"
+										},
+										"name": {
+											"description": "1-64 characters after trimming; unique within the organization",
+											"maxLength": 64,
+											"minLength": 1,
+											"type": "string"
+										},
+										"network": {
+											"description": "`any` = laptops reach the runner through the relay; `tailnet` = straight over Tailscale, never the relay",
+											"enum": [
+												"any",
+												"tailnet"
+											],
+											"type": "string"
+										},
+										"policy": {
+											"additionalProperties": false,
+											"description": "Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh",
+											"properties": {
+												"exclusive": {
+													"description": "One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued",
+													"type": "boolean"
+												},
+												"maxCpuPct": {
+													"description": "Ceiling on the host's own measured CPU use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through",
+													"maximum": 100,
+													"minimum": 1,
+													"type": [
+														"integer",
+														"null"
+													]
+												},
+												"maxDevices": {
+													"description": "Simulators and emulators members may hold at once, 1-64; null = no limit. Others booted on the host do not count. A claim that would go over it waits",
+													"maximum": 64,
+													"minimum": 1,
+													"type": [
+														"integer",
+														"null"
+													]
+												},
+												"maxMemPct": {
+													"description": "Ceiling on the host's own measured RAM use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through",
+													"maximum": 100,
+													"minimum": 1,
+													"type": [
+														"integer",
+														"null"
+													]
+												}
+											},
+											"required": [
+												"maxDevices",
+												"maxMemPct",
+												"maxCpuPct",
+												"exclusive"
+											],
+											"type": "object"
+										},
+										"provider": {
+											"description": "`managed` = a Warden Mac, which starts on demand and stops when idle; absent = `self_hosted`",
+											"enum": [
+												"self_hosted",
+												"managed"
+											],
+											"type": "string"
+										},
+										"relayUrl": {
+											"description": "Base URL of the relay. The host connects to `<relayUrl>/v1/hosts/uplink`; a laptop dials `<relayUrl>/v1/hosts/<id>/dial`. Clients must use this value and never derive it from the API URL.",
+											"pattern": "^(?:wss:\\/\\/[^/?#@\\s]+|ws:\\/\\/(?:localhost|127\\.0\\.0\\.1)(?::\\d+)?)$",
+											"type": "string"
+										},
+										"status": {
+											"enum": [
+												"pending",
+												"online",
+												"offline",
+												"paused"
+											],
+											"type": "string"
+										},
+										"update": {
+											"additionalProperties": false,
+											"description": "The runner updating its own warden. It picks the version itself; this API cannot name one",
+											"properties": {
+												"auto": {
+													"description": "true = it installs new releases by itself when nobody is using it",
+													"type": "boolean"
+												},
+												"latest": {
+													"description": "The newest version it knows of for its own release channel",
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"reason": {
+													"description": "Why it `failed` or is `unsupported`",
+													"enum": [
+														"registry-unreachable",
+														"integrity",
+														"preflight",
+														"install",
+														"not-writable",
+														"install-kind",
+														"rolled-back"
+													],
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"requestedAt": {
+													"description": "ISO 8601 timestamp",
+													"format": "date-time",
+													"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"state": {
+													"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet",
+													"enum": [
+														"current",
+														"waiting",
+														"installing",
+														"failed",
+														"unsupported",
+														"off_on_host",
+														"update_required",
+														"unknown"
+													],
+													"type": "string"
+												}
+											},
+											"required": [
+												"auto",
+												"state",
+												"latest",
+												"reason",
+												"requestedAt"
+											],
+											"type": "object"
+										},
+										"uptime": {
+											"additionalProperties": false,
+											"description": "Share of the last 1, 7 and 30 days the host was online (0-1), counted only while the relay was up; null = no data",
+											"properties": {
+												"d1": {
+													"maximum": 1,
+													"minimum": 0,
+													"type": [
+														"number",
+														"null"
+													]
+												},
+												"d30": {
+													"maximum": 1,
+													"minimum": 0,
+													"type": [
+														"number",
+														"null"
+													]
+												},
+												"d7": {
+													"maximum": 1,
+													"minimum": 0,
+													"type": [
+														"number",
+														"null"
+													]
+												}
+											},
+											"required": [
+												"d1",
+												"d7",
+												"d30"
+											],
+											"type": "object"
+										},
+										"version": {
+											"description": "The warden version the host last reported; null before it connects",
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"status",
+										"policy",
+										"version",
+										"lastSeenAt",
+										"relayUrl",
+										"network",
+										"direct",
+										"update",
+										"uptime"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 404"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 429"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					},
+					{
+						"cookieAuth": []
+					}
+				],
+				"summary": "Get a host",
+				"tags": [
+					"Hosts"
+				]
+			}
+		},
 		"/v1/hosts/{id}/direct-tickets": {
 			"post": {
 				"description": "A `wdt_` ticket that lets the caller's machine dial this runner straight over Tailscale, with the `directUrl` to dial. Reusable for 5 minutes; it stops working when the caller signs out or loses access. Send `X-Warden-Machine` as on a relayed dial, so leases keep their owner. 404 `HOST_NOT_FOUND` for an unknown runner or one the caller may not use, owners and admins included; 409 `HOST_PAUSED`, `HOST_OFFLINE`, `HOST_NOT_DIRECT` (reach it through the relay) or `HOST_DIRECT_UNAVAILABLE` (no Tailscale address right now). 429 `rate_limited` past the per-user budget.",
@@ -6172,6 +6925,2092 @@
 					"Streaming"
 				]
 			}
+		},
+		"/v1/runners/acquire": {
+			"post": {
+				"description": "Answers a host to claim on: 200 when a Warden Mac is online with room (it is kept running for the claim), 202 while one is starting; poll `GET /v1/hosts/:id` until `status` is `online`, and stop polling when `managed.state` is `draining`, `stopping`, `stopped` or `failed`, or the host answers 404 (removed). `managed.failure` says why a start was given up; a Mac stopped on purpose, by an admin for one, has none, so never wait on it alone. Members share a starting Mac; another starts only when every running one is full or draining and the plan allows it. 402 `CREDITS_EXHAUSTED` (with `billingUrl`) without 10 minutes of credit for each running Mac and one more, or, for an organization on its own workspace (charged nothing by warden), without any credit balance. Every plan alike, and granted or trial credit counts. Send `X-Warden-Machine` (the CLI's machine hash) to unlock the free trial first, as on `POST /v1/devices`; not on the organization's own workspace, where the trial stays held. 403 `BILLING_SUSPENDED`. 409 `REMOTE_NOT_READY` until the organization is set up, and while its Macs stop for a change of workspace; `POOL_DISABLED` when it turned Warden Macs off. 429 `POOL_AT_MAX` when all are full and no more may start: its body names a `host` to queue on, or it has `Retry-After`. 503 `MACS_UNAVAILABLE` when none can start right now. 503 `RELAY_NOT_CONFIGURED` when this server has no relay. 429 `rate_limited` past the per-user budget.",
+				"operationId": "acquireRunner",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "x-warden-machine",
+						"required": false,
+						"schema": {
+							"description": "The CLI's machine hash; it unlocks the free trial",
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$schema": "https://json-schema.org/draft/2020-12/schema",
+								"properties": {
+									"platform": {
+										"enum": [
+											"ios"
+										],
+										"type": "string"
+									}
+								},
+								"required": [
+									"platform"
+								],
+								"type": "object"
+							}
+						},
+						"application/x-www-form-urlencoded": {
+							"schema": {
+								"$schema": "https://json-schema.org/draft/2020-12/schema",
+								"properties": {
+									"platform": {
+										"enum": [
+											"ios"
+										],
+										"type": "string"
+									}
+								},
+								"required": [
+									"platform"
+								],
+								"type": "object"
+							}
+						},
+						"multipart/form-data": {
+							"schema": {
+								"$schema": "https://json-schema.org/draft/2020-12/schema",
+								"properties": {
+									"platform": {
+										"enum": [
+											"ios"
+										],
+										"type": "string"
+									}
+								},
+								"required": [
+									"platform"
+								],
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$schema": "https://json-schema.org/draft/2020-12/schema",
+									"additionalProperties": false,
+									"properties": {
+										"host": {
+											"additionalProperties": false,
+											"description": "A runner: self-hosted, or a Warden Mac (`provider`). `capacity.activeOwners` = distinct users holding a live lease on the host; the 8-channel relay limit is per user per host. Revoked hosts are never returned.",
+											"properties": {
+												"capacity": {
+													"additionalProperties": false,
+													"description": "The host's last `stat` frame; absent when it never reported one",
+													"properties": {
+														"activeOwners": {
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"blocked": {
+															"additionalProperties": false,
+															"description": "Per platform, what one more boot would run out of now; null = it fits",
+															"properties": {
+																"android": {
+																	"enum": [
+																		"ram-budget",
+																		"cpu-budget",
+																		"memory-pressure",
+																		"host-load"
+																	],
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"ios": {
+																	"enum": [
+																		"ram-budget",
+																		"cpu-budget",
+																		"memory-pressure",
+																		"host-load"
+																	],
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"ios",
+																"android"
+															],
+															"type": "object"
+														},
+														"budget": {
+															"additionalProperties": false,
+															"properties": {
+																"cpu": {
+																	"description": "perfCores × 0.6, fractional",
+																	"minimum": 0,
+																	"type": "number"
+																},
+																"maxUnits": {
+																	"description": "null = no cap",
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": [
+																		"integer",
+																		"null"
+																	]
+																},
+																"memMb": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																}
+															},
+															"required": [
+																"memMb",
+																"cpu",
+																"maxUnits"
+															],
+															"type": "object"
+														},
+														"enforced": {
+															"description": "`WARDEN_CAPACITY=on` on the host: the budget gates claims",
+															"type": "boolean"
+														},
+														"host": {
+															"additionalProperties": false,
+															"properties": {
+																"effCores": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"perfCores": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"totalMemGb": {
+																	"description": "To one decimal",
+																	"minimum": 0,
+																	"type": "number"
+																}
+															},
+															"required": [
+																"totalMemGb",
+																"perfCores",
+																"effCores"
+															],
+															"type": "object"
+														},
+														"measured": {
+															"additionalProperties": false,
+															"description": "What the host measures in use, 0-100; null until it has a reading",
+															"properties": {
+																"cpuUsedPct": {
+																	"maximum": 100,
+																	"minimum": 0,
+																	"type": [
+																		"number",
+																		"null"
+																	]
+																},
+																"memUsedPct": {
+																	"maximum": 100,
+																	"minimum": 0,
+																	"type": [
+																		"number",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"memUsedPct",
+																"cpuUsedPct"
+															],
+															"type": "object"
+														},
+														"memberDevices": {
+															"description": "Devices members hold on this host, over the relay or Tailscale: what `policy.maxDevices` limits. Left out by a warden too old to count them",
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"pressure": {
+															"description": "The host's memory pressure; `unknown` when it could not be read",
+															"enum": [
+																"normal",
+																"warn",
+																"critical",
+																"unknown"
+															],
+															"type": "string"
+														},
+														"queue": {
+															"additionalProperties": false,
+															"properties": {
+																"byReason": {
+																	"additionalProperties": false,
+																	"description": "Waiting claims per reason; a reason with none is left out",
+																	"properties": {
+																		"behind-earlier": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"cpu-budget": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"device-limit": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"host-load": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"memory-pressure": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"ram-budget": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"requester-limit": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"waiting-for-device": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		}
+																	},
+																	"type": "object"
+																},
+																"depth": {
+																	"description": "Claims waiting, device waits included",
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																}
+															},
+															"required": [
+																"depth",
+																"byReason"
+															],
+															"type": "object"
+														},
+														"usage": {
+															"additionalProperties": false,
+															"properties": {
+																"android": {
+																	"additionalProperties": false,
+																	"properties": {
+																		"booted": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		}
+																	},
+																	"required": [
+																		"booted"
+																	],
+																	"type": "object"
+																},
+																"ios": {
+																	"additionalProperties": false,
+																	"properties": {
+																		"booted": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		}
+																	},
+																	"required": [
+																		"booted"
+																	],
+																	"type": "object"
+																},
+																"memMb": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"units": {
+																	"description": "CPU units booted; fractional with cost overrides",
+																	"minimum": 0,
+																	"type": "number"
+																}
+															},
+															"required": [
+																"memMb",
+																"units",
+																"ios",
+																"android"
+															],
+															"type": "object"
+														}
+													},
+													"required": [
+														"enforced",
+														"host",
+														"budget",
+														"usage",
+														"pressure",
+														"blocked",
+														"queue",
+														"measured",
+														"activeOwners"
+													],
+													"type": "object"
+												},
+												"direct": {
+													"description": "Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`",
+													"enum": [
+														"ready",
+														"update_required",
+														"no_address"
+													],
+													"type": "string"
+												},
+												"directUrl": {
+													"description": "Where a laptop dials a `tailnet` runner: `ws://<Tailscale IPv4>:<port>`. Present only while the runner is online with a known address, and only for a caller who may use it (an admin off its access list may not)",
+													"format": "starts_with",
+													"pattern": "^ws:\\/\\/.*",
+													"type": "string"
+												},
+												"expiresAt": {
+													"description": "Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host",
+													"maximum": 9007199254740991,
+													"minimum": -9007199254740991,
+													"type": "integer"
+												},
+												"id": {
+													"maxLength": 128,
+													"minLength": 1,
+													"type": "string"
+												},
+												"lastSeenAt": {
+													"description": "ISO 8601 timestamp",
+													"format": "date-time",
+													"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"managed": {
+													"additionalProperties": false,
+													"description": "Warden Macs only",
+													"properties": {
+														"deadlineAt": {
+															"description": "Epoch ms its session ends",
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"failure": {
+															"additionalProperties": false,
+															"description": "Why the last start was given up; absent when the Mac was stopped on purpose. Claiming again starts another Mac",
+															"properties": {
+																"message": {
+																	"description": "What went wrong, for a person; null when there is nothing to add",
+																	"maxLength": 300,
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"reason": {
+																	"description": "`boot_timeout` = it did not come up in time; `error` = anything else",
+																	"enum": [
+																		"error",
+																		"boot_timeout"
+																	],
+																	"type": "string"
+																}
+															},
+															"required": [
+																"reason",
+																"message"
+															],
+															"type": "object"
+														},
+														"instanceId": {
+															"description": "Stop it with `POST /v1/runners/instances/:id/stop`",
+															"minLength": 1,
+															"type": "string"
+														},
+														"startedAt": {
+															"description": "Epoch ms it came online; absent before that and once it has ended",
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"state": {
+															"description": "`requested`, `creating`, `booting`: starting. `online`: takes claims. `draining`: refuses new claims while the leases on it finish. `stopping`, `stopped`, `failed`: gone; the next claim that needs a Mac starts one. From `draining` on it does not come online again, so stop waiting for it",
+															"enum": [
+																"requested",
+																"creating",
+																"booting",
+																"online",
+																"draining",
+																"stopping",
+																"stopped",
+																"failed"
+															],
+															"type": "string"
+														}
+													},
+													"required": [
+														"instanceId",
+														"state"
+													],
+													"type": "object"
+												},
+												"name": {
+													"description": "1-64 characters after trimming; unique within the organization",
+													"maxLength": 64,
+													"minLength": 1,
+													"type": "string"
+												},
+												"network": {
+													"description": "`any` = laptops reach the runner through the relay; `tailnet` = straight over Tailscale, never the relay",
+													"enum": [
+														"any",
+														"tailnet"
+													],
+													"type": "string"
+												},
+												"policy": {
+													"additionalProperties": false,
+													"description": "Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh",
+													"properties": {
+														"exclusive": {
+															"description": "One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued",
+															"type": "boolean"
+														},
+														"maxCpuPct": {
+															"description": "Ceiling on the host's own measured CPU use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through",
+															"maximum": 100,
+															"minimum": 1,
+															"type": [
+																"integer",
+																"null"
+															]
+														},
+														"maxDevices": {
+															"description": "Simulators and emulators members may hold at once, 1-64; null = no limit. Others booted on the host do not count. A claim that would go over it waits",
+															"maximum": 64,
+															"minimum": 1,
+															"type": [
+																"integer",
+																"null"
+															]
+														},
+														"maxMemPct": {
+															"description": "Ceiling on the host's own measured RAM use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through",
+															"maximum": 100,
+															"minimum": 1,
+															"type": [
+																"integer",
+																"null"
+															]
+														}
+													},
+													"required": [
+														"maxDevices",
+														"maxMemPct",
+														"maxCpuPct",
+														"exclusive"
+													],
+													"type": "object"
+												},
+												"provider": {
+													"description": "`managed` = a Warden Mac, which starts on demand and stops when idle; absent = `self_hosted`",
+													"enum": [
+														"self_hosted",
+														"managed"
+													],
+													"type": "string"
+												},
+												"relayUrl": {
+													"description": "Base URL of the relay. The host connects to `<relayUrl>/v1/hosts/uplink`; a laptop dials `<relayUrl>/v1/hosts/<id>/dial`. Clients must use this value and never derive it from the API URL.",
+													"pattern": "^(?:wss:\\/\\/[^/?#@\\s]+|ws:\\/\\/(?:localhost|127\\.0\\.0\\.1)(?::\\d+)?)$",
+													"type": "string"
+												},
+												"status": {
+													"enum": [
+														"pending",
+														"online",
+														"offline",
+														"paused"
+													],
+													"type": "string"
+												},
+												"update": {
+													"additionalProperties": false,
+													"description": "The runner updating its own warden. It picks the version itself; this API cannot name one",
+													"properties": {
+														"auto": {
+															"description": "true = it installs new releases by itself when nobody is using it",
+															"type": "boolean"
+														},
+														"latest": {
+															"description": "The newest version it knows of for its own release channel",
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"reason": {
+															"description": "Why it `failed` or is `unsupported`",
+															"enum": [
+																"registry-unreachable",
+																"integrity",
+																"preflight",
+																"install",
+																"not-writable",
+																"install-kind",
+																"rolled-back"
+															],
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"requestedAt": {
+															"description": "ISO 8601 timestamp",
+															"format": "date-time",
+															"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"state": {
+															"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet",
+															"enum": [
+																"current",
+																"waiting",
+																"installing",
+																"failed",
+																"unsupported",
+																"off_on_host",
+																"update_required",
+																"unknown"
+															],
+															"type": "string"
+														}
+													},
+													"required": [
+														"auto",
+														"state",
+														"latest",
+														"reason",
+														"requestedAt"
+													],
+													"type": "object"
+												},
+												"version": {
+													"description": "The warden version the host last reported; null before it connects",
+													"type": [
+														"string",
+														"null"
+													]
+												}
+											},
+											"required": [
+												"id",
+												"name",
+												"status",
+												"policy",
+												"version",
+												"lastSeenAt",
+												"relayUrl",
+												"network",
+												"direct",
+												"update"
+											],
+											"type": "object"
+										},
+										"instance": {
+											"additionalProperties": false,
+											"properties": {
+												"id": {
+													"description": "Stop it with `POST /v1/runners/instances/:id/stop`",
+													"minLength": 1,
+													"type": "string"
+												},
+												"readyEtaS": {
+													"description": "While it starts: a rough number of seconds until its first simulator is usable",
+													"maximum": 9007199254740991,
+													"minimum": 0,
+													"type": "integer"
+												},
+												"state": {
+													"enum": [
+														"requested",
+														"creating",
+														"booting",
+														"online",
+														"draining",
+														"stopping",
+														"stopped",
+														"failed"
+													],
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"state"
+											],
+											"type": "object"
+										}
+									},
+									"required": [
+										"host",
+										"instance"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"202": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$schema": "https://json-schema.org/draft/2020-12/schema",
+									"additionalProperties": false,
+									"properties": {
+										"host": {
+											"additionalProperties": false,
+											"description": "A runner: self-hosted, or a Warden Mac (`provider`). `capacity.activeOwners` = distinct users holding a live lease on the host; the 8-channel relay limit is per user per host. Revoked hosts are never returned.",
+											"properties": {
+												"capacity": {
+													"additionalProperties": false,
+													"description": "The host's last `stat` frame; absent when it never reported one",
+													"properties": {
+														"activeOwners": {
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"blocked": {
+															"additionalProperties": false,
+															"description": "Per platform, what one more boot would run out of now; null = it fits",
+															"properties": {
+																"android": {
+																	"enum": [
+																		"ram-budget",
+																		"cpu-budget",
+																		"memory-pressure",
+																		"host-load"
+																	],
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"ios": {
+																	"enum": [
+																		"ram-budget",
+																		"cpu-budget",
+																		"memory-pressure",
+																		"host-load"
+																	],
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"ios",
+																"android"
+															],
+															"type": "object"
+														},
+														"budget": {
+															"additionalProperties": false,
+															"properties": {
+																"cpu": {
+																	"description": "perfCores × 0.6, fractional",
+																	"minimum": 0,
+																	"type": "number"
+																},
+																"maxUnits": {
+																	"description": "null = no cap",
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": [
+																		"integer",
+																		"null"
+																	]
+																},
+																"memMb": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																}
+															},
+															"required": [
+																"memMb",
+																"cpu",
+																"maxUnits"
+															],
+															"type": "object"
+														},
+														"enforced": {
+															"description": "`WARDEN_CAPACITY=on` on the host: the budget gates claims",
+															"type": "boolean"
+														},
+														"host": {
+															"additionalProperties": false,
+															"properties": {
+																"effCores": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"perfCores": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"totalMemGb": {
+																	"description": "To one decimal",
+																	"minimum": 0,
+																	"type": "number"
+																}
+															},
+															"required": [
+																"totalMemGb",
+																"perfCores",
+																"effCores"
+															],
+															"type": "object"
+														},
+														"measured": {
+															"additionalProperties": false,
+															"description": "What the host measures in use, 0-100; null until it has a reading",
+															"properties": {
+																"cpuUsedPct": {
+																	"maximum": 100,
+																	"minimum": 0,
+																	"type": [
+																		"number",
+																		"null"
+																	]
+																},
+																"memUsedPct": {
+																	"maximum": 100,
+																	"minimum": 0,
+																	"type": [
+																		"number",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"memUsedPct",
+																"cpuUsedPct"
+															],
+															"type": "object"
+														},
+														"memberDevices": {
+															"description": "Devices members hold on this host, over the relay or Tailscale: what `policy.maxDevices` limits. Left out by a warden too old to count them",
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"pressure": {
+															"description": "The host's memory pressure; `unknown` when it could not be read",
+															"enum": [
+																"normal",
+																"warn",
+																"critical",
+																"unknown"
+															],
+															"type": "string"
+														},
+														"queue": {
+															"additionalProperties": false,
+															"properties": {
+																"byReason": {
+																	"additionalProperties": false,
+																	"description": "Waiting claims per reason; a reason with none is left out",
+																	"properties": {
+																		"behind-earlier": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"cpu-budget": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"device-limit": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"host-load": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"memory-pressure": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"ram-budget": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"requester-limit": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"waiting-for-device": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		}
+																	},
+																	"type": "object"
+																},
+																"depth": {
+																	"description": "Claims waiting, device waits included",
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																}
+															},
+															"required": [
+																"depth",
+																"byReason"
+															],
+															"type": "object"
+														},
+														"usage": {
+															"additionalProperties": false,
+															"properties": {
+																"android": {
+																	"additionalProperties": false,
+																	"properties": {
+																		"booted": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		}
+																	},
+																	"required": [
+																		"booted"
+																	],
+																	"type": "object"
+																},
+																"ios": {
+																	"additionalProperties": false,
+																	"properties": {
+																		"booted": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		}
+																	},
+																	"required": [
+																		"booted"
+																	],
+																	"type": "object"
+																},
+																"memMb": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"units": {
+																	"description": "CPU units booted; fractional with cost overrides",
+																	"minimum": 0,
+																	"type": "number"
+																}
+															},
+															"required": [
+																"memMb",
+																"units",
+																"ios",
+																"android"
+															],
+															"type": "object"
+														}
+													},
+													"required": [
+														"enforced",
+														"host",
+														"budget",
+														"usage",
+														"pressure",
+														"blocked",
+														"queue",
+														"measured",
+														"activeOwners"
+													],
+													"type": "object"
+												},
+												"direct": {
+													"description": "Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`",
+													"enum": [
+														"ready",
+														"update_required",
+														"no_address"
+													],
+													"type": "string"
+												},
+												"directUrl": {
+													"description": "Where a laptop dials a `tailnet` runner: `ws://<Tailscale IPv4>:<port>`. Present only while the runner is online with a known address, and only for a caller who may use it (an admin off its access list may not)",
+													"format": "starts_with",
+													"pattern": "^ws:\\/\\/.*",
+													"type": "string"
+												},
+												"expiresAt": {
+													"description": "Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host",
+													"maximum": 9007199254740991,
+													"minimum": -9007199254740991,
+													"type": "integer"
+												},
+												"id": {
+													"maxLength": 128,
+													"minLength": 1,
+													"type": "string"
+												},
+												"lastSeenAt": {
+													"description": "ISO 8601 timestamp",
+													"format": "date-time",
+													"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"managed": {
+													"additionalProperties": false,
+													"description": "Warden Macs only",
+													"properties": {
+														"deadlineAt": {
+															"description": "Epoch ms its session ends",
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"failure": {
+															"additionalProperties": false,
+															"description": "Why the last start was given up; absent when the Mac was stopped on purpose. Claiming again starts another Mac",
+															"properties": {
+																"message": {
+																	"description": "What went wrong, for a person; null when there is nothing to add",
+																	"maxLength": 300,
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"reason": {
+																	"description": "`boot_timeout` = it did not come up in time; `error` = anything else",
+																	"enum": [
+																		"error",
+																		"boot_timeout"
+																	],
+																	"type": "string"
+																}
+															},
+															"required": [
+																"reason",
+																"message"
+															],
+															"type": "object"
+														},
+														"instanceId": {
+															"description": "Stop it with `POST /v1/runners/instances/:id/stop`",
+															"minLength": 1,
+															"type": "string"
+														},
+														"startedAt": {
+															"description": "Epoch ms it came online; absent before that and once it has ended",
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"state": {
+															"description": "`requested`, `creating`, `booting`: starting. `online`: takes claims. `draining`: refuses new claims while the leases on it finish. `stopping`, `stopped`, `failed`: gone; the next claim that needs a Mac starts one. From `draining` on it does not come online again, so stop waiting for it",
+															"enum": [
+																"requested",
+																"creating",
+																"booting",
+																"online",
+																"draining",
+																"stopping",
+																"stopped",
+																"failed"
+															],
+															"type": "string"
+														}
+													},
+													"required": [
+														"instanceId",
+														"state"
+													],
+													"type": "object"
+												},
+												"name": {
+													"description": "1-64 characters after trimming; unique within the organization",
+													"maxLength": 64,
+													"minLength": 1,
+													"type": "string"
+												},
+												"network": {
+													"description": "`any` = laptops reach the runner through the relay; `tailnet` = straight over Tailscale, never the relay",
+													"enum": [
+														"any",
+														"tailnet"
+													],
+													"type": "string"
+												},
+												"policy": {
+													"additionalProperties": false,
+													"description": "Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh",
+													"properties": {
+														"exclusive": {
+															"description": "One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued",
+															"type": "boolean"
+														},
+														"maxCpuPct": {
+															"description": "Ceiling on the host's own measured CPU use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through",
+															"maximum": 100,
+															"minimum": 1,
+															"type": [
+																"integer",
+																"null"
+															]
+														},
+														"maxDevices": {
+															"description": "Simulators and emulators members may hold at once, 1-64; null = no limit. Others booted on the host do not count. A claim that would go over it waits",
+															"maximum": 64,
+															"minimum": 1,
+															"type": [
+																"integer",
+																"null"
+															]
+														},
+														"maxMemPct": {
+															"description": "Ceiling on the host's own measured RAM use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through",
+															"maximum": 100,
+															"minimum": 1,
+															"type": [
+																"integer",
+																"null"
+															]
+														}
+													},
+													"required": [
+														"maxDevices",
+														"maxMemPct",
+														"maxCpuPct",
+														"exclusive"
+													],
+													"type": "object"
+												},
+												"provider": {
+													"description": "`managed` = a Warden Mac, which starts on demand and stops when idle; absent = `self_hosted`",
+													"enum": [
+														"self_hosted",
+														"managed"
+													],
+													"type": "string"
+												},
+												"relayUrl": {
+													"description": "Base URL of the relay. The host connects to `<relayUrl>/v1/hosts/uplink`; a laptop dials `<relayUrl>/v1/hosts/<id>/dial`. Clients must use this value and never derive it from the API URL.",
+													"pattern": "^(?:wss:\\/\\/[^/?#@\\s]+|ws:\\/\\/(?:localhost|127\\.0\\.0\\.1)(?::\\d+)?)$",
+													"type": "string"
+												},
+												"status": {
+													"enum": [
+														"pending",
+														"online",
+														"offline",
+														"paused"
+													],
+													"type": "string"
+												},
+												"update": {
+													"additionalProperties": false,
+													"description": "The runner updating its own warden. It picks the version itself; this API cannot name one",
+													"properties": {
+														"auto": {
+															"description": "true = it installs new releases by itself when nobody is using it",
+															"type": "boolean"
+														},
+														"latest": {
+															"description": "The newest version it knows of for its own release channel",
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"reason": {
+															"description": "Why it `failed` or is `unsupported`",
+															"enum": [
+																"registry-unreachable",
+																"integrity",
+																"preflight",
+																"install",
+																"not-writable",
+																"install-kind",
+																"rolled-back"
+															],
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"requestedAt": {
+															"description": "ISO 8601 timestamp",
+															"format": "date-time",
+															"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"state": {
+															"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet",
+															"enum": [
+																"current",
+																"waiting",
+																"installing",
+																"failed",
+																"unsupported",
+																"off_on_host",
+																"update_required",
+																"unknown"
+															],
+															"type": "string"
+														}
+													},
+													"required": [
+														"auto",
+														"state",
+														"latest",
+														"reason",
+														"requestedAt"
+													],
+													"type": "object"
+												},
+												"version": {
+													"description": "The warden version the host last reported; null before it connects",
+													"type": [
+														"string",
+														"null"
+													]
+												}
+											},
+											"required": [
+												"id",
+												"name",
+												"status",
+												"policy",
+												"version",
+												"lastSeenAt",
+												"relayUrl",
+												"network",
+												"direct",
+												"update"
+											],
+											"type": "object"
+										},
+										"instance": {
+											"additionalProperties": false,
+											"properties": {
+												"id": {
+													"description": "Stop it with `POST /v1/runners/instances/:id/stop`",
+													"minLength": 1,
+													"type": "string"
+												},
+												"readyEtaS": {
+													"description": "While it starts: a rough number of seconds until its first simulator is usable",
+													"maximum": 9007199254740991,
+													"minimum": 0,
+													"type": "integer"
+												},
+												"state": {
+													"enum": [
+														"requested",
+														"creating",
+														"booting",
+														"online",
+														"draining",
+														"stopping",
+														"stopped",
+														"failed"
+													],
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"state"
+											],
+											"type": "object"
+										}
+									},
+									"required": [
+										"host",
+										"instance"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 202"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"402": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 402"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					},
+					"409": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 409"
+					},
+					"422": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 422"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$schema": "https://json-schema.org/draft/2020-12/schema",
+									"additionalProperties": false,
+									"properties": {
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"host": {
+											"additionalProperties": false,
+											"description": "`POOL_AT_MAX` only: a running Warden Mac to queue a claim on, when there is one",
+											"properties": {
+												"capacity": {
+													"additionalProperties": false,
+													"description": "The host's last `stat` frame; absent when it never reported one",
+													"properties": {
+														"activeOwners": {
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"blocked": {
+															"additionalProperties": false,
+															"description": "Per platform, what one more boot would run out of now; null = it fits",
+															"properties": {
+																"android": {
+																	"enum": [
+																		"ram-budget",
+																		"cpu-budget",
+																		"memory-pressure",
+																		"host-load"
+																	],
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"ios": {
+																	"enum": [
+																		"ram-budget",
+																		"cpu-budget",
+																		"memory-pressure",
+																		"host-load"
+																	],
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"ios",
+																"android"
+															],
+															"type": "object"
+														},
+														"budget": {
+															"additionalProperties": false,
+															"properties": {
+																"cpu": {
+																	"description": "perfCores × 0.6, fractional",
+																	"minimum": 0,
+																	"type": "number"
+																},
+																"maxUnits": {
+																	"description": "null = no cap",
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": [
+																		"integer",
+																		"null"
+																	]
+																},
+																"memMb": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																}
+															},
+															"required": [
+																"memMb",
+																"cpu",
+																"maxUnits"
+															],
+															"type": "object"
+														},
+														"enforced": {
+															"description": "`WARDEN_CAPACITY=on` on the host: the budget gates claims",
+															"type": "boolean"
+														},
+														"host": {
+															"additionalProperties": false,
+															"properties": {
+																"effCores": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"perfCores": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"totalMemGb": {
+																	"description": "To one decimal",
+																	"minimum": 0,
+																	"type": "number"
+																}
+															},
+															"required": [
+																"totalMemGb",
+																"perfCores",
+																"effCores"
+															],
+															"type": "object"
+														},
+														"measured": {
+															"additionalProperties": false,
+															"description": "What the host measures in use, 0-100; null until it has a reading",
+															"properties": {
+																"cpuUsedPct": {
+																	"maximum": 100,
+																	"minimum": 0,
+																	"type": [
+																		"number",
+																		"null"
+																	]
+																},
+																"memUsedPct": {
+																	"maximum": 100,
+																	"minimum": 0,
+																	"type": [
+																		"number",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"memUsedPct",
+																"cpuUsedPct"
+															],
+															"type": "object"
+														},
+														"memberDevices": {
+															"description": "Devices members hold on this host, over the relay or Tailscale: what `policy.maxDevices` limits. Left out by a warden too old to count them",
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"pressure": {
+															"description": "The host's memory pressure; `unknown` when it could not be read",
+															"enum": [
+																"normal",
+																"warn",
+																"critical",
+																"unknown"
+															],
+															"type": "string"
+														},
+														"queue": {
+															"additionalProperties": false,
+															"properties": {
+																"byReason": {
+																	"additionalProperties": false,
+																	"description": "Waiting claims per reason; a reason with none is left out",
+																	"properties": {
+																		"behind-earlier": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"cpu-budget": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"device-limit": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"host-load": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"memory-pressure": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"ram-budget": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"requester-limit": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"waiting-for-device": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		}
+																	},
+																	"type": "object"
+																},
+																"depth": {
+																	"description": "Claims waiting, device waits included",
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																}
+															},
+															"required": [
+																"depth",
+																"byReason"
+															],
+															"type": "object"
+														},
+														"usage": {
+															"additionalProperties": false,
+															"properties": {
+																"android": {
+																	"additionalProperties": false,
+																	"properties": {
+																		"booted": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		}
+																	},
+																	"required": [
+																		"booted"
+																	],
+																	"type": "object"
+																},
+																"ios": {
+																	"additionalProperties": false,
+																	"properties": {
+																		"booted": {
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		}
+																	},
+																	"required": [
+																		"booted"
+																	],
+																	"type": "object"
+																},
+																"memMb": {
+																	"maximum": 9007199254740991,
+																	"minimum": 0,
+																	"type": "integer"
+																},
+																"units": {
+																	"description": "CPU units booted; fractional with cost overrides",
+																	"minimum": 0,
+																	"type": "number"
+																}
+															},
+															"required": [
+																"memMb",
+																"units",
+																"ios",
+																"android"
+															],
+															"type": "object"
+														}
+													},
+													"required": [
+														"enforced",
+														"host",
+														"budget",
+														"usage",
+														"pressure",
+														"blocked",
+														"queue",
+														"measured",
+														"activeOwners"
+													],
+													"type": "object"
+												},
+												"direct": {
+													"description": "Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`",
+													"enum": [
+														"ready",
+														"update_required",
+														"no_address"
+													],
+													"type": "string"
+												},
+												"directUrl": {
+													"description": "Where a laptop dials a `tailnet` runner: `ws://<Tailscale IPv4>:<port>`. Present only while the runner is online with a known address, and only for a caller who may use it (an admin off its access list may not)",
+													"format": "starts_with",
+													"pattern": "^ws:\\/\\/.*",
+													"type": "string"
+												},
+												"expiresAt": {
+													"description": "Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host",
+													"maximum": 9007199254740991,
+													"minimum": -9007199254740991,
+													"type": "integer"
+												},
+												"id": {
+													"maxLength": 128,
+													"minLength": 1,
+													"type": "string"
+												},
+												"lastSeenAt": {
+													"description": "ISO 8601 timestamp",
+													"format": "date-time",
+													"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"managed": {
+													"additionalProperties": false,
+													"description": "Warden Macs only",
+													"properties": {
+														"deadlineAt": {
+															"description": "Epoch ms its session ends",
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"failure": {
+															"additionalProperties": false,
+															"description": "Why the last start was given up; absent when the Mac was stopped on purpose. Claiming again starts another Mac",
+															"properties": {
+																"message": {
+																	"description": "What went wrong, for a person; null when there is nothing to add",
+																	"maxLength": 300,
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"reason": {
+																	"description": "`boot_timeout` = it did not come up in time; `error` = anything else",
+																	"enum": [
+																		"error",
+																		"boot_timeout"
+																	],
+																	"type": "string"
+																}
+															},
+															"required": [
+																"reason",
+																"message"
+															],
+															"type": "object"
+														},
+														"instanceId": {
+															"description": "Stop it with `POST /v1/runners/instances/:id/stop`",
+															"minLength": 1,
+															"type": "string"
+														},
+														"startedAt": {
+															"description": "Epoch ms it came online; absent before that and once it has ended",
+															"maximum": 9007199254740991,
+															"minimum": 0,
+															"type": "integer"
+														},
+														"state": {
+															"description": "`requested`, `creating`, `booting`: starting. `online`: takes claims. `draining`: refuses new claims while the leases on it finish. `stopping`, `stopped`, `failed`: gone; the next claim that needs a Mac starts one. From `draining` on it does not come online again, so stop waiting for it",
+															"enum": [
+																"requested",
+																"creating",
+																"booting",
+																"online",
+																"draining",
+																"stopping",
+																"stopped",
+																"failed"
+															],
+															"type": "string"
+														}
+													},
+													"required": [
+														"instanceId",
+														"state"
+													],
+													"type": "object"
+												},
+												"name": {
+													"description": "1-64 characters after trimming; unique within the organization",
+													"maxLength": 64,
+													"minLength": 1,
+													"type": "string"
+												},
+												"network": {
+													"description": "`any` = laptops reach the runner through the relay; `tailnet` = straight over Tailscale, never the relay",
+													"enum": [
+														"any",
+														"tailnet"
+													],
+													"type": "string"
+												},
+												"policy": {
+													"additionalProperties": false,
+													"description": "Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh",
+													"properties": {
+														"exclusive": {
+															"description": "One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued",
+															"type": "boolean"
+														},
+														"maxCpuPct": {
+															"description": "Ceiling on the host's own measured CPU use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through",
+															"maximum": 100,
+															"minimum": 1,
+															"type": [
+																"integer",
+																"null"
+															]
+														},
+														"maxDevices": {
+															"description": "Simulators and emulators members may hold at once, 1-64; null = no limit. Others booted on the host do not count. A claim that would go over it waits",
+															"maximum": 64,
+															"minimum": 1,
+															"type": [
+																"integer",
+																"null"
+															]
+														},
+														"maxMemPct": {
+															"description": "Ceiling on the host's own measured RAM use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through",
+															"maximum": 100,
+															"minimum": 1,
+															"type": [
+																"integer",
+																"null"
+															]
+														}
+													},
+													"required": [
+														"maxDevices",
+														"maxMemPct",
+														"maxCpuPct",
+														"exclusive"
+													],
+													"type": "object"
+												},
+												"provider": {
+													"description": "`managed` = a Warden Mac, which starts on demand and stops when idle; absent = `self_hosted`",
+													"enum": [
+														"self_hosted",
+														"managed"
+													],
+													"type": "string"
+												},
+												"relayUrl": {
+													"description": "Base URL of the relay. The host connects to `<relayUrl>/v1/hosts/uplink`; a laptop dials `<relayUrl>/v1/hosts/<id>/dial`. Clients must use this value and never derive it from the API URL.",
+													"pattern": "^(?:wss:\\/\\/[^/?#@\\s]+|ws:\\/\\/(?:localhost|127\\.0\\.0\\.1)(?::\\d+)?)$",
+													"type": "string"
+												},
+												"status": {
+													"enum": [
+														"pending",
+														"online",
+														"offline",
+														"paused"
+													],
+													"type": "string"
+												},
+												"update": {
+													"additionalProperties": false,
+													"description": "The runner updating its own warden. It picks the version itself; this API cannot name one",
+													"properties": {
+														"auto": {
+															"description": "true = it installs new releases by itself when nobody is using it",
+															"type": "boolean"
+														},
+														"latest": {
+															"description": "The newest version it knows of for its own release channel",
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"reason": {
+															"description": "Why it `failed` or is `unsupported`",
+															"enum": [
+																"registry-unreachable",
+																"integrity",
+																"preflight",
+																"install",
+																"not-writable",
+																"install-kind",
+																"rolled-back"
+															],
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"requestedAt": {
+															"description": "ISO 8601 timestamp",
+															"format": "date-time",
+															"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"state": {
+															"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet",
+															"enum": [
+																"current",
+																"waiting",
+																"installing",
+																"failed",
+																"unsupported",
+																"off_on_host",
+																"update_required",
+																"unknown"
+															],
+															"type": "string"
+														}
+													},
+													"required": [
+														"auto",
+														"state",
+														"latest",
+														"reason",
+														"requestedAt"
+													],
+													"type": "object"
+												},
+												"version": {
+													"description": "The warden version the host last reported; null before it connects",
+													"type": [
+														"string",
+														"null"
+													]
+												}
+											},
+											"required": [
+												"id",
+												"name",
+												"status",
+												"policy",
+												"version",
+												"lastSeenAt",
+												"relayUrl",
+												"network",
+												"direct",
+												"update"
+											],
+											"type": "object"
+										},
+										"instance": {
+											"additionalProperties": false,
+											"properties": {
+												"id": {
+													"description": "Stop it with `POST /v1/runners/instances/:id/stop`",
+													"minLength": 1,
+													"type": "string"
+												},
+												"readyEtaS": {
+													"description": "While it starts: a rough number of seconds until its first simulator is usable",
+													"maximum": 9007199254740991,
+													"minimum": 0,
+													"type": "integer"
+												},
+												"state": {
+													"enum": [
+														"requested",
+														"creating",
+														"booting",
+														"online",
+														"draining",
+														"stopping",
+														"stopped",
+														"failed"
+													],
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"state"
+											],
+											"type": "object"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 429"
+					},
+					"503": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 503"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					},
+					{
+						"cookieAuth": []
+					}
+				],
+				"summary": "Get a Warden Mac, starting one if needed",
+				"tags": [
+					"Runners"
+				]
+			}
 		}
 	},
 	"tags": [
@@ -6194,6 +9033,10 @@
 		{
 			"description": "Self-hosted runners: Macs enrolled into the organization. Registry and settings only; host uplinks and laptop dials go to the separate relay service at each host's `relayUrl`, never to this API",
 			"name": "Hosts"
+		},
+		{
+			"description": "Warden Macs: macOS machines warden starts on demand for an organization and stops when they are idle",
+			"name": "Runners"
 		},
 		{
 			"description": "better-auth sign-in and sign-out. warden signs in with GitHub only; email and password are disabled",

@@ -458,36 +458,11 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 		}
 	}
 
-	/**
-	 * `send` for an operation warden-api has but its CLI contract does not list yet, so nothing checks the request.
-	 * Move a call to `send` once `spec:pull` brings its operation.
-	 */
-	async function sendUnlisted(
-		method: "GET" | "POST",
-		path: string,
-		body?: unknown,
-		headers: Record<string, string> = {}
-	): AsyncResult<Answer, ApiError> {
-		const { token, organization } = options;
-		try {
-			const res = await doFetch(`${options.baseUrl.replace(/\/+$/, "")}${path}`, {
-				method,
-				headers: {
-					accept: "application/json",
-					...(token ? { authorization: `Bearer ${token}` } : {}),
-					...(token && organization ? { "x-warden-organization": organization } : {}),
-					...(body !== undefined ? { "content-type": "application/json" } : {}),
-					...headers,
-				},
-				...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-			});
-			return ok({ status: res.status, body: parseText(await res.text()), asked: `${method} ${path}` });
-		} catch (e) {
-			return fail({ kind: "network", message: e instanceof Error ? e.message : String(e) });
-		}
-	}
-
-	function read<T>(r: Result<Answer, ApiError>, parse: (body: unknown) => T | undefined): Result<T, ApiError> {
+	async function call<T>(
+		parse: (body: unknown) => T | undefined,
+		ask: (api: ApiClient) => Promise<Reply>
+	): AsyncResult<T, ApiError> {
+		const r = await send(ask);
 		if (!r.success) return r;
 		const { status, body, asked } = r.data;
 		if (status < 200 || status >= 300) return fail(httpError(status, body));
@@ -496,11 +471,6 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 			? fail({ kind: "invalid_response", message: `unexpected response from ${asked}` })
 			: ok(value);
 	}
-
-	const call = async <T>(
-		parse: (body: unknown) => T | undefined,
-		ask: (api: ApiClient) => Promise<Reply>
-	): AsyncResult<T, ApiError> => read(await send(ask), parse);
 
 	const done = (): true => true;
 	const asVoid = (r: Result<true, ApiError>): Result<void, ApiError> => (r.success ? ok(undefined) : r);
@@ -581,22 +551,24 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 				},
 				(api) => api.GET("/v1/hosts", asText)
 			),
-		getHost: async (id) => read(await sendUnlisted("GET", `/v1/hosts/${encodeURIComponent(id)}`), parseRelayHost),
+		getHost: (id) => call(parseRelayHost, (api) => api.GET("/v1/hosts/{id}", { ...asText, params: { path: { id } } })),
 		acquireMac: async (opts) => {
-			const path = "/v1/runners/acquire";
-			const headers: Record<string, string> = opts?.machine ? { "x-warden-machine": opts.machine } : {};
-			const r = await sendUnlisted("POST", path, { platform: "ios" }, headers);
+			const r = await send((api) =>
+				api.POST("/v1/runners/acquire", {
+					...asText,
+					params: { header: opts?.machine ? { "x-warden-machine": opts.machine } : {} },
+					body: { platform: "ios" as const },
+				})
+			);
 			if (!r.success) return r;
-			const { status, body } = r.data;
+			const { status, body, asked } = r.data;
 			const answered = status >= 200 && status < 300;
 			// full, but with a Mac to queue on: an answer, not a refusal
 			const full = status === 429 && isRecord(body) && body.code === "POOL_AT_MAX";
 			const acquired = answered || full ? parseAcquired(body, full) : undefined;
 			if (acquired !== undefined) return ok(acquired);
 			return fail(
-				answered
-					? { kind: "invalid_response", message: `unexpected response from POST ${path}` }
-					: httpError(status, body)
+				answered ? { kind: "invalid_response", message: `unexpected response from ${asked}` } : httpError(status, body)
 			);
 		},
 		createDirectTicket: (hostId, machine) =>
