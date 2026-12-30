@@ -213,7 +213,7 @@ function serverMessage(body: unknown, secrets: readonly string[]): string {
 
 /** Why a code was not traded for a credential. No text here holds the code. */
 export type EnrollFailure =
-	/** `detail`: the API's own words, `: <text>` or empty. `billingUrl`: where to pick a plan, on a 402 */
+	/** `detail`: the API's own words, `: <text>` or empty. `billingUrl`: where to pick a plan, on a 402 or a 409 a plan would lift */
 	| { kind: "http"; status: number; detail: string; billingUrl?: string }
 	/** `unsent`: the request never left, so the code is certainly unspent */
 	| { kind: "unreachable"; why: string; unsent: boolean }
@@ -232,7 +232,12 @@ function httpError(api: string, { status, detail, billingUrl }: HttpFailure): st
 	// the API checks the plan before it uses the code
 	if (status === 402) {
 		const where = billingUrl === undefined ? "" : ` at ${billingUrl}`;
-		return `warden-api at ${api} did not enroll this Mac (HTTP 402${detail}). The code was not used: pick a plan${where}, then enroll with the same code (it lasts 15 minutes from when it was made)`;
+		return `warden-api at ${api} did not enroll this Mac (HTTP 402${detail}). The code was not used: pick a plan${where}, then enroll with the same code (it lasts 15 minutes from when it was made), or make a new code for a Tailscale only runner, which needs no paid plan`;
+	}
+	// the API answers 409 for a taken name or too many runners, and rolls the code back
+	if (status === 409) {
+		const where = billingUrl === undefined ? "" : ` (plans: ${billingUrl})`;
+		return `warden-api at ${api} did not enroll this Mac (HTTP 409${detail})${where}. The code was not used: once an org owner or admin has sorted that out, enroll with the same code (it lasts 15 minutes from when it was made)`;
 	}
 	if (status === 501) return `warden-api at ${api} does not support host enrollment yet (HTTP 501)`;
 	if (status === 429)

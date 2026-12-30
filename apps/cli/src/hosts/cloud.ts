@@ -118,6 +118,7 @@ export function unusableWhy(h: RelayHost, platform: Platform): string | undefine
 	if (h.status === "offline") return "offline";
 	if (h.status === "pending") return "not connected yet";
 	if (h.status === "paused") return "paused by an organization admin";
+	if (h.overLimit) return "over the runner limit without a Pro or Team plan";
 	const unreachable = unreachableWhy(h);
 	if (unreachable !== undefined) return unreachable;
 	// `blocked` is reported either way: a runner that does not enforce its budget still takes the claim
