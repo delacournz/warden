@@ -271,6 +271,19 @@ describe("--no-wait", () => {
 		expect(remote.server.calls.some((c) => c.method === "POST" && c.path === "/v1/devices")).toBe(true);
 	});
 
+	test("off macOS with no runner and no Mac listed: says that dropping --no-wait may start one", async () => {
+		const s = setup(["ios", "--json", "--no-wait"], { os: "linux" });
+		s.server.acquire = [macAcquired(202, "requested")];
+		expect(await s.run()).toBe(7);
+		expect(s.failure()).toMatchObject({ code: "NO_CAPACITY", capacityReason: "no-runner" });
+		expect(s.failure().hint).toContain("claim again without --no-wait");
+		expect(s.asked()).toEqual([]);
+		const waits = setup(["ios", "--json"], { os: "linux" });
+		waits.server.acquire = [refusal(403, "WARDEN_MACS_OFF")];
+		await waits.run();
+		expect(waits.failure().hint).not.toContain("--no-wait");
+	});
+
 	test("a Mac that turns the claim away is not replaced by starting one", async () => {
 		const s = setup(["ios", "--host", "cloud", "--json", "--no-wait"], { claim: () => relayRefuses() });
 		s.server.hosts = [macRow("online")];

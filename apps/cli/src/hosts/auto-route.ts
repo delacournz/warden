@@ -99,7 +99,7 @@ async function routeSignedIn(ctx: CommandContext, ask: boolean, opts: RouteOpts)
 	}
 	if (found.error.why !== "no-runners") return failedRoute(ctx, found.error);
 	const options = await setupOptions(ctx, opts.count, found.error.notOffered === true);
-	if (!ask) return reportNoRunner(ctx, options);
+	if (!ask) return reportNoRunner(ctx, options, opts);
 	const hosts = sshHosts(ctx).map((name) => ({ value: `host:${name}` as const, name }));
 	const choices: Choice<"setup" | "remote" | `host:${string}`>[] = [
 		...hosts.map(({ value, name }) => ({ value, label: `Use ${name}`, hint: "a Mac you added over ssh" })),
@@ -162,10 +162,14 @@ function addRunnerPage(billingUrl: string, slug: string): string | undefined {
 	return new URL(`/org/${encodeURIComponent(slug)}/settings/integrations?open=runners`, billingUrl).href;
 }
 
-function reportNoRunner(ctx: CommandContext, options: SetupOptions): Route {
+/** With `--no-wait` no Warden Mac was asked for, so whether one would start is not known: the hint says how to find out. */
+function reportNoRunner(ctx: CommandContext, options: SetupOptions, opts: RouteOpts): Route {
 	const hint = [
 		`an organization owner or admin adds a Mac at ${options.page ?? "Runners → Add runner in the web app"}`,
 		...sshHostHint(ctx),
+		...(opts.waitMs === 0
+			? ["or claim again without --no-wait, which starts a Warden Mac when your organization can use one"]
+			: []),
 		...(options.rent !== undefined ? [`or rent a hosted simulator: warden claim ios --remote (${options.rent})`] : []),
 	].join("; ");
 	reportError(ctx, "claim", `${NEEDS_MAC}, and your organization has no runners you can use`, {
