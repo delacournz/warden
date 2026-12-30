@@ -84,7 +84,9 @@ Lease iOS sims / Android emulators — reuse, boot or create — booted and read
 
 ### `warden release [leaseIds...]`
 
-Release leases, selected by id, `--udid <udid...>`, `--mine` or `--session <id>`. `--label <label>` narrows `--mine` to leases with that label (what subagents should use). `--shutdown` also shuts down devices warden created (or the lease owner booted). A device on a host is shut down by default; `--no-shutdown` leaves it running. An iOS simulator warden created is deleted once shut down, with its apps and logins.
+Release leases, selected by id, `--udid <udid...>`, `--mine` or `--session <id>`, or every lease on the machine with `--all`. `--label <label>` narrows `--mine` to leases with that label (what subagents should use). `--shutdown` also shuts down devices warden created (or the lease owner booted). A device on a host is shut down by default; `--no-shutdown` leaves it running. An iOS simulator warden created is deleted once shut down, with its apps and logins. When the host or hosted device service behind a lease cannot be reached, the lease is still freed here, with a note, and later claims and `warden gc` send the release again for up to a day. `--udid` also finds a device on another host, unless a device here has the same id.
+
+`--all` releases every lease here, whoever holds it: devices, ports, build locks, and the leases this machine holds on hosts or hosted devices. It is for a machine with no other users, such as a runner at boot; never run it where another session is working. It cannot be combined with another selector, says on stderr how many leases it is taking, and lists each with its holder. `--json` adds `all: true` and `leases: [{ leaseId, resource, owner, state, label? }]`. `--shutdown` works as above, except that a device here leased before the machine restarted is left alone. Not available over `warden host run`.
 
 ### `warden run [platform] -- <cmd...>`
 
@@ -360,11 +362,11 @@ Exit 0 if a device (`--udid`) is free or yours, **2** if another owner holds it.
 
 ### `warden heartbeat [leaseIds...]`
 
-Refresh heartbeats so leases don't go stale. Same selectors as `release`.
+Refresh heartbeats so leases don't go stale. Same selectors as `release`, except `--all`. A lease from before the machine restarted is not renewed: it is listed under `unknown`, exit 1. One on another host's device or a hosted device is renewed as usual.
 
 ### `warden gc`
 
-Reclaim stale leases and shut down unleased warden devices idle for `--idle` (default `20m`). Never deletes devices — use `warden sims prune` to free sim disk. Then prunes the build cache, least-recently-used first, down to `--max-cache-size` (else `WARDEN_MAX_CACHE_SIZE`, default `20G`; the same cap as `warden builds prune --max-size`); builds used in the last 30 min and builds being fetched or built stay, and the notes list what was pruned. A bad `WARDEN_MAX_CACHE_SIZE` only skips the prune, with a note; a bad `--max-cache-size` exits 1. Background auto-gc also runs when the cache is over that cap. `--quiet` prints nothing (used by background auto-gc). `--no-boot` starts no device: it skips warm-pool boots and pending Android snapshot builds.
+Reclaim stale leases and shut down unleased warden devices idle for `--idle` (default `20m`). A stale lease on another host's device or a hosted device is also released there, and its device shut down; one that cannot be reached is a note and is tried again by later passes for a day. Never deletes devices — use `warden sims prune` to free sim disk. Then prunes the build cache, least-recently-used first, down to `--max-cache-size` (else `WARDEN_MAX_CACHE_SIZE`, default `20G`; the same cap as `warden builds prune --max-size`); builds used in the last 30 min and builds being fetched or built stay, and the notes list what was pruned. A bad `WARDEN_MAX_CACHE_SIZE` only skips the prune, with a note; a bad `--max-cache-size` exits 1. Background auto-gc also runs when the cache is over that cap. `--quiet` prints nothing (used by background auto-gc). `--no-boot` starts no device: it skips warm-pool boots and pending Android snapshot builds.
 
 ## Ports
 
@@ -863,7 +865,7 @@ On the runner Mac: whether the background service may replace warden with a newe
 
 ### `warden host uplink`
 
-On an enrolled runner Mac: keep the outbound connection to the relay that members' commands arrive through. The LaunchAgent runs it; run it by hand only with `--no-service`. `--token-file <file>` (default: the credential `host enroll` saved). Not enrolled, a credential the relay refused or revoked, another uplink for this runner taking over, or a hosted session ending: one line saying why and exit 0, so launchd does not restart it. After it has installed a newer warden it exits 75, so launchd starts the new version.
+On an enrolled runner Mac: keep the outbound connection to the relay that members' commands arrive through. The LaunchAgent runs it; run it by hand only with `--no-service`. `--token-file <file>` (default: the credential `host enroll` saved). Not enrolled, a credential the relay refused or revoked, another uplink for this runner taking over, or a hosted session ending: one line saying why and exit 0, so launchd does not restart it. After it has installed a newer warden it exits 75, so launchd starts the new version. At start it clears the leases of earlier boots and logs how many; leases of the current boot, and any on other hosts' or hosted devices, are kept, so a service restart never takes a device from running work. Expired leases on other hosts' or hosted devices are released there in the background.
 
 ### `warden host ls`
 
@@ -897,7 +899,7 @@ Every tab asks `warden __complete -- <words…>`, which walks the same command t
 
 ### `warden hook session-end`
 
-The SessionEnd hook entrypoint: shuts down what the session booted and releases its leases. Called by Claude Code / Codex, not by hand. There is no PreToolUse hook any more: `warden install` removes the `PreToolUse` hook an older warden wrote, and a hidden `warden hook pretool` no-op keeps a PreToolUse hook written by an older warden from erroring.
+The SessionEnd hook entrypoint: shuts down what the session booted and releases its leases, on other hosts and the hosted service too (in the background). Called by Claude Code / Codex, not by hand. There is no PreToolUse hook any more: `warden install` removes the `PreToolUse` hook an older warden wrote, and a hidden `warden hook pretool` no-op keeps a PreToolUse hook written by an older warden from erroring.
 
 ### `warden doctor`
 

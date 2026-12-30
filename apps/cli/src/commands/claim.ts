@@ -3,7 +3,7 @@ import { formatDuration } from "@delacour/warden-core/duration";
 import { resolveHeadless } from "@delacour/warden-core/headless";
 import { processAlive } from "@delacour/warden-core/liveness";
 import type { Owner, Platform } from "@delacour/warden-core/types";
-import { maybeAutoGc } from "../autogc";
+import { kickFarReleases, maybeAutoGc } from "../autogc";
 import {
 	type ClaimFlags,
 	type ClaimFlagValues,
@@ -307,6 +307,7 @@ async function claimRemoteCommand(
 		else spinner.fail("remote claim failed");
 		return result;
 	});
+	kickFarReleases(ctx);
 	if (!outcome.success) {
 		const { message, code, billingUrl } = outcome.error;
 		reportError(ctx, "claim", message, code ? { code, ...(billingUrl ? { billingUrl } : {}) } : undefined);
@@ -452,6 +453,7 @@ async function claimHostCommand(
 	}).finally(() => {
 		for (const off of offs) off();
 	});
+	kickFarReleases(ctx);
 	if (stop.signal.aborted) {
 		// a repeat claim's leases (same idempotency key) belong to the claim that first returned them
 		const claimed = outcome.success ? outcome.data.claimed.filter((c) => !c.existing).map((c) => c.lease) : [];

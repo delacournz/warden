@@ -1,5 +1,5 @@
 import { processAlive } from "@delacour/warden-core/liveness";
-import { backgroundAllowed, selfCommand, spawnDetached } from "../autogc";
+import { backgroundAllowed, kickFarReleases, selfCommand, spawnDetached } from "../autogc";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { shutdownReleasedDevices } from "../device-shutdown";
@@ -12,6 +12,7 @@ function hookDeps(ctx: CommandContext): HookDeps {
 		now: ctx.now,
 		pidAlive: processAlive,
 		shutdown: (leases, owner) => shutdownReleasedDevices(ctx, leases, owner),
+		sendOwed: () => kickFarReleases(ctx),
 		endInBackground: (sessionId) => {
 			if (!backgroundAllowed(ctx.env)) return false;
 			spawnDetached([...selfCommand(), "release", "--session", sessionId, "--shutdown"], {

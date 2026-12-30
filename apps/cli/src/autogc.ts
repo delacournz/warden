@@ -3,8 +3,9 @@ import { cacheCap, cacheTotal } from "@delacour/warden-core/builds/prune";
 import { DEFAULT_IDLE_MS } from "@delacour/warden-core/config.defaults";
 import { androidSnapshotsDue } from "@delacour/warden-core/golden/android-snapshot-pending";
 import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
-import { type PidAlive, processAlive } from "@delacour/warden-core/liveness";
+import { isLeaseAlive, type PidAlive, processAlive } from "@delacour/warden-core/liveness";
 import { ephemeralEnabled } from "@delacour/warden-core/shutdown-policy";
+import { isElsewhere } from "@delacour/warden-core/types";
 import { warmEnabled } from "@delacour/warden-core/warm-pool";
 import type { CommandContext } from "./context";
 import { goldenPruneDue } from "./golden-prune";
@@ -47,6 +48,34 @@ export function spawnDetached(cmd: string[], env: Record<string, string | undefi
 }
 
 /**
+ * Start `warden __far-release` in the background when an expired lease on another host's device, or a hosted one, is
+ * still to be released there: dropped by the claim that just ran, left by a try that failed, or not dropped yet. Not
+ * throttled like gc (such a device may cost money while it waits; a failed try has its own backoff) and not switched off
+ * with it. Call it after a claim has recorded its leases: a host can hand a repeat claim the very lease that expired
+ * here. It runs as this machine, whose hosts and login these are. Never throws: the claim it follows has succeeded.
+ */
+export function kickFarReleases(
+	ctx: CommandContext,
+	self: string[] = selfCommand(),
+	run: (cmd: string[], env: Record<string, string | undefined>) => void = spawnDetached,
+	opts: { nice?: string[]; pidAlive?: PidAlive } = {}
+): void {
+	if (!backgroundAllowed(ctx.env)) return;
+	try {
+		const store = ctx.store();
+		const now = ctx.now();
+		const pidAlive = opts.pidAlive ?? processAlive;
+		const expired = () => store.listLeases().some((l) => isElsewhere(l.resource) && !isLeaseAlive(l, now, pidAlive));
+		if (store.farReleasesDue(now) === 0 && !expired()) return;
+		const env = { ...process.env, ...ctx.env };
+		delete env[HOST_OWNER_ENV];
+		run([...(opts.nice ?? niceCommand()), ...self, "__far-release"], env);
+	} catch {
+		// still recorded: the next claim, gc or runner start tries again
+	}
+}
+
+/**
  * Kick off `nice -n 10 warden gc --quiet` when there is something for it to do: at most once per
  * `AUTO_GC_INTERVAL_MS` (the throttle is kept in the store, so every hook/claim across every
  * process shares it) it looks at the store: a lease whose owner died, a warden device that went
@@ -68,6 +97,7 @@ export function maybeAutoGc(
 	run: (cmd: string[], env: Record<string, string | undefined>) => void = spawnDetached,
 	opts: { nice?: string[]; pidAlive?: PidAlive; noBoot?: boolean } = {}
 ): void {
+	kickFarReleases(ctx, self, run, opts);
 	if (ctx.env.WARDEN_AUTO_GC === "0" || !backgroundAllowed(ctx.env)) return;
 	const store = ctx.store();
 	const now = ctx.now();

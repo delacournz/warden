@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
-import { openStore, type Store } from "@delacour/warden-core/store";
-import type { Owner } from "@delacour/warden-core/types";
+import { openStore, Store } from "@delacour/warden-core/store";
+import type { FarResource, Owner } from "@delacour/warden-core/types";
 import { deviceTarget, type HookDeps, handleSessionEnd } from "./claude-pretool";
 
 const UDID = "0A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D";
@@ -14,13 +14,15 @@ let store: Store;
 let now: number;
 let pidAlive: (pid: number) => boolean;
 let shutdowns: string[][];
+let sends: number;
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "warden-hook-"));
-	store = openStore(join(dir, "warden.db"));
+	store = new Store(openStore(join(dir, "warden.db")).db, () => "bootsession:now");
 	now = 1_000_000;
 	pidAlive = () => false;
 	shutdowns = [];
+	sends = 0;
 });
 afterEach(() => {
 	store.close();
@@ -38,6 +40,9 @@ function deps(): HookDeps {
 			return { shutdown: ids, notes: [] };
 		},
 		endInBackground: () => false,
+		sendOwed: () => {
+			sends++;
+		},
 	};
 }
 
@@ -106,6 +111,43 @@ describe("handleSessionEnd", () => {
 		lease(UDID, "s1", true);
 		await handleSessionEnd({ session_id: "s1", hook_event_name: "SessionEnd", reason: "clear" }, deps());
 		expect(shutdowns).toEqual([]);
+		expect(store.listLeases()).toEqual([]);
+	});
+
+	test("/clear releases a lease from before a restart, though its pid is some live process now", async () => {
+		pidAlive = () => true;
+		new Store(store.db, () => "bootsession:before").insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: UDID, name: "sim" },
+				owner: { kind: "agent", sessionId: "s1", cwd: "/" },
+				ttlMs: DEFAULT_TTL_MS,
+				pid: 42,
+			},
+			now
+		);
+		await handleSessionEnd({ session_id: "s1", reason: "clear" }, deps());
+		expect(store.listLeases()).toEqual([]);
+	});
+
+	test("/clear releases a host's lease from before a restart, though its pid is some live process now", async () => {
+		pidAlive = () => true;
+		new Store(store.db, () => "bootsession:before").insertLease(
+			{
+				resource: {
+					kind: "host-device",
+					host: "mac",
+					remoteLeaseId: "R1",
+					platform: "ios",
+					id: UDID,
+					name: "sim",
+				},
+				owner: { kind: "agent", sessionId: "s1", cwd: "/" },
+				ttlMs: DEFAULT_TTL_MS,
+				pid: 42,
+			},
+			now
+		);
+		await handleSessionEnd({ session_id: "s1", reason: "clear" }, deps());
 		expect(store.listLeases()).toEqual([]);
 	});
 
@@ -215,5 +257,82 @@ describe("handleSessionEnd", () => {
 		await handleSessionEnd({ session_id: "s1", reason: "other" }, d);
 		expect(spawned).toBe(false);
 		expect(store.listLeases()).toEqual([]);
+	});
+});
+
+describe("handleSessionEnd: a session holding only devices elsewhere", () => {
+	const ON_HOST: FarResource = {
+		kind: "host-device",
+		host: "mac",
+		remoteLeaseId: "R1",
+		platform: "ios",
+		id: UDID,
+		name: "warden-iphone-1",
+	};
+	const HOSTED: FarResource = { kind: "remote-device", platform: "ios", id: "rd1", name: "iphone-17" };
+	const hold = (resource: FarResource, pid?: number) =>
+		store.insertLease(
+			{
+				resource,
+				owner: { kind: "agent", sessionId: "s1", cwd: "/" },
+				ttlMs: DEFAULT_TTL_MS,
+				...(pid !== undefined ? { pid } : {}),
+			},
+			now
+		);
+	const owed = () => store.takeFarReleases(now).due.sort((a, b) => a.resource.kind.localeCompare(b.resource.kind));
+
+	test("hands them to the background worker, which releases them there", async () => {
+		hold(ON_HOST);
+		hold(HOSTED);
+		const handedOff: string[] = [];
+		const d = deps();
+		d.endInBackground = (sessionId) => {
+			handedOff.push(sessionId);
+			return true;
+		};
+		await handleSessionEnd({ session_id: "s1", reason: "exit" }, d);
+		expect(handedOff).toEqual(["s1"]);
+		expect(store.listLeases()).toHaveLength(2);
+	});
+
+	test("with no worker, records both releases as owed, shutdown included, and starts the sender", async () => {
+		hold(ON_HOST);
+		hold(HOSTED);
+		await handleSessionEnd({ session_id: "s1", reason: "exit" }, deps());
+		expect(store.listLeases()).toEqual([]);
+		expect(sends).toBe(1);
+		expect(owed()).toEqual([
+			{ resource: ON_HOST, shutdown: true },
+			{ resource: HOSTED, shutdown: true },
+		]);
+	});
+
+	test("/clear starts no worker: the host's device is left up there, the hosted one is stopped", async () => {
+		hold(ON_HOST);
+		hold(HOSTED);
+		const d = deps();
+		let spawned = false;
+		d.endInBackground = () => {
+			spawned = true;
+			return true;
+		};
+		await handleSessionEnd({ session_id: "s1", reason: "clear" }, d);
+		expect(spawned).toBe(false);
+		expect(store.listLeases()).toEqual([]);
+		expect(sends).toBe(1);
+		expect(owed()).toEqual([
+			{ resource: ON_HOST, shutdown: false },
+			{ resource: HOSTED, shutdown: true },
+		]);
+	});
+
+	test("/clear owes nothing for the leases a live process keeps", async () => {
+		pidAlive = () => true;
+		hold(ON_HOST, 42);
+		await handleSessionEnd({ session_id: "s1", reason: "clear" }, deps());
+		expect(store.listLeases()).toHaveLength(1);
+		expect(sends).toBe(0);
+		expect(store.farReleasesDue(Number.MAX_SAFE_INTEGER)).toBe(0);
 	});
 });

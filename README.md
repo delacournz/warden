@@ -87,6 +87,7 @@ warden claim ios --priority high --no-wait       # no free device at --max → w
 warden capacity [--json]                         # host budget (RAM + perf cores), usage, what binds, says limits are not enforced (turned off in this version)
 warden queue [--json]                            # claims waiting for a device: position, priority, age
 warden release --mine [--label x] [--shutdown]   # or <leaseId…> | --udid X | --session S; --label = only --mine leases with that label; --shutdown = warden-created or self-booted sims
+warden release --all [--shutdown] [--json]        # every lease on the machine, whoever holds it: only for a machine with no other users (a runner at boot)
 warden release <leaseId> --bad [reason]          # release + quarantine the device (claims skip it); clear: warden sim unquarantine <udid>
 warden sim slim <udid> [--restore] [--except <ids>] # iOS sims warden creates are slim by default (--no-slim / WARDEN_SLIM=0 opts out); a plain `warden claim` no longer restores, --restore does
 warden sim profiles | warden sim measure [udid]     # slim categories for --except; a sim's real memory (also: warden devices --mem)

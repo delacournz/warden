@@ -35,6 +35,7 @@ function keepRunningNote(
 	wardenDevices: ReadonlySet<string>
 ): string | undefined {
 	if (r.physical) return `left ${r.name} (${r.id}) alone: physical device: never shut down`;
+	if (lease.endedByReboot) return `left ${r.name} (${r.id}) alone: this machine restarted since it was leased`;
 	const marker = r.platform === "ios" ? simMarkerBlock(ctx, r.id) : undefined;
 	if (marker !== undefined) return `left ${r.name} (${r.id}) running: ${marker}`;
 	if (!shouldShutdown(lease, wardenDevices, ownedElsewhere(ctx))) {

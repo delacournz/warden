@@ -101,13 +101,14 @@ function claimHint(platform: string): string {
 	return `run warden claim ${platform} --json, or add --claim`;
 }
 
-/** The device leases the caller holds (all of them, alive or not — they are the caller's). */
+/** The device leases the caller holds: expired ones too (they are the caller's), not those a reboot ended. */
 function callerDeviceLeases(ctx: CommandContext, owner: Owner, platform: Platform | undefined): Lease[] {
 	return ctx
 		.store()
 		.listLeasesByOwner(owner)
 		.filter(
 			(l) =>
+				!l.endedByReboot &&
 				(l.resource.kind === "device" || l.resource.kind === "host-device") &&
 				(platform === undefined || l.resource.platform === platform)
 		);

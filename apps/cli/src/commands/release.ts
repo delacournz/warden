@@ -1,26 +1,28 @@
-import { describeOwner, type Lease, sameOwner } from "@delacour/warden-core/types";
+import { isLeaseAlive, processAlive } from "@delacour/warden-core/liveness";
+import { describeOwner, type Lease, resourceKey, sameOwner } from "@delacour/warden-core/types";
 import { resolveOwner } from "../claim-flags";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
-import type { ReleaseJson } from "../contracts/release.schema";
+import type { ReleasedLeaseJson, ReleaseJson } from "../contracts/release.schema";
 import { SCHEMA_VERSIONS } from "../contracts/versions";
 import { releaseDevices } from "../device-lease";
 import { type ShutdownOutcome, shutdownReleasedDevices } from "../device-shutdown";
 import {
 	isEmptySelector,
 	NOTHING_SELECTED,
+	type Selection,
 	type SelectOptionValues,
 	selectLeases,
 	selectorFrom,
 	withSelectOptions,
 } from "../lease-select";
-import { emit, note, plural, reportError } from "../output";
+import { emit, note, plural, reportError, warn } from "../output";
 import { releaseAfter } from "../perf/release-after";
 import { quarantineLeases } from "../quarantine";
 import { withSpinner } from "../spinner-context";
 import { describeResource } from "./ls";
 
-type ReleaseOpts = SelectOptionValues & { shutdown?: boolean; bad?: true | string; json?: true };
+type ReleaseOpts = SelectOptionValues & { all?: true; shutdown?: boolean; bad?: true | string; json?: true };
 
 /** `--bad`: quarantine the released warden devices; a foreign one is only released (a note says so). */
 function quarantineBad(ctx: CommandContext, leases: Lease[], bad: ReleaseOpts["bad"]) {
@@ -65,6 +67,49 @@ async function pickLeases(ctx: CommandContext, opts: ReleaseOpts): Promise<Picke
 	return { kind: "ids", ids: answer };
 }
 
+const ALL_ALONE =
+	"--all releases every lease on this machine, whoever holds it: drop the lease ids, --udid, --mine, --label and --session";
+
+type Chosen = { kind: "leases"; selection: Selection } | { kind: "exit"; code: number };
+
+/** The leases to release: every one here with `--all` (said on stderr first), else what the selector or the menu picks. */
+async function chooseLeases(ctx: CommandContext, ids: string[], opts: ReleaseOpts): Promise<Chosen> {
+	const selector = selectorFrom(ids, opts);
+	if (opts.all) {
+		if (!isEmptySelector(selector) || selector.label !== undefined) {
+			reportError(ctx, "release", ALL_ALONE);
+			return { kind: "exit", code: 1 };
+		}
+		const leases = ctx.store().listLeases();
+		if (leases.length > 0) {
+			warn(ctx, `releasing every lease on this machine, whoever holds it (${plural(leases.length, "lease")})`);
+		}
+		return { kind: "leases", selection: { leases, unknown: [] } };
+	}
+	const picked = isEmptySelector(selector) ? await pickLeases(ctx, opts) : { kind: "ids" as const, ids };
+	if (picked.kind === "exit") return picked;
+	return { kind: "leases", selection: selectLeases(ctx, { ...selector, ids: picked.ids }) };
+}
+
+/** What `--all` says about each lease it takes: read before the release, while the lease still has a state. */
+function describeTaken(ctx: CommandContext, leases: readonly Lease[]): { json: ReleasedLeaseJson[]; lines: string[] } {
+	const now = ctx.now();
+	const json = leases.map(
+		(l): ReleasedLeaseJson => ({
+			leaseId: l.id,
+			resource: resourceKey(l.resource),
+			owner: describeOwner(l.owner),
+			state: isLeaseAlive(l, now, processAlive) ? "alive" : "stale",
+			...(l.label !== undefined ? { label: l.label } : {}),
+		})
+	);
+	const lines = leases.map(
+		(l, i) =>
+			`  ${l.id}  ${describeResource(l.resource)}${l.label ? ` [${l.label}]` : ""}, held by ${describeOwner(l.owner)} (${json[i]?.state})`
+	);
+	return { json, lines };
+}
+
 /** Stop the hosted devices (warden cloud) and release the host leases (warden hosts) behind `leases`. */
 async function releaseElsewhere(ctx: CommandContext, leases: readonly Lease[], shutdown: boolean) {
 	const remote = leases.some((l) => l.resource.kind === "remote-device")
@@ -84,10 +129,10 @@ async function releaseElsewhere(ctx: CommandContext, leases: readonly Lease[], s
  */
 async function release(ctx: CommandContext, ids: string[], opts: ReleaseOpts): Promise<number> {
 	const { color } = ctx.ui;
-	const selector = selectorFrom(ids, opts);
-	const picked = isEmptySelector(selector) ? await pickLeases(ctx, opts) : { kind: "ids" as const, ids };
-	if (picked.kind === "exit") return picked.code;
-	const { leases, unknown } = selectLeases(ctx, { ...selector, ids: picked.ids });
+	const chosen = await chooseLeases(ctx, ids, opts);
+	if (chosen.kind === "exit") return chosen.code;
+	const { leases, unknown } = chosen.selection;
+	const taken = opts.all ? describeTaken(ctx, leases) : undefined;
 	const devices = leases.filter((l) => l.resource.kind === "device");
 	// quarantine before the shutdown: an ephemeral sim is deleted once shut down, a bad one must be kept
 	const bad = quarantineBad(ctx, leases, opts.bad);
@@ -115,6 +160,7 @@ async function release(ctx: CommandContext, ids: string[], opts: ReleaseOpts): P
 		leases.length === 0
 			? color.yellow("nothing released")
 			: color.green(`released ${leases.map((l) => l.id).join(" ")}`),
+		...(taken?.lines ?? []),
 		...(shutdown.length > 0 ? [color.green(`shut down ${shutdown.join(" ")}`)] : []),
 		...(remote.stopped.length > 0 ? [color.green(`stopped remote ${remote.stopped.join(" ")}`)] : []),
 		...(host.released.length > 0 ? [color.green(`released on the host ${host.released.join(" ")}`)] : []),
@@ -138,6 +184,7 @@ async function release(ctx: CommandContext, ids: string[], opts: ReleaseOpts): P
 		quarantined: bad.quarantined,
 		unknown,
 		notes: [...notes, ...bad.notes],
+		...(taken ? { all: true, leases: taken.json } : {}),
 	};
 	emit(ctx, opts.json === true, doc, text, title);
 	return unknown.length > 0 ? 1 : 0;
@@ -149,6 +196,10 @@ export const releaseCommand = defineCommand({
 	summary: "release leases (optionally shut down devices warden created)",
 	register: (cmd, ctx, done) => {
 		withSelectOptions(cmd.argument("[leaseIds...]", "lease ids to release"))
+			.option(
+				"--all",
+				"release every lease on this machine, whoever holds it (only where nobody else is working, e.g. a runner at boot)"
+			)
 			.option(
 				"--shutdown",
 				"also shut down devices warden created (or the lease owner booted); the default for a host's device"

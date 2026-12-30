@@ -54,7 +54,7 @@ warden release <leaseId>    # also stops the hosted device
 ```
 
 - `--profile` picks the device model and `--runtime` picks the OS version. Leave them out to get warden cloud's default for the platform.
-- A hosted device stops on its own once it has idled for the lease TTL, so a forgotten lease doesn't keep running.
+- A hosted device stops on its own once it has idled for the lease TTL, so a forgotten lease doesn't keep running. Once the lease has expired here, the next claim or `warden gc` stops the device without waiting for that.
 - `--wait` caps how long the claim waits for the device to boot (default 5 minutes). A device that never comes up is stopped and not leased.
 - `warden ls` lists hosted leases as `remote ios iphone-17 (rd_…)`.
 

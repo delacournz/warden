@@ -3,9 +3,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOST_OWNER_ENV, hostOwnerEnv } from "./hosts/registry";
-import { describeOwnerFor, LOCAL_VIEW, ownerKeyFor, ownerLocationFor, ownerViewFor, ownerViewOf } from "./owner-view";
+import {
+	describeOwnerFor,
+	LOCAL_VIEW,
+	ownerKeyFor,
+	ownerLocationFor,
+	ownerViewFor,
+	ownerViewOf,
+	viewLease,
+} from "./owner-view";
 import { openStore, ownerKey, ownerTag, type Store } from "./store";
-import type { HostOwner, Owner } from "./types";
+import type { HostOwner, Lease, Owner } from "./types";
 
 const alice: HostOwner = { kind: "host", machineId: "m1", user: "alice", org: "o1" };
 const bob: HostOwner = { kind: "host", machineId: "m1", user: "bob", org: "o1" };
@@ -116,4 +124,20 @@ test("in packages/core only types.ts (the definitions) and owner-view.ts call de
 		if (/\b(describeOwner|ownerLocation)\(/.test(await Bun.file(`${src}${rel}`).text())) found.push(rel);
 	}
 	expect(found.sort()).toEqual(["owner-view.ts", "types.ts"]);
+});
+
+test("viewLease keeps the store's own note about a pid's boot out of what `ls --json` shows", () => {
+	const lease: Lease = {
+		id: "l1",
+		resource: { kind: "port", port: 1 },
+		owner: agent,
+		acquiredAt: 0,
+		heartbeatAt: 0,
+		ttlMs: 1,
+		pid: 42,
+		pidFromEarlierBoot: true,
+	};
+	for (const view of [LOCAL_VIEW, ownerViewFor(alice, salts)]) {
+		expect(viewLease(lease, view)).not.toHaveProperty("pidFromEarlierBoot");
+	}
 });

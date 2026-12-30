@@ -359,13 +359,17 @@ export function pickDevice(
 	if (flags.udid !== undefined) return ok(flags.udid);
 	const store = ctx.store();
 	if (flags.lease !== undefined) {
-		const r = store.getLease(flags.lease)?.resource;
+		const lease = store.getLease(flags.lease);
+		if (lease?.endedByReboot) return err(`lease ${flags.lease} ended when this machine restarted: claim again`);
+		const r = lease?.resource;
 		if (r?.kind !== "device" || r.platform !== platform) return err(`no ${platform} device lease ${flags.lease}`);
 		return ok(r.id);
 	}
 	const mine = store
 		.listLeasesByOwner(owner)
-		.flatMap((l) => (l.resource.kind === "device" && l.resource.platform === platform ? [l.resource.id] : []));
+		.flatMap((l) =>
+			!l.endedByReboot && l.resource.kind === "device" && l.resource.platform === platform ? [l.resource.id] : []
+		);
 	const [only, ...rest] = mine;
 	if (only !== undefined && rest.length === 0) return ok(only);
 	return err(

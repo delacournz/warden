@@ -5,6 +5,7 @@ import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import type { Owner } from "@delacour/warden-core/types";
 import { uiDir } from "../agent-ui/paths";
 import { readState, updateState } from "../agent-ui/state";
+import { releaseExpiredElsewhere } from "../far-release";
 import { INTERRUPTED } from "../lease-session";
 import { type TestContext, testContext } from "../testing";
 import { claimOnHost, heartbeatHostLeases, hostClaimArgs, hostLeases, releaseHostLeases, remoteTtl } from "./claim";
@@ -152,6 +153,22 @@ describe("claimOnHost", () => {
 		if (!first.success || !again.success) throw new Error("claim failed");
 		expect(again.data.claimed.map((c) => c.lease.id)).toEqual(first.data.claimed.map((c) => c.lease.id));
 		expect(hostLeases(ctx.db.listLeases())).toHaveLength(1);
+	});
+
+	test("a repeat claim renews the lease it hands back, so one that had expired here is not released there", async () => {
+		const remotes: string[][] = [];
+		const ctx = context(() => ({ stdout: claimed() }), remotes);
+		let now = 1_000_000;
+		ctx.now = () => now;
+		const repeat = () => claimOnHost(ctx, { ...input, idempotencyKey: "same", remoteArgs: [] });
+		const first = await repeat();
+		now += input.ttlMs + 1;
+		const again = await repeat();
+		if (!(first.success && again.success)) throw new Error("claim failed");
+		expect(again.data.claimed[0]?.lease.heartbeatAt).toBe(now);
+		expect(await releaseExpiredElsewhere(ctx)).toEqual([]);
+		expect(remotes.map((r) => r[0])).toEqual(["claim", "claim"]);
+		expect(hostLeases(ctx.db.listLeases()).map((l) => l.id)).toEqual(first.data.claimed.map((c) => c.lease.id));
 	});
 
 	test("a new claim forgets the app `ui open` left on that device id, not the rest; a repeat claim keeps it", async () => {
@@ -340,7 +357,103 @@ describe("forwarding", () => {
 		down = true;
 		const r = await releaseHostLeases(ctx, leases, {});
 		expect(r.released).toEqual([]);
-		expect(r.notes[0]).toContain("expires there on its own");
+		expect(r.notes[0]).toContain("will be retried");
+	});
+});
+
+describe("a repeat claim handed back a lease whose release was already on its way", () => {
+	const claimAnswer = (id: string) => ({
+		stdout: JSON.stringify({
+			leases: [{ leaseId: id, platform: "ios", udid: `UDID-${id}`, name: id, action: "reuse" }],
+		}),
+	});
+	/** The host hands back R1 while it holds it, then a new lease; `sleep` stands for the time the other send takes. */
+	function setup(sleep: (ctx: TestContext, end: () => void) => void = () => undefined) {
+		const remotes: string[][] = [];
+		const state = { r1: true };
+		const ctx = context((remote) => {
+			if (remote[0] === "claim") return claimAnswer(state.r1 ? "R1" : "R9");
+			if (remote[0] === "heartbeat") {
+				return state.r1
+					? { stdout: '{"heartbeat":["R1"],"unknown":[]}' }
+					: { exitCode: 1, stdout: '{"heartbeat":[],"unknown":["R1"]}' };
+			}
+			return { stdout: '{"released":[],"unknown":[]}' };
+		}, remotes);
+		const r1 = {
+			kind: "host-device" as const,
+			host: "mac",
+			remoteLeaseId: "R1",
+			platform: "ios" as const,
+			id: "UDID-R1",
+			name: "R1",
+		};
+		const owe = () => {
+			ctx.db.insertLease({ resource: r1, owner: OWNER, ttlMs: 1 }, 0);
+			ctx.db.reclaimStale(ctx.now(), () => false);
+		};
+		const end = () => {
+			state.r1 = false;
+			ctx.db.settleFarReleases([r1]);
+		};
+		const claim = async () => {
+			const r = await claimOnHost(
+				ctx,
+				{ ...input, remoteArgs: [], idempotencyKey: "k" },
+				{ sleep: async () => sleep(ctx, end) }
+			);
+			if (!r.success) throw new Error(r.error);
+			return r.data.claimed.map((c) => c.lease.resource.remoteLeaseId);
+		};
+		const verbs = () => remotes.map((r) => r[0]);
+		return { ctx, r1, owe, end, claim, verbs };
+	}
+
+	test("being sent now: waits for it, sees the lease is gone and claims again", async () => {
+		const it = setup((_ctx, end) => end());
+		it.owe();
+		it.ctx.db.takeFarReleases(it.ctx.now());
+		expect(await it.claim()).toEqual(["R9"]);
+		expect(hostLeases(it.ctx.db.listLeases()).map((l) => l.resource.remoteLeaseId)).toEqual(["R9"]);
+	});
+
+	test("being sent now and failing: the lease is kept, and never released afterwards", async () => {
+		const it = setup((ctx) => ctx.db.unsentFarReleases([it.r1]));
+		it.owe();
+		it.ctx.db.takeFarReleases(it.ctx.now());
+		expect(await it.claim()).toEqual(["R1"]);
+		expect(it.verbs()).toEqual(["claim", "heartbeat"]);
+		expect(it.ctx.db.farReleasesDue(Number.MAX_SAFE_INTEGER)).toBe(0);
+	});
+
+	test("ended there while the host's answer was on its way: claims again", async () => {
+		const it = setup();
+		it.owe();
+		it.ctx.db.takeFarReleases(it.ctx.now());
+		const exec = it.ctx.exec;
+		let first = true;
+		it.ctx.exec = async (cmd, opts) => {
+			const answer = await exec(cmd, opts);
+			if (first) it.end();
+			first = false;
+			return answer;
+		};
+		expect(await it.claim()).toEqual(["R9"]);
+	});
+
+	test("owed but not sent yet: the release is dropped, the host is not asked again", async () => {
+		const it = setup();
+		it.owe();
+		expect(await it.claim()).toEqual(["R1"]);
+		expect(it.verbs()).toEqual(["claim"]);
+		expect(it.ctx.db.farReleasesDue(Number.MAX_SAFE_INTEGER)).toBe(0);
+	});
+
+	test("a send that never ends is waited for no longer than it may take", async () => {
+		const it = setup();
+		it.owe();
+		it.ctx.db.takeFarReleases(it.ctx.now());
+		expect(await it.claim()).toEqual(["R1"]);
 	});
 });
 
@@ -415,7 +528,7 @@ describe("releaseViewedLease (warden view closing a host lease)", () => {
 		const said = await releaseViewedLease(ctx, hostLeases([lease])[0] ?? assertNever());
 		expect(said).toContain(`released ${lease.id} here; not on mac (`);
 		expect(said).toContain("Connection refused");
-		expect(said).toContain("it ends there within its remote TTL (WARDEN_REMOTE_TTL, default 90 s)");
+		expect(said).toContain("will be retried");
 		expect(ctx.db.getLease(lease.id)).toBeUndefined();
 	});
 });

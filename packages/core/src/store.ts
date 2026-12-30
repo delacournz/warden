@@ -2,6 +2,19 @@ import { Database } from "bun:sqlite";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { type BootId, currentBootId, fromEarlierBoot } from "./boot-id";
+import {
+	contestFarReleases,
+	countFarReleases,
+	FAR_RELEASES_MIGRATION,
+	FAR_RELEASES_STATE_MIGRATION,
+	type FarReleaseBatch,
+	oweFarReleases,
+	queueFarRelease,
+	settleFarReleases,
+	takeFarReleases,
+	unsentFarReleases,
+} from "./far-releases";
 import { wardenHome } from "./home";
 import {
 	type EventFilter,
@@ -15,8 +28,17 @@ import {
 import { isLeaseAlive, type PidAlive } from "./liveness";
 import { ensurePrivateDir, restrictFile } from "./private-fs";
 import { isWaitReason, type WaitReason } from "./queue";
-import type { HostOwner, Lease, Owner, Platform, QueueEntry, Resource } from "./types";
-import { resourceKey } from "./types";
+import {
+	type FarResource,
+	type HostOwner,
+	isElsewhere,
+	type Lease,
+	type Owner,
+	type Platform,
+	type QueueEntry,
+	type Resource,
+	resourceKey,
+} from "./types";
 
 export { wardenHome };
 
@@ -254,6 +276,10 @@ export const MIGRATIONS: readonly string[] = [
 	UPDATE lease_events SET owner_key = (SELECT l.owner_key FROM leases l WHERE l.id = lease_events.lease_id)
 	WHERE owner_key LIKE 'host:%' AND owner_key NOT LIKE 'host:[%'
 		AND lease_id IN (SELECT id FROM leases WHERE json_extract(owner, '$.kind') = 'host');`,
+	// the boot a lease was taken in, or a local one last renewed in (`boot-id.ts`); NULL = written by an older warden
+	`ALTER TABLE leases ADD COLUMN boot_id TEXT;`,
+	FAR_RELEASES_MIGRATION,
+	FAR_RELEASES_STATE_MIGRATION,
 ];
 
 /** A queued claim that has not refreshed within this long is dead (its waiter polls every few seconds). */
@@ -342,6 +368,7 @@ type LeaseRow = {
 	heartbeat_ms: number | null;
 	shared: number | null;
 	claim_id: string | null;
+	boot_id: string | null;
 };
 
 type GrantedRow = {
@@ -398,7 +425,7 @@ type DeviceRow = {
 	persistent_at: number | null;
 };
 
-function toLease(row: LeaseRow): Lease {
+function toLease(row: LeaseRow, bootId: () => BootId | undefined): Lease {
 	const lease: Lease = {
 		id: row.id,
 		resource: JSON.parse(row.resource) as Resource,
@@ -413,6 +440,10 @@ function toLease(row: LeaseRow): Lease {
 	if (row.heartbeat_ms !== null) lease.heartbeatMs = row.heartbeat_ms;
 	if (row.shared) lease.shared = true;
 	if (row.claim_id !== null) lease.claimId = row.claim_id;
+	if (row.boot_id !== null && fromEarlierBoot(row.boot_id, bootId())) {
+		if (!isElsewhere(lease.resource)) lease.endedByReboot = true;
+		else if (lease.pid !== undefined) lease.pidFromEarlierBoot = true;
+	}
 	return lease;
 }
 
@@ -443,10 +474,15 @@ export function newLeaseId(): string {
  */
 export class Store {
 	readonly db: Database;
+	private readonly bootId: () => BootId | undefined;
 
-	constructor(db: Database) {
+	/** `bootId`: the boot this process runs in; asked only when a lease is written or a stamped one is read. */
+	constructor(db: Database, bootId: () => BootId | undefined = currentBootId) {
 		this.db = db;
+		this.bootId = bootId;
 	}
+
+	private readonly lease = (row: LeaseRow): Lease => toLease(row, this.bootId);
 
 	close(): void {
 		this.db.close();
@@ -474,8 +510,8 @@ export class Store {
 		if (input.claimId !== undefined) lease.claimId = input.claimId;
 		this.db
 			.query(
-				`INSERT INTO leases (id, resource_key, resource, owner_key, owner, label, acquired_at, heartbeat_at, ttl_ms, pid, booted_by_owner, shared, claim_id)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+				`INSERT INTO leases (id, resource_key, resource, owner_key, owner, label, acquired_at, heartbeat_at, ttl_ms, pid, booted_by_owner, shared, claim_id, boot_id)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 			)
 			.run(
 				lease.id,
@@ -490,7 +526,8 @@ export class Store {
 				lease.pid ?? null,
 				lease.bootedByOwner ? 1 : null,
 				lease.shared ? 1 : null,
-				lease.claimId ?? null
+				lease.claimId ?? null,
+				this.bootId() ?? null
 			);
 		return lease;
 	}
@@ -541,31 +578,32 @@ export class Store {
 
 	getLease(id: string): Lease | undefined {
 		const row = this.db.query<LeaseRow, [string]>("SELECT * FROM leases WHERE id = ?").get(id);
-		return row ? toLease(row) : undefined;
+		return row ? this.lease(row) : undefined;
 	}
 
 	listLeases(): Lease[] {
-		return this.db.query<LeaseRow, []>("SELECT * FROM leases ORDER BY acquired_at, id").all().map(toLease);
+		return this.db.query<LeaseRow, []>("SELECT * FROM leases ORDER BY acquired_at, id").all().map(this.lease);
 	}
 
 	listLeasesByOwner(owner: Owner): Lease[] {
 		return this.db
 			.query<LeaseRow, [string]>("SELECT * FROM leases WHERE owner_key = ? ORDER BY acquired_at, id")
 			.all(ownerKey(owner))
-			.map(toLease);
+			.map(this.lease);
 	}
 
 	findLeaseByResource(resource: Resource): Lease | undefined {
 		const row = this.db
 			.query<LeaseRow, [string]>("SELECT * FROM leases WHERE resource_key = ?")
 			.get(resourceKey(resource));
-		return row ? toLease(row) : undefined;
+		return row ? this.lease(row) : undefined;
 	}
 
 	/**
 	 * Delete leases. With `end`, a device lease that was granted (has a `granted` event) also logs `end.type`
 	 * in the same transaction. Without it nothing is logged: rollbacks, create placeholders, eviction holds,
-	 * ports and build locks are not lease history.
+	 * ports and build locks are not lease history. One that expired on a device elsewhere also records the release it
+	 * owes there (`far-releases.ts`).
 	 */
 	deleteLeases(ids: readonly string[], end?: LeaseEnd): number {
 		if (ids.length === 0) return 0;
@@ -574,7 +612,10 @@ export class Store {
 			ids.reduce((n, id) => {
 				const lease = end ? this.getLease(id) : undefined;
 				const changes = stmt.run(id).changes;
-				if (changes > 0 && lease && end) this.recordLeaseEnd(lease, end);
+				if (changes > 0 && lease && end) {
+					this.recordLeaseEnd(lease, end);
+					if (end.type === "expired") queueFarRelease(this.db, lease, end.now);
+				}
 				return n + changes;
 			}, 0)
 		);
@@ -667,21 +708,86 @@ export class Store {
 	/**
 	 * Stamp `heartbeat_at = now` on `ids`; returns how many leases were updated (fewer than `ids` = some
 	 * were released). `periodMs` (the holder's heartbeat interval) marks them supervised: with a pid,
-	 * a dead pid makes them stale after `LOST_HEARTBEATS` periods instead of the TTL.
+	 * a dead pid makes them stale after `LOST_HEARTBEATS` periods instead of the TTL. A lease of an earlier boot is not
+	 * renewed (nor counted): a holder on another machine must not bring back a device that went down with this one.
+	 * A lease on a device elsewhere keeps the boot it was taken in: a renewal does not record its `pid` anew.
 	 */
 	heartbeat(ids: readonly string[], now: number, periodMs?: number): number {
 		if (ids.length === 0) return 0;
 		const stmt = this.db.query(
-			"UPDATE leases SET heartbeat_at = ?, heartbeat_ms = COALESCE(?, heartbeat_ms) WHERE id = ?"
+			"UPDATE leases SET heartbeat_at = ?, heartbeat_ms = COALESCE(?, heartbeat_ms), boot_id = COALESCE(?, boot_id) WHERE id = ?"
 		);
-		return this.transaction(() => ids.reduce((n, id) => n + stmt.run(now, periodMs ?? null, id).changes, 0));
+		return this.transaction(() =>
+			ids.reduce((n, id) => {
+				const lease = this.getLease(id);
+				if (lease === undefined || lease.endedByReboot) return n;
+				const bootId = isElsewhere(lease.resource) ? null : (this.bootId() ?? null);
+				return n + stmt.run(now, periodMs ?? null, bootId, id).changes;
+			}, 0)
+		);
 	}
 
-	/** Delete leases that are not alive (`isLeaseAlive`: pid dead AND heartbeat expired). Returns reclaimed ids. */
+	/** Delete leases that are not alive (`isLeaseAlive`: an earlier boot's, or pid dead AND heartbeat expired). Returns reclaimed ids. */
 	reclaimStale(now: number, pidAlive: PidAlive): string[] {
+		return this.reclaim(now, (l) => !isLeaseAlive(l, now, pidAlive));
+	}
+
+	/**
+	 * Delete only the leases a restart ended (`endedByReboot`), returning their ids. A lease of this boot stays even when
+	 * it has expired: its device may still be up, and `warden gc` needs the lease to know it may shut it down.
+	 */
+	reclaimEarlierBoots(now: number): string[] {
+		return this.reclaim(now, (l) => l.endedByReboot === true);
+	}
+
+	/** `reclaimStale` for leases on devices elsewhere only: a runner starting keeps its own devices' expired ones. */
+	reclaimStaleElsewhere(now: number, pidAlive: PidAlive): string[] {
+		return this.reclaim(now, (l) => isElsewhere(l.resource) && !isLeaseAlive(l, now, pidAlive));
+	}
+
+	/** How many releases owed to a far side can be tried at `now`. */
+	farReleasesDue(now: number): number {
+		return countFarReleases(this.db, now);
+	}
+
+	/** The far releases to send now, held back from other passes until their next try; ones too old are given up. */
+	takeFarReleases(now: number): FarReleaseBatch {
+		return this.transaction(() => takeFarReleases(this.db, now));
+	}
+
+	/** Record releases the caller sends itself, before it does; then `settleFarReleases` or `unsentFarReleases` them. */
+	oweFarReleases(resources: readonly FarResource[], now: number, opts: { shutdown: boolean }): void {
+		const releases = resources.map((resource) => ({ resource, shutdown: opts.shutdown }));
+		this.transaction(() => oweFarReleases(this.db, releases, now));
+	}
+
+	/** These could not be sent now: they stay owed. */
+	unsentFarReleases(resources: readonly FarResource[]): void {
+		this.transaction(() => unsentFarReleases(this.db, resources));
+	}
+
+	/** Whether far leases a claim was handed back had a release sent; it then owes none (`far-releases.ts`). */
+	contestFarReleases(resources: readonly FarResource[], now: number): ReturnType<typeof contestFarReleases> {
+		return this.transaction(() => contestFarReleases(this.db, resources, now));
+	}
+
+	/**
+	 * Record the release a lease owes its far side when nobody is asking it now (lost, or released by a caller that
+	 * cannot wait): a later pass sends it.
+	 */
+	queueFarRelease(lease: Lease, now: number, opts: { shutdown?: boolean } = {}): void {
+		queueFarRelease(this.db, lease, now, opts);
+	}
+
+	/** These have ended on the far side: nothing is owed for them any more. */
+	settleFarReleases(resources: readonly FarResource[]): void {
+		this.transaction(() => settleFarReleases(this.db, resources));
+	}
+
+	private reclaim(now: number, dead: (lease: Lease) => boolean): string[] {
 		return this.transaction(() => {
 			const stale = this.listLeases()
-				.filter((l) => !isLeaseAlive(l, now, pidAlive))
+				.filter(dead)
 				.map((l) => l.id);
 			this.deleteLeases(stale, { type: "expired", now });
 			return stale;

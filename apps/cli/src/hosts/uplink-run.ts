@@ -5,7 +5,8 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import { relayChannelEnv } from "../commands/host-serve";
 import type { CommandContext } from "../context";
-import { note, reportError } from "../output";
+import { releaseExpiredElsewhere } from "../far-release";
+import { note, plural, reportError } from "../output";
 import { currentBuild } from "../update/build-info";
 import { readEnrollment, validateRelayUrl } from "./enroll-store";
 import { createMeasurer } from "./measure";
@@ -64,6 +65,29 @@ export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
 	};
 }
 
+/**
+ * Clear the leases of earlier boots before the runner takes a claim, so its devices read free from the first one, and
+ * log how many. Leases of this boot stay, expired ones too: a runner its supervisor restarts on a live machine must
+ * not pull a simulator from under running work. So do leases on devices elsewhere, which did not restart. Returns how many went.
+ */
+export function clearEarlierBoots(ctx: CommandContext): number {
+	const cleared = ctx.store().reclaimEarlierBoots(ctx.now()).length;
+	note(ctx, `${SCOPE}: cleared ${plural(cleared, "lease")} from before this machine restarted`);
+	return cleared;
+}
+
+/**
+ * Release what this machine's expired leases still hold on other hosts and hosted devices. Not awaited: a far side that
+ * is away must not keep the runner from dialling, and what is not sent stays recorded for a later pass.
+ */
+async function releaseElsewhereInBackground(ctx: CommandContext): Promise<void> {
+	try {
+		for (const line of await releaseExpiredElsewhere(ctx)) note(ctx, `${SCOPE}: ${line}`);
+	} catch (e) {
+		note(ctx, `${SCOPE}: releasing expired leases elsewhere failed: ${e instanceof Error ? e.message : String(e)}`);
+	}
+}
+
 /** A relay that will not talk to this version, or take its credential: right after an update, the update's doing. */
 function blamesVersion(outcome: UplinkOutcome): boolean {
 	return outcome.kind === "old-relay" || (outcome.kind === "final" && outcome.code === RELAY_CLOSE.tokenRefused);
@@ -84,6 +108,8 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 		reportError(ctx, SCOPE, `not starting: ${target.error}`);
 		return 0;
 	}
+	clearEarlierBoots(ctx);
+	void releaseElsewhereInBackground(ctx);
 	const stop = new AbortController();
 	let restarting = false;
 	const updater = uplinkUpdater(ctx, {
