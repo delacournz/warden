@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHostCommand, type HostDeps } from "../commands/host";
@@ -284,6 +284,34 @@ describe("warden host enroll", () => {
 		expect(readEnrollment(ctx)).toBeUndefined();
 	});
 
+	test.each([
+		{ billingUrl: "https://app.test/billing", link: true },
+		{ billingUrl: "javascript:alert(1)", link: false },
+		{ billingUrl: undefined, link: false },
+	])(
+		"no paid plan (HTTP 402, billing page $billingUrl): the code still works, so no new one is asked for",
+		async (o) => {
+			const ctx = context(["enroll", "--api", API], {
+				stdin: CODE,
+				fetch: fakeApi(402, {
+					success: false,
+					error: "Self-hosted runners need a Pro or Team plan",
+					code: "PLAN_REQUIRED",
+					billingUrl: o.billingUrl,
+				}),
+			});
+			expect(await run(ctx)).toBe(1);
+			const all = printed(ctx);
+			expect(all).toContain("HTTP 402: Self-hosted runners need a Pro or Team plan");
+			expect(all).toContain("The code was not used");
+			expect(all).not.toContain("single-use");
+			expect(all).not.toContain("new one");
+			expect(all).not.toContain(CODE);
+			expect(all.includes(`at ${o.billingUrl}`)).toBe(o.link);
+			expect(readEnrollment(ctx)).toBeUndefined();
+		}
+	);
+
 	test("a refusal carries the API's own reason, names the API asked and says how to ask another", async () => {
 		const ctx = context(["enroll", "--api", API], {
 			stdin: CODE,
@@ -318,6 +346,72 @@ describe("warden host enroll", () => {
 		expect(await run(ctx)).toBe(1);
 		expect(printed(ctx)).toContain("cannot reach warden-api");
 		expect(printed(ctx)).not.toContain(CODE);
+	});
+
+	/** A reply whose body breaks off while it is read. */
+	const cutOff = (status: number) =>
+		new Response(new ReadableStream({ start: (c) => c.error(new Error(`socket closed ${CODE}`)) }), { status });
+
+	test.each([
+		["not JSON", () => new Response(`<html>${CODE}`)],
+		["empty", () => new Response("")],
+		["cut off", () => cutOff(200)],
+	])("an accepted enrollment whose reply is %s: the code is spent, and it is never sent again", async (_, reply) => {
+		const calls: Call[] = [];
+		const ctx = context(["enroll", "--api", API], {
+			stdin: CODE,
+			fetch: async (url, init) => {
+				calls.push({ url, init });
+				return reply();
+			},
+		});
+		expect(await run(ctx)).toBe(1);
+		expect(calls).toHaveLength(1);
+		const all = printed(ctx);
+		expect(all).toContain("warden-api sent an unexpected reply to the enrollment (not JSON). The code is spent: ");
+		expect(all).not.toContain("cannot reach");
+		expect(all).not.toContain(CODE);
+	});
+
+	test.each([
+		["not JSON", () => new Response(`<html>${CODE}`, { status: 502 })],
+		["empty", () => new Response("", { status: 502 })],
+		["cut off", () => cutOff(502)],
+	])("a failure whose body is %s says the status and quotes nothing", async (_, reply) => {
+		const ctx = context(["enroll", "--api", API], { stdin: CODE, fetch: async () => reply() });
+		expect(await run(ctx)).toBe(1);
+		expect(printed(ctx)).toContain("warden-api failed (HTTP 502): try again shortly");
+		expect(printed(ctx)).not.toContain(CODE);
+	});
+
+	test("the request carries no session and asks for JSON", async () => {
+		const calls: Call[] = [];
+		const ctx = context(["enroll", "--api", `${API}/`, "--no-service"], {
+			stdin: CODE,
+			fetch: fakeApi(200, REPLY, calls),
+		});
+		expect(await run(ctx)).toBe(0);
+		expect(calls.map((c) => c.url)).toEqual([`${API}/v1/hosts/enroll`]);
+		expect(Object.fromEntries(new Headers(calls[0]?.init?.headers).entries())).toEqual({
+			accept: "application/json",
+			"content-type": "application/json",
+		});
+	});
+
+	test("the request is given up after 30 s", async () => {
+		const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
+		try {
+			const calls: Call[] = [];
+			const ctx = context(["enroll", "--api", API, "--no-service"], {
+				stdin: CODE,
+				fetch: fakeApi(200, REPLY, calls),
+			});
+			await run(ctx);
+			expect(timeout).toHaveBeenCalledWith(30_000);
+			expect(calls[0]?.init?.signal?.aborted).toBe(true);
+		} finally {
+			timeout.mockRestore();
+		}
 	});
 
 	test("plain http to a non-local API is refused (the code would travel in clear)", async () => {

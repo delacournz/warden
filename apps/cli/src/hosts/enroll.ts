@@ -1,5 +1,7 @@
 import { openSync, readFileSync } from "node:fs";
 import { WriteStream } from "node:tty";
+import { createApiClient } from "@delacour/warden-api/client";
+import type { JsonBody, JsonReply } from "@delacour/warden-api/wire";
 import { readHostFacts } from "@delacour/warden-core/host";
 import { type AsyncResult, type ErrorResult, err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
@@ -174,14 +176,8 @@ export function checkCode(raw: string): Result<string> {
 	return ok(code);
 }
 
-type EnrollReply = {
-	hostId: string;
-	credential: string;
-	organizationId: string;
-	relayUrl: string;
-	/** `tailnet` = Tailscale only, as the code was made. Anything else, or left out by an older API, is `any`. */
-	network: "any" | "tailnet";
-};
+/** `network`: `tailnet` = Tailscale only, as the code was made. Anything else, or left out by an older API, is `any`. */
+type EnrollReply = JsonReply<"enrollHost", 200>;
 
 const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 
@@ -205,28 +201,36 @@ function parseReply(value: unknown): Result<EnrollReply> {
 }
 
 /** Why the API refused: `error` in warden-api's own replies, `message` in better-auth's and proxies'. */
-async function serverMessage(res: Response, secrets: readonly string[]): Promise<string> {
-	try {
-		const body: unknown = await res.json();
-		if (typeof body !== "object" || body === null) return "";
-		const texts: unknown[] = [Reflect.get(body, "error"), Reflect.get(body, "message")];
-		const msg = texts.find((t): t is string => typeof t === "string" && t !== "");
-		return msg === undefined ? "" : `: ${redact(msg, secrets).slice(0, 200)}`;
-	} catch {
-		return "";
-	}
+function serverMessage(body: unknown, secrets: readonly string[]): string {
+	if (typeof body !== "object" || body === null) return "";
+	const texts: unknown[] = [Reflect.get(body, "error"), Reflect.get(body, "message")];
+	const msg = texts.find((t): t is string => typeof t === "string" && t !== "");
+	return msg === undefined ? "" : `: ${redact(msg, secrets).slice(0, 200)}`;
 }
 
 /** Why a code was not traded for a credential. No text here holds the code. */
 export type EnrollFailure =
-	/** `detail`: the API's own words, `: <text>` or empty */
-	| { kind: "http"; status: number; detail: string }
+	/** `detail`: the API's own words, `: <text>` or empty. `billingUrl`: where to pick a plan, on a 402 */
+	| { kind: "http"; status: number; detail: string; billingUrl?: string }
 	/** `unsent`: the request never left, so the code is certainly unspent */
 	| { kind: "unreachable"; why: string; unsent: boolean }
 	/** answered 200 with something unusable: the code is spent */
 	| { kind: "bad-reply"; why: string };
 
-function httpError(status: number, api: string, detail: string): string {
+/** The https page a refusal says to pay on. */
+function billingPage(body: unknown): string | undefined {
+	const url: unknown = typeof body === "object" && body !== null ? Reflect.get(body, "billingUrl") : undefined;
+	return typeof url === "string" && URL.canParse(url) && new URL(url).protocol === "https:" ? url : undefined;
+}
+
+type HttpFailure = Extract<EnrollFailure, { kind: "http" }>;
+
+function httpError(api: string, { status, detail, billingUrl }: HttpFailure): string {
+	// the API checks the plan before it uses the code
+	if (status === 402) {
+		const where = billingUrl === undefined ? "" : ` at ${billingUrl}`;
+		return `warden-api at ${api} did not enroll this Mac (HTTP 402${detail}). The code was not used: pick a plan${where}, then enroll with the same code (it lasts 15 minutes from when it was made)`;
+	}
 	if (status === 501) return `warden-api at ${api} does not support host enrollment yet (HTTP 501)`;
 	if (status === 429)
 		return `warden-api is limiting enrollment attempts (HTTP 429${detail}): wait a minute and try again`;
@@ -240,7 +244,7 @@ function httpError(status: number, api: string, detail: string): string {
 function describeEnrollFailure(api: string, failure: EnrollFailure): string {
 	switch (failure.kind) {
 		case "http":
-			return httpError(failure.status, api, failure.detail);
+			return httpError(api, failure);
 		case "unreachable": {
 			const spent = failure.unsent ? "" : `. The code may be spent: if it is refused next time, ${START_OVER}`;
 			return `cannot reach warden-api at ${api}: ${failure.why}${spent}`;
@@ -252,10 +256,49 @@ function describeEnrollFailure(api: string, failure: EnrollFailure): string {
 
 const failed = (error: EnrollFailure): ErrorResult<EnrollFailure> => ({ success: false, error });
 
+/** Why no reply came: `e` is what the fetch threw. */
+function unreachable(code: string, e: unknown): EnrollFailure {
+	const why = redact(e instanceof Error ? e.message : String(e), [code]);
+	const unsent = e instanceof Error && "code" in e && NEVER_SENT.has(String(e.code));
+	return { kind: "unreachable", why, unsent };
+}
+
+type EnrollAnswer = { ok: true; text: string } | { ok: false; status: number; body: unknown };
+
+/** Send the code, once. A reply whose body breaks off is still an answer (the code was used): an empty one. */
+async function sendEnroll(
+	ctx: CommandContext,
+	api: string,
+	body: JsonBody<"enrollHost">
+): AsyncResult<EnrollAnswer, EnrollFailure> {
+	const fetchFn = ctx.fetch ?? fetch;
+	const seen: { response?: Response } = {};
+	const client = createApiClient({
+		baseUrl: api,
+		fetch: async (input, init) => {
+			seen.response = await fetchFn(input, init);
+			return seen.response;
+		},
+	});
+	try {
+		const { data, error, response } = await client.POST("/v1/hosts/enroll", {
+			body,
+			// a 2xx that is not JSON has its own message below
+			parseAs: "text",
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+		});
+		return ok(response.ok ? { ok: true, text: data ?? "" } : { ok: false, status: response.status, body: error });
+	} catch (e) {
+		if (seen.response === undefined) return failed(unreachable(body.token, e));
+		const { ok: accepted, status } = seen.response;
+		return ok(accepted ? { ok: true, text: "" } : { ok: false, status, body: undefined });
+	}
+}
+
 /** `POST <api>/v1/hosts/enroll` with the code and this machine's totals; never logs the body. */
 async function requestEnroll(ctx: CommandContext, api: string, code: string): AsyncResult<EnrollReply, EnrollFailure> {
 	const facts = await (ctx.hostFacts?.() ?? readHostFacts(ctx.exec));
-	const body = {
+	const sent = await sendEnroll(ctx, api, {
 		token: code,
 		version: currentBuild().version,
 		os: ctx.os ?? process.platform,
@@ -265,25 +308,17 @@ async function requestEnroll(ctx: CommandContext, api: string, code: string): As
 			perfCores: facts.perfCores,
 			effCores: facts.effCores,
 		},
-	};
-	const fetchFn = ctx.fetch ?? fetch;
-	let res: Response;
-	try {
-		res = await fetchFn(`${api}/v1/hosts/enroll`, {
-			method: "POST",
-			headers: { "content-type": "application/json", accept: "application/json" },
-			body: JSON.stringify(body),
-			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-		});
-	} catch (e) {
-		const why = redact(e instanceof Error ? e.message : String(e), [code]);
-		const unsent = e instanceof Error && "code" in e && NEVER_SENT.has(String(e.code));
-		return failed({ kind: "unreachable", why, unsent });
+	});
+	if (!sent.success) return sent;
+	const answer = sent.data;
+	if (!answer.ok) {
+		const billingUrl = billingPage(answer.body);
+		const detail = serverMessage(answer.body, [code]);
+		return failed({ kind: "http", status: answer.status, detail, ...(billingUrl !== undefined ? { billingUrl } : {}) });
 	}
-	if (!res.ok) return failed({ kind: "http", status: res.status, detail: await serverMessage(res, [code]) });
 	let json: unknown;
 	try {
-		json = await res.json();
+		json = JSON.parse(answer.text);
 	} catch {
 		return failed({ kind: "bad-reply", why: "warden-api sent an unexpected reply to the enrollment (not JSON)" });
 	}

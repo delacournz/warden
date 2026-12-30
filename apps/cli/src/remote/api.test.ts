@@ -228,6 +228,78 @@ describe("warden api client", () => {
 	});
 });
 
+describe("warden api client: odd servers", () => {
+	const answering = (reply: () => Response, calls: Call[] = []) =>
+		createWardenApi({
+			baseUrl: "https://api.test",
+			token: "tok",
+			fetch: async (input, init) => {
+				const headers = Object.fromEntries(new Headers(init?.headers).entries());
+				calls.push({ method: init?.method ?? "GET", url: input, headers });
+				return reply();
+			},
+		});
+	const errorOf = async (r: Promise<{ success: true } | { success: false; error: unknown }>) => {
+		const done = await r;
+		return done.success ? "ok" : done.error;
+	};
+
+	test("a call with no answer to read takes an empty or a non-JSON 2xx", async () => {
+		for (const reply of [() => new Response(null, { status: 204 }), () => new Response(""), () => new Response("OK")]) {
+			expect(await answering(reply).signOut()).toEqual({ success: true, data: undefined });
+		}
+	});
+
+	test("an empty or non-JSON 2xx where an answer is due names the request", async () => {
+		for (const reply of [() => new Response(""), () => new Response("<html>")]) {
+			expect(await errorOf(answering(reply).getDevice("d 1"))).toEqual({
+				kind: "invalid_response",
+				message: "unexpected response from GET /v1/devices/d%201",
+			});
+			expect(await errorOf(answering(reply).listLedger({ limit: 5 }))).toEqual({
+				kind: "invalid_response",
+				message: "unexpected response from GET /v1/billing/ledger?limit=5",
+			});
+		}
+	});
+
+	test("an empty or non-JSON error body reads as its status", async () => {
+		const plain = { kind: "http", status: 502, message: "HTTP 502" };
+		expect(await errorOf(answering(() => new Response("", { status: 502 })).me())).toEqual(plain);
+		expect(await errorOf(answering(() => new Response("<html>", { status: 502 })).me())).toEqual(plain);
+		expect(await errorOf(answering(() => new Response(null, { status: 502 })).deviceToken("dc"))).toEqual(plain);
+	});
+
+	test("ids are encoded once in every path", async () => {
+		const calls: Call[] = [];
+		const api = answering(() => json({}), calls);
+		await api.getDevice("a/b?c%20");
+		await api.stopDevice("a/b");
+		await api.heartbeatDevice("a/b");
+		await api.viewerToken("a/b", "view");
+		await api.createDirectTicket("a/b", "m");
+		expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
+			"GET /v1/devices/a%2Fb%3Fc%2520",
+			"DELETE /v1/devices/a%2Fb",
+			"POST /v1/devices/a%2Fb/heartbeat",
+			"POST /v1/devices/a%2Fb/viewer-token",
+			"POST /v1/hosts/a%2Fb/direct-tickets",
+		]);
+	});
+
+	test("a connection lost while the answer is read, and a base URL that is none, are errors, never a throw", async () => {
+		const cut = () =>
+			new Response(
+				new ReadableStream({
+					start: (c) => c.error(new Error("socket closed")),
+				})
+			);
+		expect(await errorOf(answering(cut).me())).toEqual({ kind: "network", message: "socket closed" });
+		const nowhere = createWardenApi({ baseUrl: "not a url", token: "tok" });
+		expect(await errorOf(nowhere.me())).toMatchObject({ kind: "network" });
+	});
+});
+
 describe("warden cloud billing", () => {
 	const authed = (routes: Record<string, () => Response>, calls: Call[] = []) =>
 		createWardenApi({ baseUrl: "https://api.test", token: "tok", fetch: fakeFetch(routes, calls) });
@@ -375,7 +447,7 @@ describe("warden cloud billing", () => {
 							{ id: "l1", kind: "grant", amountUsd: 2, createdAt: "2026-10-30T00:00:00Z" },
 							{ id: "l0", kind: "mystery", amountUsd: 1, createdAt: "2026-10-29T00:00:00Z" },
 						],
-						nextCursor: "c2",
+						nextBefore: "2026-10-29T00:00:00Z",
 					}),
 			},
 			calls
@@ -389,10 +461,23 @@ describe("warden cloud billing", () => {
 					{ id: "l1", kind: "grant", amountUsd: 2, createdAt: "2026-10-30T00:00:00Z" },
 					{ id: "l0", kind: "other", amountUsd: 1, createdAt: "2026-10-29T00:00:00Z" },
 				],
-				nextCursor: "c2",
+				nextBefore: "2026-10-29T00:00:00Z",
 			},
 		});
 		expect(calls[0]?.url).toBe("https://api.test/v1/billing/ledger?limit=5");
+	});
+
+	test("listLedger asks for the next page with the `nextBefore` of the last one", async () => {
+		const calls: Call[] = [];
+		const api = authed({ "GET /v1/billing/ledger": () => json({ entries: [] }) }, calls);
+		expect(await api.listLedger({ limit: 5, before: "2026-10-29T00:00:00.000Z" })).toEqual({
+			success: true,
+			data: { entries: [] },
+		});
+		await api.listLedger();
+		const asked = new URL(calls[0]?.url ?? "").searchParams;
+		expect(Object.fromEntries(asked)).toEqual({ limit: "5", before: "2026-10-29T00:00:00.000Z" });
+		expect(calls[1]?.url).toBe("https://api.test/v1/billing/ledger");
 	});
 
 	test("me.remote carries balanceUsd when the server sends it", async () => {
@@ -600,6 +685,26 @@ describe("Warden Macs", () => {
 			success: false,
 			error: { kind: "forbidden", code: "BILLING_SUSPENDED", message: "no", billingUrl },
 		});
+	});
+
+	test("asks for an iOS Mac as this machine and organization, and reads a host by its escaped id", async () => {
+		const calls: Call[] = [];
+		const signedIn = createWardenApi({
+			baseUrl: "https://api.test/",
+			token: "tok",
+			organization: "acme",
+			fetch: fakeFetch({}, calls),
+		});
+		await signedIn.acquireMac({ machine: "m-1" });
+		await signedIn.acquireMac();
+		await signedIn.getHost("h/1");
+		const auth = { authorization: "Bearer tok", "x-warden-organization": "acme", accept: "application/json" };
+		const post = { method: "POST", url: "https://api.test/v1/runners/acquire", body: { platform: "ios" } };
+		expect(calls).toEqual([
+			{ ...post, headers: { ...auth, "content-type": "application/json", "x-warden-machine": "m-1" } },
+			{ ...post, headers: { ...auth, "content-type": "application/json" } },
+			{ method: "GET", url: "https://api.test/v1/hosts/h%2F1", headers: auth, body: undefined },
+		]);
 	});
 
 	test("a reply without a host or an instance is not an answer", async () => {
