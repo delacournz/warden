@@ -15,10 +15,10 @@ import {
 } from "../remote/credentials";
 import { pollDeviceToken } from "../remote/device-login";
 import { machineDepsFor, machineHash } from "../remote/machine";
-import { createOrganization } from "../remote/org-create";
+import { createOrganizationInBrowser, createOrgPage } from "../remote/org-web";
 import { anonApi } from "../remote/session";
 
-type LoginOpts = { account?: string; apiUrl?: string; browser?: boolean; org?: string; json?: true };
+export type LoginOpts = { account?: string; apiUrl?: string; browser?: boolean; org?: string; json?: true };
 
 /** `registered`, `none` (no machine id here, e.g. CI) or `failed` (the server refused or was unreachable). */
 type MachineRegistration = "registered" | "none" | "failed";
@@ -65,15 +65,25 @@ async function pickOrg(
 }
 
 /**
- * No organization yet: at a terminal, create one right here (name, then a slug prefilled from it) instead of
- * sending the user to the dashboard. Cancelling or a failure still logs in, without an org.
+ * No organization yet: at a terminal, offer to create one in the browser. Rare, as the web app asks a person with none
+ * for one before it approves the login. `save` runs before the wait, so stopping it with Ctrl-C keeps the login.
  */
-async function offerCreate(ctx: CommandContext, opts: LoginOpts, authed: WardenApi): Promise<Organization[]> {
-	if (opts.org !== undefined || opts.json || !ctx.ui.interactive) return [];
-	note(ctx, "no organization yet: create one now (Esc to skip)");
-	const result = await createOrganization(ctx, authed);
+async function offerCreate(
+	ctx: CommandContext,
+	opts: LoginOpts,
+	authed: WardenApi,
+	web: { page?: string; email: string; save: () => void }
+): Promise<Organization[]> {
+	if (opts.org !== undefined || opts.json || !ctx.ui.interactive || web.page === undefined) return [];
+	if (!(await ctx.ui.confirm("No organization yet. Create one in the browser now?", true))) return [];
+	web.save();
+	const result = await createOrganizationInBrowser(ctx, authed, {
+		page: web.page,
+		email: web.email,
+		...(opts.browser === false ? { browser: false } : {}),
+	});
 	if (result.kind === "created") return [result.organization];
-	if (result.kind === "failed") warn(ctx, `could not create the organization: ${result.message}`);
+	warn(ctx, result.message);
 	return [];
 }
 
@@ -89,12 +99,13 @@ async function resolveOrg(
 	ctx: CommandContext,
 	opts: LoginOpts,
 	authed: WardenApi,
-	active: Organization | null
+	active: Organization | null,
+	offer: () => Promise<Organization[]>
 ): Promise<OrgResolution> {
 	const listed = await authed.listOrganizations();
 	if (!listed.success) warn(ctx, `could not list your organizations: ${listed.error.message}`);
 	const listedOrgs = listed.success ? listed.data : active ? [active] : [];
-	const orgs = listedOrgs.length === 0 && listed.success ? await offerCreate(ctx, opts, authed) : listedOrgs;
+	const orgs = listedOrgs.length === 0 && listed.success ? await offer() : listedOrgs;
 	const pick = await pickOrg(ctx, opts, orgs, active);
 	if (pick.kind !== "picked") return pick;
 	const organization = pick.org;
@@ -189,7 +200,15 @@ export async function login(ctx: CommandContext, opts: LoginOpts): Promise<numbe
 		return 1;
 	}
 	const { user } = me.data;
-	const resolved = await resolveOrg(ctx, opts, authed, me.data.organization);
+	const base: Credentials = { apiUrl, token: token.data, user: { id: user.id, email: user.email }, savedAt: ctx.now() };
+	const page = createOrgPage(code.data.verificationUri);
+	const resolved = await resolveOrg(ctx, opts, authed, me.data.organization, () =>
+		offerCreate(ctx, opts, authed, {
+			...(page !== undefined ? { page } : {}),
+			email: user.email,
+			save: () => writeAccount(ctx.env, account, base),
+		})
+	);
 	if (resolved.kind !== "resolved") {
 		await authed.signOut();
 		if (resolved.kind === "cancelled") ctx.ui.cancelled("Aborted.");
@@ -197,7 +216,6 @@ export async function login(ctx: CommandContext, opts: LoginOpts): Promise<numbe
 		return 1;
 	}
 	const { orgs, organization } = resolved;
-	const base: Credentials = { apiUrl, token: token.data, user: { id: user.id, email: user.email }, savedAt: ctx.now() };
 	const saved = writeAccount(ctx.env, account, {
 		...base,
 		...(organization ? { organizationId: organization.id } : {}),
@@ -217,7 +235,7 @@ export async function login(ctx: CommandContext, opts: LoginOpts): Promise<numbe
 	if (machine === "failed")
 		warn(ctx, "could not register this machine; the free trial unlocks once it is (run warden login again)");
 	if (organization) note(ctx, `organization: ${organization.name} (${organization.slug})`);
-	else note(ctx, "no organization yet: warden org create <name>");
+	else note(ctx, "no organization yet: warden org create");
 	for (const p of profiles)
 		note(ctx, `profile ${p.organization.slug} → --account ${p.account} (${p.organization.name})`);
 	return 0;

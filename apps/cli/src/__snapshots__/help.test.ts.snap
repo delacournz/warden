@@ -5903,8 +5903,8 @@ Commands:
   list            list your organizations (the default)
   use <org>       switch the active organization (remote devices are billed to
                   it)
-  create [name]   create an organization (asks name and slug when omitted at a
-                  terminal)
+  create          create your organization in the browser, signing in first if
+                  needed, and use it
   link [org]      bill remote devices claimed in this directory (or repo remote)
                   to an organization
   unlink          remove the link for this directory (or repo remote)
@@ -5936,15 +5936,12 @@ Options:
   -h, --help        display help for command
 
 $ warden org create --help
-Usage: warden org create [options] [name]
+Usage: warden org create [options]
 
-create an organization (asks name and slug when omitted at a terminal)
-
-Arguments:
-  name              organization name; the slug is made from it
+create your organization in the browser, signing in first if needed, and use it
 
 Options:
-  --slug <slug>     slug instead of the one made from the name (must be free)
+  --no-browser      print the page instead of opening it
   --account <name>  saved account (default: the one for this directory)
   --json            machine-readable output
   -h, --help        display help for command

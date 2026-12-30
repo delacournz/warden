@@ -94,7 +94,7 @@ async function routeSignedIn(ctx: CommandContext, ask: boolean, opts: RouteOpts)
 	const found = await acquireHost(ctx, AUTO_HOST, "ios", opts);
 	if (found.success) return usingRunner(ctx, found.data, opts);
 	if (found.error.why === "unlisted" && (await hasNoOrganization(ctx))) {
-		const create = "create one with warden org create <name>, or ask to be invited to your team's";
+		const create = "create one with warden org create, or ask to be invited to your team's";
 		return unknownRunner(ctx, `${NEEDS_MAC}, and you are in no organization yet`, [create, ...sshHostHint(ctx)]);
 	}
 	if (found.error.why !== "no-runners") return failedRoute(ctx, found.error);

@@ -33,11 +33,10 @@ export type Billing = {
 	macRatePerMinuteUsd?: number;
 };
 
-/** The kinds this CLI names; the contract's others read as `other`. */
-export type LedgerKind = Exclude<
-	JsonReply<"listLedger", 200>["entries"][number]["kind"],
-	"revyl_direct" | "subscription_grant" | "topup_bonus"
->;
+/** The kinds this CLI names. `hosted_usage` = hosted devices used other than through warden; an older API calls it by its provider. */
+export type LedgerKind =
+	| Exclude<JsonReply<"listLedger", 200>["entries"][number]["kind"], "revyl_direct">
+	| "hosted_usage";
 
 /** One `GET /v1/billing/ledger` entry; a kind this CLI doesn't know reads as `other`. */
 export type LedgerEntry = { id: string; kind: LedgerKind | "other"; amountUsd: number; createdAt: string };
@@ -86,9 +85,6 @@ export type Me = {
 export type RevylApproval = NonNullable<WireRemote["approval"]>;
 
 export type Organization = Pick<JsonReply<"getAuthOrganizationList", 200>[number], "id" | "name" | "slug">;
-
-/** `POST /api/auth/organization/check-slug`, read as whether another organization already has the slug. */
-export type SlugAvailability = "available" | "taken";
 
 /** better-auth device authorization (`POST /api/auth/device/code`, RFC 8628). */
 export type DeviceCode = {

@@ -839,7 +839,7 @@ Which organization hosted devices are billed to. `<org>` is a slug or an id. Eve
 |---|---|
 | `warden org list` | your organizations; `*` marks the active one. Plain `warden org` does the same |
 | `warden org use <org>` | switch the active organization, and save it with the account. A directory link or `WARDEN_ORG` still wins where one applies |
-| `warden org create [name]` | create an organization; asks for the name and slug at a terminal. `--slug <slug>` sets the slug (it must be free). An account that already has an organization keeps it |
+| `warden org create` | create your organization in the browser, then use it: opens the page (you sign in there first if needed) and waits. Not logged in, it runs `warden login`, which does the same. `--no-browser` prints the page. Without a terminal it prints the page and exits 1; run it again once the organization exists. An account that already has an organization is refused |
 | `warden org link [org]` | use an organization for a directory; asks which when left out at a terminal, and fails without one. `--path <dir>` (default: the git top-level, else the current directory) or `--remote` for every checkout of this repository's `origin` |
 | `warden org unlink` | remove that link; takes the same `--path` or `--remote` |
 | `warden org links` | every link; `*` marks the one for this directory |
