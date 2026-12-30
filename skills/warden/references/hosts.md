@@ -52,7 +52,7 @@ Example GitHub Actions workflow (macOS runner, userspace tailscaled, `TS_AUTHKEY
 | Missing | No terminal, or `--json` | At a terminal |
 |---|---|---|
 | not signed in | exit 15 `HOST_UNKNOWN`; the hint says `warden login` and names hosts already added | offers to sign in, then claims |
-| signed in, in no organization | exit 15 `HOST_UNKNOWN`; the hint says `warden org create <name>` | the same |
+| signed in, in no organization | exit 15 `HOST_UNKNOWN`; the hint says `warden org create` | the same |
 | the organization has no runner you can use, and no Warden Mac to be had | exit 7 `NO_CAPACITY` (`capacityReason` `no-runner`); the hint has the add-runner link, `--host <name>` for each Mac already added over ssh, and, when the organization can rent a hosted simulator, `--remote` with its price | a menu: use a Mac already added over ssh, set up a Mac (opens the page, prints the steps, waits up to 20 min for the runner saying why it still waits, then claims) or rent a hosted simulator |
 | runners exist, none can take it | exit 7, why for each runner | the same |
 
