@@ -822,6 +822,15 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.option("--json", "machine-readable output")
 				.action(async (action, opts) => done((await import("../hosts/update-run")).hostAutoUpdate(ctx, action, opts)));
 			cmd
+				.command("logs")
+				.description(
+					"on the host: commands other machines ran here, the uplink's status and lease events, by time (--follow to tail)"
+				)
+				.option("--since <duration>", "start this long ago, e.g. 1h (default: 24h; with --follow: new only)")
+				.option("--follow", "keep printing new entries (polls every 1 s) until Ctrl-C; with --json, NDJSON")
+				.option("--json", "machine-readable output")
+				.action(async (opts) => done(await (await import("../hosts/activity-run")).runHostLogs(ctx, opts)));
+			cmd
 				.command("setup")
 				.description("install this warden on the host (no sudo), fetch its helper, grant this laptop's key")
 				.argument("<name>", "host name")

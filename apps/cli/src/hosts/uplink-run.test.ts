@@ -5,6 +5,7 @@ import { putHost } from "@delacour/warden-core/hosts/registry";
 import { Store } from "@delacour/warden-core/store";
 import type { Owner, Resource } from "@delacour/warden-core/types";
 import { type TestContext, testContext } from "../testing";
+import { readActivity } from "./activity-log";
 import { saveEnrollment, uplinkTokenPath } from "./enroll-store";
 import { clearEarlierBoots, hostToken, uplinkHost, uplinkTarget } from "./uplink-run";
 
@@ -87,6 +88,9 @@ describe("uplinkHost", () => {
 		expect(lines).toHaveLength(1);
 		expect(lines[0]).toContain("not starting");
 		expect(lines[0]).toContain("warden host enroll");
+		expect(readActivity(c.env).entries).toMatchObject([
+			{ kind: "uplink", text: expect.stringContaining("not starting") },
+		]);
 	});
 
 	test("an unreadable or empty credential: exit 0 with one line, the credential never printed", async () => {

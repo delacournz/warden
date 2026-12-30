@@ -47,6 +47,7 @@ export const CONTRACT_OMISSIONS: Readonly<Record<string, string>> = {
 	"host grant": "pending (AXL-2b)",
 	"host grants": "pending (AXL-2b)",
 	"host key": "pending (AXL-2b)",
+	"host logs": "pending (AXL-2b)",
 	"host ls": "pending (AXL-2b)",
 	"host revoke": "pending (AXL-2b)",
 	"host rm": "pending (AXL-2b)",

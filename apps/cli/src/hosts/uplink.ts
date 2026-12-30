@@ -1,6 +1,6 @@
 import { selfCommand } from "../self-command";
 import type { AutoUpdater } from "./auto-update";
-import { type Channel, type ChannelSpawn, createChannelTable } from "./channels";
+import { type Channel, type ChannelSpawn, type ChannelTableOptions, createChannelTable } from "./channels";
 import { createDirect, type DirectOptions } from "./direct-listen";
 import { pacer, type Sleep } from "./relay-flow";
 import {
@@ -110,6 +110,8 @@ export type UplinkOptions = {
 	/** `Math.random`-like: stat jitter and redial jitter */
 	random?: () => number;
 	log?: (line: string) => void;
+	/** a command refused before it ran, over the relay or the tailnet */
+	onRefused?: ChannelTableOptions["onRefused"];
 	/** after a channel's leader exits, how long its output may drain (default {@link DRAIN_GRACE_MS}) */
 	drainGraceMs?: number;
 	/** the poll while a channel's output waits for leave to be sent (default `Bun.sleep`) */
@@ -159,6 +161,7 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		...(o.drainGraceMs !== undefined ? { drainGraceMs: o.drainGraceMs } : {}),
 		...(o.poll ? { poll: o.poll } : {}),
 		closed: () => (updater?.installing() ? "this runner is updating warden, try again in a minute" : undefined),
+		...(o.onRefused ? { onRefused: o.onRefused } : {}),
 		onStart: (word) => {
 			if (word === "claim") updater?.claimed();
 		},

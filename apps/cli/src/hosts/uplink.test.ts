@@ -401,6 +401,15 @@ describe("open", () => {
 		expect(h.controls().filter((c) => c?.t === "exit")).toEqual([]);
 	});
 
+	test("a command refused before it runs is reported with who asked and why; one that runs is not", () => {
+		const refused: unknown[][] = [];
+		const h = harness({ onRefused: (...args) => refused.push(args) });
+		h.open();
+		open(h, 1);
+		open(h, 2, ["x".repeat(RELAY_LIMITS.maxCmdBytes + 1)]);
+		expect(refused).toEqual([[alice, [expect.any(String)], expect.stringContaining("too long")]]);
+	});
+
 	test("command caps: more than 64 words, or more than 16 KiB, refused", async () => {
 		const h = harness();
 		h.open();

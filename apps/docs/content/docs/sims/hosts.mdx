@@ -123,6 +123,17 @@ warden host auto-update on
 - **A bad release.** The new version is downloaded, checked against npm's sha512 and started once before anything is replaced. If it then crashes, or cannot reach the relay while the relay is up, the runner puts the previous version back and skips the bad one. An install that fails is tried again after 1, 6 and then every 24 hours.
 - **A runner on an older warden** that has no updater needs one last update by hand: `warden update`, then `warden host service start`.
 
+## See what runs on a host
+
+On the Mac itself, watch the commands your members run, the connection to the relay and the devices being leased:
+
+```bash
+warden host logs --follow       # new entries, until Ctrl-C
+warden host logs --since 1h     # the last hour
+```
+
+It works the same on a Mac laptops reach over ssh. Only someone at the Mac can read it: `warden host run` refuses it.
+
 ## Keep a runner on your tailnet
 
 By default a member's commands reach the runner through warden's relay. If the Mac and your laptops are on the same [Tailscale](https://tailscale.com) network, you can make the runner **Tailscale only**: commands, app builds and live video then go straight from the laptop to the Mac, and none of them pass through warden's relay.

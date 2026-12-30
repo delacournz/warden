@@ -5,6 +5,7 @@ import { ok, type Result } from "@delacour/warden-types/result";
 import { CAPACITY_ADMISSION_ENABLED } from "../capacity-switch";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
+import { appendActivity, servedCommand } from "../hosts/activity-log";
 import { checkHostCommand, clampTtl, type HostCommand, redactArgv, remoteTtlMaxMs } from "../hosts/allowlist";
 import { SERVE_LOG_ENV, serveLogLine } from "../hosts/attach-log";
 import { readHostEnv, withHostEnv } from "../hosts/host-env";
@@ -162,8 +163,14 @@ function callerOwner(ctx: CommandContext, opts: ServeOpts): Result<HostOwner, Re
 	return ok({ kind: "host", machineId: grant.machineId, user: grant.user });
 }
 
-/** One line in `host attach`'s live log, when this session came through it (best effort: never fails the call). */
+/**
+ * One entry in the file `warden host logs` reads, and one line in `host attach`'s live log when this session came
+ * through it (best effort: never fails the call). A served heartbeat, every 30 s per lease, stays out of the first.
+ */
 function logServe(ctx: CommandContext, owner: HostOwner, argv: readonly string[], refused?: string): void {
+	if (refused !== undefined || argv[0] !== "heartbeat") {
+		appendActivity(ctx.env, servedCommand(ctx.now(), owner, argv, refused));
+	}
 	const path = ctx.env[SERVE_LOG_ENV];
 	if (path === undefined || path === "") return;
 	const entry = {
@@ -180,13 +187,14 @@ function logServe(ctx: CommandContext, owner: HostOwner, argv: readonly string[]
 
 async function serve(ctx: CommandContext, deps: HostServeDeps, opts: ServeOpts): Promise<number> {
 	const who = callerOwner(ctx, opts);
+	const words = (ctx.env.SSH_ORIGINAL_COMMAND ?? "").split(/\s+/).filter((w) => w !== "");
+	const asked = /(^|\/)warden$/.test(words[0] ?? "") ? words.slice(1) : words;
 	if (!who.success) {
+		appendActivity(ctx.env, servedCommand(ctx.now(), undefined, asked, who.error.message));
 		reportError(ctx, SCOPE, who.error.message);
 		return who.error.exit;
 	}
 	const owner = who.data;
-	const words = (ctx.env.SSH_ORIGINAL_COMMAND ?? "").split(/\s+/).filter((w) => w !== "");
-	const asked = /(^|\/)warden$/.test(words[0] ?? "") ? words.slice(1) : words;
 	const ttlMaxMs = remoteTtlMaxMs(ctx.env);
 	const checked = checkHostCommand(ctx.env.SSH_ORIGINAL_COMMAND ?? "", { ttlMaxMs });
 	if (!checked.success) {
