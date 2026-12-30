@@ -189,6 +189,7 @@ export const SIGNOFF_CHECKS: readonly SignoffCheck[] = [
 			"packages/e2e/**",
 			"packages/core/**",
 			"packages/perf/**",
+			"packages/warden-api/src/**",
 			"packages/types/**",
 			"skills/warden/**",
 			".changeset/**",

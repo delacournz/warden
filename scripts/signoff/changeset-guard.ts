@@ -31,6 +31,7 @@ export const SHIPPING_GLOBS = [
 	"packages/e2e/**",
 	"packages/core/**",
 	"packages/perf/**",
+	"packages/warden-api/src/**",
 	"packages/types/**",
 	"skills/warden/**",
 ] as const;
@@ -42,6 +43,7 @@ const NON_SHIPPING_GLOBS = [
 	"**/*.testing.ts",
 	"**/fixtures/**",
 	"**/__snapshots__/**",
+	"packages/warden-api/src/*.generated.ts",
 ] as const;
 
 const PACKAGE = "@delacour/warden";

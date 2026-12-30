@@ -27,6 +27,7 @@
 	"dependencies": {
 		"@clack/prompts": "^1.8.1",
 		"@commander-js/extra-typings": "^15.0.0",
+		"@delacour/warden-api": "workspace:*",
 		"@delacour/warden-core": "workspace:*",
 		"@delacour/warden-e2e": "workspace:*",
 		"@delacour/warden-perf": "workspace:*",

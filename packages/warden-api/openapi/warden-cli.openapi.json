@@ -1,0 +1,6211 @@
+{
+	"components": {
+		"schemas": {
+			"Organization": {
+				"properties": {
+					"createdAt": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"id": {
+						"readOnly": true,
+						"type": "string"
+					},
+					"logo": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"metadata": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"name": {
+						"type": "string"
+					},
+					"size": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"slug": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"id",
+					"name",
+					"slug",
+					"createdAt"
+				],
+				"type": "object"
+			}
+		},
+		"securitySchemes": {
+			"bearerAuth": {
+				"scheme": "bearer",
+				"type": "http"
+			}
+		}
+	},
+	"info": {
+		"description": "The part of the warden API the warden CLI calls. Bearer tokens come from the device flow.",
+		"title": "warden CLI API",
+		"version": "0.1.0"
+	},
+	"openapi": "3.1.2",
+	"paths": {
+		"/api/auth/device/code": {
+			"post": {
+				"description": "Step 1 of `warden login` ([RFC 8628 §3.2](https://datatracker.ietf.org/doc/html/rfc8628#section-3.2)): answers a device code, a user code and `<APP_URL>/device` as the verification URI. Only client_id `warden-cli` is accepted.",
+				"operationId": "postAuthDeviceCode",
+				"parameters": [],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {
+									"client_id": {
+										"description": "The client ID of the application",
+										"type": "string"
+									},
+									"scope": {
+										"description": "Space-separated list of scopes",
+										"type": "string"
+									},
+									"user_id": {
+										"description": "The user ID to which the device code should be pre-bound.",
+										"type": "string"
+									}
+								},
+								"required": [
+									"client_id"
+								],
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"device_code": {
+											"description": "What the client polls `/device/token` with",
+											"type": "string"
+										},
+										"expires_in": {
+											"description": "Lifetime of the device code, in seconds",
+											"type": "number"
+										},
+										"interval": {
+											"description": "Least time between polls, in seconds",
+											"type": "number"
+										},
+										"user_code": {
+											"description": "What the user confirms in the browser",
+											"type": "string"
+										},
+										"verification_uri": {
+											"format": "uri",
+											"type": "string"
+										},
+										"verification_uri_complete": {
+											"description": "`verification_uri` with the user code filled in",
+											"format": "uri",
+											"type": "string"
+										}
+									},
+									"required": [
+										"device_code",
+										"user_code",
+										"verification_uri",
+										"verification_uri_complete",
+										"expires_in",
+										"interval"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "The codes, and where to approve them"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"error": {
+											"enum": [
+												"invalid_request",
+												"invalid_client",
+												"unauthorized_client",
+												"invalid_scope"
+											],
+											"type": "string"
+										},
+										"error_description": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Error response"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Unauthorized. Due to missing or invalid authentication."
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Forbidden. You do not have permission to access this resource or to perform this action."
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Not Found. The requested resource was not found."
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"error": {
+											"enum": [
+												"server_error"
+											],
+											"type": "string"
+										},
+										"error_description": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Server error"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Request a device code",
+				"tags": [
+					"Device Authorization"
+				]
+			}
+		},
+		"/api/auth/device/token": {
+			"post": {
+				"description": "Polled by `warden login` ([RFC 8628 §3.4](https://datatracker.ietf.org/doc/html/rfc8628#section-3.4)) until the user approves or denies the code in warden-web; answers the bearer token.",
+				"operationId": "postAuthDeviceToken",
+				"parameters": [],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {
+									"client_id": {
+										"description": "The client ID of the application",
+										"type": "string"
+									},
+									"device_code": {
+										"description": "The device verification code",
+										"type": "string"
+									},
+									"grant_type": {
+										"description": "The grant type for device flow",
+										"enum": [
+											"urn:ietf:params:oauth:grant-type:device_code"
+										]
+									}
+								},
+								"required": [
+									"grant_type",
+									"device_code",
+									"client_id"
+								],
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"access_token": {
+											"description": "The session's bearer token",
+											"format": "password",
+											"type": "string"
+										},
+										"expires_in": {
+											"description": "Lifetime of the token, in seconds",
+											"type": "number"
+										},
+										"scope": {
+											"type": "string"
+										},
+										"token_type": {
+											"enum": [
+												"Bearer"
+											],
+											"type": "string"
+										}
+									},
+									"required": [
+										"access_token",
+										"token_type",
+										"expires_in",
+										"scope"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Approved: the bearer token"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"error": {
+											"enum": [
+												"authorization_pending",
+												"slow_down",
+												"expired_token",
+												"access_denied",
+												"invalid_request",
+												"invalid_grant"
+											],
+											"type": "string"
+										},
+										"error_description": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Error response"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Unauthorized. Due to missing or invalid authentication."
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Forbidden. You do not have permission to access this resource or to perform this action."
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Not Found. The requested resource was not found."
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Internal Server Error. This is a problem with the server that you cannot fix."
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Exchange a device code for a token",
+				"tags": [
+					"Device Authorization"
+				]
+			}
+		},
+		"/api/auth/organization/check-slug": {
+			"post": {
+				"description": "Whether an organization slug is free to use: 200 when it is, 400 `ORGANIZATION_SLUG_ALREADY_TAKEN` when not.",
+				"operationId": "postAuthOrganizationCheckSlug",
+				"parameters": [],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {
+									"slug": {
+										"description": "The organization slug to check. Eg: \"my-org\"",
+										"type": "string"
+									}
+								},
+								"required": [
+									"slug"
+								],
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"status": {
+											"enum": [
+												true
+											],
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"status"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "The slug is free"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"code": {
+											"type": "string"
+										},
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "The slug is taken (`ORGANIZATION_SLUG_ALREADY_TAKEN`), or the body is invalid"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Unauthorized. Due to missing or invalid authentication."
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Forbidden. You do not have permission to access this resource or to perform this action."
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Not Found. The requested resource was not found."
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Internal Server Error. This is a problem with the server that you cannot fix."
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Check slug availability",
+				"tags": [
+					"Organizations"
+				]
+			}
+		},
+		"/api/auth/organization/create": {
+			"post": {
+				"description": "Web only: a bearer-token caller (the CLI) is 403 `ORG_CREATE_WEB_ONLY`. warden-web's `/welcome` creates organizations with the session cookie; the slug rule and the billing and hosted-device hooks run here.",
+				"operationId": "postAuthOrganizationCreate",
+				"parameters": [],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {
+									"keepCurrentActiveOrganization": {
+										"description": "Whether to keep the current active organization active after creating a new one. Eg: true",
+										"type": "boolean"
+									},
+									"logo": {
+										"description": "The logo of the organization",
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"metadata": {
+										"additionalProperties": {},
+										"description": "The metadata of the organization",
+										"propertyNames": {
+											"type": "string"
+										},
+										"type": "object"
+									},
+									"name": {
+										"description": "The name of the organization",
+										"minLength": 1,
+										"type": "string"
+									},
+									"size": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"slug": {
+										"description": "The slug of the organization",
+										"minLength": 1,
+										"type": "string"
+									},
+									"userId": {
+										"description": "The user id of the organization creator. If not provided, the current user will be used. Should only be used by admins or when called by the server. server-only. Eg: \"user-id\"",
+										"type": "string"
+									}
+								},
+								"required": [
+									"name",
+									"slug"
+								],
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Organization",
+									"description": "The organization that was created",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Success"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Unauthorized. Due to missing or invalid authentication."
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"code": {
+											"type": "string"
+										},
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Refused: `ORG_CREATE_WEB_ONLY` for a bearer token"
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Not Found. The requested resource was not found."
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Internal Server Error. This is a problem with the server that you cannot fix."
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Create an organization",
+				"tags": [
+					"Organizations"
+				]
+			}
+		},
+		"/api/auth/organization/list": {
+			"get": {
+				"description": "Every organization the caller is a member of. Used by `warden org list`.",
+				"operationId": "getAuthOrganizationList",
+				"parameters": [],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/Organization"
+									},
+									"type": "array"
+								}
+							}
+						},
+						"description": "Success"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Unauthorized. Due to missing or invalid authentication."
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Forbidden. You do not have permission to access this resource or to perform this action."
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Not Found. The requested resource was not found."
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Internal Server Error. This is a problem with the server that you cannot fix."
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "List organizations",
+				"tags": [
+					"Organizations"
+				]
+			}
+		},
+		"/api/auth/organization/set-active": {
+			"post": {
+				"description": "Sets the session's active organization, the default for org-scoped `/v1` routes. A request can pick another org with `X-Warden-Organization` instead.",
+				"operationId": "setActiveOrganization",
+				"parameters": [],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {
+									"organizationId": {
+										"description": "The organization id to set as active. It can be null to unset the active organization. Eg: \"org-id\"",
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"organizationSlug": {
+										"description": "The organization slug to set as active. It can be null to unset the active organization if organizationId is not provided. Eg: \"org-slug\"",
+										"type": "string"
+									}
+								},
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Organization",
+									"description": "The organization",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Success"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Unauthorized. Due to missing or invalid authentication."
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Forbidden. You do not have permission to access this resource or to perform this action."
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Not Found. The requested resource was not found."
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Internal Server Error. This is a problem with the server that you cannot fix."
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Set the active organization",
+				"tags": [
+					"Organizations"
+				]
+			}
+		},
+		"/api/auth/sign-out": {
+			"post": {
+				"description": "Ends the current session (cookie or bearer token). Used by `warden logout`.",
+				"operationId": "signOut",
+				"parameters": [],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {
+									"callbackURL": {
+										"description": "The URL to redirect to after provider logout",
+										"type": "string"
+									},
+									"disableRedirect": {
+										"description": "Return the provider logout URL without redirecting",
+										"type": "boolean"
+									},
+									"state": {
+										"description": "State to pass to the provider logout endpoint",
+										"type": "string"
+									}
+								},
+								"type": "object"
+							}
+						}
+					},
+					"required": false
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"redirect": {
+											"description": "Whether the client should redirect to the provider logout URL",
+											"type": "boolean"
+										},
+										"success": {
+											"type": "boolean"
+										},
+										"url": {
+											"description": "Provider logout URL when RP-initiated logout is available",
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Success"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"message"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Unauthorized. Due to missing or invalid authentication."
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Forbidden. You do not have permission to access this resource or to perform this action."
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Not Found. The requested resource was not found."
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"message": {
+											"type": "string"
+										}
+									},
+									"type": "object"
+								}
+							}
+						},
+						"description": "Internal Server Error. This is a problem with the server that you cannot fix."
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Sign out",
+				"tags": [
+					"Sign-in"
+				]
+			}
+		},
+		"/v1/billing": {
+			"get": {
+				"description": "The active organization's credit balance, per-minute rate, estimated minutes left, low-balance flag, the caller's own trial grant (`none|held|active|revoked`), the warden-web billing URL and, until it is used, the free credit a first top-up adds (`topupBonus`). `topupFee` is the card fee a top-up pays on top, when there is one.",
+				"operationId": "getBilling",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"autoTopup": {
+											"properties": {
+												"amountUsd": {
+													"anyOf": [
+														{
+															"default": 0,
+															"format": "integer",
+															"type": "string"
+														},
+														{
+															"maximum": 500,
+															"minimum": 10,
+															"type": "integer"
+														}
+													],
+													"maximum": 500,
+													"minimum": 10
+												},
+												"enabled": {
+													"type": "boolean"
+												},
+												"thresholdUsd": {
+													"anyOf": [
+														{
+															"default": 0,
+															"format": "integer",
+															"type": "string"
+														},
+														{
+															"maximum": 500,
+															"minimum": 0,
+															"type": "integer"
+														}
+													],
+													"maximum": 500,
+													"minimum": 0
+												}
+											},
+											"required": [
+												"enabled",
+												"thresholdUsd",
+												"amountUsd"
+											],
+											"title": "AutoTopup",
+											"type": "object"
+										},
+										"balanceUsd": {
+											"type": "number"
+										},
+										"billingUrl": {
+											"type": "string"
+										},
+										"concurrency": {
+											"anyOf": [
+												{
+													"default": 0,
+													"format": "integer",
+													"type": "string"
+												},
+												{
+													"minimum": 0,
+													"type": "integer"
+												}
+											],
+											"minimum": 0
+										},
+										"estMinutesLeft": {
+											"minimum": 0,
+											"type": "number"
+										},
+										"lowBalance": {
+											"type": "boolean"
+										},
+										"macRatePerMinuteUsd": {
+											"minimum": 0,
+											"type": "number"
+										},
+										"plan": {
+											"enum": [
+												"free",
+												"pro",
+												"team"
+											],
+											"type": "string"
+										},
+										"ratePerMinuteUsd": {
+											"minimum": 0,
+											"type": "number"
+										},
+										"topupBonus": {
+											"properties": {
+												"amountUsd": {
+													"minimum": 0,
+													"type": "number"
+												},
+												"minTopupUsd": {
+													"minimum": 0,
+													"type": "number"
+												}
+											},
+											"required": [
+												"amountUsd",
+												"minTopupUsd"
+											],
+											"title": "TopupBonus",
+											"type": "object"
+										},
+										"topupFee": {
+											"properties": {
+												"fixedUsd": {
+													"minimum": 0,
+													"type": "number"
+												},
+												"percent": {
+													"minimum": 0,
+													"type": "number"
+												}
+											},
+											"required": [
+												"percent",
+												"fixedUsd"
+											],
+											"title": "TopupFee",
+											"type": "object"
+										},
+										"trial": {
+											"properties": {
+												"amountUsd": {
+													"minimum": 0,
+													"type": "number"
+												},
+												"reason": {
+													"enum": [
+														"github_too_new",
+														"machine_seen"
+													],
+													"type": "string"
+												},
+												"state": {
+													"default": "none",
+													"enum": [
+														"none",
+														"held",
+														"active",
+														"revoked"
+													],
+													"type": "string"
+												}
+											},
+											"required": [
+												"state",
+												"amountUsd"
+											],
+											"type": "object"
+										}
+									},
+									"required": [
+										"balanceUsd",
+										"ratePerMinuteUsd",
+										"estMinutesLeft",
+										"lowBalance",
+										"trial",
+										"billingUrl"
+									],
+									"title": "BillingSummary",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Get billing summary",
+				"tags": [
+					"Billing"
+				]
+			}
+		},
+		"/v1/billing/ledger": {
+			"get": {
+				"description": "The active organization's credit ledger: every credit and debit (top-ups, usage, refunds), newest first. Page with `limit` and `before` (the previous page's `nextBefore`).",
+				"operationId": "listLedger",
+				"parameters": [
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"anyOf": [
+								{
+									"default": 0,
+									"format": "numeric",
+									"type": "string"
+								},
+								{
+									"maximum": 200,
+									"minimum": 1,
+									"multipleOf": 1,
+									"type": "number"
+								}
+							],
+							"maximum": 200,
+							"minimum": 1,
+							"multipleOf": 1
+						}
+					},
+					{
+						"in": "query",
+						"name": "before",
+						"required": false,
+						"schema": {
+							"format": "date-time",
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"entries": {
+											"items": {
+												"properties": {
+													"amountUsd": {
+														"type": "number"
+													},
+													"createdAt": {
+														"format": "date-time",
+														"type": "string"
+													},
+													"deviceSessionId": {
+														"type": "string"
+													},
+													"id": {
+														"type": "string"
+													},
+													"kind": {
+														"default": "grant",
+														"enum": [
+															"grant",
+															"grant_revoked",
+															"topup",
+															"usage",
+															"refund",
+															"dispute",
+															"adjust",
+															"revyl_direct",
+															"subscription_grant",
+															"topup_bonus"
+														],
+														"type": "string"
+													},
+													"note": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"id",
+													"kind",
+													"amountUsd",
+													"createdAt"
+												],
+												"title": "LedgerEntry",
+												"type": "object"
+											},
+											"type": "array"
+										},
+										"nextBefore": {
+											"format": "date-time",
+											"type": "string"
+										}
+									},
+									"required": [
+										"entries"
+									],
+									"title": "LedgerPage",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "List ledger entries",
+				"tags": [
+					"Billing"
+				]
+			}
+		},
+		"/v1/billing/topups": {
+			"post": {
+				"description": "Buys prepaid credit through Autumn: `amountUsd` $10–$500 in whole dollars → Autumn's payment URL, or the success page when a saved card paid. Owner or admin only (403 `BILLING_ROLE`); 400 `INVALID_AMOUNT`; 409 `TOPUP_FEE_CHANGED` when `feeUsd` is not the card fee we would add (nothing is charged); 503 `BILLING_UNAVAILABLE` when billing is down (nothing is charged). A purchase that gets no answer is not a failure: it answers the success page, where the top-up is `confirming`. Repeating a request with the same `topupId`, or for an amount still `confirming`, never charges twice. The top-up is `pending` until Autumn's webhook credits it.",
+				"operationId": "createTopup",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {
+									"amountUsd": {
+										"maximum": 500,
+										"minimum": 10,
+										"type": "number"
+									},
+									"feeUsd": {
+										"maximum": 500,
+										"minimum": 0,
+										"type": "number"
+									},
+									"topupId": {
+										"format": "uuid",
+										"type": "string"
+									}
+								},
+								"required": [
+									"amountUsd"
+								],
+								"title": "TopupBody",
+								"type": "object"
+							}
+						},
+						"application/x-www-form-urlencoded": {
+							"schema": {
+								"properties": {
+									"amountUsd": {
+										"maximum": 500,
+										"minimum": 10,
+										"type": "number"
+									},
+									"feeUsd": {
+										"maximum": 500,
+										"minimum": 0,
+										"type": "number"
+									},
+									"topupId": {
+										"format": "uuid",
+										"type": "string"
+									}
+								},
+								"required": [
+									"amountUsd"
+								],
+								"title": "TopupBody",
+								"type": "object"
+							}
+						},
+						"multipart/form-data": {
+							"schema": {
+								"properties": {
+									"amountUsd": {
+										"maximum": 500,
+										"minimum": 10,
+										"type": "number"
+									},
+									"feeUsd": {
+										"maximum": 500,
+										"minimum": 0,
+										"type": "number"
+									},
+									"topupId": {
+										"format": "uuid",
+										"type": "string"
+									}
+								},
+								"required": [
+									"amountUsd"
+								],
+								"title": "TopupBody",
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"checkoutUrl": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"checkoutUrl"
+									],
+									"title": "TopupResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 400"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					},
+					"409": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 409"
+					},
+					"503": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 503"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Start a top-up",
+				"tags": [
+					"Billing"
+				]
+			}
+		},
+		"/v1/devices": {
+			"get": {
+				"description": "The organization's active hosted devices (ended ones are not listed).",
+				"operationId": "listDevices",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"properties": {
+											"billing": {
+												"properties": {
+													"balanceUsd": {
+														"type": "number"
+													},
+													"lowBalance": {
+														"type": "boolean"
+													}
+												},
+												"required": [
+													"balanceUsd",
+													"lowBalance"
+												],
+												"title": "DeviceBilling",
+												"type": "object"
+											},
+											"deviceModel": {
+												"type": "string"
+											},
+											"error": {
+												"type": "string"
+											},
+											"id": {
+												"type": "string"
+											},
+											"idleTimeoutS": {
+												"minimum": 0,
+												"multipleOf": 1,
+												"type": "number"
+											},
+											"osVersion": {
+												"type": "string"
+											},
+											"platform": {
+												"default": "ios",
+												"enum": [
+													"ios",
+													"android"
+												],
+												"type": "string"
+											},
+											"readyAt": {
+												"format": "date-time",
+												"type": "string"
+											},
+											"startedAt": {
+												"format": "date-time",
+												"type": "string"
+											},
+											"status": {
+												"default": "starting",
+												"enum": [
+													"starting",
+													"ready",
+													"stopping",
+													"stopped",
+													"failed"
+												],
+												"type": "string"
+											},
+											"stopReason": {
+												"enum": [
+													"user",
+													"idle",
+													"credits_exhausted",
+													"error"
+												],
+												"type": "string"
+											}
+										},
+										"required": [
+											"id",
+											"platform",
+											"status",
+											"idleTimeoutS",
+											"startedAt"
+										],
+										"title": "RemoteDevice",
+										"type": "object"
+									},
+									"type": "array"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "List devices",
+				"tags": [
+					"Devices"
+				]
+			},
+			"post": {
+				"description": "Starts a hosted iOS simulator or Android emulator and answers 202 `starting` before it is ready; poll `getDevice` until `ready`. 409 `REMOTE_NOT_READY` until hosted devices are connected; 429 `QUOTA_EXCEEDED` at the org's concurrency limit. Send `X-Warden-Machine` (the CLI's machine hash) to unlock the free trial. 402 `CREDITS_EXHAUSTED` without a minute of credit per running device; 403 `MACHINE_REQUIRED_FOR_TRIAL` when the only credit is a trial waiting on a machine. On the organization's own provider workspace no credit is used, but it needs a paid plan: 403 `PLAN_REQUIRED`. All three carry `billingUrl`.",
+				"operationId": "createDevice",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "x-warden-machine",
+						"required": false,
+						"schema": {
+							"description": "The CLI's machine hash; it unlocks the free trial",
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {
+									"buildId": {
+										"format": "uuid",
+										"type": "string"
+									},
+									"deviceModel": {
+										"maxLength": 200,
+										"minLength": 1,
+										"type": "string"
+									},
+									"idleTimeoutS": {
+										"multipleOf": 1,
+										"type": "number"
+									},
+									"osVersion": {
+										"maxLength": 50,
+										"minLength": 1,
+										"type": "string"
+									},
+									"platform": {
+										"default": "ios",
+										"enum": [
+											"ios",
+											"android"
+										],
+										"type": "string"
+									}
+								},
+								"required": [
+									"platform"
+								],
+								"title": "CreateDeviceBody",
+								"type": "object"
+							}
+						},
+						"application/x-www-form-urlencoded": {
+							"schema": {
+								"properties": {
+									"buildId": {
+										"format": "uuid",
+										"type": "string"
+									},
+									"deviceModel": {
+										"maxLength": 200,
+										"minLength": 1,
+										"type": "string"
+									},
+									"idleTimeoutS": {
+										"multipleOf": 1,
+										"type": "number"
+									},
+									"osVersion": {
+										"maxLength": 50,
+										"minLength": 1,
+										"type": "string"
+									},
+									"platform": {
+										"default": "ios",
+										"enum": [
+											"ios",
+											"android"
+										],
+										"type": "string"
+									}
+								},
+								"required": [
+									"platform"
+								],
+								"title": "CreateDeviceBody",
+								"type": "object"
+							}
+						},
+						"multipart/form-data": {
+							"schema": {
+								"properties": {
+									"buildId": {
+										"format": "uuid",
+										"type": "string"
+									},
+									"deviceModel": {
+										"maxLength": 200,
+										"minLength": 1,
+										"type": "string"
+									},
+									"idleTimeoutS": {
+										"multipleOf": 1,
+										"type": "number"
+									},
+									"osVersion": {
+										"maxLength": 50,
+										"minLength": 1,
+										"type": "string"
+									},
+									"platform": {
+										"default": "ios",
+										"enum": [
+											"ios",
+											"android"
+										],
+										"type": "string"
+									}
+								},
+								"required": [
+									"platform"
+								],
+								"title": "CreateDeviceBody",
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billing": {
+											"properties": {
+												"balanceUsd": {
+													"type": "number"
+												},
+												"lowBalance": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"balanceUsd",
+												"lowBalance"
+											],
+											"title": "DeviceBilling",
+											"type": "object"
+										},
+										"deviceModel": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"id": {
+											"type": "string"
+										},
+										"idleTimeoutS": {
+											"minimum": 0,
+											"multipleOf": 1,
+											"type": "number"
+										},
+										"osVersion": {
+											"type": "string"
+										},
+										"platform": {
+											"default": "ios",
+											"enum": [
+												"ios",
+												"android"
+											],
+											"type": "string"
+										},
+										"readyAt": {
+											"format": "date-time",
+											"type": "string"
+										},
+										"startedAt": {
+											"format": "date-time",
+											"type": "string"
+										},
+										"status": {
+											"default": "starting",
+											"enum": [
+												"starting",
+												"ready",
+												"stopping",
+												"stopped",
+												"failed"
+											],
+											"type": "string"
+										},
+										"stopReason": {
+											"enum": [
+												"user",
+												"idle",
+												"credits_exhausted",
+												"error"
+											],
+											"type": "string"
+										}
+									},
+									"required": [
+										"id",
+										"platform",
+										"status",
+										"idleTimeoutS",
+										"startedAt"
+									],
+									"title": "RemoteDevice",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 202"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 400"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"402": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 402"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 404"
+					},
+					"409": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 409"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 429"
+					},
+					"502": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 502"
+					},
+					"503": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 503"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Start a device",
+				"tags": [
+					"Devices"
+				]
+			}
+		},
+		"/v1/devices/{id}": {
+			"delete": {
+				"description": "Stops a hosted device. Idempotent: `stopped: false` means the provider is still releasing it, or its credential is unavailable and the device stays `stopping`, so call again. A `drive` viewer token for the device may stop it too (the viewer's Shut down).",
+				"operationId": "stopDevice",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"stopped": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"stopped"
+									],
+									"title": "StopDeviceResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 400"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"402": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 402"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 404"
+					},
+					"409": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 409"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 429"
+					},
+					"502": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 502"
+					},
+					"503": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 503"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Stop a device",
+				"tags": [
+					"Devices"
+				]
+			},
+			"get": {
+				"description": "One hosted device; a `starting` device is refreshed from its provider on each read. Also accepts a viewer token (`Authorization: Bearer wvt_…`) for this device from `createViewerToken`. A viewer token still reads the device after it ends (for its `stopReason`).",
+				"operationId": "getDevice",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billing": {
+											"properties": {
+												"balanceUsd": {
+													"type": "number"
+												},
+												"lowBalance": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"balanceUsd",
+												"lowBalance"
+											],
+											"title": "DeviceBilling",
+											"type": "object"
+										},
+										"deviceModel": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"id": {
+											"type": "string"
+										},
+										"idleTimeoutS": {
+											"minimum": 0,
+											"multipleOf": 1,
+											"type": "number"
+										},
+										"osVersion": {
+											"type": "string"
+										},
+										"platform": {
+											"default": "ios",
+											"enum": [
+												"ios",
+												"android"
+											],
+											"type": "string"
+										},
+										"readyAt": {
+											"format": "date-time",
+											"type": "string"
+										},
+										"startedAt": {
+											"format": "date-time",
+											"type": "string"
+										},
+										"status": {
+											"default": "starting",
+											"enum": [
+												"starting",
+												"ready",
+												"stopping",
+												"stopped",
+												"failed"
+											],
+											"type": "string"
+										},
+										"stopReason": {
+											"enum": [
+												"user",
+												"idle",
+												"credits_exhausted",
+												"error"
+											],
+											"type": "string"
+										}
+									},
+									"required": [
+										"id",
+										"platform",
+										"status",
+										"idleTimeoutS",
+										"startedAt"
+									],
+									"title": "RemoteDevice",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 400"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"402": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 402"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 404"
+					},
+					"409": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 409"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 429"
+					},
+					"502": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 502"
+					},
+					"503": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 503"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Get a device",
+				"tags": [
+					"Devices"
+				]
+			}
+		},
+		"/v1/devices/{id}/heartbeat": {
+			"post": {
+				"description": "The client is still using the device: pushes its idle deadline out by `idleTimeoutS` (and resets the provider's own idle timer). Also accepts a viewer token (`Authorization: Bearer wvt_…`) for this device from `createViewerToken`.",
+				"operationId": "heartbeatDevice",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {},
+								"type": "object"
+							}
+						},
+						"application/x-www-form-urlencoded": {
+							"schema": {
+								"properties": {},
+								"type": "object"
+							}
+						},
+						"multipart/form-data": {
+							"schema": {
+								"properties": {},
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billing": {
+											"properties": {
+												"balanceUsd": {
+													"type": "number"
+												},
+												"lowBalance": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"balanceUsd",
+												"lowBalance"
+											],
+											"title": "DeviceBilling",
+											"type": "object"
+										},
+										"deviceModel": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"id": {
+											"type": "string"
+										},
+										"idleTimeoutS": {
+											"minimum": 0,
+											"multipleOf": 1,
+											"type": "number"
+										},
+										"osVersion": {
+											"type": "string"
+										},
+										"platform": {
+											"default": "ios",
+											"enum": [
+												"ios",
+												"android"
+											],
+											"type": "string"
+										},
+										"readyAt": {
+											"format": "date-time",
+											"type": "string"
+										},
+										"startedAt": {
+											"format": "date-time",
+											"type": "string"
+										},
+										"status": {
+											"default": "starting",
+											"enum": [
+												"starting",
+												"ready",
+												"stopping",
+												"stopped",
+												"failed"
+											],
+											"type": "string"
+										},
+										"stopReason": {
+											"enum": [
+												"user",
+												"idle",
+												"credits_exhausted",
+												"error"
+											],
+											"type": "string"
+										}
+									},
+									"required": [
+										"id",
+										"platform",
+										"status",
+										"idleTimeoutS",
+										"startedAt"
+									],
+									"title": "RemoteDevice",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 400"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"402": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 402"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 404"
+					},
+					"409": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 409"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 429"
+					},
+					"502": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 502"
+					},
+					"503": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 503"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Keep a device alive",
+				"tags": [
+					"Devices"
+				]
+			}
+		},
+		"/v1/devices/{id}/viewer-token": {
+			"post": {
+				"description": "Mints a short-lived `wvt_` token that can only watch (`view`) or also control (`drive`) this one device, for the native viewer so it never holds the user's session. `ttlS` is clamped to 60–1800 s (default 600). 404 unless the device is `starting` or `ready`.",
+				"operationId": "createViewerToken",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {
+									"scope": {
+										"default": "view",
+										"enum": [
+											"view",
+											"drive"
+										],
+										"type": "string"
+									},
+									"ttlS": {
+										"multipleOf": 1,
+										"type": "number"
+									}
+								},
+								"required": [
+									"scope"
+								],
+								"title": "ViewerTokenBody",
+								"type": "object"
+							}
+						},
+						"application/x-www-form-urlencoded": {
+							"schema": {
+								"properties": {
+									"scope": {
+										"default": "view",
+										"enum": [
+											"view",
+											"drive"
+										],
+										"type": "string"
+									},
+									"ttlS": {
+										"multipleOf": 1,
+										"type": "number"
+									}
+								},
+								"required": [
+									"scope"
+								],
+								"title": "ViewerTokenBody",
+								"type": "object"
+							}
+						},
+						"multipart/form-data": {
+							"schema": {
+								"properties": {
+									"scope": {
+										"default": "view",
+										"enum": [
+											"view",
+											"drive"
+										],
+										"type": "string"
+									},
+									"ttlS": {
+										"multipleOf": 1,
+										"type": "number"
+									}
+								},
+								"required": [
+									"scope"
+								],
+								"title": "ViewerTokenBody",
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"expiresAt": {
+											"format": "date-time",
+											"type": "string"
+										},
+										"token": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"token",
+										"expiresAt"
+									],
+									"title": "ViewerToken",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 400"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"402": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 402"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 404"
+					},
+					"409": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 409"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 429"
+					},
+					"502": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 502"
+					},
+					"503": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 503"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Create a viewer token",
+				"tags": [
+					"Devices"
+				]
+			}
+		},
+		"/v1/hosts": {
+			"get": {
+				"description": "Every runner the caller may see, self-hosted or a Warden Mac (`provider`), with its policy and `relayUrl`: an owner or admin sees all of them, anyone else only the runners they may use (no access list, or on it). Revoked hosts are left out; empty when this server has no relay. `?include=uptime` adds each host's `uptime` (as on get), read for every host at once; without it the reply is the plain list. 429 `rate_limited` past the per-user budget.",
+				"operationId": "listHosts",
+				"parameters": [
+					{
+						"in": "query",
+						"name": "include",
+						"required": false,
+						"schema": {
+							"description": "`uptime` adds each host's `uptime`; without it the reply is the plain list",
+							"enum": [
+								"uptime"
+							],
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$schema": "https://json-schema.org/draft/2020-12/schema",
+									"items": {
+										"additionalProperties": false,
+										"properties": {
+											"capacity": {
+												"additionalProperties": false,
+												"description": "The host's last `stat` frame; absent when it never reported one",
+												"properties": {
+													"activeOwners": {
+														"maximum": 9007199254740991,
+														"minimum": 0,
+														"type": "integer"
+													},
+													"blocked": {
+														"additionalProperties": false,
+														"description": "Per platform, what one more boot would run out of now; null = it fits",
+														"properties": {
+															"android": {
+																"enum": [
+																	"ram-budget",
+																	"cpu-budget",
+																	"memory-pressure",
+																	"host-load"
+																],
+																"type": [
+																	"string",
+																	"null"
+																]
+															},
+															"ios": {
+																"enum": [
+																	"ram-budget",
+																	"cpu-budget",
+																	"memory-pressure",
+																	"host-load"
+																],
+																"type": [
+																	"string",
+																	"null"
+																]
+															}
+														},
+														"required": [
+															"ios",
+															"android"
+														],
+														"type": "object"
+													},
+													"budget": {
+														"additionalProperties": false,
+														"properties": {
+															"cpu": {
+																"description": "perfCores × 0.6, fractional",
+																"minimum": 0,
+																"type": "number"
+															},
+															"maxUnits": {
+																"description": "null = no cap",
+																"maximum": 9007199254740991,
+																"minimum": 0,
+																"type": [
+																	"integer",
+																	"null"
+																]
+															},
+															"memMb": {
+																"maximum": 9007199254740991,
+																"minimum": 0,
+																"type": "integer"
+															}
+														},
+														"required": [
+															"memMb",
+															"cpu",
+															"maxUnits"
+														],
+														"type": "object"
+													},
+													"enforced": {
+														"description": "`WARDEN_CAPACITY=on` on the host: the budget gates claims",
+														"type": "boolean"
+													},
+													"host": {
+														"additionalProperties": false,
+														"properties": {
+															"effCores": {
+																"maximum": 9007199254740991,
+																"minimum": 0,
+																"type": "integer"
+															},
+															"perfCores": {
+																"maximum": 9007199254740991,
+																"minimum": 0,
+																"type": "integer"
+															},
+															"totalMemGb": {
+																"description": "To one decimal",
+																"minimum": 0,
+																"type": "number"
+															}
+														},
+														"required": [
+															"totalMemGb",
+															"perfCores",
+															"effCores"
+														],
+														"type": "object"
+													},
+													"measured": {
+														"additionalProperties": false,
+														"description": "What the host measures in use, 0-100; null until it has a reading",
+														"properties": {
+															"cpuUsedPct": {
+																"maximum": 100,
+																"minimum": 0,
+																"type": [
+																	"number",
+																	"null"
+																]
+															},
+															"memUsedPct": {
+																"maximum": 100,
+																"minimum": 0,
+																"type": [
+																	"number",
+																	"null"
+																]
+															}
+														},
+														"required": [
+															"memUsedPct",
+															"cpuUsedPct"
+														],
+														"type": "object"
+													},
+													"memberDevices": {
+														"description": "Devices members hold on this host, over the relay or Tailscale: what `policy.maxDevices` limits. Left out by a warden too old to count them",
+														"maximum": 9007199254740991,
+														"minimum": 0,
+														"type": "integer"
+													},
+													"pressure": {
+														"description": "The host's memory pressure; `unknown` when it could not be read",
+														"enum": [
+															"normal",
+															"warn",
+															"critical",
+															"unknown"
+														],
+														"type": "string"
+													},
+													"queue": {
+														"additionalProperties": false,
+														"properties": {
+															"byReason": {
+																"additionalProperties": false,
+																"description": "Waiting claims per reason; a reason with none is left out",
+																"properties": {
+																	"behind-earlier": {
+																		"maximum": 9007199254740991,
+																		"minimum": 0,
+																		"type": "integer"
+																	},
+																	"cpu-budget": {
+																		"maximum": 9007199254740991,
+																		"minimum": 0,
+																		"type": "integer"
+																	},
+																	"device-limit": {
+																		"maximum": 9007199254740991,
+																		"minimum": 0,
+																		"type": "integer"
+																	},
+																	"host-load": {
+																		"maximum": 9007199254740991,
+																		"minimum": 0,
+																		"type": "integer"
+																	},
+																	"memory-pressure": {
+																		"maximum": 9007199254740991,
+																		"minimum": 0,
+																		"type": "integer"
+																	},
+																	"ram-budget": {
+																		"maximum": 9007199254740991,
+																		"minimum": 0,
+																		"type": "integer"
+																	},
+																	"requester-limit": {
+																		"maximum": 9007199254740991,
+																		"minimum": 0,
+																		"type": "integer"
+																	},
+																	"waiting-for-device": {
+																		"maximum": 9007199254740991,
+																		"minimum": 0,
+																		"type": "integer"
+																	}
+																},
+																"type": "object"
+															},
+															"depth": {
+																"description": "Claims waiting, device waits included",
+																"maximum": 9007199254740991,
+																"minimum": 0,
+																"type": "integer"
+															}
+														},
+														"required": [
+															"depth",
+															"byReason"
+														],
+														"type": "object"
+													},
+													"usage": {
+														"additionalProperties": false,
+														"properties": {
+															"android": {
+																"additionalProperties": false,
+																"properties": {
+																	"booted": {
+																		"maximum": 9007199254740991,
+																		"minimum": 0,
+																		"type": "integer"
+																	}
+																},
+																"required": [
+																	"booted"
+																],
+																"type": "object"
+															},
+															"ios": {
+																"additionalProperties": false,
+																"properties": {
+																	"booted": {
+																		"maximum": 9007199254740991,
+																		"minimum": 0,
+																		"type": "integer"
+																	}
+																},
+																"required": [
+																	"booted"
+																],
+																"type": "object"
+															},
+															"memMb": {
+																"maximum": 9007199254740991,
+																"minimum": 0,
+																"type": "integer"
+															},
+															"units": {
+																"description": "CPU units booted; fractional with cost overrides",
+																"minimum": 0,
+																"type": "number"
+															}
+														},
+														"required": [
+															"memMb",
+															"units",
+															"ios",
+															"android"
+														],
+														"type": "object"
+													}
+												},
+												"required": [
+													"enforced",
+													"host",
+													"budget",
+													"usage",
+													"pressure",
+													"blocked",
+													"queue",
+													"measured",
+													"activeOwners"
+												],
+												"type": "object"
+											},
+											"direct": {
+												"description": "Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`",
+												"enum": [
+													"ready",
+													"update_required",
+													"no_address"
+												],
+												"type": "string"
+											},
+											"directUrl": {
+												"description": "Where a laptop dials a `tailnet` runner: `ws://<Tailscale IPv4>:<port>`. Present only while the runner is online with a known address, and only for a caller who may use it (an admin off its access list may not)",
+												"format": "starts_with",
+												"pattern": "^ws:\\/\\/.*",
+												"type": "string"
+											},
+											"expiresAt": {
+												"description": "Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host",
+												"maximum": 9007199254740991,
+												"minimum": -9007199254740991,
+												"type": "integer"
+											},
+											"id": {
+												"maxLength": 128,
+												"minLength": 1,
+												"type": "string"
+											},
+											"lastSeenAt": {
+												"description": "ISO 8601 timestamp",
+												"format": "date-time",
+												"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"managed": {
+												"additionalProperties": false,
+												"description": "Warden Macs only",
+												"properties": {
+													"deadlineAt": {
+														"description": "Epoch ms its session ends",
+														"maximum": 9007199254740991,
+														"minimum": 0,
+														"type": "integer"
+													},
+													"failure": {
+														"additionalProperties": false,
+														"description": "Why the last start was given up; absent when the Mac was stopped on purpose. Claiming again starts another Mac",
+														"properties": {
+															"message": {
+																"description": "What went wrong, for a person; null when there is nothing to add",
+																"maxLength": 300,
+																"type": [
+																	"string",
+																	"null"
+																]
+															},
+															"reason": {
+																"description": "`boot_timeout` = it did not come up in time; `error` = anything else",
+																"enum": [
+																	"error",
+																	"boot_timeout"
+																],
+																"type": "string"
+															}
+														},
+														"required": [
+															"reason",
+															"message"
+														],
+														"type": "object"
+													},
+													"instanceId": {
+														"description": "Stop it with `POST /v1/runners/instances/:id/stop`",
+														"minLength": 1,
+														"type": "string"
+													},
+													"startedAt": {
+														"description": "Epoch ms it came online; absent before that and once it has ended",
+														"maximum": 9007199254740991,
+														"minimum": 0,
+														"type": "integer"
+													},
+													"state": {
+														"description": "`requested`, `creating`, `booting`: starting. `online`: takes claims. `draining`: refuses new claims while the leases on it finish. `stopping`, `stopped`, `failed`: gone; the next claim that needs a Mac starts one. From `draining` on it does not come online again, so stop waiting for it",
+														"enum": [
+															"requested",
+															"creating",
+															"booting",
+															"online",
+															"draining",
+															"stopping",
+															"stopped",
+															"failed"
+														],
+														"type": "string"
+													}
+												},
+												"required": [
+													"instanceId",
+													"state"
+												],
+												"type": "object"
+											},
+											"name": {
+												"description": "1-64 characters after trimming; unique within the organization",
+												"maxLength": 64,
+												"minLength": 1,
+												"type": "string"
+											},
+											"network": {
+												"description": "`any` = laptops reach the runner through the relay; `tailnet` = straight over Tailscale, never the relay",
+												"enum": [
+													"any",
+													"tailnet"
+												],
+												"type": "string"
+											},
+											"policy": {
+												"additionalProperties": false,
+												"description": "Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh",
+												"properties": {
+													"exclusive": {
+														"description": "One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued",
+														"type": "boolean"
+													},
+													"maxCpuPct": {
+														"description": "Ceiling on the host's own measured CPU use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through",
+														"maximum": 100,
+														"minimum": 1,
+														"type": [
+															"integer",
+															"null"
+														]
+													},
+													"maxDevices": {
+														"description": "Simulators and emulators members may hold at once, 1-64; null = no limit. Others booted on the host do not count. A claim that would go over it waits",
+														"maximum": 64,
+														"minimum": 1,
+														"type": [
+															"integer",
+															"null"
+														]
+													},
+													"maxMemPct": {
+														"description": "Ceiling on the host's own measured RAM use (a recent average), 1-100; null = no limit. While use is above it, claims that need a new boot wait; a claim that only reuses booted devices goes through",
+														"maximum": 100,
+														"minimum": 1,
+														"type": [
+															"integer",
+															"null"
+														]
+													}
+												},
+												"required": [
+													"maxDevices",
+													"maxMemPct",
+													"maxCpuPct",
+													"exclusive"
+												],
+												"type": "object"
+											},
+											"provider": {
+												"description": "`managed` = a Warden Mac, which starts on demand and stops when idle; absent = `self_hosted`",
+												"enum": [
+													"self_hosted",
+													"managed"
+												],
+												"type": "string"
+											},
+											"relayUrl": {
+												"description": "Base URL of the relay. The host connects to `<relayUrl>/v1/hosts/uplink`; a laptop dials `<relayUrl>/v1/hosts/<id>/dial`. Clients must use this value and never derive it from the API URL.",
+												"pattern": "^(?:wss:\\/\\/[^/?#@\\s]+|ws:\\/\\/(?:localhost|127\\.0\\.0\\.1)(?::\\d+)?)$",
+												"type": "string"
+											},
+											"status": {
+												"enum": [
+													"pending",
+													"online",
+													"offline",
+													"paused"
+												],
+												"type": "string"
+											},
+											"update": {
+												"additionalProperties": false,
+												"description": "The runner updating its own warden. It picks the version itself; this API cannot name one",
+												"properties": {
+													"auto": {
+														"description": "true = it installs new releases by itself when nobody is using it",
+														"type": "boolean"
+													},
+													"latest": {
+														"description": "The newest version it knows of for its own release channel",
+														"type": [
+															"string",
+															"null"
+														]
+													},
+													"reason": {
+														"description": "Why it `failed` or is `unsupported`",
+														"enum": [
+															"registry-unreachable",
+															"integrity",
+															"preflight",
+															"install",
+															"not-writable",
+															"install-kind",
+															"rolled-back"
+														],
+														"type": [
+															"string",
+															"null"
+														]
+													},
+													"requestedAt": {
+														"description": "ISO 8601 timestamp",
+														"format": "date-time",
+														"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+														"type": [
+															"string",
+															"null"
+														]
+													},
+													"state": {
+														"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet",
+														"enum": [
+															"current",
+															"waiting",
+															"installing",
+															"failed",
+															"unsupported",
+															"off_on_host",
+															"update_required",
+															"unknown"
+														],
+														"type": "string"
+													}
+												},
+												"required": [
+													"auto",
+													"state",
+													"latest",
+													"reason",
+													"requestedAt"
+												],
+												"type": "object"
+											},
+											"uptime": {
+												"additionalProperties": false,
+												"description": "Present only with `?include=uptime`",
+												"properties": {
+													"d1": {
+														"maximum": 1,
+														"minimum": 0,
+														"type": [
+															"number",
+															"null"
+														]
+													},
+													"d30": {
+														"maximum": 1,
+														"minimum": 0,
+														"type": [
+															"number",
+															"null"
+														]
+													},
+													"d7": {
+														"maximum": 1,
+														"minimum": 0,
+														"type": [
+															"number",
+															"null"
+														]
+													}
+												},
+												"required": [
+													"d1",
+													"d7",
+													"d30"
+												],
+												"type": "object"
+											},
+											"version": {
+												"description": "The warden version the host last reported; null before it connects",
+												"type": [
+													"string",
+													"null"
+												]
+											}
+										},
+										"required": [
+											"id",
+											"name",
+											"status",
+											"policy",
+											"version",
+											"lastSeenAt",
+											"relayUrl",
+											"network",
+											"direct",
+											"update"
+										],
+										"type": "object"
+									},
+									"type": "array"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 429"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					},
+					{
+						"cookieAuth": []
+					}
+				],
+				"summary": "List the organization's hosts",
+				"tags": [
+					"Hosts"
+				]
+			}
+		},
+		"/v1/hosts/enroll": {
+			"post": {
+				"description": "Called by `warden host enroll` on the runner. No session: the `wre_` code in the body authorises it once. Answers the host's `whc_` credential (returned only here, stored hashed), its organization and the `relayUrl` the host connects its uplink to (the relay is a separate service, not this API). An unknown, used or expired code is 401 `ENROLLMENT_INVALID`; 409 `HOST_NAME_TAKEN` / `HOST_LIMIT` leave the code unspent. 503 `RELAY_NOT_CONFIGURED` when this server has no relay (`WARDEN_RELAY_URL` unset). 429 `rate_limited` past 10 per minute per client address.",
+				"operationId": "enrollHost",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$schema": "https://json-schema.org/draft/2020-12/schema",
+								"properties": {
+									"arch": {
+										"maxLength": 32,
+										"minLength": 1,
+										"type": "string"
+									},
+									"hardware": {
+										"properties": {
+											"effCores": {
+												"maximum": 2147483647,
+												"minimum": 0,
+												"type": "integer"
+											},
+											"perfCores": {
+												"maximum": 2147483647,
+												"minimum": 0,
+												"type": "integer"
+											},
+											"totalMemMb": {
+												"maximum": 2147483647,
+												"minimum": 1,
+												"type": "integer"
+											}
+										},
+										"required": [
+											"totalMemMb",
+											"perfCores",
+											"effCores"
+										],
+										"type": "object"
+									},
+									"os": {
+										"maxLength": 32,
+										"minLength": 1,
+										"type": "string"
+									},
+									"token": {
+										"description": "The single-use enrolment code",
+										"format": "password",
+										"maxLength": 256,
+										"pattern": "^wre_.*",
+										"type": "string",
+										"writeOnly": true
+									},
+									"version": {
+										"maxLength": 64,
+										"minLength": 1,
+										"type": "string"
+									}
+								},
+								"required": [
+									"token",
+									"version",
+									"os",
+									"arch",
+									"hardware"
+								],
+								"type": "object"
+							}
+						},
+						"application/x-www-form-urlencoded": {
+							"schema": {
+								"$schema": "https://json-schema.org/draft/2020-12/schema",
+								"properties": {
+									"arch": {
+										"maxLength": 32,
+										"minLength": 1,
+										"type": "string"
+									},
+									"hardware": {
+										"properties": {
+											"effCores": {
+												"maximum": 2147483647,
+												"minimum": 0,
+												"type": "integer"
+											},
+											"perfCores": {
+												"maximum": 2147483647,
+												"minimum": 0,
+												"type": "integer"
+											},
+											"totalMemMb": {
+												"maximum": 2147483647,
+												"minimum": 1,
+												"type": "integer"
+											}
+										},
+										"required": [
+											"totalMemMb",
+											"perfCores",
+											"effCores"
+										],
+										"type": "object"
+									},
+									"os": {
+										"maxLength": 32,
+										"minLength": 1,
+										"type": "string"
+									},
+									"token": {
+										"description": "The single-use enrolment code",
+										"format": "password",
+										"maxLength": 256,
+										"pattern": "^wre_.*",
+										"type": "string",
+										"writeOnly": true
+									},
+									"version": {
+										"maxLength": 64,
+										"minLength": 1,
+										"type": "string"
+									}
+								},
+								"required": [
+									"token",
+									"version",
+									"os",
+									"arch",
+									"hardware"
+								],
+								"type": "object"
+							}
+						},
+						"multipart/form-data": {
+							"schema": {
+								"$schema": "https://json-schema.org/draft/2020-12/schema",
+								"properties": {
+									"arch": {
+										"maxLength": 32,
+										"minLength": 1,
+										"type": "string"
+									},
+									"hardware": {
+										"properties": {
+											"effCores": {
+												"maximum": 2147483647,
+												"minimum": 0,
+												"type": "integer"
+											},
+											"perfCores": {
+												"maximum": 2147483647,
+												"minimum": 0,
+												"type": "integer"
+											},
+											"totalMemMb": {
+												"maximum": 2147483647,
+												"minimum": 1,
+												"type": "integer"
+											}
+										},
+										"required": [
+											"totalMemMb",
+											"perfCores",
+											"effCores"
+										],
+										"type": "object"
+									},
+									"os": {
+										"maxLength": 32,
+										"minLength": 1,
+										"type": "string"
+									},
+									"token": {
+										"description": "The single-use enrolment code",
+										"format": "password",
+										"maxLength": 256,
+										"pattern": "^wre_.*",
+										"type": "string",
+										"writeOnly": true
+									},
+									"version": {
+										"maxLength": 64,
+										"minLength": 1,
+										"type": "string"
+									}
+								},
+								"required": [
+									"token",
+									"version",
+									"os",
+									"arch",
+									"hardware"
+								],
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$schema": "https://json-schema.org/draft/2020-12/schema",
+									"additionalProperties": false,
+									"properties": {
+										"credential": {
+											"description": "The host's own credential; returned once, stored hashed",
+											"format": "password",
+											"pattern": "^whc_.*",
+											"type": "string"
+										},
+										"hostId": {
+											"maxLength": 128,
+											"minLength": 1,
+											"type": "string"
+										},
+										"network": {
+											"description": "`any` = laptops reach the runner through the relay; `tailnet` = straight over Tailscale, never the relay",
+											"enum": [
+												"any",
+												"tailnet"
+											],
+											"type": "string"
+										},
+										"organizationId": {
+											"minLength": 1,
+											"type": "string"
+										},
+										"relayUrl": {
+											"description": "Base URL of the relay. The host connects to `<relayUrl>/v1/hosts/uplink`; a laptop dials `<relayUrl>/v1/hosts/<id>/dial`. Clients must use this value and never derive it from the API URL.",
+											"pattern": "^(?:wss:\\/\\/[^/?#@\\s]+|ws:\\/\\/(?:localhost|127\\.0\\.0\\.1)(?::\\d+)?)$",
+											"type": "string"
+										}
+									},
+									"required": [
+										"hostId",
+										"credential",
+										"organizationId",
+										"relayUrl",
+										"network"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"409": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 409"
+					},
+					"422": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 422"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 429"
+					},
+					"503": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 503"
+					}
+				},
+				"summary": "Enrol a host with its enrolment code",
+				"tags": [
+					"Hosts"
+				]
+			}
+		},
+		"/v1/hosts/{id}/direct-tickets": {
+			"post": {
+				"description": "A `wdt_` ticket that lets the caller's machine dial this runner straight over Tailscale, with the `directUrl` to dial. Reusable for 5 minutes; it stops working when the caller signs out or loses access. Send `X-Warden-Machine` as on a relayed dial, so leases keep their owner. 404 `HOST_NOT_FOUND` for an unknown runner or one the caller may not use, owners and admins included; 409 `HOST_PAUSED`, `HOST_OFFLINE`, `HOST_NOT_DIRECT` (reach it through the relay) or `HOST_DIRECT_UNAVAILABLE` (no Tailscale address right now). 429 `rate_limited` past the per-user budget.",
+				"operationId": "createHostDirectTicket",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"maxLength": 128,
+							"minLength": 1,
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "x-warden-machine",
+						"required": false,
+						"schema": {
+							"description": "The CLI's machine hash, as sent on a relayed dial",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$schema": "https://json-schema.org/draft/2020-12/schema",
+									"additionalProperties": false,
+									"properties": {
+										"directUrl": {
+											"description": "`ws://<Tailscale IPv4>:<port>`, reachable only from the runner's own tailnet",
+											"format": "starts_with",
+											"pattern": "^ws:\\/\\/.*",
+											"type": "string"
+										},
+										"expiresAt": {
+											"description": "ISO 8601 timestamp",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+											"type": "string"
+										},
+										"ticket": {
+											"description": "Lets this user's machine dial this runner directly until `expiresAt`; stored hashed, returned once",
+											"format": "password",
+											"pattern": "^wdt_.*",
+											"type": "string"
+										}
+									},
+									"required": [
+										"ticket",
+										"expiresAt",
+										"directUrl"
+									],
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					},
+					"404": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 404"
+					},
+					"409": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 409"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 429"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					},
+					{
+						"cookieAuth": []
+					}
+				],
+				"summary": "Create a ticket to dial a Tailscale-only host",
+				"tags": [
+					"Hosts"
+				]
+			}
+		},
+		"/v1/machines": {
+			"post": {
+				"description": "Records the machine the CLI signed in on, as a 64-hex hash; the raw machine id never leaves it and the hash is stored only peppered. Gates the one free trial per machine. Answers 204.",
+				"operationId": "registerMachine",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {
+									"hash": {
+										"pattern": "^[0-9a-f]{64}$",
+										"type": "string"
+									}
+								},
+								"required": [
+									"hash"
+								],
+								"title": "MachineBody",
+								"type": "object"
+							}
+						},
+						"application/x-www-form-urlencoded": {
+							"schema": {
+								"properties": {
+									"hash": {
+										"pattern": "^[0-9a-f]{64}$",
+										"type": "string"
+									}
+								},
+								"required": [
+									"hash"
+								],
+								"title": "MachineBody",
+								"type": "object"
+							}
+						},
+						"multipart/form-data": {
+							"schema": {
+								"properties": {
+									"hash": {
+										"pattern": "^[0-9a-f]{64}$",
+										"type": "string"
+									}
+								},
+								"required": [
+									"hash"
+								],
+								"title": "MachineBody",
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"description": "Response for status 204"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Register a machine",
+				"tags": [
+					"Account"
+				]
+			}
+		},
+		"/v1/me": {
+			"get": {
+				"description": "The signed-in user, their organization (`X-Warden-Organization`, else the session's active one; `null` when none) and its hosted-device status: connection `state`, concurrency limit, active devices and balance. `remote.approval` is set only for the connection's owner while approval is pending.",
+				"operationId": "getMe",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"organization": {
+											"nullable": true,
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"name": {
+													"type": "string"
+												},
+												"slug": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"name",
+												"slug"
+											],
+											"type": [
+												"object",
+												"null"
+											]
+										},
+										"remote": {
+											"nullable": true,
+											"properties": {
+												"active": {
+													"minimum": 0,
+													"multipleOf": 1,
+													"type": "number"
+												},
+												"approval": {
+													"nullable": true,
+													"properties": {
+														"expiresAt": {
+															"format": "date-time",
+															"type": "string"
+														},
+														"uri": {
+															"format": "uri",
+															"type": "string"
+														},
+														"userCode": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"userCode",
+														"uri",
+														"expiresAt"
+													],
+													"type": [
+														"object",
+														"null"
+													]
+												},
+												"balanceUsd": {
+													"type": "number"
+												},
+												"choice": {
+													"type": "boolean"
+												},
+												"concurrencyLimit": {
+													"minimum": 0,
+													"multipleOf": 1,
+													"type": "number"
+												},
+												"dashboard": {
+													"type": "boolean"
+												},
+												"state": {
+													"default": "pending",
+													"enum": [
+														"pending",
+														"connected",
+														"awaiting_approval",
+														"failed",
+														"disconnected"
+													],
+													"type": "string"
+												}
+											},
+											"required": [
+												"state",
+												"active",
+												"balanceUsd",
+												"approval",
+												"dashboard",
+												"choice"
+											],
+											"type": [
+												"object",
+												"null"
+											]
+										},
+										"user": {
+											"properties": {
+												"email": {
+													"type": "string"
+												},
+												"id": {
+													"type": "string"
+												},
+												"name": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"email"
+											],
+											"type": "object"
+										}
+									},
+									"required": [
+										"user",
+										"organization",
+										"remote"
+									],
+									"title": "MeResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Get the current user",
+				"tags": [
+					"Account"
+				]
+			}
+		},
+		"/v1/rtc/ice": {
+			"post": {
+				"description": "Short-lived Cloudflare STUN/TURN servers for a device stream (`ttlS` clamped to [60, 600], default 600), returned as Cloudflare minted them; refresh before `expiresAt`. 503 `RTC_UNAVAILABLE` when TURN is not configured or Cloudflare does not answer, 502 `RTC_ERROR` when it refuses, 403 `BILLING_SUSPENDED` for a suspended organization. Rate-limited per user and per organization.",
+				"operationId": "createIceServers",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "x-warden-organization",
+						"required": false,
+						"schema": {
+							"description": "The organization this request acts on, by id or slug (one the caller is a member of). Overrides the session's active organization; absent or blank = the active one. 403 `NOT_A_MEMBER` when the caller does not belong to it.",
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"properties": {
+									"ttlS": {
+										"anyOf": [
+											{
+												"default": 0,
+												"format": "integer",
+												"type": "string"
+											},
+											{
+												"description": "Credential lifetime, clamped to [60, 600]; default 600",
+												"minimum": 1,
+												"type": "integer"
+											}
+										],
+										"description": "Credential lifetime, clamped to [60, 600]; default 600",
+										"minimum": 1
+									}
+								},
+								"title": "IceRequest",
+								"type": "object"
+							}
+						},
+						"application/x-www-form-urlencoded": {
+							"schema": {
+								"properties": {
+									"ttlS": {
+										"anyOf": [
+											{
+												"default": 0,
+												"format": "integer",
+												"type": "string"
+											},
+											{
+												"description": "Credential lifetime, clamped to [60, 600]; default 600",
+												"minimum": 1,
+												"type": "integer"
+											}
+										],
+										"description": "Credential lifetime, clamped to [60, 600]; default 600",
+										"minimum": 1
+									}
+								},
+								"title": "IceRequest",
+								"type": "object"
+							}
+						},
+						"multipart/form-data": {
+							"schema": {
+								"properties": {
+									"ttlS": {
+										"anyOf": [
+											{
+												"default": 0,
+												"format": "integer",
+												"type": "string"
+											},
+											{
+												"description": "Credential lifetime, clamped to [60, 600]; default 600",
+												"minimum": 1,
+												"type": "integer"
+											}
+										],
+										"description": "Credential lifetime, clamped to [60, 600]; default 600",
+										"minimum": 1
+									}
+								},
+								"title": "IceRequest",
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"expiresAt": {
+											"format": "date-time",
+											"type": "string"
+										},
+										"iceServers": {
+											"items": {
+												"properties": {
+													"credential": {
+														"type": "string"
+													},
+													"urls": {
+														"items": {
+															"type": "string"
+														},
+														"type": "array"
+													},
+													"username": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"urls"
+												],
+												"title": "IceServer",
+												"type": "object"
+											},
+											"type": "array"
+										}
+									},
+									"required": [
+										"iceServers",
+										"expiresAt"
+									],
+									"title": "IceResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 200"
+					},
+					"401": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 401"
+					},
+					"403": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 403"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 429"
+					},
+					"502": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 502"
+					},
+					"503": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 503"
+					}
+				},
+				"security": [
+					{
+						"bearerAuth": []
+					}
+				],
+				"summary": "Mint STUN and TURN servers",
+				"tags": [
+					"Streaming"
+				]
+			}
+		}
+	},
+	"tags": [
+		{
+			"description": "The signed-in user, their active organization and the machine the CLI runs on",
+			"name": "Account"
+		},
+		{
+			"description": "Hosted iOS simulators and Android emulators: start, drive, watch (WHEP live view) and stop. Org-scoped; another org's device is 404",
+			"name": "Devices"
+		},
+		{
+			"description": "Prepaid credit: balance, Stripe top-ups and the ledger",
+			"name": "Billing"
+		},
+		{
+			"description": "Live device streams: TURN relay credentials, multi-viewer SFU sessions and relay usage metering",
+			"name": "Streaming"
+		},
+		{
+			"description": "Self-hosted runners: Macs enrolled into the organization. Registry and settings only; host uplinks and laptop dials go to the separate relay service at each host's `relayUrl`, never to this API",
+			"name": "Hosts"
+		},
+		{
+			"description": "better-auth sign-in and sign-out. warden signs in with GitHub only; email and password are disabled",
+			"name": "Sign-in"
+		},
+		{
+			"description": "RFC 8628 device flow: how `warden login` gets a bearer token (client_id `warden-cli` only)",
+			"name": "Device Authorization"
+		},
+		{
+			"description": "Organizations, members and invitations (better-auth organization plugin)",
+			"name": "Organizations"
+		}
+	]
+}
