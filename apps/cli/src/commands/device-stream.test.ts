@@ -329,15 +329,29 @@ describe("warden __device-stream on a direct channel (WARDEN_STREAM_TAILNET)", (
 });
 
 describe("warden __device-stream: several viewers", () => {
-	test("a 6th viewer is refused with VIEWERS before anything starts; the five keep their place", async () => {
+	/** A context on a full device whose waits are counted, not slept; `onWait` runs in each. */
+	function fullDevice(onWait: (first: { leave: () => void }) => void = () => undefined) {
 		const ctx = context();
 		ctx.argv = ["--lease", leaseFor(ctx).id];
 		const dir = viewersDir(ctx, "SIM-1");
-		for (let i = 0; i < MAX_VIEWERS; i++) joinViewers(dir, { pid: 900_000 + i, alive: () => true });
+		const [first] = Array.from({ length: MAX_VIEWERS }, (_, i) =>
+			joinViewers(dir, { pid: 900_000 + i, alive: () => true })
+		);
+		if (!first?.success) throw new Error("no place");
+		const waits: number[] = [];
+		ctx.sleep = async (ms) => {
+			waits.push(ms);
+			onWait(first.data);
+		};
+		return { ctx, dir, waits };
+	}
+	const viewers = { pid: 1, alive: () => true };
+
+	test("a 6th viewer waits 5 s, then is refused with VIEWERS before anything starts; the five keep their place", async () => {
+		const { ctx, dir, waits } = fullDevice();
 		const w = wire();
-		expect(
-			await createDeviceStreamCommand({ ...w.deps, viewers: { pid: 1, alive: () => true }, placeWaitMs: 0 }).run(ctx)
-		).toBe(2);
+		expect(await createDeviceStreamCommand({ ...w.deps, viewers }).run(ctx)).toBe(2);
+		expect(waits.reduce((a, b) => a + b, 0)).toBe(5_000);
 		expect(lines(w.stdout)).toEqual([
 			{ t: "error", code: "VIEWERS", message: expect.stringContaining("5 viewers are already watching") },
 		]);
@@ -347,24 +361,12 @@ describe("warden __device-stream: several viewers", () => {
 	});
 
 	test("a full device is waited on: the view this one replaces on the same machine gives its place up", async () => {
-		const ctx = context();
-		ctx.argv = ["--lease", leaseFor(ctx).id];
-		const dir = viewersDir(ctx, "SIM-1");
-		const held = Array.from({ length: MAX_VIEWERS }, (_, i) =>
-			joinViewers(dir, { pid: 900_000 + i, alive: () => true })
-		);
+		const { ctx, waits } = fullDevice((first) => first.leave());
 		const w = wire(['{"t":"offer","sdp":"v=0"}']);
-		const run = createDeviceStreamCommand({
-			...w.deps,
-			viewers: { pid: 1, alive: () => true },
-			placeWaitMs: 5_000,
-		}).run(ctx);
-		await Bun.sleep(50);
-		expect(w.spawned).toEqual([]);
-		const [first] = held;
-		if (first?.success) first.data.leave();
+		const run = createDeviceStreamCommand({ ...w.deps, viewers }).run(ctx);
 		for (let i = 0; i < 400 && w.spawned.length === 0; i++) await Bun.sleep(5);
 		expect(w.spawned).toHaveLength(1);
+		expect(waits).toHaveLength(1);
 		w.stdin.end();
 		expect(await run).toBe(0);
 	});

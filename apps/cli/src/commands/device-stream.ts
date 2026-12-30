@@ -49,8 +49,6 @@ export type DeviceStreamDeps = {
 	leaseCheckMs?: number;
 	/** who takes the device's viewer place, and how the others are checked (default: this process) */
 	viewers?: ViewerProcess;
-	/** how long a full device is waited on (default {@link PLACE_WAIT_MS}) */
-	placeWaitMs?: number;
 };
 
 type Opts = {
@@ -288,15 +286,16 @@ const PLACE_WAIT_MS = 5_000;
 const PLACE_POLL_MS = 250;
 
 /**
- * A viewer place, waiting up to `waitMs` for one: a second `warden view` on one machine takes the first one's window
+ * A viewer place, waiting up to {@link PLACE_WAIT_MS} for one: a second `warden view` on one machine takes the first one's window
  * over, which then gives its place up. No place is held while waiting, so two waiters cannot keep each other out.
  */
-async function waitForPlace(dir: string, viewer: ViewerProcess | undefined, waitMs: number) {
-	const until = performance.now() + waitMs;
-	let place = joinViewers(dir, viewer);
-	while (!place.success && performance.now() < until) {
-		await Bun.sleep(PLACE_POLL_MS);
-		place = joinViewers(dir, viewer);
+async function waitForPlace(ctx: CommandContext, udid: string, deps: DeviceStreamDeps) {
+	const sleep = ctx.sleep ?? ((ms: number) => Bun.sleep(ms));
+	const dir = viewersDir(ctx, udid);
+	let place = joinViewers(dir, deps.viewers);
+	for (let waited = 0; !place.success && waited < PLACE_WAIT_MS; waited += PLACE_POLL_MS) {
+		await sleep(PLACE_POLL_MS);
+		place = joinViewers(dir, deps.viewers);
 	}
 	return place;
 }
@@ -334,7 +333,7 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 	const publisher = locate();
 	if (!publisher.success) return fail("UNSUPPORTED", publisher.error.message, EXIT_REFUSED);
 
-	const place = await waitForPlace(viewersDir(ctx, device.data.udid), deps.viewers, deps.placeWaitMs ?? PLACE_WAIT_MS);
+	const place = await waitForPlace(ctx, device.data.udid, deps);
 	if (!place.success) {
 		const message = `${MAX_VIEWERS} viewers are already watching ${device.data.udid} (the most at once): close one first`;
 		return fail("VIEWERS", message, EXIT_REFUSED);
