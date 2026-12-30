@@ -26,6 +26,8 @@ export type ServiceEnv = {
 	uid: number;
 	/** wait between looks at a starting service (default `Bun.sleep`) */
 	sleep?: (ms: number) => Promise<void>;
+	/** how many times to try loading the agent over one that is still ending (default: until launchd must have ended it) */
+	replacePolls?: number;
 };
 
 export type ServicePaths = {
@@ -57,9 +59,16 @@ export function servicePaths(env: Record<string, string | undefined>): ServicePa
 
 /**
  * The environment the agent gets. launchd starts agents with a bare `PATH`, so the enrolling shell's `PATH` (xcrun,
- * adb, the Android SDK) and the few settings that locate tools or warden's own home are copied. Never a token.
+ * adb, the Android SDK) and the few settings that locate tools or warden's own home are copied, and `WARDEN_EPHEMERAL`:
+ * members' commands run with the agent's environment, so only there can a runner keep its simulators. Never a token.
  */
-const SERVICE_ENV_KEYS = [...TOOL_ENV, "WARDEN_HOME", DIRECT_PORT_ENV, "WARDEN_NPM_REGISTRY"] as const;
+const SERVICE_ENV_KEYS = [
+	...TOOL_ENV,
+	"WARDEN_HOME",
+	DIRECT_PORT_ENV,
+	"WARDEN_NPM_REGISTRY",
+	"WARDEN_EPHEMERAL",
+] as const;
 
 /** `https://user:password@host`: a login in a file anyone on the Mac can read. */
 const URL_WITH_LOGIN = /^[a-z]+:\/\/[^/]*@/i;
@@ -143,6 +152,20 @@ export function installService(s: ServiceEnv, self: readonly string[]): ServiceP
 	return paths;
 }
 
+/** The environment in the installed plist, `{}` when it cannot be read. It may have been edited since it was written. */
+export async function installedEnvironment(s: ServiceEnv): Promise<Record<string, string>> {
+	const { plist } = servicePaths(s.env);
+	const read = await s.exec(["plutil", "-extract", "EnvironmentVariables", "json", "-o", "-", plist]);
+	if (read.exitCode !== 0) return {};
+	try {
+		const value: unknown = JSON.parse(read.stdout);
+		if (typeof value !== "object" || value === null) return {};
+		return Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === "string"));
+	} catch {
+		return {};
+	}
+}
+
 const target = (uid: number) => `gui/${uid}/${SERVICE_LABEL}`;
 
 /** `launchctl print gui/<uid>/<label>` → state. */
@@ -191,7 +214,7 @@ async function replaceService(s: ServiceEnv, plist: string): Promise<Result<void
 	if (!stopped.success) return stopped;
 	const bootstrap = () => s.exec(["launchctl", "bootstrap", `gui/${s.uid}`, plist]);
 	let boot = await bootstrap();
-	for (let i = 0; i < REPLACE_POLLS && boot.exitCode !== 0; i++) {
+	for (let i = 0; i < (s.replacePolls ?? REPLACE_POLLS) && boot.exitCode !== 0; i++) {
 		await sleep(START_POLL_MS);
 		boot = await bootstrap();
 	}

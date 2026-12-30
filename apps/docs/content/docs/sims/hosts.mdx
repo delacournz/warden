@@ -5,9 +5,10 @@ description: Use the simulators and emulators of another Mac. Your organization'
 icon: Server
 ---
 
-A **host** is another Mac running its own warden. It keeps its own lease store, sims, golden images and driver helper, so everything warden does locally works there too. There are two ways to reach one:
+A **host** is another Mac running its own warden. It keeps its own lease store, sims, golden images and driver helper, so everything warden does locally works there too. There are three kinds:
 
 - **An organization runner.** An owner or admin enrolls a Mac with a one-time code from the web app. The Mac keeps one outbound connection to warden's relay, and every member of the organization reaches it with their `warden login` session. Nobody exchanges ssh keys, types an address or opens an inbound port.
+- **A Warden Mac.** A hosted Mac warden starts for your organization when no runner of its own can take an iOS claim. You reach it like a runner. See [Warden Macs](/docs/sims/remote#warden-macs).
 - **An ssh host.** You add a Mac you can already reach over ssh: a Mac mini on your desk, one on Tailscale, an EC2 Mac, a CI runner. No warden account is needed. See [Add a host over ssh](#add-a-host-over-ssh).
 
 Once a device is claimed, both work the same way: [claim](#claim-a-device-on-a-host), [drive and view](#drive-and-view-the-device), and [run warden commands](#run-warden-commands-on-a-host) there.
@@ -62,22 +63,23 @@ Any member of the organization, signed in:
 ```bash
 warden login
 warden claim ios --host mini          # the runner named mini
-warden claim ios --host auto          # the least busy online runner
+warden claim ios --host auto          # the least busy online runner, else a Warden Mac
+warden claim ios --host cloud         # always a Warden Mac
 warden claim ios --host auto --view   # claim it and open it in the viewer
 warden host ls                        # your hosts, then your organization's runners
 ```
 
 `--host <name>` looks the name up among your organization's runners the first time, records it on this laptop, and uses it from then on with no lookup. A host you added over ssh with the same name wins; to reach the runner too, record it under another name with `warden host add <other-name> --cloud --host-id <id>` (the id is in `warden host ls --json`) and use `--host <other-name>`. With no runner by that exact name, the claim exits 15 (`HOST_UNKNOWN`) and lists the runners you can use. Not signed in, it exits 15 with `no host named <name>; to look among your organization's runners: …`, saying why (run `warden login`).
 
-`--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, or that enforce a capacity budget (an older warden) and last reported no room for the platform, and runners set to [Tailscale only](#keep-a-runner-on-your-tailnet) that have reported no Tailscale address. Of the rest it prefers runners below their device cap, with the most free device slots first, then the lowest measured RAM use, then by name. A runner whose booted devices already reach its cap is not skipped, because the cap counts only members' devices and the report counts every booted one: it comes after every runner below its cap (ranked by its free CPU budget, then RAM, then name), and the runner itself decides, holding the claim at its cap as [below](#limits-the-owner-sets). A runner that has not reported yet is usable but tried last. With none usable it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
+`--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, or that enforce a capacity budget (an older warden) and last reported no room for the platform, and runners set to [Tailscale only](#keep-a-runner-on-your-tailnet) that have reported no Tailscale address. Of the rest it prefers runners below their device cap, with the most free device slots first, then the lowest measured RAM use, then by name. A runner whose booted devices already reach its cap is not skipped, because the cap counts only members' devices and the report counts every booted one: it comes after every runner below its cap (ranked by its free CPU budget, then RAM, then name), and the runner itself decides, holding the claim at its cap as [below](#limits-the-owner-sets). A runner that has not reported yet is usable but tried last. With none usable, an iOS claim goes to a [Warden Mac](/docs/sims/remote#warden-macs), started for it when needed. When that is not offered to your organization either, or for Android, it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
 
-On Linux and in WSL2, `warden claim ios` does this without `--host`, because iOS simulators only run on a Mac. If you are not signed in, a terminal offers to sign you in and then finishes the claim. If your organization has no runner yet, it offers these ways on:
+On Linux and in WSL2, `warden claim ios` does this without `--host`, because iOS simulators only run on a Mac. If you are not signed in, a terminal offers to sign you in and then finishes the claim. If your organization has no runner yet, the claim goes to a Warden Mac. When it cannot have one, warden offers these ways on:
 
 - **Use a Mac you added over ssh**, one entry for each.
 - **Set up a Mac as a runner.** warden opens the page that makes the enrollment code, prints the steps for the Mac and waits up to 20 minutes for the runner to come online, then claims on it. Only an owner or admin can make the code.
 - **Rent a hosted simulator now**, when your organization can start one. The price is shown first, and nothing is rented unless you pick it.
 
-With `--json` or without a terminal it never asks: it exits 15 (not signed in) or 7 (no runner), and the hint says what to do. `run`, `batch`, `e2e` and `dev` still need `--host`.
+With `--json` or without a terminal it never asks: it exits 15 (not signed in) or 7 (no runner), and the hint says what to do. `warden ui open --claim` with nothing leased claims the same way, and never asks. `run`, `batch`, `e2e` and `dev` still need `--host`.
 
 `--view` claims one device and opens it straight away, the same as [`warden view`](#drive-and-view-the-device). Closing the window or Ctrl-C releases the lease, here and on the runner. It takes one device only and no `--json`; for an agent, claim with `--json` and run `warden view <leaseId>` when a person wants to watch.
 
@@ -204,6 +206,8 @@ What a member sees on the laptop, and what an owner finds on the Mac. A member g
 | Message | Meaning | Fix |
 |---|---|---|
 | `the runner is offline: start it again on that Mac (warden host service start), or pick another with warden host ls` (exit 12) | The runner's service is not connected to the relay: the Mac is asleep, off, logged out, or the service stopped | On the Mac: `warden host doctor`, then `warden host service start`. Or `--host auto` |
+| `<name>: this Warden Mac is stopping and takes no new claims: …` (exit 7) | You named a Mac that is about to stop | `warden claim ios --host auto` gets another |
+| `The organization has no credit: <link>` (exit 1) | A Warden Mac is billed to your organization, whose prepaid credit is used up | An owner or admin tops up at the link, or with `warden billing --top-up <amount>` |
 | `the runner is paused by an organization admin: …` (exit 12) | An owner or admin paused it | Ask them to resume it, or pick another runner |
 | `no such runner, or you do not have access` (exit 15) | No runner by that name in your organization, it was removed, or you are not one of the members allowed to use it. These look the same on purpose | `warden host ls` for the ones you can use; ask an owner or admin for access |
 | `the runner this host record points to is gone (removed, or you no longer have access)…` (exit 15) | This laptop recorded a runner that has since been removed. A runner enrolled again under the same name is a new one, and warden does not switch to it on its own | `warden host rm <name>`, then run the command again. When several runners share the name: `warden host add <name> --cloud --host-id <id>`. If the runner still exists, ask an owner or admin for access |
@@ -335,7 +339,7 @@ If no direct path connects within 5 seconds (15 seconds on a viewer's first laun
 
 ```bash
 warden e2e mobile --host mac --count 2
-warden e2e mobile --host auto
+warden e2e mobile --host auto    # a runner, else a Warden Mac
 ```
 
 `warden e2e` claims the devices with the host's warden, builds the app on your machine, sends and installs it on each device, runs the specs on your machine against the host's drivers, and releases the devices on both sides, also after a failure or Ctrl-C. The report and evidence are written on your machine, including `native.log` and iOS crash reports, which the host reads from its device and sends back (4 MB of text per failure at most, and nothing from before your lease on that device began). A host with an older warden leaves a one-line `native.log` saying so. `%{private}` values in a host's log read `<private>`.

@@ -127,7 +127,8 @@ describe("claim --host auto", () => {
 		expect(await claimCommand.run(ctx)).toBe(7);
 		expect(ctx.stderr.join("\n")).toContain("gone: offline; held: paused by an organization admin");
 		expect(ctx.stderr.join("\n")).toContain("warden host ls shows each runner's status");
-		expect(argvs).toEqual([]);
+		// this machine's id is read to ask for a Warden Mac; no host is dialled
+		expect(argvs.filter((argv) => argv[0] !== "ioreg")).toEqual([]);
 	});
 
 	test("nothing usable, --json: the envelope carries NO_CAPACITY (capacityReason no-runner) and a hint", async () => {

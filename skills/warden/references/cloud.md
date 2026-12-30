@@ -31,7 +31,7 @@ Org (sent as `X-Warden-Organization`): lease > `WARDEN_ORG=<slug|id>` > link > t
 
 - $0.20 per device-minute, billed per second from start to stop (boot counts). Prepaid only; credits never expire.
 - Devices started directly in Revyl's dashboard are billed too: a nightly job debits that usage at the same rate.
-- Free trial: $2 per person, held until the first `claim --remote` from a machine you ran `warden login` on. A machine that already had a trial gets none (paid credit still works).
+- Free trial: $2 per person, held until the first claim of a hosted device or a Warden Mac from a machine you ran `warden login` on (both send the machine hash). A machine that already had a trial gets none (paid credit still works).
 - At ~2 min left: heartbeats warn, the viewer shows a low-balance banner. At $0 warden cloud stops the device; the viewer shows "You've run out of credits" with **Top up**.
 
 | Need | Command |
@@ -41,7 +41,8 @@ Org (sent as `X-Warden-Organization`): lease > `WARDEN_ORG=<slug|id>` > link > t
 
 ## Hosted devices
 
-- `warden claim ios --remote --json` → `{ leases: [{ leaseId, remote: true, remoteId, platform, name }], remoteIds }`; one device per claim (`--profile` = model, `--runtime` = OS). Sends the machine hash as `X-Warden-Machine` when there is one.
+- `warden claim ios --remote` is `--host auto`: a runner of the organization, else a Warden Mac (hosts.md "Warden Macs"), and answers a host lease (`udids`, no `remoteIds`) that `warden ui` / `e2e` drive. The rest of this section is the hosted device: `android --remote`, and `ios --remote` when no runner has room and Warden Macs are not offered to the organization, at first or when the Mac it got is stopping, or when the runner list cannot be read (a server error; an expired login still exits 15) (one stderr line says so; JSON then has `remoteIds`, no `udids`, so check which you got).
+- `warden claim android --remote --json` → `{ leases: [{ leaseId, remote: true, remoteId, platform, name }], remoteIds }`; one device per claim (`--profile` = model, `--runtime` = OS). Sends the machine hash as `X-Warden-Machine` when there is one.
 - `warden ui` can't drive it yet: a `remoteId` in `--udid` / `--serial` / `WARDEN_UDID` is refused with `<id> is not a device on this Mac` (`usage`; another owner's: `device_foreign`), with `--claim` too.
 - `release` / `heartbeat` stop / extend it like any lease. `heartbeat` warns `low balance ($0.30 left)` and `stopped: out of credits`.
 - A device warden cloud stopped: `warden ls` shows `stop_reason: <reason>` in STATE (`--json`: `stopReason` on the lease); `warden release --json` → `remoteStopReasons: { <remoteId>: <reason> }`. Reasons: `user` `idle` `credits_exhausted` `error`.
@@ -52,7 +53,7 @@ Org (sent as `X-Warden-Organization`): lease > `WARDEN_ORG=<slug|id>` > link > t
 
 | Code | When | Fix |
 |---|---|---|
-| `credits_exhausted` | claim with no balance (HTTP 402); `error.billingUrl` = top-up page | A person runs `warden billing --top-up <amount>` (or opens `billingUrl`), then claim again |
+| `credits_exhausted` | claim of a hosted device or a Warden Mac with no balance (HTTP 402); `error.billingUrl` = top-up page | A person runs `warden billing --top-up <amount>` (or opens `billingUrl`), then claim again |
 | `machine_required_for_trial` | balance 0, trial waiting for a machine check (e.g. from CI) | `warden login` on your own machine and claim from there, or top up |
 | `billing_role` | `--top-up` by a member | Ask an owner or admin |
 | — `<dir> is linked to account <a>; run warden login --account <a>` | a link (or `WARDEN_ACCOUNT`, or a lease) names an account not logged in here | A person runs `warden login --account <a>`, or `warden org unlink` |

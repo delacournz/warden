@@ -148,6 +148,30 @@
 						"hint"
 					],
 					"additionalProperties": false
+				},
+				{
+					"type": "object",
+					"properties": {
+						"message": {
+							"type": "string"
+						},
+						"code": {
+							"type": "string",
+							"enum": [
+								"credits_exhausted",
+								"machine_required_for_trial",
+								"billing_role"
+							]
+						},
+						"billingUrl": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"message",
+						"code"
+					],
+					"additionalProperties": false
 				}
 			]
 		}

@@ -5,6 +5,7 @@ import { putHost } from "@delacour/warden-core/hosts/registry";
 import { parseClaimFlags } from "../claim-flags";
 import { type TestContext, testContext } from "../testing";
 import { hostRun, RELAYED_MAX_DEVICES } from "./session";
+import { relayRefuses } from "./warden-mac.testing";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -93,6 +94,57 @@ describe("hostRun", () => {
 		const session = await claim();
 		expect(session.success ? "" : session.error).toContain(`--count ${RELAYED_MAX_DEVICES}`);
 		expect(remote).toEqual([]);
+	});
+
+	test("a claim that moved to another Warden Mac runs there: driver, keepalive and release", async () => {
+		const macs = ["warden-mac-1", "warden-mac-2"];
+		const dialled: string[] = [];
+		const kept: string[] = [];
+		const ctx = testContext([], {
+			exec: async (cmd) => {
+				const hostId = cmd[cmd.indexOf("--host-id") + 1] ?? "?";
+				dialled.push(`${cmd.includes("claim") ? "claim" : "other"} ${hostId}`);
+				if (!cmd.includes("claim")) return ok('{"released":["R1"],"shutdown":[],"notes":[]}');
+				if (hostId === "h-warden-mac-1") return relayRefuses();
+				return ok(JSON.stringify({ leases: [{ leaseId: "R1", platform: "ios", udid: "D1", name: "device-1" }] }));
+			},
+		});
+		ctxs.push(ctx);
+		for (const name of macs) {
+			putHost(ctx.db, {
+				name,
+				ssh: { hostname: "relay" },
+				addedAt: 1,
+				relay: { apiUrl: "https://api.example.test", hostId: `h-${name}` },
+			});
+		}
+		const flags = parseClaimFlags("ios", {});
+		if (!flags.success) throw new Error(flags.error);
+		const run = hostRun(
+			{
+				name: "run",
+				host: "warden-mac-1",
+				replace: async () => ({ success: true, data: "warden-mac-2" }),
+				platform: "ios",
+				owner: { kind: "agent", sessionId: "s1", cwd: "/" },
+				claim: {},
+			},
+			{
+				pid: process.pid,
+				every: () => () => {},
+				keepalive: (_ctx, host) => void kept.push(host),
+				buildApp: async () => ({ success: false, error: "no app" }),
+				ready: async () => new Map(),
+			}
+		);
+		const session = await run.claim(ctx, { flags: flags.data, ports: [] }, { aborted: () => false });
+		if (!session.success) throw new Error(session.error);
+		expect(run.jobEnv("D1").WARDEN_HOST).toBe("warden-mac-2");
+		expect(run.jobEnv("D1").WARDEN_HOST_DRIVER).toContain("h-warden-mac-2");
+		expect(kept).toEqual(["warden-mac-2"]);
+		await session.data.release();
+		expect(dialled).toEqual(["claim h-warden-mac-1", "claim h-warden-mac-2", "other h-warden-mac-2"]);
+		expect(ctx.db.listLeases()).toEqual([]);
 	});
 
 	test("an iOS device is waited for before the app is sent to it", async () => {

@@ -46,6 +46,7 @@ export function cloudRecord(name: string, host: RelayHost, pin: RelayPin, now: n
 			...(pin.organization !== undefined ? { organization: pin.organization } : {}),
 		},
 		...(host.expiresAt !== undefined ? { expiresAt: host.expiresAt } : {}),
+		...(host.provider === "managed" ? { managed: true as const } : {}),
 		addedAt: now,
 	};
 }
@@ -57,6 +58,12 @@ export function findRunner(hosts: readonly RelayHost[], name: string): RelayHost
 
 /** `--host auto` and `host add auto` would clash: it is never a host name. */
 export const AUTO_HOST = "auto";
+
+/** `--host cloud`: a Warden Mac, always (`warden-mac.ts`). Reserved like `auto`. */
+export const CLOUD_HOST = "cloud";
+
+/** Both can end on a relayed runner whose name nobody typed. */
+export const isPickedHost = (name: string): boolean => name === AUTO_HOST || name === CLOUD_HOST;
 
 const booted = (h: RelayHost): number =>
 	h.capacity === undefined ? 0 : h.capacity.usage.ios.booted + h.capacity.usage.android.booted;
@@ -139,8 +146,18 @@ function byName(a: RelayHost, b: RelayHost): number {
 	return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
 
-/** `--host auto`: the best online runner for `platform`, or why each one is unusable. */
-export function pickAutoRunner(hosts: readonly RelayHost[], platform: Platform): AutoPick {
+/** The Warden Mac on the list that takes iOS claims now, ranked as runners are; undefined when none does. */
+export function pickOnlineMac(listed: readonly RelayHost[]): RelayHost | undefined {
+	const takes = (h: RelayHost) => h.managed?.state === "online" && unusableWhy(h, "ios") === undefined;
+	return listed.filter((h) => h.provider === "managed" && takes(h)).sort(compareRunners)[0];
+}
+
+/**
+ * `--host auto`: the best online runner for `platform`, or why each one is unusable. Only Macs somebody enrolled: a
+ * Warden Mac is asked for (`acquireMac`), never picked from the list, or it could stop before the claim arrives.
+ */
+export function pickAutoRunner(listed: readonly RelayHost[], platform: Platform): AutoPick {
+	const hosts = listed.filter((h) => h.provider === undefined);
 	const usable = hosts.filter((h) => unusableWhy(h, platform) === undefined).sort(compareRunners);
 	const [best] = usable;
 	if (best !== undefined) return { kind: "picked", host: best, ranked: usable };

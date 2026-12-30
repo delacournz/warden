@@ -15,7 +15,8 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { sanitizeLine } from "../dev-tui/ansi";
 import type { AttachFlags } from "../hosts/attach-run";
-import { AUTO_HOST, type RelayPin } from "../hosts/cloud";
+import type { BootstrapDeps } from "../hosts/bootstrap";
+import { AUTO_HOST, CLOUD_HOST, type RelayPin } from "../hosts/cloud";
 import { directTarget } from "../hosts/direct-dial";
 import { dropTicket, lastDirectUrl } from "../hosts/direct-tickets";
 import type { EnrollDeps, EnrollFlags, ServiceAction } from "../hosts/enroll";
@@ -51,6 +52,7 @@ export type HostDeps = {
 	fetch?: FetchSpawn;
 	/** `host enroll` / `unenroll` / `service` / local `doctor`: hidden prompt, uid, the argv the LaunchAgent runs */
 	enroll?: EnrollDeps;
+	bootstrap?: BootstrapDeps;
 };
 
 const SCOPE = "host";
@@ -176,6 +178,9 @@ function addedText(name: string, host: HostRecord, version: Result<string>, gran
 
 /** Record a host and make first contact (pins its host key; reads its warden version when one is installed). */
 async function add(ctx: CommandContext, name: string, opts: AddOpts): Promise<number> {
+	if (name === CLOUD_HOST) {
+		return fail(ctx, `${CLOUD_HOST} is reserved: claim ios --host ${CLOUD_HOST} claims on a Warden Mac`);
+	}
 	if (name === AUTO_HOST) {
 		return fail(ctx, `${AUTO_HOST} is reserved: claim --host ${AUTO_HOST} picks one of your organization's runners`);
 	}
@@ -705,6 +710,10 @@ async function localDoctor(ctx: CommandContext, deps: HostDeps, opts: { json?: t
 	return (await import("../hosts/service-doctor")).hostLocalDoctor(ctx, opts, deps.enroll);
 }
 
+async function bootstrap(ctx: CommandContext, deps: HostDeps, opts: { json?: true }): Promise<number> {
+	return (await import("../hosts/bootstrap")).bootstrapHost(ctx, opts, { ...deps.enroll, ...deps.bootstrap });
+}
+
 async function attach(ctx: CommandContext, opts: AttachFlags): Promise<number> {
 	const { attachHost } = await import("../hosts/attach-run");
 	return attachHost(ctx, opts);
@@ -782,6 +791,13 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.option("--json", "machine-readable output")
 				.allowExcessArguments()
 				.action(async (opts, command) => done(await enroll(ctx, deps, opts, command.args)));
+			cmd
+				.command("bootstrap")
+				.description(
+					"on a Mac a server started: enroll with the code piped on stdin, start the uplink service, report how it went"
+				)
+				.option("--json", "machine-readable output")
+				.action(async (opts) => done(await bootstrap(ctx, deps, opts)));
 			cmd
 				.command("unenroll")
 				.description("on the runner Mac: stop and remove the uplink service, delete the credential and the pin")

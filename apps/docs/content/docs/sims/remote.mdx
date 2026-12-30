@@ -1,10 +1,10 @@
 ---
 title: Remote devices
-description: Lease hosted iOS simulators and Android emulators from warden cloud with the same claim / release flow as local ones.
+description: Claim iOS simulators on a Warden Mac and Android emulators from warden cloud, with the same claim / release flow as local ones.
 icon: Cloud
 ---
 
-warden cloud runs simulators and emulators for you, so a Linux CI runner or a busy laptop can still claim a device. You log in once, and `warden claim --remote` leases a hosted device the same way `warden claim` leases a local one.
+warden cloud runs simulators and emulators for you, so a Linux CI runner or a busy laptop can still claim a device. You log in once, and `warden claim --remote` leases a device somewhere else the same way `warden claim` leases a local one: an iOS simulator on your organization's own runner or a [Warden Mac](#warden-macs), an Android emulator as a [hosted device](#hosted-devices).
 
 ## Log in
 
@@ -42,11 +42,40 @@ warden org unlink --path ~/code/client
 
 `WARDEN_ACCOUNT=<name>` and `WARDEN_ORG=<slug>` override the link for one command. `warden whoami` shows which account and organization a directory uses, and why.
 
-## Claim and release
+## Warden Macs
+
+A **Warden Mac** is a hosted Mac your organization's members share. warden starts one when a claim needs it and stops it once nobody uses it. Your simulator on it is an ordinary [host device](/docs/sims/hosts#claim-a-device-on-a-host): `warden ui`, `warden e2e`, `warden view`, `warden heartbeat` and `warden release` work on it.
 
 ```bash
-warden claim ios --remote --json
-# { "leases": [{ "leaseId": "…", "remote": true, "remoteId": "rd_…", "name": "iphone-17", "action": "remote" }], "remoteIds": ["rd_…"] }
+warden claim ios --remote --json          # your organization's own runner when one has room, else a Warden Mac
+warden claim ios --host auto --json       # the same
+warden claim ios --host cloud --json      # always a Warden Mac
+warden e2e mobile --host auto             # a whole suite there
+# { "leases": [{ "leaseId": "…", "host": "warden-mac-1", "remoteLeaseId": "…", "udid": "…", "name": "warden-iphone-1" }], "udids": ["…"] }
+```
+
+<Callout type="warn">
+**`warden claim ios --remote --json` can answer two shapes.** It used to lease a hosted simulator every time and answer `remoteIds`. On your organization's runner or a Warden Mac it now answers `udids` and no `remoteIds`, as above, also when all your organization has is its own online runner. It still answers `remoteIds` when it falls back to a [hosted simulator](#hosted-devices). A script that parses `remoteIds` must handle both.
+</Callout>
+
+On Linux and in WSL2 a plain `warden claim ios`, and `warden ui open --claim`, go there with no flag. On a Mac a plain `warden claim ios` always stays on that Mac.
+
+- **It is billed per minute while it runs.** The first claim that waits for a Mac to start says so once, with the price when the server gives one.
+- **A start takes a few minutes.** The claim shows each step (`requested`, `creating`, `booting`) and then claims. `--wait` caps it (default 10 minutes); `--no-wait` claims only on a Mac that is already online and never starts one, so it fails at once when none is. (`--remote` leases a hosted simulator instead when your organization has no Warden Mac listed at all.) Claiming again waits for the same Mac. If the start fails, the claim says why.
+- **When every Mac is busy** and your organization is at its limit, the claim queues on one of them.
+- **A Mac that is about to stop takes no new claims.** `--host auto`, `--host cloud` and `--remote` then get another one, once, and wait for it. With `--host warden-mac-1` the claim exits 7 and suggests `--host auto`.
+- **No credit** ends the claim with `The organization has no credit` and the link to top up (`--json`: `credits_exhausted`, `billingUrl`).
+- It has no Android emulators, and like any runner reached through the relay it takes no dev client: `warden dev --host` needs a Mac you reach [over ssh](/docs/sims/hosts#add-a-host-over-ssh).
+
+`warden host ls` lists the Macs beside your organization's own runners.
+
+## Hosted devices
+
+An Android claim with `--remote` leases a hosted emulator. When no runner of your organization has room and Warden Macs are not available to it (or the one it got is stopping and there is no other, or the list of runners cannot be read), `warden claim ios --remote` leases a hosted simulator too, and says so in one line on stderr. `--host cloud` never does: it fails with the reason.
+
+```bash
+warden claim android --remote --json
+# { "leases": [{ "leaseId": "…", "remote": true, "remoteId": "rd_…", "name": "pixel-10", "action": "remote" }], "remoteIds": ["rd_…"] }
 
 warden claim android --remote --profile pixel-10 --runtime 16 --ttl 30m
 warden heartbeat --mine     # keeps local and hosted leases alive
@@ -56,7 +85,7 @@ warden release <leaseId>    # also stops the hosted device
 - `--profile` picks the device model and `--runtime` picks the OS version. Leave them out to get warden cloud's default for the platform.
 - A hosted device stops on its own once it has idled for the lease TTL, so a forgotten lease doesn't keep running. Once the lease has expired here, the next claim or `warden gc` stops the device without waiting for that.
 - `--wait` caps how long the claim waits for the device to boot (default 5 minutes). A device that never comes up is stopped and not leased.
-- `warden ls` lists hosted leases as `remote ios iphone-17 (rd_…)`.
+- `warden ls` lists hosted leases as `remote android pixel-10 (rd_…)`.
 
 ## Watch and drive
 
@@ -66,7 +95,7 @@ warden release <leaseId>    # also stops the hosted device
 warden view                     # your only remote lease; tap, swipe and type
 warden view --watch             # read-only
 warden view rd_… --detach       # leave the window open and return
-warden claim ios --remote --view
+warden claim android --remote --view
 ```
 
 - With no argument it uses your only remote lease. With none it points you at `warden claim ios --remote`, and with several it lists them.
@@ -76,6 +105,6 @@ warden claim ios --remote --view
 - `--detach` uses one 30 minute token and stops heartbeating, so the lease TTL applies. `--json` prints `{ leaseId, remoteId, scope, detached, exitCode }`, plus `pid` when detached.
 - Closing a window on a running device always asks **Keep running** or **Shut down device**. A detached window stops the device itself; its lease stays until `warden release`. A detached `--watch` window can't stop the device, so it just closes.
 
-## What is not remote (yet)
+## What does not work on a hosted device (yet)
 
-`warden ui`, `warden e2e` and `warden dev` drive local devices. Driving a hosted device through them is next. `warden ui --udid <remote id>`, with `--claim` or not, answers `<remote id> is not a device on this Mac`.
+`warden ui`, `warden e2e` and `warden dev` drive devices on this machine and on hosts, a Warden Mac included. Driving a hosted device through them is next. `warden ui --udid <remote id>`, with `--claim` or not, answers `<remote id> is not a device on this Mac`.

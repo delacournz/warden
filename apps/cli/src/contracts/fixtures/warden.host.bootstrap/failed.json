@@ -1,0 +1,5 @@
+{
+	"schemaVersion": 1,
+	"status": "failed",
+	"message": "only a Mac can be bootstrapped as a runner"
+}

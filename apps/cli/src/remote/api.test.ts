@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createWardenApi, type Fetch, WARDEN_CLI_CLIENT_ID } from "./api";
-import type { Billing, DeviceTokenPoll, Me, RemoteDevice } from "./api.types";
+import type { Billing, DeviceTokenPoll, Me, RelayHost, RemoteDevice } from "./api.types";
 
 type Call = { method: string; url: string; headers: Record<string, string>; body?: unknown };
 
@@ -547,5 +547,100 @@ describe("warden cloud runners (GET /v1/hosts)", () => {
 		});
 		const r = await api.listHosts();
 		expect(r.success && r.data.map((h) => [h.id, h.capacity])).toEqual([["h1", undefined]]);
+	});
+});
+
+describe("Warden Macs", () => {
+	const host: RelayHost = {
+		id: "h1",
+		name: "warden-mac-1",
+		status: "pending",
+		provider: "managed",
+		managed: { instanceId: "i1", state: "creating" },
+	};
+	const api = (routes: Record<string, () => Response>) =>
+		createWardenApi({ baseUrl: "https://api.test", token: "t", fetch: fakeFetch(routes) });
+	const acquire = (body: unknown, status: number, headers: Record<string, string> = {}) =>
+		api({
+			"POST /v1/runners/acquire": () => new Response(JSON.stringify(body), { status, headers }),
+		}).acquireMac();
+
+	test("the host and its instance, on 200 and 202 alike", async () => {
+		for (const status of [200, 202]) {
+			expect(await acquire({ host, instance: { id: "i1", state: "creating", readyEtaS: 90 } }, status)).toEqual({
+				success: true,
+				data: { full: false, host, instance: { id: "i1", state: "creating", readyEtaS: 90 } },
+			});
+		}
+	});
+
+	test("429 POOL_AT_MAX that names a host is an answer: the Mac to queue on", async () => {
+		const r = await acquire(
+			{ success: false, code: "POOL_AT_MAX", error: "busy", host, instance: { id: "i1", state: "online" } },
+			429
+		);
+		expect(r).toEqual({ success: true, data: { full: true, host, instance: { id: "i1", state: "online" } } });
+	});
+
+	test("any other refusal is an error with its code; a 403 keeps its billing link", async () => {
+		const http = (status: number, code: string) => ({ kind: "http" as const, status, code, message: "no" });
+		for (const [status, code] of [
+			[409, "POOL_DISABLED"],
+			[429, "POOL_AT_MAX"],
+			[429, "rate_limited"],
+			[503, "MACS_UNAVAILABLE"],
+		] as const) {
+			expect(await acquire({ success: false, code, error: "no" }, status)).toEqual({
+				success: false,
+				error: http(status, code),
+			});
+		}
+		const billingUrl = "https://app.test/billing";
+		expect(await acquire({ success: false, code: "BILLING_SUSPENDED", error: "no", billingUrl }, 403)).toEqual({
+			success: false,
+			error: { kind: "forbidden", code: "BILLING_SUSPENDED", message: "no", billingUrl },
+		});
+	});
+
+	test("a reply without a host or an instance is not an answer", async () => {
+		for (const body of [{ host }, { instance: { id: "i1", state: "online" } }, "soon"]) {
+			const r = await acquire(body, 200);
+			expect(r.success ? "" : r.error.kind).toBe("invalid_response");
+		}
+	});
+
+	test("GET /v1/hosts/:id: why a start was given up; what a newer server says reads as unknown", async () => {
+		const read = async (row: unknown) => {
+			const r = await api({ "GET /v1/hosts/h1": () => Response.json(row) }).getHost("h1");
+			return r.success ? r.data : r.error;
+		};
+		const failed = { instanceId: "i1", state: "failed", failure: { reason: "error", message: "no disk" } };
+		expect(await read({ ...host, managed: failed })).toMatchObject({ provider: "managed", managed: failed });
+		const quiet = { instanceId: "i1", state: "failed", failure: { reason: "boot_timeout", message: null } };
+		expect(await read({ ...host, managed: quiet })).toMatchObject({ managed: quiet });
+		const newer = { instanceId: "i1", state: "hibernating", failure: { reason: "meteor", message: 4 } };
+		expect(await read({ ...host, managed: newer })).toMatchObject({
+			managed: { instanceId: "i1", state: "unknown", failure: { reason: "error", message: null } },
+		});
+		expect(await read({ ...host, provider: "other", managed: undefined })).toMatchObject({ provider: "unknown" });
+		const own = await read({ id: "h1", name: "mini", status: "online", provider: "self_hosted" });
+		expect(own).toEqual({ id: "h1", name: "mini", status: "online" });
+	});
+
+	test("billing carries the price of a Mac minute, when the server has one", async () => {
+		const billing = {
+			balanceUsd: 1,
+			ratePerMinuteUsd: 0.2,
+			estMinutesLeft: 5,
+			lowBalance: false,
+			trial: { state: "none", amountUsd: 0 },
+			billingUrl: "https://app.test/billing",
+		};
+		const read = async (body: unknown) => {
+			const r = await api({ "GET /v1/billing": () => Response.json(body) }).getBilling();
+			return r.success ? r.data.macRatePerMinuteUsd : r.error;
+		};
+		expect(await read({ ...billing, macRatePerMinuteUsd: 0.1 })).toBe(0.1);
+		expect(await read(billing)).toBeUndefined();
 	});
 });
