@@ -43,6 +43,8 @@ export type FakeServer = {
 	topupError?: { status: number; body: Record<string, unknown> };
 	/** `GET /v1/hosts`: the organization's runners as the API sends them (`Host` rows) */
 	hosts: unknown[];
+	/** answer `GET /v1/hosts` with this error instead of `hosts` */
+	hostsError?: { status: number; body: Record<string, unknown> };
 	/** `POST /v1/runners/acquire`'s answers, in order, the last one again and again; none = a server without the route */
 	acquire: Array<{ status: number; body: unknown }>;
 	/** each `GET /v1/hosts/:id`, counted from 1; unset (or undefined back) = the row of `hosts` with that id */
@@ -90,7 +92,8 @@ const PUBLIC: Record<string, Handler> = {
 
 const AUTHED: Record<string, Handler> = {
 	"GET /v1/me": (server) => json(server.me),
-	"GET /v1/hosts": (server) => json(server.hosts),
+	"GET /v1/hosts": (server) =>
+		server.hostsError ? json(server.hostsError.body, server.hostsError.status) : json(server.hosts),
 	"POST /api/auth/sign-out": () => json({ success: true }),
 	"GET /api/auth/organization/list": (server) => json(server.orgs),
 	"POST /api/auth/organization/set-active": (_, req) => json({ id: req.body.organizationId }),

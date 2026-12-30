@@ -71,7 +71,7 @@ On Linux and in WSL2 a plain `warden claim ios`, and `warden ui open --claim`, g
 
 ## Hosted devices
 
-An Android claim with `--remote` leases a hosted emulator. When no runner of your organization has room and Warden Macs are not available to it (or the one it got is stopping and there is no other), `warden claim ios --remote` leases a hosted simulator too, and says so in one line on stderr. `--host cloud` never does: it fails with the reason.
+An Android claim with `--remote` leases a hosted emulator. When no runner of your organization has room and Warden Macs are not available to it (or the one it got is stopping and there is no other, or the list of runners cannot be read), `warden claim ios --remote` leases a hosted simulator too, and says so in one line on stderr. `--host cloud` never does: it fails with the reason.
 
 ```bash
 warden claim android --remote --json

@@ -126,6 +126,12 @@ export type ApiError =
 	| { kind: "http"; status: number; code?: string; message: string }
 	| { kind: "invalid_response"; message: string };
 
+/** The API could not answer (network, a server error, a rate limit): not a word about the request or the login. */
+export const isUnavailable = (error: ApiError): boolean =>
+	error.kind === "network" ||
+	error.kind === "invalid_response" ||
+	(error.kind === "http" && (error.status >= 500 || error.status === 429));
+
 /** Lets this machine dial one Tailscale-only runner until `expiresAt` (epoch ms). `ticket` is a secret. */
 export type DirectTicket = { ticket: string; expiresAt: number; directUrl: string };
 

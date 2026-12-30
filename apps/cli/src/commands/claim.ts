@@ -109,7 +109,8 @@ function viewConflict(opts: ClaimOpts, routed: boolean, remoteIos: boolean): str
 const noteHosted = (ctx: CommandContext) => note(ctx, "no Warden Mac is available: using a hosted simulator");
 
 /**
- * `claim ios --remote`: as `--host auto`. Where no Warden Mac is offered it leases a hosted simulator, as it did before there were any.
+ * `claim ios --remote`: as `--host auto`. Where no Warden Mac is offered, or the runners cannot be read, it leases a
+ * hosted simulator, as it did before there were any.
  */
 async function remoteIosRoute(ctx: CommandContext, waitMs: number | undefined): Promise<Route> {
 	const [{ acquireHost, replaceMac }, { reportAutoHostFailure }] = await Promise.all([
@@ -128,6 +129,10 @@ async function remoteIosRoute(ctx: CommandContext, waitMs: number | undefined): 
 	}
 	if (got.error.notOffered) {
 		noteHosted(ctx);
+		return { kind: "remote" };
+	}
+	if (got.error.unreadable) {
+		note(ctx, `${got.error.message}: using a hosted simulator`);
 		return { kind: "remote" };
 	}
 	return { kind: "failed", code: reportAutoHostFailure(ctx, "claim", got.error) };

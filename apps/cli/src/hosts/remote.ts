@@ -8,7 +8,7 @@ import type { CommandContext } from "../context";
 import { sanitizeLine } from "../dev-tui/ansi";
 import { note, reportError } from "../output";
 import { reportClaimFailure } from "../physical-lock";
-import type { RelayHost } from "../remote/api.types";
+import { isUnavailable, type RelayHost } from "../remote/api.types";
 import { currentBuild } from "../update/build-info";
 import { AUTO_HOST, cloudRecord, findRunner, pickAutoRunner } from "./cloud";
 import { dialUrl, parseRelayFailureLine, RELAY_FAILED, type RelayFailureKind, relayKindOfCopy } from "./relay-dial";
@@ -382,6 +382,8 @@ export type AutoHostError = {
 	code?: "HOST_UNKNOWN" | "NO_CAPACITY" | "credits_exhausted" | "machine_required_for_trial";
 	why: AutoHostWhy;
 	billingUrl?: string;
+	/** `unlisted` because the API could not answer (network, server error), not because of the login */
+	unreadable?: true;
 };
 
 /**
@@ -441,7 +443,8 @@ export async function resolveAutoHost(
 	const runners = await authed.data.api.listHosts();
 	if (!runners.success) {
 		const why = runners.error.kind === "unauthorized" ? "session" : "unlisted";
-		return fail(why, unlistedMessage(runners.error.message), "HOST_UNKNOWN");
+		const failed = fail(why, unlistedMessage(runners.error.message), "HOST_UNKNOWN");
+		return isUnavailable(runners.error) ? { ...failed, error: { ...failed.error, unreadable: true } } : failed;
 	}
 	const picked = pickAutoRunner(runners.data, platform);
 	if (picked.kind === "none") {

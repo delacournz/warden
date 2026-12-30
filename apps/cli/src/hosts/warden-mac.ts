@@ -3,7 +3,14 @@ import { formatDuration } from "@delacour/warden-core/duration";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { note } from "../output";
-import type { ApiError, MacAcquired, MacInstance, ManagedMac, RelayHost } from "../remote/api.types";
+import {
+	type ApiError,
+	isUnavailable,
+	type MacAcquired,
+	type MacInstance,
+	type ManagedMac,
+	type RelayHost,
+} from "../remote/api.types";
 import { cloudFailure } from "../remote/errors";
 import { machineDepsFor, machineHash } from "../remote/machine";
 import type { Authed } from "../remote/session";
@@ -148,16 +155,11 @@ function look(host: RelayHost, instanceId: string): Look {
 	return mac.failure !== undefined || mac.state === "failed" ? startFailure(host, mac) : lookNotOnline(host, mac);
 }
 
-/** Worth another look: the network or the API, not an answer about this Mac. */
-const transient = (error: ApiError): boolean =>
-	error.kind === "network" ||
-	error.kind === "invalid_response" ||
-	(error.kind === "http" && (error.status >= 500 || error.status === 429));
-
 async function lookAgain(authed: Authed, host: RelayHost, instanceId: string): Promise<Result<Look, MacError>> {
 	const got = await authed.api.getHost(host.id);
 	if (got.success) return ok(look(got.data, instanceId));
-	if (transient(got.error)) return ok({ kind: "starting", state: got.error.message });
+	// worth another look: not an answer about this Mac
+	if (isUnavailable(got.error)) return ok({ kind: "starting", state: got.error.message });
 	if (got.error.kind === "unauthorized") return acquireRefusal(got.error);
 	return refuse("none", `${host.name}: ${got.error.message}`);
 }

@@ -735,6 +735,38 @@ describe("no Mac to be had", () => {
 	}
 });
 
+describe("the runner list cannot be read", () => {
+	for (const status of [500, 503, 429]) {
+		test(`${status}: --remote leases a hosted simulator and says so`, async () => {
+			const s = setup(["ios", "--remote", "--json"]);
+			s.server.hostsError = refusal(status, "UNAVAILABLE");
+			s.server.acquire = [macAcquired(200, "online")];
+			expect(await s.run()).toBe(0);
+			expect(s.server.devices.size).toBe(1);
+			expect(JSON.parse(s.ctx.stdout.join("")).remoteIds).toEqual(["rd1"]);
+			expect(s.ctx.stderr.filter((l) => l.includes("using a hosted simulator"))).toEqual([
+				expect.stringContaining(`the server says UNAVAILABLE: using a hosted simulator`),
+			]);
+			expect(s.asked()).toEqual([]);
+		});
+	}
+
+	test("an expired login still says to sign in, and leases nothing", async () => {
+		const s = setup(["ios", "--remote", "--json"]);
+		s.server.hostsError = refusal(401, "UNAUTHORIZED");
+		expect(await s.run()).toBe(15);
+		expect(s.failure()).toMatchObject({ code: "HOST_UNKNOWN", hint: expect.stringContaining("warden login") });
+		expect(s.server.devices.size).toBe(0);
+	});
+
+	test("--host auto does not fall back", async () => {
+		const s = setup(["ios", "--host", "auto", "--json"]);
+		s.server.hostsError = refusal(503, "UNAVAILABLE");
+		expect(await s.run()).toBe(15);
+		expect(s.server.devices.size).toBe(0);
+	});
+});
+
 test("cloud is a reserved host name", async () => {
 	const s = setup(["add", "cloud", "--ssh", "me@mac"]);
 	expect(await hostCommand.run(s.ctx)).toBe(1);
