@@ -285,6 +285,24 @@ describe("a dial", () => {
 		expect(h.sentOf("direct-closed")).toMatchObject([{ id: check.id, exitCode: null }]);
 	});
 
+	test("a refusal's own words reach the laptop; without any, the runner's do", async () => {
+		const h = await listening();
+		const message = "Self-hosted runners need a Pro or Team plan.";
+		const told = await asked(h);
+		h.relay({ t: "direct-deny", id: told.check.id, code: "RELAY", message });
+		await until("closed", () => told.l.closed());
+		expect(told.l.got.at(-1)).toEqual({ t: "error", code: "RELAY", message });
+
+		const bare = await asked(h);
+		h.relay({ t: "direct-deny", id: bare.check.id, code: "RELAY" });
+		await until("closed", () => bare.l.closed());
+		expect(bare.l.got.at(-1)).toEqual({
+			t: "error",
+			code: "RELAY",
+			message: "the runner cannot take this connection now, try again shortly",
+		});
+	});
+
 	test("no answer in time fails closed, and a grant that comes later is given back", async () => {
 		const h = await listening();
 		const { l, check } = await asked(h);

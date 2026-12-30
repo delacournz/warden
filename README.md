@@ -24,7 +24,7 @@ npx @delacour/warden install     # or: bunx @delacour/warden install
 
 This copies the binary to `~/.local/bin/warden` and wires the hooks. It only puts `warden` on your `PATH` if `~/.local/bin` is already on it (macOS doesn't add it by default). If `warden` isn't found afterwards, use the global install above. To update a one-shot install, run `warden update`, which fetches it from npm, or re-run `npx @delacour/warden@latest install`.
 
-The npm package is a small node shim plus one prebuilt binary per platform (`@delacour/warden-{darwin,linux}-{arm64,x64}`, installed as an optional dependency). Windows isn't supported. Package managers that skip optional dependencies (`--omit=optional`) leave the shim without a binary, and it says so.
+The npm package is a small node shim plus one prebuilt binary per platform (`@delacour/warden-{darwin,linux}-{arm64,x64}`, installed as an optional dependency). There is no native Windows build: use the Linux one inside WSL2. Package managers that skip optional dependencies (`--omit=optional`) leave the shim without a binary, and it says so.
 
 From source:
 

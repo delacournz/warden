@@ -225,7 +225,7 @@ describe("warden host doctor (no name)", () => {
 		expect(hint("remote-login")).toStartWith("turn it off unless you use it");
 	});
 
-	test("off macOS an enrolled runner still gets the uplink line", async () => {
+	test("Linux: the uplink line, the systemd unit and its own checks, none of the Mac's", async () => {
 		const ctx = testContext(["doctor", "--json"], { exec: fakeExec([["", {}]]), os: "linux" });
 		ctxs.push(ctx);
 		writeCredential(ctx.env, "whc_abcdefgh123");
@@ -239,7 +239,15 @@ describe("warden host doctor (no name)", () => {
 		saveStatSent(ctx.store(), ctx.now() - 1_000);
 		expect(await createHostCommand(deps).run(ctx)).toBe(0);
 		const doc = JSON.parse(ctx.stdout.join(""));
-		expect(doc.checks.map((c: { name: string }) => c.name)).toEqual(["enrollment", "uplink", "tailnet", "updates"]);
+		expect(doc.checks.map((c: { name: string }) => c.name)).toEqual([
+			"enrollment",
+			"uplink",
+			"tailnet",
+			"updates",
+			"service",
+			"android-emulator",
+			"start-at-boot",
+		]);
 	});
 
 	test("service not running fails the doctor", async () => {
@@ -277,7 +285,7 @@ describe("the runner's own updates", () => {
 		const waiting = updatesCheck({ ...NO_RECORD, state: "waiting", latest: "9.9.9" }, here);
 		expect(waiting).toEqual({ name: "updates", ok: true, detail: expect.stringContaining("9.9.9 is ready") });
 		const off = updatesCheck({ ...NO_RECORD, state: "failed", reason: "install" }, { ...here, offHere: true });
-		expect(off).toEqual({ name: "updates", ok: true, detail: expect.stringContaining("off on this Mac") });
+		expect(off).toEqual({ name: "updates", ok: true, detail: expect.stringContaining("off on this machine") });
 	});
 
 	test("a failed update, or an install that cannot update itself, warns and never fails", () => {

@@ -24,7 +24,6 @@ import type {
 	RevylApproval,
 	RtcIce,
 	RtcIceServer,
-	SlugAvailability,
 	StopReason,
 	Topup,
 	TrialState,
@@ -55,10 +54,6 @@ export type WardenApi = {
 	signOut: () => AsyncResult<void, ApiError>;
 	listOrganizations: () => AsyncResult<Organization[], ApiError>;
 	setActiveOrganization: (organizationId: string) => AsyncResult<void, ApiError>;
-	/** better-auth `check-slug`: `taken` is its `ORGANIZATION_SLUG_ALREADY_TAKEN`; any other failure is an error. */
-	checkOrganizationSlug: (slug: string) => AsyncResult<SlugAvailability, ApiError>;
-	/** Create an organization you own; better-auth makes it the session's active one. */
-	createOrganization: (input: { name: string; slug: string }) => AsyncResult<Organization, ApiError>;
 	/** `machine` = the hashed machine id, sent as `X-Warden-Machine` (it activates the free trial) */
 	createDevice: (request: CreateRemoteDevice, opts?: { machine?: string }) => AsyncResult<RemoteDevice, ApiError>;
 	getDevice: (id: string) => AsyncResult<RemoteDevice, ApiError>;
@@ -117,12 +112,24 @@ function httpError(status: number, body: unknown): ApiError {
 	return { kind: "http", status, ...(code ? { code } : {}), message };
 }
 
-/** better-auth's error code for a slug another organization has. */
-export const SLUG_TAKEN = "ORGANIZATION_SLUG_ALREADY_TAKEN";
-
 const STOP_REASONS: readonly StopReason[] = ["user", "idle", "credits_exhausted", "error"];
 const TRIAL_STATES: readonly TrialState[] = ["none", "held", "active", "revoked"];
-const LEDGER_KINDS: readonly LedgerKind[] = ["grant", "grant_revoked", "topup", "usage", "refund", "dispute", "adjust"];
+const LEDGER_KINDS: readonly LedgerKind[] = [
+	"grant",
+	"grant_revoked",
+	"topup",
+	"topup_bonus",
+	"subscription_grant",
+	"usage",
+	"hosted_usage",
+	"refund",
+	"dispute",
+	"adjust",
+];
+
+/** `revyl_direct` = `hosted_usage` from an older server. People are not shown who runs the hosted devices. */
+const ledgerKind = (v: unknown): LedgerKind | "other" =>
+	v === "revyl_direct" ? "hosted_usage" : (oneOf(LEDGER_KINDS, v) ?? "other");
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
@@ -177,7 +184,7 @@ function parseLedgerEntry(value: unknown): LedgerEntry | undefined {
 	const micro = num(value.amountMicrousd);
 	const amountUsd = num(value.amountUsd) ?? (micro !== undefined ? micro / 1_000_000 : undefined);
 	if (!id || !createdAt || amountUsd === undefined) return undefined;
-	return { id, kind: oneOf(LEDGER_KINDS, value.kind) ?? "other", amountUsd, createdAt };
+	return { id, kind: ledgerKind(value.kind), amountUsd, createdAt };
 }
 
 function parseLedgerPage(value: unknown): LedgerPage | undefined {
@@ -390,6 +397,7 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 	if (expiresAt !== undefined && typeof expiresAt !== "number") return undefined;
 	const relayUrl = str(value.relayUrl);
 	const version = str(value.version);
+	const os = str(value.os);
 	const capacity = parseCapacity(value.capacity);
 	const policy = parsePolicy(value.policy);
 	const direct = oneOf(RELAY_HOST_DIRECT, value.direct);
@@ -405,6 +413,7 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 		...(value.network === "tailnet" ? { network: value.network } : {}),
 		...(direct !== undefined ? { direct } : {}),
 		...(version !== undefined ? { version } : {}),
+		...(os !== undefined ? { os } : {}),
 		...(typeof expiresAt === "number" ? { expiresAt } : {}),
 		...(provider !== undefined ? { provider } : {}),
 		...(managed !== undefined ? { managed } : {}),
@@ -524,15 +533,6 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 					api.POST("/api/auth/organization/set-active", { ...asText, body: { organizationId } })
 				)
 			),
-		checkOrganizationSlug: async (slug) => {
-			const checked = await call(done, (api) =>
-				api.POST("/api/auth/organization/check-slug", { ...asText, body: { slug } })
-			);
-			if (checked.success) return ok("available");
-			return "code" in checked.error && checked.error.code === SLUG_TAKEN ? ok("taken") : checked;
-		},
-		createOrganization: (input) =>
-			call(parseOrganization, (api) => api.POST("/api/auth/organization/create", { ...asText, body: input })),
 		createDevice: (request, opts) =>
 			call(parseDevice, (api) =>
 				api.POST("/v1/devices", {

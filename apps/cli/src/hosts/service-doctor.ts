@@ -1,31 +1,27 @@
 import { existsSync, statSync } from "node:fs";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import type { CommandContext } from "../context";
-import { emitDoctor, type HostCheck, hostRow, hostWarning as warning, whileChecking } from "../doctor-report";
+import { emitDoctor, hostRow, whileChecking } from "../doctor-report";
 import { currentBuild } from "../update/build-info";
+import { backgroundService, thisMachine } from "./background-service";
 import type { DirectState } from "./direct-listen";
+import { failure, type HostCheck, warning } from "./doctor-check";
 import type { EnrollDeps } from "./enroll";
 import { readEnrollment } from "./enroll-store";
+import { linuxChecks } from "./linux-doctor";
 import { POLICY_META, readDirectState, readPolicy, readStatSent } from "./policy";
 import { STAT_INTERVAL_MS, STAT_MISSED_OFFLINE } from "./relay-protocol";
-import { describeService, type ServiceState, serviceStatus } from "./service";
+import { describeService, type ServiceEnv, type ServiceState } from "./service";
 import { type TailnetLookup, tailnetIp } from "./tailscale";
 import { currentUpdateRecord, policyAutoUpdate, type UpdateRecord, updatesOffHere } from "./update-record";
 import { describeUpdates } from "./update-run";
 
 /**
- * `warden host doctor` with no name, on an enrolled runner: the enrollment, the uplink (its last stat) and, on macOS,
- * the LaunchAgent (any failing = exit 1; not installed is only a warning: `enroll --no-service`), plus warnings for what takes a runner offline unseen (the Mac sleeps; no auto-login, so a
+ * `warden host doctor` with no name, on an enrolled runner: the enrollment, the uplink (its last stat) and
+ * its background service (any failing = exit 1; not installed is only a warning: `enroll --no-service`), plus warnings for what takes a runner offline unseen (the Mac sleeps; no auto-login, so a
  * restart leaves no GUI session for the LaunchAgent) and for Remote Login left on (an enrolled runner needs no
- * inbound ssh). Warnings never fail the doctor.
+ * inbound ssh). Linux and WSL2 have their own (`linux-doctor.ts`). Warnings never fail the doctor.
  */
-
-const failure = (name: string, detail: string, hint?: string): HostCheck => ({
-	name,
-	ok: false,
-	detail,
-	...(hint ? { hint } : {}),
-});
 
 const NO_SLEEP = "System Settings → Energy → Prevent automatic sleeping (or sudo pmset -a sleep 0)";
 const AUTO_LOGIN = "System Settings → Users & Groups → Automatically log in as; FileVault must be off for it";
@@ -89,7 +85,7 @@ const STAT_STALE_MS = STAT_MISSED_OFFLINE * STAT_INTERVAL_MS;
 
 /**
  * The uplink, read from when it last sent a `stat` (it stores the time after each one), however it runs: the
- * LaunchAgent, or `warden host uplink` by hand (`enroll --no-service`, any runner off macOS). Stale = fail.
+ * background service, or `warden host uplink` by hand (`enroll --no-service`). Stale = fail.
  */
 export function uplinkCheck(sentAt: number | undefined, now: number): HostCheck {
 	if (sentAt === undefined) {
@@ -129,7 +125,7 @@ export function updatesCheck(record: UpdateRecord, o: { offHere: boolean; policy
 	return stuck ? warning("updates", detail) : { name: "updates", ok: true, detail };
 }
 
-/** The LaunchAgent. Not installed is a supported setup (`enroll --no-service`, the uplink run by hand): a warning. */
+/** The background service. Not installed is a supported setup (`enroll --no-service`, the uplink run by hand): a warning. */
 function serviceCheck(state: ServiceState): HostCheck {
 	if (state.kind === "running") return { name: "service", ok: true, detail: describeService(state) };
 	if (state.kind === "not-installed") {
@@ -143,15 +139,17 @@ function serviceCheck(state: ServiceState): HostCheck {
 
 type Enrollment = ReturnType<typeof readEnrollment>;
 
-/** What keeps the runner reachable, and what takes this Mac offline unseen. */
-type LocalChecks = { runner: HostCheck[]; mac: HostCheck[] };
+/** What keeps the runner reachable, and what takes this machine offline unseen. */
+type LocalChecks = { runner: HostCheck[]; machine: HostCheck[] };
 
 async function localChecks(ctx: CommandContext, enrollment: Enrollment, deps: EnrollDeps): Promise<LocalChecks> {
 	const checks: HostCheck[] = [];
-	const mac: HostCheck[] = [];
+	const machine: HostCheck[] = [];
+	const os = ctx.os ?? process.platform;
+	const s: ServiceEnv = { env: ctx.env, exec: ctx.exec, uid: deps.uid ?? process.getuid?.() ?? 0 };
 	if (enrollment === undefined) {
 		const hint = "warden host enroll (or warden host doctor <name> for an ssh host)";
-		checks.push(failure("enrollment", `this Mac is not enrolled: ${hint}`, hint));
+		checks.push(failure("enrollment", `${thisMachine(os)} is not enrolled: ${hint}`, hint));
 	} else {
 		const problem = tokenFileProblem(enrollment.tokenFile);
 		checks.push(
@@ -171,19 +169,18 @@ async function localChecks(ctx: CommandContext, enrollment: Enrollment, deps: En
 		const updates = { offHere: updatesOffHere(store), policy: policyAutoUpdate(store.getMeta(POLICY_META)) };
 		checks.push(updatesCheck(currentUpdateRecord(store, currentBuild().version), updates));
 	}
-	if ((ctx.os ?? process.platform) === "darwin") {
-		if (enrollment !== undefined) {
-			const state = await serviceStatus({ env: ctx.env, exec: ctx.exec, uid: deps.uid ?? process.getuid?.() ?? 0 });
-			checks.push(serviceCheck(state));
-		}
+	const service = backgroundService(os, s);
+	if (enrollment !== undefined && service !== undefined) checks.push(serviceCheck(await service.status()));
+	if (os === "linux") machine.push(...(await linuxChecks(s)));
+	if (os === "darwin") {
 		const [pmset, autoLogin, disabled] = await Promise.all([
 			ctx.exec(["pmset", "-g"]),
 			ctx.exec(["defaults", "read", "/Library/Preferences/com.apple.loginwindow", "autoLoginUser"]),
 			ctx.exec(["launchctl", "print-disabled", "system"]),
 		]);
-		mac.push(sleepCheck(pmset), autoLoginCheck(autoLogin), remoteLoginCheck(disabled));
+		machine.push(sleepCheck(pmset), autoLoginCheck(autoLogin), remoteLoginCheck(disabled));
 	}
-	return { runner: checks, mac };
+	return { runner: checks, machine };
 }
 
 export async function hostLocalDoctor(
@@ -192,20 +189,21 @@ export async function hostLocalDoctor(
 	deps: EnrollDeps = {}
 ): Promise<number> {
 	const json = flags.json === true;
+	const here = thisMachine(ctx.os ?? process.platform);
 	const enrollment = readEnrollment(ctx);
-	const { runner, mac } = await whileChecking(ctx, json, "checking this runner…", (c) =>
+	const { runner, machine } = await whileChecking(ctx, json, "checking this runner…", (c) =>
 		localChecks(c, enrollment, deps)
 	);
-	const checks = [...runner, ...mac];
+	const checks = [...runner, ...machine];
 	const ok = checks.every((c) => c.ok);
 	emitDoctor(ctx, {
 		json,
 		data: { host: enrollment?.hostId ?? null, ok, checks },
 		scope: "host doctor",
-		subject: enrollment?.hostId ?? "this Mac",
+		subject: enrollment?.hostId ?? here,
 		groups: [
 			{ title: "Runner", rows: runner.map(hostRow) },
-			{ title: "This Mac", rows: mac.map(hostRow) },
+			{ title: here.replace("this", "This"), rows: machine.map(hostRow) },
 		],
 	});
 	return ok ? 0 : 1;

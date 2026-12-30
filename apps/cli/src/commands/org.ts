@@ -4,9 +4,9 @@ import { readGitFacts } from "@delacour/warden-core/git-facts";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
-import { emit, note, reportError, success, table } from "../output";
-import type { Organization } from "../remote/api.types";
-import { writeAccount } from "../remote/credentials";
+import { emit, note, reportError, success, table, warn } from "../output";
+import type { ApiError, Organization } from "../remote/api.types";
+import { DEFAULT_ACCOUNT, readAccounts, writeAccount } from "../remote/credentials";
 import {
 	type Link,
 	type LinkTarget,
@@ -17,10 +17,11 @@ import {
 	removeLink,
 	upsertLink,
 } from "../remote/links";
-import { createOrganization } from "../remote/org-create";
-import { type Authed, authedApi } from "../remote/session";
+import { createOrganizationInBrowser, createOrgPage } from "../remote/org-web";
+import { type Authed, anonApi, authedApi, NOT_LOGGED_IN } from "../remote/session";
+import { login } from "./login";
 
-type Opts = { json?: true; account?: string; path?: string; remote?: true; slug?: string };
+type Opts = { json?: true; account?: string; path?: string; remote?: true; browser?: boolean };
 
 const SCOPE = "org";
 
@@ -107,38 +108,98 @@ async function use(ctx: CommandContext, target: string, opts: Opts): Promise<num
 	return 0;
 }
 
-/**
- * `warden org create [name]`: create an organization (asks name + slug at a terminal). A saved account with no
- * organization yet takes it as its own; one that has one keeps it.
- */
-async function create(ctx: CommandContext, name: string | undefined, opts: Opts): Promise<number> {
-	const authed = authedApi(ctx, pinFor(opts));
-	if (!authed.success) return fail(ctx, authed.error);
-	const result = await createOrganization(ctx, authed.data.api, {
-		...(name !== undefined ? { name } : {}),
-		...(opts.slug !== undefined ? { slug: opts.slug } : {}),
-	});
-	if (result.kind === "cancelled") {
-		ctx.ui.cancelled("Aborted.");
-		return 1;
-	}
-	if (result.kind === "failed") return fail(ctx, result.message);
-	const org = result.organization;
-	const account = authed.data.source === "saved" ? authed.data.account : undefined;
-	let saved = false;
-	if (authed.data.source === "saved" && authed.data.credentials.organizationId === undefined) {
-		const written = writeAccount(ctx.env, authed.data.account, { ...authed.data.credentials, organizationId: org.id });
+/** A failed organization list: signs in again at a terminal when the saved session ended, else says what is wrong. */
+function listFailure(ctx: CommandContext, authed: Authed, error: ApiError, opts: Opts): Promise<number> | number {
+	if (error.kind !== "unauthorized" || authed.source !== "saved") return fail(ctx, error.message);
+	const again = `warden login --account ${authed.account}`;
+	if (!ctx.ui.interactive || opts.json) return fail(ctx, `${error.message} (session expired? run ${again})`);
+	note(ctx, `the login of ${authed.account} ended: signing in again`);
+	return login(ctx, { account: authed.account, apiUrl: authed.apiUrl, requireOrg: true, ...browserOpt(opts) });
+}
+
+const browserOpt = (opts: Opts) => (opts.browser === false ? { browser: false } : {});
+
+/** Make `org`, the account's first, the session's active one and the one its login is saved with. */
+async function adopt(ctx: CommandContext, authed: Authed, org: Organization, opts: Opts): Promise<number> {
+	const set = await authed.api.setActiveOrganization(org.id);
+	if (!set.success) warn(ctx, `could not make ${org.slug} the active organization: ${set.error.message}`);
+	const account = authed.source === "saved" ? authed.account : undefined;
+	if (authed.source === "saved") {
+		const written = writeAccount(ctx.env, authed.account, { ...authed.credentials, organizationId: org.id });
 		if (!written.success) return fail(ctx, written.error);
-		saved = true;
 	}
-	if (opts.json) {
-		emit(ctx, true, { organization: org, ...(account ? { account } : {}), saved }, "");
-		return 0;
-	}
-	success(ctx, `created ${org.name} (${org.slug})${saved ? ` for account ${account}` : ""}`);
-	if (account && !saved)
-		note(ctx, `account ${account} still uses its organization; warden org use ${org.slug} to switch`);
+	const doc = { organization: org, ...(account !== undefined ? { account } : {}), saved: account !== undefined };
+	if (opts.json) emit(ctx, true, doc, "");
+	else success(ctx, `using ${org.name} (${org.slug})${account !== undefined ? ` for account ${account}` : ""}`);
 	return 0;
+}
+
+/**
+ * `warden org create` with no login to use: sign in as the account named by `--account` or `WARDEN_ACCOUNT`, else
+ * `default`. Never over a saved login: that one is for another server, and the person asked for an organization.
+ */
+async function createLoggedOut(ctx: CommandContext, authError: string, opts: Opts): Promise<number> {
+	const saved = readAccounts(ctx.env);
+	if (!saved.success) return fail(ctx, saved.error);
+	const named = opts.account ?? (ctx.env.WARDEN_ACCOUNT?.trim() || undefined);
+	const account = named ?? DEFAULT_ACCOUNT;
+	const prior = saved.data?.accounts[account];
+	const missing = named !== undefined && prior === undefined;
+	if (authError !== NOT_LOGGED_IN && !missing) return fail(ctx, authError);
+	if (prior !== undefined) {
+		const why = `account ${account} is logged in to ${prior.apiUrl}, and a new login would replace it`;
+		return fail(ctx, `${why}; pass another name: warden org create --account <name>`);
+	}
+	if (!ctx.ui.interactive || opts.json) {
+		return fail(
+			ctx,
+			missing ? `account ${account} is not logged in; run warden login --account ${account}` : authError
+		);
+	}
+	note(ctx, "not logged in: sign in in the browser, create the organization there, then approve this login");
+	return login(ctx, { account, requireOrg: true, ...browserOpt(opts) });
+}
+
+/**
+ * `warden org create`: send a person to the web app, the only place that creates an organization, and take the new one
+ * for the account. Not signed in = a login, which gets them one too: the web app asks for an organization before it
+ * approves a login. The web app creates a person's first organization only, so an account that has one is told so.
+ */
+async function create(ctx: CommandContext, opts: Opts): Promise<number> {
+	const authed = authedApi(ctx, pinFor(opts));
+	if (!authed.success) return createLoggedOut(ctx, authed.error, opts);
+	const orgs = await authed.data.api.listOrganizations();
+	if (!orgs.success) return listFailure(ctx, authed.data, orgs.error, opts);
+	const [first] = orgs.data;
+	if (first === undefined) return createFirst(ctx, authed.data, opts);
+	if (orgs.data.length === 1 && !savedWith(authed.data, first)) return adopt(ctx, authed.data, first, opts);
+	const names = orgs.data.map((o) => o.slug).join(", ");
+	return fail(ctx, `already in ${names}: the web app only creates your first organization (warden org use <org>)`);
+}
+
+/** Whether `org` is already the one this login is saved with. A `WARDEN_TOKEN` is saved nowhere, so never. */
+function savedWith(authed: Authed, org: Organization): boolean {
+	return authed.source === "saved" && authed.credentials.organizationId === org.id;
+}
+
+/** Signed in, in no organization: open the create page and wait. Without a person there, say where the page is. */
+async function createFirst(ctx: CommandContext, authed: Authed, opts: Opts): Promise<number> {
+	const { api, apiUrl } = authed;
+	const code = await anonApi(ctx, apiUrl).deviceCode();
+	if (!code.success) return fail(ctx, `${apiUrl}: ${code.error.message}`);
+	const page = createOrgPage(code.data.verificationUri);
+	if (page === undefined) return fail(ctx, "create it in the web app, then run warden org create again");
+	const email = authed.source === "saved" ? authed.credentials.user.email : undefined;
+	if (!ctx.ui.interactive || opts.json) {
+		const who = email === undefined ? "" : ` signed in as ${email}`;
+		return fail(ctx, `a person creates it at ${page}${who}; then run warden org create again`);
+	}
+	const result = await createOrganizationInBrowser(ctx, api, {
+		page,
+		...(email !== undefined ? { email } : {}),
+		...browserOpt(opts),
+	});
+	return result.kind === "created" ? adopt(ctx, authed, result.organization, opts) : fail(ctx, result.message);
 }
 
 /** `warden org link [org]`: bind a directory (or git remote) to an account + org. */
@@ -225,12 +286,11 @@ export const orgCommand = defineCommand({
 			.action(async (target, opts) => done(await use(ctx, target, opts)));
 		cmd
 			.command("create")
-			.description("create an organization (asks name and slug when omitted at a terminal)")
-			.argument("[name]", "organization name; the slug is made from it")
-			.option("--slug <slug>", "slug instead of the one made from the name (must be free)")
+			.description("create your organization in the browser, signing in first if needed, and use it")
+			.option("--no-browser", "print the page instead of opening it")
 			.option("--account <name>", accountHelp)
 			.option("--json", "machine-readable output")
-			.action(async (name, opts) => done(await create(ctx, name, opts)));
+			.action(async (opts) => done(await create(ctx, opts)));
 		cmd
 			.command("link")
 			.description("bill remote devices claimed in this directory (or repo remote) to an organization")

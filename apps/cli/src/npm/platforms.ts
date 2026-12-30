@@ -17,6 +17,11 @@ function isReleaseTarget(value: string): value is ReleaseTarget {
 /** `process.platform` + `process.arch` → release target, e.g. `darwin` + `arm64` → `darwin-arm64`. */
 export function releaseTarget(platform: string, arch: string): Result<ReleaseTarget> {
 	const target = `${platform}-${arch}`;
+	if (platform === "win32") {
+		return err(
+			`no warden build for ${target}: on Windows, install and run warden inside WSL2 (supported: ${RELEASE_TARGETS.join(", ")})`
+		);
+	}
 	return isReleaseTarget(target)
 		? ok(target)
 		: err(`no warden build for ${target} (supported: ${RELEASE_TARGETS.join(", ")})`);

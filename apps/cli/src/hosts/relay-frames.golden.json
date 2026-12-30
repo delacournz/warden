@@ -381,6 +381,16 @@
 			}
 		},
 		{
+			"name": "direct-deny.message",
+			"direction": "relay->host",
+			"json": {
+				"t": "direct-deny",
+				"id": 7,
+				"code": "RELAY",
+				"message": "Self-hosted runners need a Pro or Team plan. Upgrade at https://app.warden.co.nz/billing, then try again."
+			}
+		},
+		{
 			"name": "direct-end",
 			"direction": "relay->host",
 			"json": {

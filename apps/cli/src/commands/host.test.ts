@@ -341,6 +341,17 @@ describe("warden host doctor", () => {
 		}
 	});
 
+	test("a host that is not a Mac has no simctl to warn about", async () => {
+		const { stdout } = toolReport("warn", "ok", "ok");
+		const linux = JSON.stringify({ os: "linux", ...JSON.parse(stdout) });
+		const { ctx, code } = await toolDoctor({ exitCode: 0, stdout: linux });
+		expect(code).toBe(0);
+		expect(checkNamed(ctx, "ios")).toMatchObject({ ok: true, detail: "not a Mac: Android emulators only" });
+		expect(checkNamed(ctx, "ios")?.warning).toBeUndefined();
+		const mac = await toolDoctor({ exitCode: 0, stdout: JSON.stringify({ os: "darwin", ...JSON.parse(stdout) }) });
+		expect(checkNamed(mac.ctx, "ios")?.warning).toBe(true);
+	});
+
 	test("missing tools print warn lines in text mode", async () => {
 		const { ctx, code } = await toolDoctor(toolReport("ok", "warn", "ok"), ["doctor", "mac"]);
 		expect(code).toBe(0);

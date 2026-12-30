@@ -1,5 +1,6 @@
 import type { CommandContext } from "./context";
 import { sanitizeLine, stripAnsi } from "./dev-tui/ansi";
+import type { HostCheck } from "./hosts/doctor-check";
 import { emit, heading, plural } from "./output";
 import { withSpinner } from "./spinner-context";
 import { SYMBOLS, type Ui } from "./ui";
@@ -16,20 +17,6 @@ export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
 
 /** `hint` is what to do about it. When `detail` already says it, it is shown once. */
 export type DoctorRow = { name?: string; status: DoctorStatus; detail: string; hint?: string };
-
-/**
- * A check of either `host doctor`, as its `--json` prints it. `warning`: passed, but worth a look (never fails the
- * doctor). `hint`: what to do about it; `detail` says it too.
- */
-export type HostCheck = { name: string; ok: boolean; detail: string; warning?: true; hint?: string };
-
-export const hostWarning = (name: string, detail: string, hint?: string): HostCheck => ({
-	name,
-	ok: true,
-	warning: true,
-	detail,
-	...(hint ? { hint } : {}),
-});
 
 export function hostRow({ ok, warning, ...row }: HostCheck): DoctorRow {
 	return { ...row, status: !ok ? "fail" : warning ? "warn" : "ok" };

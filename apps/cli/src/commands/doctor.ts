@@ -397,7 +397,7 @@ async function doctor(
 	const ok = checks.every((c) => c.status !== "fail");
 	emitDoctor(ctx, {
 		json: opts.json,
-		data: { ok, checks, ...(fetched ? { helperFetch: fetched } : {}) },
+		data: { ok, os: ctx.os ?? process.platform, checks, ...(fetched ? { helperFetch: fetched } : {}) },
 		scope: "doctor",
 		groups: groupChecks(checks),
 	});
