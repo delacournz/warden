@@ -117,7 +117,7 @@ async function releaseElsewhere(ctx: CommandContext, leases: readonly Lease[], s
 		: { stopped: [], notes: [], stopReasons: {} };
 	const host = leases.some((l) => l.resource.kind === "host-device")
 		? await (await import("../hosts/claim")).releaseHostLeases(ctx, leases, { shutdown })
-		: { released: [], notes: [], failed: [], shutdown: [], hostNotes: [] };
+		: { released: [], notes: [], failed: [], shutdown: [], deleted: [], hostNotes: [] };
 	return { remote, host };
 }
 

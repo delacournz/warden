@@ -50,7 +50,7 @@ export function leaseAliveBeat(ctx: CommandContext, lease: ViewLease): boolean {
 }
 
 /**
- * Whether closing the view (window, Ctrl-C) releases `lease`: only the caller's own lease, and not with `--keep`. A
+ * Whether a view that ends with no answer from the close prompt (Ctrl-C, the screenshot page) releases `lease`: only the caller's own lease, and not with `--keep`. A
  * host lease is released by default; a lease on this Mac only with `release` (`--release`). Another terminal's lease
  * viewed by id is always kept.
  */
@@ -61,7 +61,7 @@ export function releasesOnClose(ctx: CommandContext, lease: ViewLease, keep: boo
 	return row !== undefined && sameOwner(row.owner, resolveOwner(ctx));
 }
 
-/** What a view says it does with the lease (and its device on the host) when it is closed. */
+/** What a view says it does with the lease (and its device on the host) when it ends with no close prompt (Ctrl-C). */
 export function closeHint(releaseOnClose: boolean, shutdownOnClose = false): string {
 	if (!releaseOnClose) return "the lease is kept";
 	return shutdownOnClose
@@ -71,6 +71,9 @@ export function closeHint(releaseOnClose: boolean, shutdownOnClose = false): str
 
 const REMOTE_TTL_NOTE =
 	"it ends there within its remote TTL (WARDEN_REMOTE_TTL, default 90 s) without this laptop's heartbeat";
+
+/** Added to "shut down <device>" when the shutdown also deleted the sim. */
+export const DELETED_NOTE = " and deleted it (ephemeral)";
 
 /**
  * Release a viewed host lease the way `warden release` does, here first and then on the host (`release <remote id>`
@@ -96,7 +99,8 @@ export async function releaseViewedLease(
 		const released = `released ${lease.id} here and ${remoteLeaseId} on ${host}`;
 		if (opts.shutdown !== true) return released;
 		// the host's own `release --shutdown` decides (only a device warden created or this lease booted), and says why not
-		if (remote.shutdown.length > 0) return `${released}; shut down ${lease.resource.name}`;
+		if (remote.shutdown.length > 0)
+			return `${released}; shut down ${lease.resource.name}${remote.deleted.length > 0 ? DELETED_NOTE : ""}`;
 		const why = remote.hostNotes.length > 0 ? remote.hostNotes.join("; ") : "nothing to shut down";
 		return `${released}; ${lease.resource.name} left running (${why})`;
 	}

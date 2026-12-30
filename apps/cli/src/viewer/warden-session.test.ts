@@ -120,6 +120,25 @@ describe("runWardenSession", () => {
 		expect(t.stream.state.closed).toBe(true);
 	});
 
+	test("the close prompt's answer comes back with the close; a viewer without the prompt gives none", async () => {
+		for (const [release, choice] of [
+			[true, "shutdown"],
+			[false, "keep"],
+			[undefined, undefined],
+		] as const) {
+			const t = setup();
+			const run = runWardenSession(t.ctx, t.input);
+			await tick();
+			if (release !== undefined) t.viewer.say({ event: "close", release });
+			t.viewer.say({ event: "closed", reason: "window" });
+			t.viewer.exit(0);
+			const result = await run;
+			expect(result.kind).toBe("closed");
+			if (result.kind === "closed") expect(result.choice).toBe(choice);
+			t.ctx.cleanup();
+		}
+	});
+
 	test("a viewer that crashes after connecting is viewer_failed, not a window close", async () => {
 		const t = setup();
 		const run = runWardenSession(t.ctx, t.input);

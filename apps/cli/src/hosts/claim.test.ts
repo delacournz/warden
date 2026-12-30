@@ -343,7 +343,7 @@ describe("forwarding", () => {
 		const ctx = context((remote) => {
 			if (remote[0] === "claim") return { stdout: claimed(2) };
 			if (down) return { exitCode: 255, stderr: "ssh: connect to host mac.tail: Connection refused" };
-			return { stdout: '{"released":["R1","R2"],"shutdown":["UDID-1"],"notes":["kept UDID-2"]}' };
+			return { stdout: '{"released":["R1","R2"],"shutdown":["UDID-1"],"deleted":["UDID-1"],"notes":["kept UDID-2"]}' };
 		}, remotes);
 		const leases = await claimTwo(ctx);
 		expect(await releaseHostLeases(ctx, leases, { shutdown: true })).toEqual({
@@ -351,6 +351,7 @@ describe("forwarding", () => {
 			notes: [],
 			failed: [],
 			shutdown: ["UDID-1"],
+			deleted: ["UDID-1"],
 			hostNotes: ["kept UDID-2"],
 		});
 		expect(remotes.at(-1)).toEqual(["release", "R1", "R2", "--json", "--shutdown"]);

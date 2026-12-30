@@ -28,21 +28,60 @@ type DeviceShutdown =
 	| { kind: "shutdown"; id: string; sim?: ShutDownSim }
 	| { kind: "failed"; note: string };
 
-/** Why release leaves this device as it is (a phone, a sim another warden instance owns, one already running when leased), else undefined. */
+type WardenDevices = ReadonlySet<string>;
+
+function wardenDeviceKeys(ctx: CommandContext): WardenDevices {
+	return new Set(
+		ctx
+			.store()
+			.listDevices()
+			.map((d) => `${d.platform}:${d.id}`)
+	);
+}
+
+/**
+ * Why Shut down would leave this lease's device on (a phone, a sim another warden instance owns, one already running
+ * when leased), else undefined. Only the machine the device is on can answer.
+ */
+export function keepRunningReason(
+	ctx: CommandContext,
+	lease: Lease,
+	wardenDevices: WardenDevices = wardenDeviceKeys(ctx)
+): string | undefined {
+	const r = lease.resource;
+	if (r.kind !== "device") return undefined;
+	if (r.physical) return "physical device: never shut down";
+	if (lease.endedByReboot) return "this machine restarted since it was leased";
+	const marker = r.platform === "ios" ? simMarkerBlock(ctx, r.id) : undefined;
+	if (marker !== undefined) return marker;
+	return shouldShutdown(lease, wardenDevices, ownedElsewhere(ctx)) ? undefined : "it was already running when leased";
+}
+
+/**
+ * Whether shutting this lease's device down also deletes it: an ephemeral sim, with its apps and logins. Only for a
+ * device {@link keepRunningReason} lets go down.
+ */
+export function deletedOnShutdown(ctx: CommandContext, lease: Lease): boolean {
+	const r = lease.resource;
+	if (r.kind !== "device" || r.platform !== "ios" || !ephemeralEnabled(ctx.env)) return false;
+	return deleteAfterShutdown(
+		ctx
+			.store()
+			.listDevices("ios")
+			.find((d) => d.id === r.id)
+	);
+}
+
+/** {@link keepRunningReason} as release's note. */
 function keepRunningNote(
 	ctx: CommandContext,
 	lease: Lease,
 	r: DeviceResource,
-	wardenDevices: ReadonlySet<string>
+	wardenDevices: WardenDevices
 ): string | undefined {
-	if (r.physical) return `left ${r.name} (${r.id}) alone: physical device: never shut down`;
-	if (lease.endedByReboot) return `left ${r.name} (${r.id}) alone: this machine restarted since it was leased`;
-	const marker = r.platform === "ios" ? simMarkerBlock(ctx, r.id) : undefined;
-	if (marker !== undefined) return `left ${r.name} (${r.id}) running: ${marker}`;
-	if (!shouldShutdown(lease, wardenDevices, ownedElsewhere(ctx))) {
-		return `left ${r.name} (${r.id}) running: it was already running when leased`;
-	}
-	return undefined;
+	const reason = keepRunningReason(ctx, lease, wardenDevices);
+	const how = r.physical || lease.endedByReboot ? "alone" : "running";
+	return reason === undefined ? undefined : `left ${r.name} (${r.id}) ${how}: ${reason}`;
 }
 
 /**
@@ -61,12 +100,7 @@ export async function shutdownReleasedDevices(
 	owner: Owner,
 	guard?: ShutdownGuard
 ): Promise<ShutdownOutcome> {
-	const wardenDevices = new Set(
-		ctx
-			.store()
-			.listDevices()
-			.map((d) => `${d.platform}:${d.id}`)
-	);
+	const wardenDevices = wardenDeviceKeys(ctx);
 	const undoNotes: string[] = [];
 	const one = async (lease: Lease): Promise<DeviceShutdown> => {
 		const r = lease.resource;

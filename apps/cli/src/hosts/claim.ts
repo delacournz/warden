@@ -588,11 +588,13 @@ export type HostRelease = {
 	failed: Array<{ host: string; error: string }>;
 	/** with `shutdown`: the devices the hosts shut down (as their `release --json` lists them) */
 	shutdown: string[];
+	/** those of `shutdown` the hosts then deleted (ephemeral sims) */
+	deleted: string[];
 	/** the hosts' own notes (e.g. why a device was left running) */
 	hostNotes: string[];
 };
 
-type HostAnswer = Pick<HostRelease, "released" | "shutdown" | "hostNotes"> & {
+type HostAnswer = Pick<HostRelease, "released" | "shutdown" | "deleted" | "hostNotes"> & {
 	/** the leases that are over there: released, or not known to it any more */
 	ended: HostDeviceResource[];
 	/** why the others are not */
@@ -609,7 +611,7 @@ async function releaseOn(
 	const host = lookupHost(ctx, name);
 	const args = ["release", ...group.map((r) => r.remoteLeaseId), "--json", ...(shutdown ? ["--shutdown"] : [])];
 	const ran = host.success ? await wardenJson(ctx, host.data, args, { timeoutMs: 60_000 }) : host;
-	if (!ran.success) return { released: [], shutdown: [], hostNotes: [], ended: [], error: ran.error };
+	if (!ran.success) return { released: [], shutdown: [], deleted: [], hostNotes: [], ended: [], error: ran.error };
 	const { json, exitCode } = ran.data;
 	const released = stringList(json, "released");
 	const named = new Set([...released, ...stringList(json, "unknown")]);
@@ -617,6 +619,7 @@ async function releaseOn(
 	return {
 		released,
 		shutdown: stringList(json, "shutdown"),
+		deleted: stringList(json, "deleted"),
 		hostNotes: stringList(json, "notes"),
 		ended,
 		...(ended.length < group.length
@@ -639,6 +642,7 @@ export async function releaseHostLeases(
 	const notes: string[] = [];
 	const failed: HostRelease["failed"] = [];
 	const shutdown: string[] = [];
+	const deleted: string[] = [];
 	const hostNotes: string[] = [];
 	const store = ctx.store();
 	const down = opts.shutdown === true;
@@ -654,9 +658,10 @@ export async function releaseHostLeases(
 		}
 		released.push(...answer.released);
 		shutdown.push(...answer.shutdown);
+		deleted.push(...answer.deleted);
 		hostNotes.push(...answer.hostNotes);
 	}
-	return { released, notes, failed, shutdown, hostNotes };
+	return { released, notes, failed, shutdown, deleted, hostNotes };
 }
 
 /**

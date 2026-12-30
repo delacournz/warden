@@ -163,7 +163,7 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 			<div className="min-h-0 flex-1" style={{ padding: screenPadding() }}>
 				<div className="flex h-full w-full items-center justify-center" style={SCREEN_AREA_STYLE}>
 					<InteractionLayer
-						enabled={canDrive}
+						enabled={canDrive && !session.closing}
 						deviceSize={deviceSize}
 						orientation={orientation}
 						actions={actions}

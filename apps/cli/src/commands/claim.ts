@@ -450,7 +450,8 @@ async function abandonHostClaim(ctx: CommandContext, host: string, leases: reado
 /**
  * `claim --host <name|auto|cloud>`: the host's warden claims (allocation, boot and capacity are the host's), each device it
  * leased is a local `host-device` lease, and a keepalive renews the host's short leases while the local ones live.
- * With `--view`, the device then opens in the viewer (`warden view`) and closing it releases the lease, here and there.
+ * With `--view`, the device then opens in the viewer (`warden view`), whose close prompt keeps the device or shuts it down and
+ * releases the lease, here and there; Ctrl-C releases it.
  * `hosted`: nothing was claimed or reported, and the claim is a hosted simulator's now (`HostRoute` `toHosted`).
  */
 async function claimHostCommand(
@@ -589,7 +590,7 @@ export function createClaimCommand(deps: ClaimDeps = {}) {
 				)
 				.option(
 					"--view",
-					"with --remote or --host (or ios off macOS): open the device in the warden viewer and stay until it closes (closing releases it)"
+					"with --remote or --host (or ios off macOS): open the device in the warden viewer and stay until it closes (closing asks to keep it running or shut it down)"
 				)
 				.option(
 					"--host <name>",
