@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { processAlive } from "@delacour/warden-core/liveness";
+import { type PidAlive, processAlive } from "@delacour/warden-core/liveness";
 import { wardenHome } from "@delacour/warden-core/store";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { fsSafeId } from "../agent-ui/paths";
+import { mayBeRecorded, type ProcessCommand, processCommand } from "../agent-ui/process-identity";
 import type { CommandContext } from "../context";
 
 /** How many live views one device serves at once, each with its own encoder and publisher. */
@@ -14,9 +15,13 @@ export function viewersDir(ctx: Pick<CommandContext, "env">, udid: string): stri
 	return join(wardenHome(ctx.env), "viewers", fsSafeId(udid));
 }
 
-export type ViewerProcess = { pid: number; alive: (pid: number) => boolean };
+/** This viewer's pid, and how the others' are checked (without `command`, liveness alone decides). */
+export type ViewerProcess = { pid: number; alive: PidAlive; command?: ProcessCommand | undefined };
 
-const thisProcess: ViewerProcess = { pid: process.pid, alive: processAlive };
+/** What a viewer's command line carries: how its recorded pid is told from one another program now has. */
+const VIEWER_MARKS = ["__device-stream"] as const;
+
+const thisProcess: ViewerProcess = { pid: process.pid, alive: processAlive, command: processCommand };
 
 function drop(file: string): void {
 	try {
@@ -26,12 +31,13 @@ function drop(file: string): void {
 	}
 }
 
-/** How many live viewers the device has besides `viewer`. A place whose process is gone (killed) is dropped here. */
+/** How many live viewers the device has besides `viewer`. A place whose process is gone (killed), or
+ * whose pid another program now has, is dropped here. */
 export function otherViewers(dir: string, viewer: ViewerProcess = thisProcess): number {
 	if (!existsSync(dir)) return 0;
 	return readdirSync(dir).filter((name) => {
 		if (name === String(viewer.pid)) return false;
-		if (viewer.alive(Number(name))) return true;
+		if (mayBeRecorded({ pidAlive: viewer.alive, command: viewer.command }, Number(name), VIEWER_MARKS)) return true;
 		drop(join(dir, name));
 		return false;
 	}).length;

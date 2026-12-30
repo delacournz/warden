@@ -640,7 +640,8 @@ function staleReason(
 	if (record === undefined) return undefined;
 	const lease = currentLease(host.store(), kind, udid);
 	if (lease !== undefined && record.lease === lease.id) return undefined;
-	if (otherViewers(viewersDir(host, udid), { pid: deps.pid, alive: deps.pidAlive }) > 0) return undefined;
+	const self = { pid: deps.pid, alive: deps.pidAlive, command: deps.command };
+	if (otherViewers(viewersDir(host, udid), self) > 0) return undefined;
 	if (record.env !== undefined && record.env !== kind.envKey(host.env)) {
 		return "the helper's environment changed";
 	}

@@ -38,6 +38,20 @@ describe("joinViewers", () => {
 		expect(existsSync(join(dir, "102"))).toBe(false);
 	});
 
+	test("a pid another program now has does not keep a dead viewer's place", () => {
+		const dir = freshDir();
+		for (let i = 0; i < MAX_VIEWERS; i++) joinViewers(dir, { pid: 100 + i, alive });
+		const command = (pid: number) => (pid === 102 ? "/usr/bin/vim notes" : "warden __device-stream --lease L");
+		expect(joinViewers(dir, { pid: 200, alive, command }).success).toBe(true);
+		expect(existsSync(join(dir, "102"))).toBe(false);
+	});
+
+	test("a viewer whose command line cannot be read keeps its place", () => {
+		const dir = freshDir();
+		for (let i = 0; i < MAX_VIEWERS; i++) joinViewers(dir, { pid: 100 + i, alive });
+		expect(joinViewers(dir, { pid: 200, alive, command: () => undefined }).success).toBe(false);
+	});
+
 	test("leaving twice is harmless", () => {
 		const joined = joinViewers(freshDir(), { pid: 100, alive });
 		if (!joined.success) throw new Error("refused");
