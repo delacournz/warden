@@ -683,8 +683,30 @@ describe("warden host service", () => {
 		expect(calls).toContainEqual(["launchctl", "bootout", "gui/501/nz.co.warden.host-uplink"]);
 	});
 
-	test("start when not enrolled points at enroll", async () => {
-		const ctx = context(["service", "start"]);
+	test("restart is start: a loaded agent is booted out and loaded again", async () => {
+		const ctx = context(["enroll", "--api", API, "--no-service"], { stdin: CODE });
+		expect(await run(ctx)).toBe(0);
+
+		const calls: string[][] = [];
+		let loaded = true;
+		ctx.exec = async (cmd) => {
+			calls.push([...cmd]);
+			const verb = cmd[1];
+			if (verb === "bootstrap" && loaded) return { exitCode: 5, stdout: "", stderr: "Bootstrap failed: 5" };
+			if (verb === "bootstrap") loaded = true;
+			if (verb === "bootout") loaded = false;
+			return { exitCode: 0, stdout: verb === "print" ? "\tstate = running\n\tpid = 6\n" : "", stderr: "" };
+		};
+		ctx.argv.splice(0, ctx.argv.length, "service", "restart", "--json");
+		ctx.stdout.length = 0;
+		expect(await run(ctx)).toBe(0);
+		expect(JSON.parse(ctx.stdout.join(""))).toMatchObject({ state: { kind: "running", pid: 6 } });
+		const verbs = calls.filter((c) => c[0] === "launchctl").map((c) => c[1]);
+		expect(verbs).toEqual(["bootstrap", "print", "bootout", "bootstrap", "print"]);
+	});
+
+	test.each(["start", "restart"])("%s when not enrolled points at enroll", async (action) => {
+		const ctx = context(["service", action]);
 		expect(await run(ctx)).toBe(1);
 		expect(printed(ctx)).toContain("warden host enroll");
 	});
@@ -696,6 +718,7 @@ describe("never reachable through the forced command", () => {
 		"warden host enroll --token-file /tmp/x --json",
 		"warden host unenroll --json",
 		"warden host service start --json",
+		"warden host service restart --json",
 		"warden host service stop --json",
 		"warden host service status --json",
 		"warden host doctor --json",

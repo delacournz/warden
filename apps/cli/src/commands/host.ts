@@ -806,14 +806,15 @@ export function createHostCommand(deps: HostDeps = {}) {
 			const svc = cmd.command("service").description("on the runner Mac: the uplink LaunchAgent");
 			for (const [action, about] of [
 				["status", "show whether the uplink LaunchAgent is installed and running (exit 1 when not running)"],
-				["start", "install (from the enrollment) and start the uplink LaunchAgent"],
+				["start", "install (from the enrollment) and start the uplink LaunchAgent; already running = restart it"],
 				["stop", "stop the uplink LaunchAgent until the next login or service start"],
 			] as const) {
-				svc
+				const sub = svc
 					.command(action)
 					.description(about)
 					.option("--json", "machine-readable output")
 					.action(async (opts) => done(await service(ctx, deps, action, opts)));
+				if (action === "start") sub.alias("restart");
 			}
 			cmd
 				.command("auto-update")

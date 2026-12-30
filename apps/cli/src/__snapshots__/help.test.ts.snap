@@ -2329,7 +2329,8 @@ Options:
 Commands:
   status          show whether the uplink LaunchAgent is installed and running
                   (exit 1 when not running)
-  start           install (from the enrollment) and start the uplink LaunchAgent
+  start|restart   install (from the enrollment) and start the uplink
+                  LaunchAgent; already running = restart it
   stop            stop the uplink LaunchAgent until the next login or service
                   start
   help [command]  display help for command
@@ -2345,9 +2346,10 @@ Options:
   -h, --help  display help for command
 
 $ warden host service start --help
-Usage: warden host service start [options]
+Usage: warden host service start|restart [options]
 
-install (from the enrollment) and start the uplink LaunchAgent
+install (from the enrollment) and start the uplink LaunchAgent; already running
+= restart it
 
 Options:
   --json      machine-readable output
@@ -5139,6 +5141,17 @@ Options:
   -h, --help            display help for command"
 `;
 
+exports[`help output warden __far-release --help (and nested subcommands) 1`] = `
+"$ warden __far-release --help
+Usage: warden __far-release [options]
+
+release expired leases on hosts and hosted devices there, in the background
+after a claim (internal)
+
+Options:
+  -h, --help  display help for command"
+`;
+
 exports[`help output warden __host-keepalive --help (and nested subcommands) 1`] = `
 "$ warden __host-keepalive --help
 Usage: warden __host-keepalive [options]
@@ -5962,15 +5975,4 @@ exports[`help output unknown command suggests the closest registered one 1`] = `
 "error: unknown command 'claime'
 (Did you mean claim?)
 (add --help for usage)"
-`;
-
-exports[`help output warden __far-release --help (and nested subcommands) 1`] = `
-"$ warden __far-release --help
-Usage: warden __far-release [options]
-
-release expired leases on hosts and hosted devices there, in the background
-after a claim (internal)
-
-Options:
-  -h, --help  display help for command"
 `;
