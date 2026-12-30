@@ -41,6 +41,12 @@ export const DIRECT_CAP = "direct";
  */
 export const UPDATE_CAP = "update";
 
+/**
+ * A runner that answers "how are you now" lists this in `hello.caps`. The relay sends `check-now` only to such a host,
+ * which measures afresh, sends what it found (`stat`, and `direct-ready` when it changed) and then `checked`.
+ */
+export const CHECK_CAP = "check";
+
 /** Limits both ends hold to. Exported only: later phases enforce them. */
 export const RELAY_LIMITS = {
 	/** largest frame, text or binary, in bytes (1 MiB) */
@@ -161,6 +167,11 @@ export type UpdateStateFrame = {
 	reason: UpdateReason | null;
 };
 
+/** relay → host: measure and report now, not at the next beat. `id` is the relay's own number for the question. */
+export type CheckNow = { t: "check-now"; id: number };
+/** host → relay: everything the `check-now` with this `id` asked for has been sent */
+export type Checked = { t: "checked"; id: number };
+
 /** host → relay: where laptops reach this host on its tailnet; null = Tailscale is down */
 export type DirectReady = { t: "direct-ready"; addr: string | null };
 /** host → relay: may the laptop holding `ticket` run `word` (the command's first word)? `ticket` is a secret */
@@ -239,7 +250,10 @@ export type RelayControl =
 	| RelayDirect
 	/** on the uplink of a host with the `update` cap */
 	| UpdateNow
-	| UpdateStateFrame;
+	| UpdateStateFrame
+	/** on the uplink of a host with the `check` cap */
+	| CheckNow
+	| Checked;
 
 const TAILNET_ADDR = /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):([1-9]\d{0,4})$/;
 const DIRECT_TICKET = /^wdt_[A-Za-z0-9_-]{43}$/;
@@ -628,6 +642,10 @@ export function decodeControl(text: string): RelayControl | undefined {
 	if (t === "error") return decodeError(o);
 	if (t === "update-now") return { t };
 	if (t === "update-state") return decodeUpdateState(o);
+	if (t === "check-now" || t === "checked") {
+		const id = count(o, "id");
+		return id === undefined ? undefined : { t, id };
+	}
 	if (typeof t === "string" && t.startsWith("direct-")) return decodeDirect(t, o);
 	const ch = channel(o);
 	if (ch === undefined) return undefined;
@@ -708,6 +726,10 @@ function wireShape(frame: RelayControl): RelayControl {
 			return { t: "update-now" };
 		case "update-state":
 			return { t: "update-state", state: frame.state, latest: frame.latest, reason: frame.reason };
+		case "check-now":
+			return { t: "check-now", id: frame.id };
+		case "checked":
+			return { t: "checked", id: frame.id };
 		case "direct-ready":
 			return { t: "direct-ready", addr: frame.addr };
 		case "direct-check":

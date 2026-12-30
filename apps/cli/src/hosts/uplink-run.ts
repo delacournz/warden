@@ -52,7 +52,13 @@ export function uplinkTarget(ctx: CommandContext, flags: UplinkFlags): Result<Up
  * `warden capacity` / `warden queue` figures as relay claims see them (`relayChannelEnv`).
  */
 export function statSource(ctx: CommandContext): () => Promise<RelayStat> {
-	const measurer = createMeasurer({ exec: ctx.exec, platform: process.platform, totalMem: totalmem(), cpus });
+	const measurer = createMeasurer({
+		exec: ctx.exec,
+		platform: process.platform,
+		totalMem: totalmem(),
+		cpus,
+		now: ctx.now,
+	});
 	const owner = resolveOwner(ctx);
 	const relayCtx: CommandContext = { ...ctx, env: relayChannelEnv(ctx.env) };
 	return async () => {

@@ -3,6 +3,7 @@ import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
 import type { AutoUpdater, UpdateLink } from "./auto-update";
 import { SEND_MAX_BYTES } from "./relay-flow";
 import {
+	CHECK_CAP,
 	decodeControl,
 	decodeData,
 	encodeControl,
@@ -256,7 +257,7 @@ describe("hello", () => {
 			version: "1.2.3",
 			os: "darwin",
 			arch: "arm64",
-			caps: [...HOST_CAPS],
+			caps: [...HOST_CAPS, CHECK_CAP],
 		});
 	});
 
@@ -314,6 +315,58 @@ describe("stat loop", () => {
 		expect(h.closedBy()).toBeUndefined();
 		await h.clock.fireNext();
 		expect(h.controls().filter((c) => c?.t === "stat")).toHaveLength(1);
+	});
+});
+
+describe("check-now", () => {
+	const types = (h: Harness) => h.controls().map((c) => c?.t);
+
+	test("a fresh stat, then checked with the same id; the beat keeps its own time", async () => {
+		const h = harness();
+		h.open();
+		await flush();
+		h.control({ t: "check-now", id: 7 });
+		await flush();
+		expect(types(h)).toEqual(["hello", "stat", "stat", "checked"]);
+		expect(h.controls().at(-1)).toEqual({ t: "checked", id: 7 });
+		expect(h.clock.pending().map((t) => t.ms)).toEqual([15_000]);
+	});
+
+	test("one that arrives while another runs shares its measurement and is still answered", async () => {
+		const reading = Promise.withResolvers<RelayStat>();
+		let reads = 0;
+		const h = harness({
+			stat: async () => {
+				reads += 1;
+				return reads === 1 ? fakeStat() : reading.promise;
+			},
+		});
+		h.open();
+		await flush();
+		h.control({ t: "check-now", id: 1 });
+		h.control({ t: "check-now", id: 2 });
+		await flush();
+		expect(types(h)).not.toContain("checked");
+		reading.resolve(fakeStat());
+		await flush();
+		expect(reads).toBe(2);
+		expect(h.controls().slice(-2)).toEqual([
+			{ t: "checked", id: 1 },
+			{ t: "checked", id: 2 },
+		]);
+	});
+
+	test("answered even when the figures cannot be read", async () => {
+		const h = harness({
+			stat: async () => {
+				throw new Error("boom");
+			},
+		});
+		h.open();
+		await flush();
+		h.control({ t: "check-now", id: 4 });
+		await flush();
+		expect(types(h)).toEqual(["hello", "checked"]);
 	});
 });
 

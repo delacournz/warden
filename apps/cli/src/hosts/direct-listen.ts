@@ -79,6 +79,8 @@ export type Direct = {
 	start: () => void;
 	policy: (policy: RelayPolicy) => void;
 	frame: (frame: RelayDirect) => void;
+	/** look the address up now, not at the next poll; resolves once the door and the relay have what it found */
+	check: () => Promise<void>;
 	/** the uplink is gone: every dial ends and the door closes */
 	close: () => void;
 };
@@ -122,6 +124,7 @@ export function createDirect(o: DirectDeps): Direct {
 	let reported: string | null | undefined;
 	let state: DirectState | undefined;
 	let cancelPoll = () => {};
+	let looking: Promise<void> | undefined;
 	const checks = { since: 0, total: 0, byPeer: new Map<string, number>() };
 
 	const tell = (dial: Dial, frame: RelayControl) => {
@@ -373,18 +376,29 @@ export function createDirect(o: DirectDeps): Direct {
 		noteState(refused);
 		report(ip === null || refused ? null : `${ip}:${o.port}`);
 	};
-	const poll = async () => {
+	/** What the lookup finds, acted on. One at a time: a check that comes during a poll takes that poll's answer. */
+	const look = (): Promise<void> => {
+		looking ??= lookOnce().finally(() => {
+			looking = undefined;
+		});
+		return looking;
+	};
+	const lookOnce = async () => {
 		const found = await o.lookup().catch((): TailnetLookup => ({ kind: "unknown" }));
 		if (closed) return;
 		if (found.kind === "up") ip = found.ip;
 		else if (found.kind !== "unknown") ip = null;
 		else ip ??= null;
 		apply();
-		cancelPoll = o.schedule(() => void poll(), POLL_MS);
+	};
+	const poll = async () => {
+		await look();
+		if (!closed) cancelPoll = o.schedule(() => void poll(), POLL_MS);
 	};
 
 	return {
 		start: () => void poll(),
+		check: look,
 		policy: (policy) => {
 			network = policy.network ?? "any";
 			apply();

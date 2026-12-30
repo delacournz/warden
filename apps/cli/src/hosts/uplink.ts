@@ -4,6 +4,7 @@ import { type Channel, type ChannelSpawn, createChannelTable } from "./channels"
 import { createDirect, type DirectOptions } from "./direct-listen";
 import { pacer, type Sleep } from "./relay-flow";
 import {
+	CHECK_CAP,
 	DIRECT_CAP,
 	decodeControl,
 	decodeData,
@@ -182,9 +183,7 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		? createDirect({ ...o.direct, table, control, schedule, ...(o.log ? { log: o.log } : {}) })
 		: undefined;
 
-	const beat = async () => {
-		cancelStat = undefined;
-		if (!open) return;
+	const sendStat = async () => {
 		try {
 			if (o.stat) {
 				const stat = await o.stat();
@@ -195,7 +194,24 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 		} catch (e) {
 			o.log?.(`stat skipped: ${e instanceof Error ? e.message : String(e)}`);
 		}
+	};
+
+	const beat = async () => {
+		cancelStat = undefined;
+		if (!open) return;
+		await sendStat();
 		if (open) cancelStat = schedule(() => void beat(), nextStatDelayMs(random));
+	};
+
+	/** The check running now: one that arrives meanwhile gets the same answer, so asking often costs one measurement. */
+	let checking: Promise<unknown> | undefined;
+	/** `checked` comes after what was found, and also when a reading failed: the relay is waiting for it. */
+	const onCheck = async (id: number) => {
+		checking ??= Promise.allSettled([sendStat(), direct?.check()]).finally(() => {
+			checking = undefined;
+		});
+		await checking;
+		control({ t: "checked", id });
 	};
 
 	const start = (ch: number, owner: RelayOwner, cmd: readonly string[]) => {
@@ -243,6 +259,7 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 			direct?.policy(frame);
 			updater?.policy(frame);
 		} else if (frame.t === "update-now") updater?.updateNow();
+		else if (frame.t === "check-now") void onCheck(frame.id);
 		else if (frame.t === "direct-grant" || frame.t === "direct-deny" || frame.t === "direct-end") direct?.frame(frame);
 		else if (frame.t === "hello") {
 			updater?.proven();
@@ -301,7 +318,7 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 					t: "hello",
 					proto: RELAY_PROTO,
 					...o.hello,
-					caps: [...HOST_CAPS, ...(direct ? [DIRECT_CAP] : []), ...(updater ? [UPDATE_CAP] : [])],
+					caps: [...HOST_CAPS, CHECK_CAP, ...(direct ? [DIRECT_CAP] : []), ...(updater ? [UPDATE_CAP] : [])],
 				});
 				updater?.connected({ send: control, commands: table.commands });
 				direct?.start();

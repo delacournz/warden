@@ -460,6 +460,34 @@
 			}
 		},
 		{
+			"name": "hello.check-cap",
+			"direction": "host->relay",
+			"json": {
+				"t": "hello",
+				"proto": 2,
+				"version": "0.0.0-example",
+				"os": "darwin",
+				"arch": "arm64",
+				"caps": ["stat", "policy", "check", "direct", "update"]
+			}
+		},
+		{
+			"name": "check-now",
+			"direction": "relay->host",
+			"json": {
+				"t": "check-now",
+				"id": 3
+			}
+		},
+		{
+			"name": "checked",
+			"direction": "host->relay",
+			"json": {
+				"t": "checked",
+				"id": 3
+			}
+		},
+		{
 			"name": "update-now",
 			"direction": "relay->host",
 			"json": {
@@ -827,6 +855,22 @@
 		{
 			"name": "update-state.latest-too-long",
 			"text": "{\"t\":\"update-state\",\"state\":\"waiting\",\"latest\":\"1.0.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"reason\":null}"
+		},
+		{
+			"name": "check-now.missing-id",
+			"text": "{\"t\":\"check-now\"}"
+		},
+		{
+			"name": "check-now.negative-id",
+			"text": "{\"t\":\"check-now\",\"id\":-1}"
+		},
+		{
+			"name": "checked.missing-id",
+			"text": "{\"t\":\"checked\"}"
+		},
+		{
+			"name": "checked.id-not-a-number",
+			"text": "{\"t\":\"checked\",\"id\":\"3\"}"
 		}
 	]
 }
