@@ -203,7 +203,7 @@
 | Exit | Error codes |
 |---|---|
 | 0 | ok |
-| 1 | `failed` `usage` `target_not_found` `no_alert` `no_recording` `recording_active` `target_exists` `empty_recording` `verify_failed` `verify_unavailable` `helper_missing` `use_failed` `wait_target_absent` `wait_target_hidden` `wait_target_present` `wait_text_absent` `wait_not_stable` `session_active` `session_not_found` `app_not_found` `unsupported` `not_profileable` (perf codes) |
+| 1 | `failed` `usage` `target_not_found` `no_alert` `no_recording` `recording_active` `target_exists` `empty_recording` `verify_failed` `verify_unavailable` `helper_missing` `use_failed` `wait_target_absent` `wait_target_hidden` `wait_target_present` `wait_text_absent` `wait_not_stable` `session_active` `session_not_found` `app_not_found` `unsupported` `not_profileable` (perf codes) `credits_exhausted` `machine_required_for_trial` (`--claim` on a Warden Mac, rows 176-177) |
 | 2 | `device_foreign` `device_busy` `device_not_leased` `no_device_leased` `ambiguous_device` `lease_not_found` `device_unknown` `device_unauthorized` `device_offline` |
 | 3 | `engine_unavailable` `devtools_unavailable` `tool_missing` |
 | 4 | `stale_ref` (snapshot again) |
