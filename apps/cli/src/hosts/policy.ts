@@ -125,7 +125,7 @@ const GC_LEASE_LABELS: readonly string[] = ["gc-shutdown", "gc-ephemeral", "recl
  * This Mac's own `gc` tidying an idle device: nobody is using it. Never true of a relay or ssh caller's lease: a caller
  * picks its own `--label`, so the label alone would let one hide a device from `exclusive`.
  */
-function isOwnGc(lease: Lease): boolean {
+export function isOwnGc(lease: Lease): boolean {
 	return lease.owner.kind !== "host" && lease.label !== undefined && GC_LEASE_LABELS.includes(lease.label);
 }
 

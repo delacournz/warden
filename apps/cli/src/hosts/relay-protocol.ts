@@ -94,9 +94,55 @@ export type RelayOwner = { machineId: string; user: string; org?: string };
 /** `warden capacity`'s memory pressure, or `unknown` when it could not be read */
 export type StatPressure = MemoryPressure | "unknown";
 
+/** Most devices one `stat` lists; a host with more lists the first ones and its counts stay whole. */
+export const STAT_DEVICES_MAX = 64;
+
+/** What kind of session holds a device: a member through warden, someone's own ssh, or one on the runner itself. */
+export const STAT_HOLDERS = ["member", "ssh", "agent", "user", "ci"] as const;
+export type StatHolder = (typeof STAT_HOLDERS)[number];
+
+export const STAT_DEVICE_STATES = ["booted", "booting"] as const;
+export type StatDeviceState = (typeof STAT_DEVICE_STATES)[number];
+
+const STAT_MODEL = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const STAT_MODEL_MAX = 40;
+const STAT_OS = /^\d{1,3}(?:\.\d{1,3}){0,2}$/;
+
+/** A hardware model a `stat` may carry: a slug such as `iphone-17-pro`, at most 40 characters. */
+export function isStatModel(value: string): boolean {
+	return value.length <= STAT_MODEL_MAX && STAT_MODEL.test(value);
+}
+
+const STAT_USER = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** A warden user id a `stat` may carry: a lower-case UUID, so never a name or an email address. */
+export function isStatUser(value: string): boolean {
+	return STAT_USER.test(value);
+}
+
+/** An OS version a `stat` may carry: `26.5` (iOS) or `35` (Android's API level). */
+export function isStatOs(value: string): boolean {
+	return STAT_OS.test(value);
+}
+
+/**
+ * One running simulator or emulator: what it is, what kind of session holds it and, for a member's, whose. No device
+ * name or id, person's name, label, path or lease id.
+ */
+export type StatDevice = {
+	platform: "ios" | "android";
+	/** the hardware it simulates; null = not a known model (an emulator's own name is never sent) */
+	model: string | null;
+	os: string | null;
+	state: StatDeviceState;
+	/** `since` in epoch ms by the host's clock; `user` = the member's warden user id; null = nothing holds it */
+	held: { by: StatHolder; since: number; user?: string } | null;
+};
+
 /**
  * What a host reports every `STAT_INTERVAL_MS`: the `warden capacity --json` figures plus a queue summary.
- * Counts and enums only: there is no place for user names, labels, paths, pids, udids or lease ids.
+ * Counts, enums and device models only: there is no place for user names, labels, paths, pids, udids, device names or
+ * lease ids. A member holding a device is their opaque warden user id, which warden-api shows to owners and admins only.
  */
 export type RelayStat = {
 	t: "stat";
@@ -119,6 +165,8 @@ export type RelayStat = {
 	activeOwners: number;
 	/** simulators and emulators that members hold here, what `policy.maxDevices` counts; left out by a warden before this key */
 	memberDevices?: number;
+	/** the simulators and emulators running now, at most `STAT_DEVICES_MAX`; left out by a warden before this key */
+	devices?: StatDevice[];
 };
 
 /** What the relay lets a host run. null = no limit. */
@@ -498,6 +546,51 @@ function decodeStatQueue(o: object): RelayStat["queue"] | undefined {
 	return depth === undefined || !byReason ? undefined : { depth, byReason };
 }
 
+function oneOf<T extends string>(values: readonly T[], v: unknown): T | undefined {
+	return values.find((value) => value === v);
+}
+
+/** a string `ok` accepts, or null; anything else is undefined */
+function textOrNull(o: object, key: string, ok: (value: string) => boolean): string | null | undefined {
+	if (field(o, key) === null) return null;
+	const v = str(o, key);
+	return v !== undefined && ok(v) ? v : undefined;
+}
+
+function decodeHeld(o: object): StatDevice["held"] | undefined {
+	if (field(o, "held") === null) return null;
+	const heldO = obj(o, "held");
+	const by = heldO && oneOf(STAT_HOLDERS, field(heldO, "by"));
+	const since = heldO && count(heldO, "since");
+	if (!heldO || by === undefined || since === undefined) return undefined;
+	if (!("user" in heldO)) return { by, since };
+	const user = str(heldO, "user");
+	return user !== undefined && isStatUser(user) ? { by, since, user } : undefined;
+}
+
+function decodeStatDevice(o: unknown): StatDevice | undefined {
+	if (!isObject(o)) return undefined;
+	const platform = oneOf(["ios", "android"] as const, field(o, "platform"));
+	const model = textOrNull(o, "model", isStatModel);
+	const os = textOrNull(o, "os", isStatOs);
+	const state = oneOf(STAT_DEVICE_STATES, field(o, "state"));
+	const held = decodeHeld(o);
+	if (platform === undefined || model === undefined || os === undefined) return undefined;
+	if (state === undefined || held === undefined) return undefined;
+	return { platform, model, os, state, held };
+}
+
+function decodeStatDevices(v: unknown): StatDevice[] | undefined {
+	if (!Array.isArray(v) || v.length > STAT_DEVICES_MAX) return undefined;
+	const out: StatDevice[] = [];
+	for (const item of v) {
+		const device = decodeStatDevice(item);
+		if (device === undefined) return undefined;
+		out.push(device);
+	}
+	return out;
+}
+
 function decodeStat(o: object): RelayStat | undefined {
 	const enforced = bool(o, "enforced");
 	const hostO = obj(o, "host");
@@ -510,6 +603,8 @@ function decodeStat(o: object): RelayStat | undefined {
 	const activeOwners = count(o, "activeOwners");
 	const memberDevices = count(o, "memberDevices");
 	if (memberDevices === undefined && "memberDevices" in o) return undefined;
+	const devices = decodeStatDevices(field(o, "devices"));
+	if (devices === undefined && "devices" in o) return undefined;
 	if (enforced === undefined || activeOwners === undefined || !isPressure(pressure)) return undefined;
 	if (!hostO || !budgetO || !usageO || !blockedO || !queueO || !measuredO) return undefined;
 	const host = decodeStatHost(hostO);
@@ -534,6 +629,7 @@ function decodeStat(o: object): RelayStat | undefined {
 		measured: { memUsedPct, cpuUsedPct },
 		activeOwners,
 		...(memberDevices === undefined ? {} : { memberDevices }),
+		...(devices === undefined ? {} : { devices }),
 	};
 }
 
@@ -723,6 +819,20 @@ function wireShape(frame: RelayControl): RelayControl {
 				measured: { memUsedPct: measured.memUsedPct, cpuUsedPct: measured.cpuUsedPct },
 				activeOwners: frame.activeOwners,
 				...(frame.memberDevices === undefined ? {} : { memberDevices: frame.memberDevices }),
+				...(frame.devices === undefined
+					? {}
+					: {
+							devices: frame.devices.map(({ platform, model, os, state, held }) => ({
+								platform,
+								model,
+								os,
+								state,
+								held:
+									held === null
+										? null
+										: { by: held.by, since: held.since, ...(held.user === undefined ? {} : { user: held.user }) },
+							})),
+						}),
 			};
 		}
 		case "policy":
