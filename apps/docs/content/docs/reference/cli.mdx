@@ -876,7 +876,7 @@ On the runner Mac: stop and remove the uplink LaunchAgent and delete the credent
 
 ### `warden host service status | start | stop`
 
-On the runner Mac: the uplink LaunchAgent (`~/Library/LaunchAgents/nz.co.warden.host-uplink.plist`, logs in `$WARDEN_HOME/logs/host-uplink.log`). `status` exits 1 unless it is running; `start` rewrites it from the enrollment and starts it; `stop` stops it until the next login or `start`. `--json`: `{ plist, state }`.
+On the runner Mac: the uplink LaunchAgent (`~/Library/LaunchAgents/nz.co.warden.host-uplink.plist`, logs in `$WARDEN_HOME/logs/host-uplink.log`). `status` exits 1 unless it is running; `start` rewrites it from the enrollment and starts it, or restarts it when it is already running (`restart` is the same command); `stop` stops it until the next login or `start`. `--json`: `{ plist, state }`.
 
 ### `warden host auto-update [on | off | status]`
 

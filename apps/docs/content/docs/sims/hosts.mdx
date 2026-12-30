@@ -45,6 +45,7 @@ Once the service connects, the runner shows as online in the web app. To manage 
 warden host service status   # running (pid …), or not; exits 1 unless running
 warden host service stop     # stopped until the next login or service start
 warden host service start    # rewrites the LaunchAgent from the enrollment and starts it
+warden host service restart  # the same command: start restarts a running service
 warden host doctor           # no name: this runner
 ```
 
@@ -121,7 +122,7 @@ warden host auto-update on
 
 - **What can update itself.** The background service, with warden installed by `npm i -g`, `bun add -g` or as the standalone binary, in a directory your user can write to. A pnpm install, a build from source, or `warden host uplink` run by hand cannot: run `warden update` there.
 - **A bad release.** The new version is downloaded, checked against npm's sha512 and started once before anything is replaced. If it then crashes, or cannot reach the relay while the relay is up, the runner puts the previous version back and skips the bad one. An install that fails is tried again after 1, 6 and then every 24 hours.
-- **A runner on an older warden** that has no updater needs one last update by hand: `warden update`, then `warden host service start`.
+- **A runner on an older warden** that has no updater needs one last update by hand: `warden update`, then `warden host service restart`.
 
 ## Keep a runner on your tailnet
 
