@@ -26,11 +26,7 @@ import { acquireMac, type MacError } from "./warden-mac";
  * first. Every command that claims on a host comes through here, so they all pick, wait and fail alike.
  */
 
-/**
- * `notOffered`: no Warden Mac is to be had here (the server has none, or not for this organization now), so whatever a
- * claim did before they existed is still its answer.
- */
-export type AcquireError = AutoHostError & { notOffered?: true };
+export type AcquireError = AutoHostError;
 
 export type AcquireOptions = {
 	/** how long a Warden Mac may take to start (`--wait`, 0 for `--no-wait`); undefined = `MAC_WAIT_MS` */
