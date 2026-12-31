@@ -251,9 +251,13 @@ const SETTLE_MS = 500;
 /** a deep link Device Hub dropped (seen once, right after it was relaunched) is asked for again at this attempt */
 const REOPEN_AT = 3;
 
-/** Window arranging is macOS only and off with `WARDEN_ARRANGE=0`. */
+/**
+ * Window arranging is macOS only and off with `WARDEN_ARRANGE=0`. Never in the runner's background service: moving and
+ * closing windows needs Automation and Accessibility, and nobody there can answer the prompt. None is opened there
+ * either: Device Hub keeps a window whose simulator was deleted, so they would pile up.
+ */
 function arrangeDisabled(deps: Pick<AutoArrangeDeps, "env" | "os">): boolean {
-	return (deps.os ?? process.platform) !== "darwin" || deps.env.WARDEN_ARRANGE === "0";
+	return (deps.os ?? process.platform) !== "darwin" || deps.env.WARDEN_ARRANGE === "0" || runsAsService(deps.env);
 }
 
 /** Hand the opened windows still absent from `arranged` to `reopen`, once. */
@@ -274,8 +278,7 @@ async function reopenMissing(
  * for it would only burn the retries. `opened` (what `openDeviceHubWindows` returned) are windows
  * that were just asked for, so an empty list is also waited out for them, and any still missing at
  * attempt 3 are handed to `reopen` once. Errors are swallowed —
- * window layout never fails a claim. Never in the runner's background service: reading and moving windows needs
- * Automation and Accessibility, and nobody there can answer the prompt. Opening them (`openDeviceHubWindows`) needs neither.
+ * window layout never fails a claim.
  */
 export async function autoArrangeSimWindows(
 	deps: AutoArrangeDeps,
@@ -283,7 +286,7 @@ export async function autoArrangeSimWindows(
 	opened: readonly string[] = [],
 	reopen?: (missing: readonly string[]) => Promise<unknown>
 ): Promise<void> {
-	if (arrangeDisabled(deps) || runsAsService(deps.env)) return;
+	if (arrangeDisabled(deps)) return;
 	const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
 	for (let attempt = 1; ; attempt++) {
 		const result = await arrangeSimWindows(deps.exec);

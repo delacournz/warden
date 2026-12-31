@@ -1161,6 +1161,13 @@ describe("openDeviceHubWindows", () => {
 		expect(calls).toEqual([]);
 	});
 
+	test("in the runner's background service → nothing opened, since nothing there closes the window again", async () => {
+		const calls: string[][] = [];
+		const env = { XPC_SERVICE_NAME: SERVICE_LABEL };
+		expect(await openDeviceHubWindows({ exec: viewerExec("device-hub", calls), env, os: "darwin" }, sims)).toEqual([]);
+		expect(calls).toEqual([]);
+	});
+
 	test("an open that fails is skipped, the others still open; never throws", async () => {
 		const calls: string[][] = [];
 		const inner = viewerExec("device-hub", calls);
