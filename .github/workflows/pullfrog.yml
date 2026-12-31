@@ -45,7 +45,7 @@ jobs:
         env:
           NPM_TOKEN: ${{ secrets.NPM_READ_TOKEN || github.token }}
       - name: Run agent
-        uses: pullfrog/pullfrog@d4ce1ef1d8aded8c366716559453c0d967e29837 # v0.1.189
+        uses: pullfrog/pullfrog@688120843bcb22ed96d190c407c781ca03b6a729 # v0.1.204
         with:
           prompt: ${{ inputs.prompt }}
         env:
