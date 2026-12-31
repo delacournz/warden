@@ -2,8 +2,10 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { GOLDEN_LOCK_KEY } from "@delacour/warden-core/golden/ios-golden";
 import { isLeaseAlive, type PidAlive, processAlive } from "@delacour/warden-core/liveness";
 import { openStore, type Store, wardenHome } from "@delacour/warden-core/store";
+import type { Lease } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { sanitizeLine } from "../dev-tui/ansi";
@@ -45,7 +47,9 @@ export function timedFetch(ms: number): Fetch {
 	return (url) => fetch(url, { signal: AbortSignal.timeout(ms) });
 }
 
-/** Whether someone uses this Mac, from its leases and queue. Commands on the uplink itself are the updater's to count. */
+const buildsGolden = ({ resource }: Lease) => resource.kind === "build" && resource.key === GOLDEN_LOCK_KEY;
+
+/** Whether someone uses this Mac, from its leases and queue. A golden simulator being built counts for `members` too: an install would cut it off. Commands on the uplink itself are the updater's to count. */
 export function macInUse(
 	store: Pick<Store, "listLeases" | "listQueue">,
 	who: "anyone" | "members",
@@ -53,7 +57,7 @@ export function macInUse(
 	pidAlive: PidAlive
 ): boolean {
 	const live = store.listLeases().filter((lease) => isLeaseAlive(lease, now, pidAlive));
-	if (who === "members") return live.some((lease) => isRelayOwner(lease.owner));
+	if (who === "members") return live.some((lease) => isRelayOwner(lease.owner) || buildsGolden(lease));
 	return live.length > 0 || store.listQueue().some((row) => row.pid === undefined || pidAlive(row.pid));
 }
 

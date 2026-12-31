@@ -8,6 +8,7 @@ import {
 	decodeData,
 	encodeControl,
 	encodeData,
+	GOLDEN_CAP,
 	HOST_CAPS,
 	RELAY_CLOSE,
 	RELAY_LIMITS,
@@ -878,6 +879,46 @@ describe("output and the relay's flow control", () => {
 		await flush();
 		expect(h.stub.procs).toHaveLength(3);
 		h.relayClose(1000);
+	});
+});
+
+describe("a runner that builds goldens", () => {
+	test("lists the cap, hands on what the relay asks, and sends its state while connected", async () => {
+		const calls: string[] = [];
+		let send: ((frame: RelayControl) => void) | undefined;
+		const h = harness({
+			goldens: {
+				connected: (link) => {
+					send = link;
+				},
+				disconnected: () => calls.push("disconnected"),
+				list: () => calls.push("list"),
+				build: (profile) => calls.push(`build ${profile}`),
+			},
+		});
+		h.open();
+		await flush();
+		const hello = h.controls()[0];
+		expect(hello?.t === "hello" && hello.caps).toContain(GOLDEN_CAP);
+		h.control({ t: "golden-list" });
+		h.control({ t: "golden-build", profile: "iphone-17" });
+		h.control({ t: "golden-build", profile: "../x" });
+		send?.({ t: "golden-state", goldens: [], models: [] });
+		expect(h.controls().at(-1)).toEqual({ t: "golden-state", goldens: [], models: [] });
+		h.relayClose(1006);
+		await h.done;
+		expect(calls).toEqual(["list", "build iphone-17", "disconnected"]);
+	});
+
+	test("one that cannot does not say it can, and ignores the frames", async () => {
+		const h = harness();
+		h.open();
+		await flush();
+		const hello = h.controls()[0];
+		expect(hello?.t === "hello" && hello.caps).not.toContain(GOLDEN_CAP);
+		h.control({ t: "golden-list" });
+		await flush();
+		expect(h.controls().map((c) => c?.t)).toEqual(["hello", "stat"]);
 	});
 });
 

@@ -498,7 +498,7 @@ export async function cloneFromGolden(
 }
 
 /** `warden-golden-<profile>-<key>[-r<recipe>][-wip]` → profile. */
-function goldenProfile(name: string): string | undefined {
+export function goldenProfile(name: string): string | undefined {
 	return new RegExp(`^${GOLDEN_PREFIX}-(.+)-[0-9a-f]{10}(-r\\d+)?(-wip)?$`).exec(name)?.[1];
 }
 

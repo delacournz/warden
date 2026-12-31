@@ -1,16 +1,21 @@
 import { readFileSync } from "node:fs";
 import { cpus, totalmem } from "node:os";
+import { readGoldenInventory } from "@delacour/warden-core/golden/golden-inventory";
+import { ensureGolden, type GoldenDeps } from "@delacour/warden-core/golden/ios-golden";
 import { processAlive } from "@delacour/warden-core/liveness";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import { relayChannelEnv } from "../commands/host-serve";
 import type { CommandContext } from "../context";
+import { sanitizeLine } from "../dev-tui/ansi";
 import { releaseExpiredElsewhere } from "../far-release";
+import { goldenDeps, goldenEnabled } from "../golden-deps";
 import { note, plural, reportError } from "../output";
 import { currentBuild } from "../update/build-info";
 import { appendActivity, servedCommand } from "./activity-log";
 import { thisMachine } from "./background-service";
 import { readEnrollment, validateRelayUrl } from "./enroll-store";
+import { createGoldenBuilder, type GoldenBuilder } from "./golden-builder";
 import { createMeasurer } from "./measure";
 import { saveDirectState, saveMeasured, savePolicy, saveStatSent } from "./policy";
 import { RELAY_CLOSE, type RelayStat } from "./relay-protocol";
@@ -108,6 +113,25 @@ async function releaseElsewhereInBackground(ctx: CommandContext): Promise<void> 
 	}
 }
 
+/** Golden simulators need Xcode, so only a Mac builds them, and only while its claims clone from them. */
+export function uplinkGoldens(
+	ctx: CommandContext,
+	paused: () => boolean,
+	platform: NodeJS.Platform = process.platform
+): GoldenBuilder | undefined {
+	if (platform !== "darwin" || !goldenEnabled(ctx.env)) return undefined;
+	const owner = resolveOwner(ctx);
+	// a new `exec` each time: what Xcode and iOS are installed is remembered per `exec`, and this process runs for weeks
+	const deps = (): GoldenDeps => ({ ...goldenDeps(ctx, owner), exec: (cmd, opts) => ctx.exec(cmd, opts) });
+	return createGoldenBuilder({
+		inventory: () => readGoldenInventory(deps()),
+		build: (profile) => ensureGolden(deps(), profile),
+		paused,
+		sleep: Bun.sleep,
+		log: (line) => say(ctx, sanitizeLine(line)),
+	});
+}
+
 /** A relay that will not talk to this version, or take its credential: right after an update, the update's doing. */
 function blamesVersion(outcome: UplinkOutcome): boolean {
 	return outcome.kind === "old-relay" || (outcome.kind === "final" && outcome.code === RELAY_CLOSE.tokenRefused);
@@ -150,6 +174,7 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	if (port === undefined) {
 		say(ctx, `${DIRECT_PORT_ENV} is not a port from 1024 to 65535: using ${DIRECT_PORT}`);
 	}
+	const goldens = uplinkGoldens(ctx, updater.installing);
 	const options: UplinkOptions = {
 		...target.data,
 		env,
@@ -164,6 +189,7 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 			onState: (state) => saveDirectState(ctx.store(), state),
 		},
 		updater,
+		...(goldens ? { goldens } : {}),
 		signal: stop.signal,
 		log: (line) => say(ctx, line),
 		onRefused: (owner, cmd, reason) => appendActivity(ctx.env, servedCommand(ctx.now(), owner, cmd, reason)),
