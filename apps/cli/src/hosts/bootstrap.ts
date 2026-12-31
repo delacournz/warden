@@ -18,11 +18,11 @@ import {
 	describeService,
 	installedEnvironment,
 	installService,
-	SERVICE_LABEL,
 	type ServiceEnv,
 	serviceStatus,
 	startService,
 } from "./service";
+import { SERVICE_LABEL } from "./service-label";
 import { hostToken } from "./uplink-run";
 
 /**

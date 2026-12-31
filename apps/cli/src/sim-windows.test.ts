@@ -6,6 +6,7 @@ import type { Exec, ExecResult } from "@delacour/warden-core/exec";
 import { IOS_TIMEOUTS } from "@delacour/warden-core/providers/ios";
 import { simctlDevicesJson } from "@delacour/warden-core/providers/ios.fixture";
 import { openStore } from "@delacour/warden-core/store";
+import { SERVICE_LABEL } from "./hosts/service-label";
 import {
 	arrangeSimWindows,
 	autoArrangeSimWindows,
@@ -317,6 +318,14 @@ describe("autoArrangeSimWindows", () => {
 		const fake = reads(["warden-iphone-17-1"]);
 		await autoArrangeSimWindows({ exec: fake.exec, env: { WARDEN_ARRANGE: "0" }, os: "darwin", sleep }, []);
 		await autoArrangeSimWindows({ exec: fake.exec, env: {}, os: "linux", sleep }, []);
+		expect(fake.calls).toHaveLength(0);
+	});
+
+	test("in the runner's background service → never asks System Events, even with a window just opened", async () => {
+		const fake = reads(["warden-iphone-17-1"]);
+		const env = { XPC_SERVICE_NAME: SERVICE_LABEL };
+		const deps = { exec: fake.exec, env, os: "darwin", sleep } as const;
+		await autoArrangeSimWindows(deps, ["warden-iphone-17-1"], ["warden-iphone-17-1"]);
 		expect(fake.calls).toHaveLength(0);
 	});
 });

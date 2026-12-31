@@ -5,6 +5,7 @@ import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { TOOL_ENV } from "../viewer/desktop-record";
 import { uplinkTokenPath } from "./enroll-store";
+import { SERVICE_LABEL } from "./service-label";
 import { DIRECT_PORT_ENV } from "./tailscale";
 
 /**
@@ -15,16 +16,6 @@ import { DIRECT_PORT_ENV } from "./tailscale";
  * `stop` boots it out instead of killing it. `launchctl` runs through the injected
  * exec and every path comes from the injected env (`HOME`, `WARDEN_HOME`), so tests touch neither.
  */
-
-export const SERVICE_LABEL = "nz.co.warden.host-uplink";
-
-/** Holds {@link SERVICE_LABEL} in a systemd unit's environment, as launchd's own `XPC_SERVICE_NAME` does on a Mac. */
-export const HOST_SERVICE_ENV = "WARDEN_HOST_SERVICE";
-
-/** Whether this process was started by the background service, which starts it again after a non-zero exit. */
-export function runsAsService(env: Record<string, string | undefined>): boolean {
-	return env.XPC_SERVICE_NAME === SERVICE_LABEL || env[HOST_SERVICE_ENV] === SERVICE_LABEL;
-}
 
 /** What the service code reaches the outside world through. */
 export type ServiceEnv = {

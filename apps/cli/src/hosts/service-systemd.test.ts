@@ -3,7 +3,8 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Exec, ExecOptions } from "@delacour/warden-core/exec";
 import { fakeExec, type TestContext, testContext } from "../testing";
-import { SERVICE_LABEL, type ServiceEnv } from "./service";
+import type { ServiceEnv } from "./service";
+import { SERVICE_LABEL } from "./service-label";
 import {
 	enableLinger,
 	installUnit,

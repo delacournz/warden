@@ -5,8 +5,6 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import { isWsl } from "../npm/viewer";
 import {
 	EXIT_TIMEOUT_S,
-	HOST_SERVICE_ENV,
-	SERVICE_LABEL,
 	type ServiceEnv,
 	type ServicePaths,
 	type ServiceState,
@@ -14,6 +12,7 @@ import {
 	servicePaths,
 	untilRunning,
 } from "./service";
+import { HOST_SERVICE_ENV, SERVICE_LABEL } from "./service-label";
 
 /**
  * The uplink as a systemd user service (`~/.config/systemd/user/nz.co.warden.host-uplink.service`): what `service.ts`

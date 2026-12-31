@@ -5,6 +5,7 @@ import { parseAllSims } from "@delacour/warden-core/sims/list";
 import type { Store } from "@delacour/warden-core/store";
 import { isPhysicalIosId } from "@delacour/warden-core/types";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
+import { runsAsService } from "./hosts/service-label";
 
 /** A Simulator.app device window: title `<device name> – <runtime>`, size in points. */
 export type SimWindow = { title: string; width: number; height: number };
@@ -273,7 +274,8 @@ async function reopenMissing(
  * for it would only burn the retries. `opened` (what `openDeviceHubWindows` returned) are windows
  * that were just asked for, so an empty list is also waited out for them, and any still missing at
  * attempt 3 are handed to `reopen` once. Errors are swallowed —
- * window layout never fails a claim.
+ * window layout never fails a claim. Never in the runner's background service: reading and moving windows needs
+ * Automation and Accessibility, and nobody there can answer the prompt. Opening them (`openDeviceHubWindows`) needs neither.
  */
 export async function autoArrangeSimWindows(
 	deps: AutoArrangeDeps,
@@ -281,7 +283,7 @@ export async function autoArrangeSimWindows(
 	opened: readonly string[] = [],
 	reopen?: (missing: readonly string[]) => Promise<unknown>
 ): Promise<void> {
-	if (arrangeDisabled(deps)) return;
+	if (arrangeDisabled(deps) || runsAsService(deps.env)) return;
 	const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
 	for (let attempt = 1; ; attempt++) {
 		const result = await arrangeSimWindows(deps.exec);
