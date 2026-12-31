@@ -671,6 +671,19 @@ describe("no Mac to be had", () => {
 		});
 	}
 
+	test("--host cloud without Warden Macs: the hint names the other devices, never waiting or retrying", async () => {
+		for (const [status, code] of [
+			[503, "MACS_UNAVAILABLE"],
+			[409, "POOL_DISABLED"],
+		] as const) {
+			const s = setup(["ios", "--host", "cloud", "--json"]);
+			s.server.acquire = [refusal(status, code)];
+			expect(await s.run()).toBe(7);
+			expect(s.err()).toContain("warden claim ios --remote");
+			expect(s.err()).not.toContain("retry once devices free up");
+		}
+	});
+
 	const NOT_HAD = [
 		["404", []],
 		["REMOTE_NOT_READY", [refusal(409, "REMOTE_NOT_READY")]],

@@ -384,6 +384,11 @@ export type AutoHostError = {
 	billingUrl?: string;
 	/** `unlisted` because the API could not answer (network, server error), not because of the login */
 	unreadable?: true;
+	/**
+	 * No Warden Mac is to be had here (the server has none, or not for this organization or member now), so whatever a claim
+	 * did before they existed is still its answer.
+	 */
+	notOffered?: true;
 };
 
 /**
@@ -403,6 +408,15 @@ const AUTO_HINT: Record<Extract<NonNullable<AutoHostError["code"]>, "HOST_UNKNOW
 const NO_RUNNERS_HINT =
 	"warden host ls lists the runners you can use; an owner or admin adds one in the web app, and iOS needs a Mac";
 
+/** `--host cloud` with no Warden Mac to be had: waiting changes nothing, another kind of device does. */
+const NO_MACS_HINT =
+	"--host auto takes one of your organization's runners (warden host ls lists them); warden claim ios --remote falls back to a hosted simulator";
+
+function autoHint({ why, notOffered }: AutoHostError, code: keyof typeof AUTO_HINT): string {
+	if (why === "no-runners") return NO_RUNNERS_HINT;
+	return why === "mac" && notOffered ? NO_MACS_HINT : AUTO_HINT[code];
+}
+
 /** Print a `--host auto` failure (`--json`: its code, `capacityReason` `no-runner`, hint) and return its exit code. */
 export function reportAutoHostFailure(ctx: CommandContext, scope: string, error: AutoHostError): number {
 	if (error.code === undefined) {
@@ -414,7 +428,7 @@ export function reportAutoHostFailure(ctx: CommandContext, scope: string, error:
 		reportError(ctx, scope, error.message, { code, ...(billingUrl !== undefined ? { billingUrl } : {}) });
 		return 1;
 	}
-	const hint = error.why === "no-runners" ? NO_RUNNERS_HINT : AUTO_HINT[error.code];
+	const hint = autoHint(error, error.code);
 	reportError(
 		ctx,
 		scope,
