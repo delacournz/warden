@@ -18,7 +18,7 @@ use crate::dock::{
     SETTLE_MS, SNAP_DISTANCE, TOOLS_GAP, TOOLS_WIDTH,
 };
 use crate::follow;
-use crate::place::{beside, covers};
+use crate::place::{beside, covers, free_beside};
 use crate::registry::Registry;
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
@@ -163,19 +163,27 @@ fn open_windows(app: &AppHandle, except: &str) -> (Vec<(Rect, WebviewWindow)>, V
     (devices, panels.into_iter().map(|(rect, _)| rect).collect())
 }
 
-/// Where the device window `label` of `size` opens: clear of every other device window and Tools
-/// panel that is up, on the monitor of the rightmost device window. `None` when there is none.
-pub fn free_spot(app: &AppHandle, label: &str, size: Size) -> Option<Spot> {
+type Place = fn(&[Rect], &[Rect], Size, Rect) -> Option<(f64, f64)>;
+
+/// Where `place` puts the device window `label` among the others, on the monitor of the rightmost
+/// device window.
+fn spot_by(place: Place, app: &AppHandle, label: &str, size: Size) -> Option<Spot> {
     let (devices, panels) = open_windows(app, label);
     let (_, rightmost) = devices.iter().max_by(|a, b| a.0.x.total_cmp(&b.0.x))?;
     let rects: Vec<Rect> = devices.iter().map(|(rect, _)| *rect).collect();
-    let (x, y) = beside(&rects, &panels, size, monitor_rect(rightmost))?;
+    let (x, y) = place(&rects, &panels, size, monitor_rect(rightmost))?;
     let scale = rightmost.scale_factor().ok()?;
     Some(Spot { x, y, scale })
 }
 
+/// Where the device window `label` of `size` opens: clear of every other device window and Tools
+/// panel that is up, else stepped aside. `None` when no other device window is up.
+pub fn free_spot(app: &AppHandle, label: &str, size: Size) -> Option<Spot> {
+    spot_by(beside, app, label, size)
+}
+
 /// Where the device window `label` goes instead when `spot` covers another window. `None` when it
-/// covers none.
+/// covers none, or when there is no free room: stepping aside would then hide more than staying.
 pub fn clear_spot(app: &AppHandle, label: &str, spot: Rect) -> Option<Spot> {
     let (devices, panels) = open_windows(app, label);
     let mut others: Vec<Rect> = devices.iter().map(|(rect, _)| *rect).collect();
@@ -187,7 +195,7 @@ pub fn clear_spot(app: &AppHandle, label: &str, spot: Rect) -> Option<Spot> {
         w: spot.w,
         h: spot.h,
     };
-    free_spot(app, label, size)
+    spot_by(free_beside, app, label, size)
 }
 
 fn emit_open(app: &AppHandle, dev: &str, open: bool) {

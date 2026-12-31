@@ -19,21 +19,33 @@ pub fn covers(spot: Rect, others: &[Rect]) -> bool {
     others.iter().any(|o| overlaps(spot, *o))
 }
 
-/// The top-left for a window of `size` on `monitor`, given the open `devices` windows and Tools
-/// `panels`: beside one of them where it covers none (the rightmost's right first), else stepped
-/// aside so that every window still shows an edge. `None` with no device window open: the
-/// platform's own spot.
-pub fn beside(devices: &[Rect], panels: &[Rect], size: Size, monitor: Rect) -> Option<(f64, f64)> {
-    let anchor = *devices.iter().max_by(|a, b| a.x.total_cmp(&b.x))?;
+fn rightmost(devices: &[Rect]) -> Option<Rect> {
+    devices.iter().copied().max_by(|a, b| a.x.total_cmp(&b.x))
+}
+
+/// Centred on a device window, never on a Tools panel, which hangs from the top of its own:
+/// `fit_window` resizes about the centre, so they end up level.
+fn level(anchor: Rect, size: Size, monitor: Rect) -> f64 {
+    (anchor.y + (anchor.h - size.h) / 2.0).max(monitor.y)
+}
+
+fn max_x(size: Size, monitor: Rect) -> f64 {
+    (monitor.x + monitor.w - size.w).max(monitor.x)
+}
+
+/// The top-left for a window of `size` on `monitor` beside one of the open `devices` windows and
+/// Tools `panels`, the rightmost's right first, where it covers none. `None` when the monitor has
+/// no such room, or no device window is open.
+pub fn free_beside(
+    devices: &[Rect],
+    panels: &[Rect],
+    size: Size,
+    monitor: Rect,
+) -> Option<(f64, f64)> {
+    let y = level(rightmost(devices)?, size, monitor);
     let mut open = [devices, panels].concat();
     open.sort_by(|a, b| b.x.total_cmp(&a.x));
-    let max_x = (monitor.x + monitor.w - size.w).max(monitor.x);
-    // Centred on a device window, never on a panel, which hangs from the top of its own:
-    // `fit_window` resizes about the centre, so they end up level.
-    let y = (anchor.y + (anchor.h - size.h) / 2.0).max(monitor.y);
-
-    let free = open
-        .iter()
+    open.iter()
         .flat_map(|a| [(a.x + a.w + WINDOW_GAP, y), (a.x - WINDOW_GAP - size.w, y)])
         .find(|&(x, y)| {
             let spot = Rect {
@@ -42,12 +54,19 @@ pub fn beside(devices: &[Rect], panels: &[Rect], size: Size, monitor: Rect) -> O
                 w: size.w,
                 h: size.h,
             };
-            x >= monitor.x && x <= max_x && !covers(spot, &open)
-        });
-    if free.is_some() {
-        return free;
-    }
+            x >= monitor.x && x <= max_x(size, monitor) && !covers(spot, &open)
+        })
+}
 
+/// `free_beside`, else stepped aside so that every window still shows an edge. `None` with no
+/// device window open: the platform's own spot.
+pub fn beside(devices: &[Rect], panels: &[Rect], size: Size, monitor: Rect) -> Option<(f64, f64)> {
+    let anchor = rightmost(devices)?;
+    if let Some(free) = free_beside(devices, panels, size, monitor) {
+        return Some(free);
+    }
+    let open = [devices, panels].concat();
+    let max_x = max_x(size, monitor);
     let taken = |x: f64| open.iter().any(|o| (o.x - x).abs() < CASCADE_STEP / 2.0);
     let steps = ((max_x - monitor.x) / CASCADE_STEP) as usize + 1;
     let start = anchor.x.clamp(monitor.x, max_x);
@@ -57,7 +76,7 @@ pub fn beside(devices: &[Rect], panels: &[Rect], size: Size, monitor: Rect) -> O
         .chain((0..steps).map(|n| monitor.x + n as f64 * CASCADE_STEP))
         .find(|x| !taken(*x))
         .or(Some(start))
-        .map(|x| (x, y))
+        .map(|x| (x, level(anchor, size, monitor)))
 }
 
 #[cfg(test)]
@@ -189,6 +208,26 @@ mod tests {
         };
         assert!(!covers(spot, &[phone]));
         assert!(covers(phone, &[phone]));
+    }
+
+    /// Stepping aside would hide most of the phone, where growing in place hides a strip of it.
+    #[test]
+    fn a_tablet_with_no_free_room_has_no_free_spot() {
+        let laptop = Rect {
+            w: 1512.0,
+            h: 982.0,
+            ..MONITOR
+        };
+        let phone = Rect {
+            x: 567.0,
+            y: 41.0,
+            w: 377.0,
+            h: 884.0,
+        };
+        let tablet = Size { w: 620.0, h: 884.0 };
+        assert_eq!(free_beside(&[phone], &[], tablet, laptop), None);
+        assert!(beside(&[phone], &[], tablet, laptop).is_some());
+        assert!(free_beside(&[phone], &[], tablet, MONITOR).is_some());
     }
 
     #[test]
