@@ -45,7 +45,7 @@ const MAIL = `[${CONTACT}](mailto:${CONTACT})`;
 const HISTORY = `https://github.com/${gitConfig.user}/${gitConfig.repo}/commits/${gitConfig.branch}/apps/docs/src/lib/privacy.ts`;
 
 export const PRIVACY = {
-	updated: "2026-12-30",
+	updated: "2026-12-31",
 	controller: "Delacour Limited",
 	contact: CONTACT,
 	title: "Privacy policy",
@@ -258,7 +258,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 		id: "how-long",
 		title: "How long it is kept",
 		body: [
-			"What stays on your device is there until you clear it. The CLI's usage events are kept on our server for 180 days, after which only daily totals remain, with no machine or project IDs in them. A warden cloud account is kept until you ask us to delete it, which also ends its hosted devices. Railway, PostHog, npm, GitHub, Cloudflare, Stripe, Revyl and Resend keep what they receive for the periods their own policies set, linked above.",
+			"What stays on your device is there until you clear it. The CLI's usage events are kept on our server for 180 days, after which only daily totals remain, with no machine or project IDs in them. A warden cloud account is kept until you ask us to delete it, which also ends its hosted devices. An organization's session history, including which member held which device on a Warden Mac, has no end date: it is kept for as long as the organization is, and a session loses its member's name when that member's account is deleted. Railway, PostHog, npm, GitHub, Cloudflare, Stripe, Revyl and Resend keep what they receive for the periods their own policies set, linked above.",
 		],
 	},
 	{
