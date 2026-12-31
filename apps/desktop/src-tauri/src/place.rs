@@ -14,23 +14,27 @@ fn overlaps(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-/// The top-left for a window of `size` on `monitor`, given the windows already `open`: beside one
-/// of them where it covers none (the rightmost's right first), else stepped aside so that every
-/// window still shows an edge. `None` with nothing open: the platform's own spot.
-pub fn beside(open: &[Rect], size: Size, monitor: Rect) -> Option<(f64, f64)> {
-    let mut anchors = open.to_vec();
-    anchors.sort_by(|a, b| b.x.total_cmp(&a.x));
-    let anchor = *anchors.first()?;
-    let max_x = (monitor.x + monitor.w - size.w).max(monitor.x);
-    // Centred on its neighbour: `fit_window` resizes about the centre, so they end up level.
-    let level = |with: Rect| (with.y + (with.h - size.h) / 2.0).max(monitor.y);
+/// Whether a window at `spot` covers any of the `others`.
+pub fn covers(spot: Rect, others: &[Rect]) -> bool {
+    others.iter().any(|o| overlaps(spot, *o))
+}
 
-    let free = anchors
+/// The top-left for a window of `size` on `monitor`, given the open `devices` windows and Tools
+/// `panels`: beside one of them where it covers none (the rightmost's right first), else stepped
+/// aside so that every window still shows an edge. `None` with no device window open: the
+/// platform's own spot.
+pub fn beside(devices: &[Rect], panels: &[Rect], size: Size, monitor: Rect) -> Option<(f64, f64)> {
+    let anchor = *devices.iter().max_by(|a, b| a.x.total_cmp(&b.x))?;
+    let mut open = [devices, panels].concat();
+    open.sort_by(|a, b| b.x.total_cmp(&a.x));
+    let max_x = (monitor.x + monitor.w - size.w).max(monitor.x);
+    // Centred on a device window, never on a panel, which hangs from the top of its own:
+    // `fit_window` resizes about the centre, so they end up level.
+    let y = (anchor.y + (anchor.h - size.h) / 2.0).max(monitor.y);
+
+    let free = open
         .iter()
-        .flat_map(|a| {
-            let y = level(*a);
-            [(a.x + a.w + WINDOW_GAP, y), (a.x - WINDOW_GAP - size.w, y)]
-        })
+        .flat_map(|a| [(a.x + a.w + WINDOW_GAP, y), (a.x - WINDOW_GAP - size.w, y)])
         .find(|&(x, y)| {
             let spot = Rect {
                 x,
@@ -38,13 +42,12 @@ pub fn beside(open: &[Rect], size: Size, monitor: Rect) -> Option<(f64, f64)> {
                 w: size.w,
                 h: size.h,
             };
-            x >= monitor.x && x <= max_x && !open.iter().any(|o| overlaps(spot, *o))
+            x >= monitor.x && x <= max_x && !covers(spot, &open)
         });
     if free.is_some() {
         return free;
     }
 
-    let y = level(anchor);
     let taken = |x: f64| open.iter().any(|o| (o.x - x).abs() < CASCADE_STEP / 2.0);
     let steps = ((max_x - monitor.x) / CASCADE_STEP) as usize + 1;
     let start = anchor.x.clamp(monitor.x, max_x);
@@ -82,7 +85,7 @@ mod tests {
     fn fill(first: Rect, count: usize, monitor: Rect) -> Vec<Rect> {
         let mut open = vec![first];
         while open.len() < count {
-            let (x, y) = beside(&open, SIZE, monitor).unwrap();
+            let (x, y) = beside(&open, &[], SIZE, monitor).unwrap();
             open.push(at(x, y));
         }
         open
@@ -90,13 +93,13 @@ mod tests {
 
     #[test]
     fn the_first_window_keeps_the_platform_s_spot() {
-        assert_eq!(beside(&[], SIZE, MONITOR), None);
+        assert_eq!(beside(&[], &[], SIZE, MONITOR), None);
     }
 
     #[test]
     fn a_second_window_opens_right_of_the_first() {
         assert_eq!(
-            beside(&[at(750.0, 90.0)], SIZE, MONITOR),
+            beside(&[at(750.0, 90.0)], &[], SIZE, MONITOR),
             Some((750.0 + 420.0 + WINDOW_GAP, 90.0))
         );
     }
@@ -104,7 +107,7 @@ mod tests {
     #[test]
     fn it_opens_left_when_the_right_has_no_room() {
         assert_eq!(
-            beside(&[at(1450.0, 90.0)], SIZE, MONITOR),
+            beside(&[at(1450.0, 90.0)], &[], SIZE, MONITOR),
             Some((1450.0 - WINDOW_GAP - 420.0, 90.0))
         );
     }
@@ -142,7 +145,7 @@ mod tests {
             x: -1920.0,
             ..MONITOR
         };
-        let (x, _) = beside(&[at(-430.0, 90.0)], SIZE, left).unwrap();
+        let (x, _) = beside(&[at(-430.0, 90.0)], &[], SIZE, left).unwrap();
         assert_eq!(x, -430.0 - WINDOW_GAP - 420.0);
     }
 
@@ -154,9 +157,38 @@ mod tests {
             w: 300.0,
             h: 640.0,
         };
-        assert_eq!(beside(&[short], SIZE, MONITOR).unwrap().1, 170.0);
+        assert_eq!(beside(&[short], &[], SIZE, MONITOR).unwrap().1, 170.0);
         let high = Rect { y: 0.0, ..short };
-        assert_eq!(beside(&[high], SIZE, MONITOR).unwrap().1, 0.0);
+        assert_eq!(beside(&[high], &[], SIZE, MONITOR).unwrap().1, 0.0);
+    }
+
+    #[test]
+    fn a_tools_panel_is_kept_clear_and_never_sets_the_height() {
+        let panel = Rect {
+            x: 500.0 + 420.0 + 12.0,
+            y: 90.0,
+            w: 320.0,
+            h: 500.0,
+        };
+        assert_eq!(
+            beside(&[at(500.0, 90.0)], &[panel], SIZE, MONITOR),
+            Some((panel.x + panel.w + WINDOW_GAP, 90.0))
+        );
+    }
+
+    #[test]
+    fn a_tablet_is_placed_clear_at_its_own_width() {
+        let phone = at(740.0, 90.0);
+        let tablet = Size { w: 620.0, h: 860.0 };
+        let (x, y) = beside(&[phone], &[], tablet, MONITOR).unwrap();
+        let spot = Rect {
+            x,
+            y,
+            w: tablet.w,
+            h: tablet.h,
+        };
+        assert!(!covers(spot, &[phone]));
+        assert!(covers(phone, &[phone]));
     }
 
     #[test]
@@ -165,6 +197,6 @@ mod tests {
             w: 400.0,
             ..MONITOR
         };
-        assert_eq!(beside(&[at(0.0, 0.0)], SIZE, tiny), Some((0.0, 0.0)));
+        assert_eq!(beside(&[at(0.0, 0.0)], &[], SIZE, tiny), Some((0.0, 0.0)));
     }
 }

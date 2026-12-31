@@ -97,10 +97,19 @@ impl WindowOps for TauriWindows {
         .transparent(true)
         .shadow(true)
         .maximizable(false);
-        if let Some((x, y)) = tools::free_spot(&self.handle, DEVICE_WINDOW) {
-            builder = builder.position(x, y);
+        let spot = tools::free_spot(&self.handle, viewer.label(), DEVICE_WINDOW);
+        if let Some(spot) = spot {
+            builder = builder.position(spot.x, spot.y);
         }
-        builder.build().map_err(|e| e.to_string())?;
+        let window = builder.build().map_err(|e| e.to_string())?;
+        // The builder takes logical pixels only, which on Windows name a different place on each
+        // monitor of its own scale: say it again in physical ones.
+        if let (true, Some(spot)) = (cfg!(windows), spot) {
+            let at = tauri::LogicalPosition::new(spot.x, spot.y).to_physical::<f64>(spot.scale);
+            if let Err(e) = window.set_position(at) {
+                log::warn!("could not place {}: {e}", window.label());
+            }
+        }
         drop(placing);
         viewer.session().started(&self.handle, viewer);
         Ok(())

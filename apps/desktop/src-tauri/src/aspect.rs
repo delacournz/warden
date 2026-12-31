@@ -177,6 +177,15 @@ pub fn get(native: usize) -> Option<Lock> {
         .map(|(_, lock)| *lock)
 }
 
+/// Whether the window has been fitted to a device yet.
+pub fn is_locked(label: &str) -> bool {
+    locks()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .any(|(l, _)| l == label)
+}
+
 /// Drop every lock of a window by label, once it is destroyed (its handle may be reused).
 pub fn forget(label: &str) {
     locks()
@@ -194,6 +203,16 @@ mod tests {
         chrome_height: 48.0,
         pad_x: 12.0,
     };
+
+    #[test]
+    fn a_window_is_locked_from_its_first_fit_until_it_is_destroyed() {
+        let label = "dev-first-fit";
+        assert!(!is_locked(label));
+        set(usize::MAX, label, LOCK);
+        assert!(is_locked(label));
+        forget(label);
+        assert!(!is_locked(label));
+    }
 
     fn video_aspect((w, h): (f64, f64)) -> f64 {
         (w - LOCK.pad_x) / (h - LOCK.chrome_height)
