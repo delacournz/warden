@@ -10,6 +10,7 @@ mod follow;
 mod host;
 mod ipc;
 mod launch;
+mod place;
 mod provider;
 mod registry;
 mod relay;
@@ -21,7 +22,7 @@ use host::{Host, WindowOps, DASHBOARD_LABEL};
 use registry::{Registry, Viewer};
 use session::{emit, Event};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_log::{Target, TargetKind};
@@ -74,24 +75,42 @@ use dashboard::commands as dashboard_commands;
 struct TauriWindows {
     handle: tauri::AppHandle,
     endpoint: ipc::Endpoint,
+    /// Held while a device window is placed and built, so two opened at once see each other.
+    placing: Mutex<()>,
 }
+
+/// A new device window's size before its first frame (`fit_window` then takes the device's shape).
+const DEVICE_WINDOW: dock::Size = dock::Size { w: 420.0, h: 900.0 };
 
 impl WindowOps for TauriWindows {
     fn create(&self, viewer: &Arc<Viewer>) -> Result<(), String> {
-        WebviewWindowBuilder::new(
+        let placing = self.placing.lock().unwrap_or_else(|e| e.into_inner());
+        let mut builder = WebviewWindowBuilder::new(
             &self.handle,
             viewer.label(),
             WebviewUrl::App("index.html".into()),
         )
         .title(viewer.session().title())
-        .inner_size(420.0, 900.0)
+        .inner_size(DEVICE_WINDOW.w, DEVICE_WINDOW.h)
         .min_inner_size(260.0, 420.0)
         .decorations(false)
         .transparent(true)
         .shadow(true)
-        .maximizable(false)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .maximizable(false);
+        let spot = tools::free_spot(&self.handle, viewer.label(), DEVICE_WINDOW);
+        if let Some(spot) = spot {
+            builder = builder.position(spot.x, spot.y);
+        }
+        let window = builder.build().map_err(|e| e.to_string())?;
+        // The builder takes logical pixels only, which on Windows name a different place on each
+        // monitor of its own scale: say it again in physical ones.
+        if let (true, Some(spot)) = (cfg!(windows), spot) {
+            let at = tauri::LogicalPosition::new(spot.x, spot.y).to_physical::<f64>(spot.scale);
+            if let Err(e) = window.set_position(at) {
+                log::warn!("could not place {}: {e}", window.label());
+            }
+        }
+        drop(placing);
         viewer.session().started(&self.handle, viewer);
         Ok(())
     }
@@ -204,6 +223,7 @@ fn run_host() {
             let windows = TauriWindows {
                 handle: app.handle().clone(),
                 endpoint,
+                placing: Mutex::new(()),
             };
             let host: TauriHost = Arc::new(Host::new(windows, registry, IDLE_GRACE));
             app.manage(host.clone());
