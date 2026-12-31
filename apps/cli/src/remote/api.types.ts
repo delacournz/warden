@@ -180,6 +180,8 @@ export type RelayHost = {
 	network?: "tailnet";
 	/** sent for every runner, but it matters only with `network`; left out by an older API */
 	direct?: RelayHostDirect;
+	/** past the runners its organization may have without a paid plan: the relay refuses new claims; left out = no */
+	overLimit?: true;
 	/** the warden version the runner last reported */
 	version?: string;
 	/** its `process.platform` (`darwin`, `linux`); left out by an older API */

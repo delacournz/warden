@@ -412,6 +412,7 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 		...(policy !== undefined ? { policy } : {}),
 		...(value.network === "tailnet" ? { network: value.network } : {}),
 		...(direct !== undefined ? { direct } : {}),
+		...(value.overLimit === true ? { overLimit: value.overLimit } : {}),
 		...(version !== undefined ? { version } : {}),
 		...(os !== undefined ? { os } : {}),
 		...(typeof expiresAt === "number" ? { expiresAt } : {}),

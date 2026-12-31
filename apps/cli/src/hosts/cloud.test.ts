@@ -161,6 +161,18 @@ describe("--host auto", () => {
 		});
 	});
 
+	test("a runner past its organization's limit is skipped, however free it is, and says why", () => {
+		const list = [
+			runner("extra", { overLimit: true, capacity: stat({}) }),
+			runner("busy", { capacity: stat({ units: 4 }) }),
+		];
+		expect(pickAutoRunner(list, "ios")).toMatchObject({ kind: "picked", host: { name: "busy" } });
+		expect(pickAutoRunner(list.slice(0, 1), "android")).toEqual({
+			kind: "none",
+			reasons: [{ name: "extra", why: "over the runner limit without a Pro or Team plan" }],
+		});
+	});
+
 	test("direct says nothing about a relayed runner, one from an older API, or one that is offline", () => {
 		expect(unusableWhy(runner("relayed", { direct: "no_address" }), "ios")).toBeUndefined();
 		expect(unusableWhy(runner("older", { network: "tailnet" }), "ios")).toBeUndefined();

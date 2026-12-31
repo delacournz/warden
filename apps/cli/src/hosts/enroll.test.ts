@@ -290,28 +290,55 @@ describe("warden host enroll", () => {
 		{ billingUrl: "javascript:alert(1)", link: false },
 		{ billingUrl: undefined, link: false },
 	])(
-		"no paid plan (HTTP 402, billing page $billingUrl): the code still works, so no new one is asked for",
+		"no paid plan (HTTP 402, billing page $billingUrl): the code still works on a paid plan, and a Tailscale only runner needs none",
 		async (o) => {
 			const ctx = context(["enroll", "--api", API], {
 				stdin: CODE,
 				fetch: fakeApi(402, {
 					success: false,
-					error: "Self-hosted runners need a Pro or Team plan",
+					error: "Warden's relay needs a Pro or Team plan. Without one, self-hosted runners work over Tailscale only",
 					code: "PLAN_REQUIRED",
 					billingUrl: o.billingUrl,
 				}),
 			});
 			expect(await run(ctx)).toBe(1);
 			const all = printed(ctx);
-			expect(all).toContain("HTTP 402: Self-hosted runners need a Pro or Team plan");
+			expect(all).toContain(
+				"HTTP 402: Warden's relay needs a Pro or Team plan. Without one, self-hosted runners work over Tailscale only"
+			);
 			expect(all).toContain("The code was not used");
 			expect(all).not.toContain("single-use");
+			expect(all).toContain("make a new code for a Tailscale only runner");
 			expect(all).not.toContain("new one");
 			expect(all).not.toContain(CODE);
 			expect(all.includes(`at ${o.billingUrl}`)).toBe(o.link);
 			expect(readEnrollment(ctx)).toBeUndefined();
 		}
 	);
+
+	test.each([
+		"Without a Pro or Team plan, an organization may have at most 3 self-hosted runners. Remove one, or upgrade",
+		"A host with this name already exists in this organization",
+	])(
+		"the code is fine but the organization can't take the runner (HTTP 409: %s): the same code works afterwards",
+		async (error) => {
+			const ctx = context(["enroll", "--api", API], { stdin: CODE, fetch: fakeApi(409, { success: false, error }) });
+			expect(await run(ctx)).toBe(1);
+			const all = printed(ctx);
+			expect(all).toContain(`HTTP 409: ${error}`);
+			expect(all).toContain("The code was not used");
+			expect(all).not.toContain("ask an org owner or admin for a new one");
+			expect(all).not.toContain(CODE);
+			expect(readEnrollment(ctx)).toBeUndefined();
+		}
+	);
+
+	test("a runner limit that a plan would raise (HTTP 409) links to the billing page", async () => {
+		const body = { success: false, error: "at most 3", code: "HOST_LIMIT", billingUrl: "https://app.test/billing" };
+		const ctx = context(["enroll", "--api", API], { stdin: CODE, fetch: fakeApi(409, body) });
+		expect(await run(ctx)).toBe(1);
+		expect(printed(ctx)).toContain("(plans: https://app.test/billing)");
+	});
 
 	test("a refusal carries the API's own reason, names the API asked and says how to ask another", async () => {
 		const ctx = context(["enroll", "--api", API], {

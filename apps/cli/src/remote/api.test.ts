@@ -569,6 +569,16 @@ describe("warden cloud runners (GET /v1/hosts)", () => {
 		expect(r.success && r.data.map((h) => h.network)).toEqual(["tailnet", undefined, undefined]);
 	});
 
+	test("a runner past the organization's limit is marked; anything but true is not", async () => {
+		const row = { name: "a", status: "online", relayUrl: "wss://relay.test" };
+		const values = [true, false, "true", undefined];
+		const api = authed({
+			"GET /v1/hosts": () => Response.json(values.map((overLimit, i) => ({ ...row, id: `h${i}`, overLimit }))),
+		});
+		const r = await api.listHosts();
+		expect(r.success && r.data.map((h) => h.overLimit)).toEqual([true, undefined, undefined, undefined]);
+	});
+
 	test("whether a runner can be dialled over Tailscale; an unknown value or none is left out, the runner kept", async () => {
 		const row = { name: "a", status: "online", relayUrl: "wss://relay.test", network: "tailnet" };
 		const states = ["ready", "update_required", "no_address", "later", 7, undefined];

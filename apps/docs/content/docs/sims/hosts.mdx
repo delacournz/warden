@@ -25,6 +25,8 @@ An organization owner or admin does this once per machine. What it can run depen
 
 iOS simulators only run on macOS. An iOS claim on a Linux or Windows runner is refused with exit 7 (`this host runs Android emulators only: iOS simulators need a Mac`), and `--host auto` skips those runners for iOS. Live video (`warden view`) also needs a Mac with Apple silicon: on a Linux or Windows runner, `warden view` shows the [screenshot page](#drive-and-view-the-device) instead.
 
+You do not need a paid plan to add a runner. Without a Pro or Team plan it is [Tailscale only](#keep-a-runner-on-your-tailnet): install [Tailscale](https://tailscale.com/download) on the machine and on each member's laptop, and connect them to the same tailnet. An organization can have up to 3 runners that way. Pro and Team can have up to 50, and can also use warden's relay, which needs no Tailscale.
+
 1. In the web app, open **Runners → Add runner** (or the **Your own machine** card under Integrations in settings), and give the runner a name. The web app shows one command that installs warden and enrolls the machine, with a one-time code that starts with `wre_` already in it. The code works once and expires 15 minutes after it is made. Until the machine enrolls, you can cancel the code or replace it with a new one there.
 2. On the machine, logged in as the user the runner will run as (on Windows, in a WSL2 terminal), paste the command and run it. It looks like this:
 
@@ -141,7 +143,7 @@ warden host ls                        # your hosts, then your organization's run
 
 `--host <name>` looks the name up among your organization's runners the first time, records it on this laptop, and uses it from then on with no lookup. A host you added over ssh with the same name wins; to reach the runner too, record it under another name with `warden host add <other-name> --cloud --host-id <id>` (the id is in `warden host ls --json`) and use `--host <other-name>`. With no runner by that exact name, the claim exits 15 (`HOST_UNKNOWN`) and lists the runners you can use. Not signed in, it exits 15 with `no host named <name>; to look among your organization's runners: …`, saying why (run `warden login`).
 
-`--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, or that enforce a capacity budget (an older warden) and last reported no room for the platform, and runners set to [Tailscale only](#keep-a-runner-on-your-tailnet) that have reported no Tailscale address. Of the rest it prefers runners below their device cap, with the most free device slots first, then the lowest measured RAM use, then by name. A runner whose booted devices already reach its cap is not skipped, because the cap counts only members' devices and the report counts every booted one: it comes after every runner below its cap (ranked by its free CPU budget, then RAM, then name), and the runner itself decides, holding the claim at its cap as [below](#limits-the-owner-sets). A runner that has not reported yet is usable but tried last. With none usable, an iOS claim goes to a [Warden Mac](/docs/sims/remote#warden-macs), started for it when needed. When that is not offered to your organization either, or for Android, it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
+`--host auto` picks one of your organization's runners for you from what each runner last reported. It skips runners that are offline, paused, not connected yet, or that enforce a capacity budget (an older warden) and last reported no room for the platform, runners set to [Tailscale only](#keep-a-runner-on-your-tailnet) that have reported no Tailscale address, and runners past the limit of 3 without a Pro or Team plan. Of the rest it prefers runners below their device cap, with the most free device slots first, then the lowest measured RAM use, then by name. A runner whose booted devices already reach its cap is not skipped, because the cap counts only members' devices and the report counts every booted one: it comes after every runner below its cap (ranked by its free CPU budget, then RAM, then name), and the runner itself decides, holding the claim at its cap as [below](#limits-the-owner-sets). A runner that has not reported yet is usable but tried last. With none usable, an iOS claim goes to a [Warden Mac](/docs/sims/remote#warden-macs), started for it when needed. When that is not offered to your organization either, or for Android, it exits 7 and says why for each runner, for example `no runner can take an ios device now: mini: offline; studio: paused by an organization admin`.
 
 On Linux and in WSL2, `warden claim ios` does this without `--host`, because iOS simulators only run on a Mac. If you are not signed in, a terminal offers to sign you in and then finishes the claim. If your organization has no runner yet, the claim goes to a Warden Mac. When it cannot have one, warden offers these ways on:
 
@@ -206,7 +208,7 @@ It works the same on a Mac laptops reach over ssh. Only someone at the Mac can r
 
 ## Keep a runner on your tailnet
 
-By default a member's commands reach the runner through warden's relay. If the Mac and your laptops are on the same [Tailscale](https://tailscale.com) network, you can make the runner **Tailscale only**: commands, app builds and live video then go straight from the laptop to the Mac, and none of them pass through warden's relay.
+On a Pro or Team plan a member's commands reach the runner through warden's relay by default. Without one, every new runner is Tailscale only, and that cannot be turned off. If the Mac and your laptops are on the same [Tailscale](https://tailscale.com) network, you can make the runner **Tailscale only**: commands, app builds and live video then go straight from the laptop to the Mac, and none of them pass through warden's relay.
 
 The relay still decides who may connect, and the runner still reports its status to it, so the Mac needs its connection to the relay too. While that is down, nobody can use the runner.
 
@@ -218,7 +220,7 @@ Before either way below, let your laptops reach the Mac in your tailnet's [acces
 2. In the web app, an owner or admin turns on **Tailscale only** while adding the runner, then creates the code.
 3. On the runner, run the command the web app shows. There is no extra flag: the choice belongs to the code.
 
-The runner is Tailscale only from the moment it is enrolled, so no command ever reaches it through the relay unless an admin turns the setting off later.
+The runner is Tailscale only from the moment it is enrolled, so no command ever reaches it through the relay unless an admin turns the setting off later, which needs a Pro or Team plan.
 
 If Tailscale is not connected on the Mac, it is enrolled all the same, and `warden host enroll` warns that nobody can use it yet. Connect Tailscale and the runner becomes reachable by itself, usually within 30 seconds. You do not need a new code. A `warden` on the Mac that is too old for Tailscale only also enrolls, and stays unreachable until you update it.
 
@@ -229,7 +231,9 @@ To make this the starting choice for every new runner, an owner or admin turns o
 1. On the runner, update `warden` and connect Tailscale. `warden host doctor` shows whether Tailscale is up.
 2. On the runner's page in the web app, an owner or admin turns on **Tailscale only**. Commands running at that moment end. The switch unlocks once the runner has reported that it is on a tailnet.
 
-Turning it off there sends members back through the relay.
+Turning it off there sends members back through the relay. That needs a Pro or Team plan.
+
+If your organization leaves Pro or Team, runners that used the relay stay enrolled, but members cannot claim devices on them until you turn on **Tailscale only**. If you have more than 3 runners, the 3 added first are kept and the rest take no new claims until you remove runners or upgrade. A runner that is offline or paused still counts as one of the 3. Claims already running finish.
 
 ### Tailnet access rules
 
@@ -303,13 +307,15 @@ What a member sees on the laptop, and what an owner finds on the runner. A membe
 | `the runner: it stopped answering before the command ended: try again` (exit 12) | The runner is set to Tailscale only and vanished while a command ran: the Mac went to sleep or lost its network. The laptop gives up after about two minutes without an answer. The command may have run | Check the Mac is awake and online, then run it again |
 | `the relay: this runner only accepts connections over Tailscale: update warden and join its tailnet` (exit 12) | The runner is set to Tailscale only and this laptop's warden is too old to dial it there | Update `warden` on this laptop, and connect Tailscale |
 | `warden view` shows screenshots on a Tailscale only runner while its commands work | Your tailnet's access rules let laptops reach the command port, but not the UDP ports live video uses | Allow [UDP too](#keep-a-runner-on-your-tailnet) |
-| `the relay: Self-hosted runners need a Pro or Team plan. …`, or the same after `the runner:` (exit 12) | Your organization's plan does not include its own runners, so no new claim starts. Other commands and a claim already running go on | An owner or admin upgrades at the link in the message, then claim again |
+| `the runner: Without a Pro or Team plan, only the first 3 self-hosted runners …` (exit 12; `the relay: …` for a runner on warden's relay) | Your organization has more than 3 runners without a Pro or Team plan, and this is not one of the 3 added first. Other commands and a claim already running go on | Use one of the first 3, remove a runner you do not need, or upgrade at the link in the message |
+| `the relay: Without a Pro or Team plan, self-hosted runners work over Tailscale only. …` (exit 12) | The runner uses warden's relay, which your organization's plan does not include, so no new claim starts. Other commands and a claim already running go on | [Make the runner Tailscale only](#a-runner-you-already-have), or upgrade at the link in the message, then claim again |
 | `the runner: the runner cannot take this connection now, try again shortly` (exit 12) | The runner is set to Tailscale only and turned the command away without a reason: warden's relay did not answer it in time, or `warden` on the runner is too old to pass the reason on | Try again; if it stays, update `warden` on the runner and look at its page in the web app |
 | `the relay: …` or `the runner: …` (exit 12) | Any other refusal from the relay, in its own words, such as too many commands open at once | Do what it says; wait for your other commands on that runner to finish |
 | `warden host uplink: refused: …` (exit 2) | The runner itself refused the command: you are signed in to another organization, the command is too long, or the runner or you have too many channels open (32 per runner, 8 per person) | Switch organization with `warden login`, or wait for your other commands to finish |
 | On the runner: `another uplink for this runner took over (is it enrolled on another Mac too?)` | The same credential connected from somewhere else; the newest connection wins and this one stops | Keep one: `warden host service stop` on the other Mac, or enroll each Mac as its own runner |
 | On the runner: `warden-api at … refused the enrollment code (HTTP 401: …)` | The code was used, is older than 15 minutes, or was made on another warden than the one named | Pass `--api <url>` for the warden that made the code, or ask for a new code |
-| On the runner: `warden-api at … did not enroll this Mac (HTTP 402: …)` | The organization has no plan that includes its own runners. The code was not used | Pick a plan at the address it names, then enroll with the same code within its 15 minutes |
+| On the runner: `warden-api at … did not enroll this Mac (HTTP 402: …)` | The code is for a runner that uses warden's relay, and the organization has no Pro or Team plan. The code was not used | Make a new code: without a plan it is for a Tailscale only runner. Or pick a plan at the address it names, then enroll with the same code within its 15 minutes |
+| On the runner: `warden-api at … did not enroll this Mac (HTTP 409: …)` | The organization has as many runners as it can have (3 without a Pro or Team plan, 50 with one), or it already has a runner with that name. The code was not used | Remove a runner, upgrade, or rename the other runner, then enroll with the same code within its 15 minutes |
 | On the runner: `the relay refused the new credential (…), so this Mac is not enrolled: …` | `warden host enroll` got a credential the relay does not accept. Nothing is kept on the Mac | Remove the runner in the web app, then enroll with a new code (the name stays taken until you remove it) |
 | On the runner: `could not confirm that the relay accepts this runner's credential (…)` | The relay did not answer during enrollment. The Mac is enrolled and the service keeps trying | `warden host doctor`, and check the network if the runner stays offline |
 | On the runner: `this runner's credential was revoked: warden host unenroll, then warden host enroll with a new code from the web app` | An owner or admin removed the runner in the web app. The service stops and stays stopped; the credential file is left for you to remove | `warden host unenroll`, then `warden host enroll` with a new code |
@@ -333,7 +339,7 @@ The service stops for good after any message on the runner above (so it is not r
 
 ## Cost and license
 
-The runner itself is free: warden does not charge for enrolling or using your own Mac. Its live video is free too, including when warden relays it because two machines find no direct path. You are responsible for the Apple license terms that cover the Mac and the software on it; the **Exclusive** limit is there if you need the runner used by one person at a time.
+The runner itself is free: warden does not charge for enrolling or using your own Mac (up to 3 runners without a Pro or Team plan). Its live video is free too, including when warden relays it because two machines find no direct path. You are responsible for the Apple license terms that cover the Mac and the software on it; the **Exclusive** limit is there if you need the runner used by one person at a time.
 
 ## Add a host over ssh
 
