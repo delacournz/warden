@@ -9,7 +9,8 @@ import { type TestContext, testContext } from "../testing";
 import { checkHostCommand } from "./allowlist";
 import { BOOTSTRAP_EXIT } from "./bootstrap";
 import { readEnrollment, uplinkTokenPath } from "./enroll-store";
-import { SERVICE_LABEL, servicePaths } from "./service";
+import { servicePaths } from "./service";
+import { SERVICE_LABEL } from "./service-label";
 import type { Connect, UplinkSocket } from "./uplink";
 import { uplinkHost } from "./uplink-run";
 

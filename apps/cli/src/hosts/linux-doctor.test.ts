@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { fakeExec, testContext } from "../testing";
 import { emulatorCheck, linuxChecks, wslKeepaliveCheck } from "./linux-doctor";
-import { runsAsService, SERVICE_LABEL } from "./service";
+import { runsAsService, SERVICE_LABEL } from "./service-label";
 import { installUnit } from "./service-systemd";
 
 const ENV = { ANDROID_HOME: "/sdk", USER: "ci" };

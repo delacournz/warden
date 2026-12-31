@@ -8,7 +8,6 @@ import {
 	installedEnvironment,
 	installService,
 	parseLaunchctlPrint,
-	SERVICE_LABEL,
 	type ServiceEnv,
 	servicePaths,
 	servicePlist,
@@ -17,6 +16,7 @@ import {
 	stopService,
 	uninstallService,
 } from "./service";
+import { SERVICE_LABEL } from "./service-label";
 
 const dirs: string[] = [];
 afterEach(() => {

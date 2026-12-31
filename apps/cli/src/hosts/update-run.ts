@@ -17,7 +17,7 @@ import { thisMachine } from "./background-service";
 import { readEnrollment, validateRelayUrl } from "./enroll-store";
 import { isRelayOwner, POLICY_META } from "./policy";
 import type { UpdateReason } from "./relay-protocol";
-import { runsAsService } from "./service";
+import { runsAsService } from "./service-label";
 import {
 	currentUpdateRecord,
 	policyAutoUpdate,
