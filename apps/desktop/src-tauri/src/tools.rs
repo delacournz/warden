@@ -18,6 +18,7 @@ use crate::dock::{
     SETTLE_MS, SNAP_DISTANCE, TOOLS_GAP, TOOLS_WIDTH,
 };
 use crate::follow;
+use crate::place::beside;
 use crate::registry::Registry;
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
@@ -136,6 +137,22 @@ fn monitor_rect(window: &WebviewWindow) -> Rect {
         w: 2e6,
         h: 2e6,
     })
+}
+
+/// Where a new device window of `size` opens: clear of every device window and Tools panel that is
+/// up, on the monitor of the rightmost one. `None` when there is none.
+pub fn free_spot(app: &AppHandle, size: Size) -> Option<(f64, f64)> {
+    let windows: Vec<(Rect, WebviewWindow)> = app
+        .webview_windows()
+        .into_values()
+        .filter(|w| is_tools(w.label()) || w.label().starts_with(DEV_PREFIX))
+        // A minimized window on Windows reports a spot far off every monitor.
+        .filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+        .filter_map(|w| Some((outer_rect(&w).ok()?, w)))
+        .collect();
+    let (_, rightmost) = windows.iter().max_by(|a, b| a.0.x.total_cmp(&b.0.x))?;
+    let open: Vec<Rect> = windows.iter().map(|(rect, _)| *rect).collect();
+    beside(&open, size, monitor_rect(rightmost))
 }
 
 fn emit_open(app: &AppHandle, dev: &str, open: bool) {
