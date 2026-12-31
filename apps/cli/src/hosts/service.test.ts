@@ -96,6 +96,14 @@ describe("servicePlist", () => {
 		expect(of()).not.toContain("WARDEN_EPHEMERAL");
 	});
 
+	test("carries WARDEN_GOLDEN when it is set, so a runner can be told to make no golden simulators", () => {
+		const s = env();
+		const of = (value?: string) =>
+			servicePlist({ self: SELF, paths: servicePaths(s.env), env: { ...s.env, WARDEN_GOLDEN: value } });
+		expect(of("0")).toContain("<key>WARDEN_GOLDEN</key>\n\t\t<string>0</string>");
+		expect(of()).not.toContain("WARDEN_GOLDEN");
+	});
+
 	test.skipIf(process.platform !== "darwin")("the installed environment is read back, edits included", async () => {
 		const s = env(bunExec);
 		expect(await installedEnvironment(s)).toEqual({});

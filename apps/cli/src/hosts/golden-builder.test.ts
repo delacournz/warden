@@ -19,12 +19,15 @@ function setup(over: { created?: string[]; models?: GoldenModel[] } = {}) {
 		models: over.models ?? [model("iphone-17"), model("iphone-air", "iPhone Air")],
 		created: over.created ?? [],
 	};
-	const world = { paused: false, unreadable: false, logBroken: false };
+	const world = { paused: false, unreadable: false, logBroken: false, abandoned: 0 };
 	const builder = createGoldenBuilder({
 		inventory: async () => (world.unreadable ? err("simctl broke") : ok({ ...here, created: [...here.created] })),
 		build: (profile) => {
 			started.push(profile);
 			return new Promise((resolve) => pending.set(profile, resolve));
+		},
+		abandon: async () => {
+			world.abandoned += 1;
 		},
 		paused: () => world.paused,
 		sleep: () => new Promise((resolve) => naps.push(resolve)),
@@ -152,6 +155,31 @@ describe("golden builder", () => {
 		expect(s.states()).toEqual({ "iphone-17": "build", "iphone-air": "creating" });
 	});
 
+	test("busy from before it reads what is here until the build ends, so an update cannot begin in between", async () => {
+		const s = setup();
+		s.builder.connected(s.send);
+		expect(s.builder.busy()).toBe(false);
+		s.builder.build("iphone-17");
+		expect(s.builder.busy()).toBe(true);
+		await flush();
+		expect(s.builder.busy()).toBe(true);
+		await s.finish("iphone-17");
+		expect(s.builder.busy()).toBe(false);
+	});
+
+	test("stopping cleans up the build going on and begins no other", async () => {
+		const s = setup();
+		await s.builder.stop();
+		expect(s.world.abandoned).toBe(0);
+		s.builder.build("iphone-17");
+		s.builder.build("iphone-air");
+		await flush();
+		await s.builder.stop();
+		expect(s.world.abandoned).toBe(1);
+		await s.finish("iphone-17", err("the device is gone"));
+		expect(s.started).toEqual(["iphone-17"]);
+	});
+
 	test("waits while warden is being replaced", async () => {
 		const s = setup();
 		s.world.paused = true;
@@ -160,6 +188,7 @@ describe("golden builder", () => {
 		s.builder.build("iphone-17");
 		await flush();
 		expect(s.started).toEqual([]);
+		expect(s.builder.busy()).toBe(false);
 		expect(s.states()).toEqual({ "iphone-17": "waiting" });
 		s.world.paused = false;
 		s.naps.shift()?.();

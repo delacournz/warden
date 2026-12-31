@@ -87,6 +87,8 @@ export type GoldenDeps = {
 	log?: (line: string) => void;
 	/** a claim is waiting on this build: say how to prewarm it (off for `warden golden ensure`, which is the prewarm) */
 	prewarmHint?: boolean;
+	/** the simulator a build has just created, for a caller that may have to end before the build does */
+	onWip?: (udid: string) => void;
 	timing?: Partial<GoldenTiming>;
 	/** cores of this machine (default: `os.availableParallelism`) */
 	cores?: number;
@@ -411,6 +413,7 @@ async function buildGolden(deps: GoldenDeps, target: GoldenTarget, key: string):
 	const created = await createWip(deps, target, key);
 	if (!created.success) return created;
 	const udid = created.data;
+	deps.onWip?.(udid);
 	const built = await buildSteps(deps, target, udid);
 	if (!built.success) {
 		await discard(deps, udid);

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { cpus, totalmem } from "node:os";
 import { readGoldenInventory } from "@delacour/warden-core/golden/golden-inventory";
-import { ensureGolden, type GoldenDeps } from "@delacour/warden-core/golden/ios-golden";
+import { discard, ensureGolden, type GoldenDeps } from "@delacour/warden-core/golden/ios-golden";
 import { processAlive } from "@delacour/warden-core/liveness";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
@@ -123,9 +123,20 @@ export function uplinkGoldens(
 	const owner = resolveOwner(ctx);
 	// a new `exec` each time: what Xcode and iOS are installed is remembered per `exec`, and this process runs for weeks
 	const deps = (): GoldenDeps => ({ ...goldenDeps(ctx, owner), exec: (cmd, opts) => ctx.exec(cmd, opts) });
+	let wip: string | undefined;
+	const onWip = (udid: string) => {
+		wip = udid;
+	};
 	return createGoldenBuilder({
 		inventory: () => readGoldenInventory(deps()),
-		build: (profile) => ensureGolden(deps(), profile),
+		build: async (profile) => {
+			const built = await ensureGolden({ ...deps(), onWip }, profile);
+			wip = undefined;
+			return built;
+		},
+		abandon: async () => {
+			if (wip) await discard(deps(), wip);
+		},
 		paused,
 		sleep: Bun.sleep,
 		log: (line) => say(ctx, sanitizeLine(line)),
@@ -157,7 +168,9 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	void releaseElsewhereInBackground(ctx);
 	const stop = new AbortController();
 	let restarting = false;
+	let goldens: GoldenBuilder | undefined;
 	const updater = uplinkUpdater(ctx, {
+		building: () => goldens?.busy() ?? false,
 		relayUrl: target.data.relayUrl,
 		restart: () => {
 			restarting = true;
@@ -174,7 +187,7 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	if (port === undefined) {
 		say(ctx, `${DIRECT_PORT_ENV} is not a port from 1024 to 65535: using ${DIRECT_PORT}`);
 	}
-	const goldens = uplinkGoldens(ctx, updater.installing);
+	goldens = uplinkGoldens(ctx, updater.installing);
 	const options: UplinkOptions = {
 		...target.data,
 		env,
@@ -196,6 +209,7 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	};
 	try {
 		const outcome = await runUplink(options);
+		await goldens?.stop();
 		// the uplink can end while npm or bun is still replacing the files: launchd kills what this process leaves behind
 		updater.stop();
 		await updater.settled();

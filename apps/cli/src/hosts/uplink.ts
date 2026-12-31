@@ -123,7 +123,7 @@ export type UplinkOptions = {
 	/** replaces this warden when nobody uses the runner (left out: the uplink does not say it can) */
 	updater?: AutoUpdater;
 	/** builds the golden simulators the web app asks for (left out: the uplink does not say it can) */
-	goldens?: GoldenBuilder;
+	goldens?: Pick<GoldenBuilder, "connected" | "disconnected" | "list" | "build">;
 	/** aborting closes the uplink (1000) and ends its channels */
 	signal?: AbortSignal;
 };

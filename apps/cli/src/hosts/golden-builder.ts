@@ -19,6 +19,8 @@ export type GoldenBuilderDeps = {
 	/** what is here now; read again after each build, so it must see an Xcode installed since */
 	inventory: () => AsyncResult<GoldenInventory>;
 	build: (profile: string) => AsyncResult<unknown>;
+	/** delete what the build going on has made so far */
+	abandon: () => Promise<void>;
 	/** warden is being replaced, which ends this process: a build started now would be cut off */
 	paused: () => boolean;
 	sleep: (ms: number) => Promise<void>;
@@ -34,9 +36,15 @@ export type GoldenBuilder = {
 	list: () => void;
 	/** `golden-build` */
 	build: (profile: string) => void;
+	/** a build is going on or about to begin: warden may not be replaced now. Never true together with `paused` */
+	busy: () => boolean;
+	/** the process ends: begin nothing more, and leave no half-built simulator running */
+	stop: () => Promise<void>;
 };
 
 const PAUSED_POLL_MS = 10_000;
+/** Under the 120 s the service gets to exit. */
+const ABANDON_MAX_MS = 60_000;
 
 /** The fixed word the relay gets for a failed build's error. */
 export function goldenReason(error: string): GoldenReason {
@@ -65,6 +73,7 @@ export function createGoldenBuilder(d: GoldenBuilderDeps): GoldenBuilder {
 	/** this connection's relay sent a `golden-list`, so it knows `golden-state` */
 	let asked = false;
 	let working = false;
+	let busy = false;
 	let reads = 0;
 	let newest = 0;
 
@@ -135,7 +144,9 @@ export function createGoldenBuilder(d: GoldenBuilderDeps): GoldenBuilder {
 				continue;
 			}
 			// whatever goes wrong, say a log on a full disk, the next one still gets its turn
+			busy = true;
 			await buildOne(profile).catch(() => fail(profile, "build"));
+			busy = false;
 			creating = undefined;
 			waiting.shift();
 			report();
@@ -162,6 +173,11 @@ export function createGoldenBuilder(d: GoldenBuilderDeps): GoldenBuilder {
 			waiting.push(profile);
 			report();
 			void work();
+		},
+		busy: () => busy,
+		stop: async () => {
+			waiting.length = 0;
+			if (creating) await Promise.race([d.abandon(), d.sleep(ABANDON_MAX_MS)]);
 		},
 	};
 }

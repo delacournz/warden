@@ -85,18 +85,6 @@ describe("macInUse", () => {
 		expect(macInUse(lease(overSsh, 1_000), "members", 2_000, gone)).toBe(false);
 		expect(macInUse(lease(overSsh, 1_000), "anyone", 2_000, gone)).toBe(true);
 	});
-
-	test("a golden simulator being built holds off even an update that was asked for; another build does not", () => {
-		const building = (key: string) => ({
-			listLeases: () =>
-				lease(overSsh, 1_000)
-					.listLeases()
-					.map((l) => ({ ...l, resource: { kind: "build" as const, key } })),
-			listQueue: () => [],
-		});
-		expect(macInUse(building("golden:ios"), "members", 2_000, gone)).toBe(true);
-		expect(macInUse(building("app:x"), "members", 2_000, gone)).toBe(false);
-	});
 });
 
 describe("uplinkPreflight", () => {

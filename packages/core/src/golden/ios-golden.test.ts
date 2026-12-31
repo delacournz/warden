@@ -76,6 +76,16 @@ describe("ensureGolden", () => {
 		expect(logs).toContain("golden: iOS-26-5 accepted the simulator after 6s");
 	});
 
+	test("onWip names the simulator a build made, and is silent when the golden is there", async () => {
+		const host = fakeHost();
+		const made: string[] = [];
+		const onWip = (udid: string) => made.push(`${udid} ${host.sims.find((s) => s.udid === udid)?.name}`);
+		const built = await ensureGolden({ ...deps(host), onWip }, "iphone-17");
+		expect(made).toEqual([`${built.success && built.data.udid} ${wipName("iphone-17", KEY)}`]);
+		await ensureGolden({ ...deps(host), onWip }, "iphone-17");
+		expect(made).toHaveLength(1);
+	});
+
 	test("finished golden → reused, stale goldens of this profile deleted", async () => {
 		const host = fakeHost({
 			sims: [
