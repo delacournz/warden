@@ -619,6 +619,71 @@
 				"latest": null,
 				"reason": "install-kind"
 			}
+		},
+		{
+			"name": "golden-list",
+			"direction": "relay->host",
+			"json": {
+				"t": "golden-list"
+			}
+		},
+		{
+			"name": "golden-build",
+			"direction": "relay->host",
+			"json": {
+				"t": "golden-build",
+				"profile": "ipad-pro-11-inch-m5"
+			}
+		},
+		{
+			"name": "golden-state.empty",
+			"direction": "host->relay",
+			"json": {
+				"t": "golden-state",
+				"goldens": [],
+				"models": []
+			}
+		},
+		{
+			"name": "golden-state",
+			"direction": "host->relay",
+			"json": {
+				"t": "golden-state",
+				"goldens": [
+					{
+						"profile": "iphone-17",
+						"state": "created",
+						"reason": null
+					},
+					{
+						"profile": "ipad-pro-11-inch-m5",
+						"state": "creating",
+						"reason": null
+					},
+					{
+						"profile": "iphone-air",
+						"state": "waiting",
+						"reason": null
+					},
+					{
+						"profile": "iphone-17-pro",
+						"state": "failed",
+						"reason": "disk-full"
+					}
+				],
+				"models": [
+					{
+						"profile": "iphone-17",
+						"name": "iPhone 17",
+						"os": "26.5"
+					},
+					{
+						"profile": "ipad-pro-11-inch-m5",
+						"name": "iPad Pro 11-inch (M5)",
+						"os": "26.5"
+					}
+				]
+			}
 		}
 	],
 	"data": [
@@ -989,6 +1054,74 @@
 		{
 			"name": "checked.fresh-not-a-boolean",
 			"text": "{\"t\":\"checked\",\"id\":3,\"fresh\":\"yes\"}"
+		},
+		{
+			"name": "golden-build.missing-profile",
+			"text": "{\"t\":\"golden-build\"}"
+		},
+		{
+			"name": "golden-build.profile-is-a-path",
+			"text": "{\"t\":\"golden-build\",\"profile\":\"../../etc\"}"
+		},
+		{
+			"name": "golden-build.profile-is-a-command",
+			"text": "{\"t\":\"golden-build\",\"profile\":\"iphone-17; rm -rf x\"}"
+		},
+		{
+			"name": "golden-build.profile-is-a-flag",
+			"text": "{\"t\":\"golden-build\",\"profile\":\"--all\"}"
+		},
+		{
+			"name": "golden-build.profile-too-long",
+			"text": "{\"t\":\"golden-build\",\"profile\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+		},
+		{
+			"name": "golden-state.unknown-state",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[{\"profile\":\"iphone-17\",\"state\":\"nope\",\"reason\":null}],\"models\":[]}"
+		},
+		{
+			"name": "golden-state.unknown-reason",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[{\"profile\":\"iphone-17\",\"state\":\"failed\",\"reason\":\"/Users/example\"}],\"models\":[]}"
+		},
+		{
+			"name": "golden-state.failed-without-reason",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[{\"profile\":\"iphone-17\",\"state\":\"failed\",\"reason\":null}],\"models\":[]}"
+		},
+		{
+			"name": "golden-state.reason-without-failure",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[{\"profile\":\"iphone-17\",\"state\":\"created\",\"reason\":\"build\"}],\"models\":[]}"
+		},
+		{
+			"name": "golden-state.name-is-not-a-model",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"Someone's phone\",\"os\":\"26.5\"}]}"
+		},
+		{
+			"name": "golden-state.name-is-a-url",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"iPhone https://example.com\",\"os\":\"26.5\"}]}"
+		},
+		{
+			"name": "golden-state.name-is-a-path",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"iPhone ../../etc\",\"os\":\"26.5\"}]}"
+		},
+		{
+			"name": "golden-state.name-is-a-command",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"iPhone; rm -rf x\",\"os\":\"26.5\"}]}"
+		},
+		{
+			"name": "golden-state.os-is-not-a-version",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"latest\"}]}"
+		},
+		{
+			"name": "golden-state.missing-models",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[]}"
+		},
+		{
+			"name": "golden-state.too-many-models",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"}]}"
+		},
+		{
+			"name": "golden-unknown",
+			"text": "{\"t\":\"golden-delete\",\"profile\":\"iphone-17\"}"
 		}
 	]
 }

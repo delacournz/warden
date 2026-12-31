@@ -287,6 +287,8 @@ On a Warden Mac, each device a member holds is also listed under **Sessions** in
 
 The relay marks a runner offline when the connection closes, or after four report intervals with nothing.
 
+When the relay asks, a Mac runner also reports its golden simulators: the models it has one of, is building or failed to build, with one of four reasons (`unsupported`, `disk-full`, `timeout`, `build`), and the iPhone and iPad models its Xcode can make, with their iOS version. The relay can ask it to build one of those models. It names the model and nothing else, and the runner builds one at a time. The full error of a failed build stays on the runner, in `warden host logs`. To turn this off, along with cloning from golden simulators, set `WARDEN_GOLDEN=0` in the shell you enroll from, or run `WARDEN_GOLDEN=0 warden host service start` on a runner you already have.
+
 The runners page shows each runner's status, booted devices against its cap, RAM and CPU, and 30-day uptime; a runner's own page adds the devices running on it, RAM and CPU over the last hour, day or week, and uptime over 24 hours, 7 days and 30 days. Uptime counts from the moment the runner was enrolled, and only time when warden's relay itself was up: an outage of the relay is not counted against your runner. With nothing to show yet, the page says "No data yet".
 
 ## When something goes wrong

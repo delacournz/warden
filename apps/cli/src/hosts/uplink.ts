@@ -2,6 +2,7 @@ import { selfCommand } from "../self-command";
 import type { AutoUpdater } from "./auto-update";
 import { type Channel, type ChannelSpawn, type ChannelTableOptions, createChannelTable } from "./channels";
 import { createDirect, type DirectOptions } from "./direct-listen";
+import type { GoldenBuilder } from "./golden-builder";
 import { pacer, type Sleep } from "./relay-flow";
 import {
 	CHECK_CAP,
@@ -10,6 +11,7 @@ import {
 	decodeData,
 	encodeControl,
 	encodeData,
+	GOLDEN_CAP,
 	HOST_CAPS,
 	RELAY_CLOSE,
 	RELAY_PROTO,
@@ -120,6 +122,8 @@ export type UplinkOptions = {
 	direct?: DirectOptions;
 	/** replaces this warden when nobody uses the runner (left out: the uplink does not say it can) */
 	updater?: AutoUpdater;
+	/** builds the golden simulators the web app asks for (left out: the uplink does not say it can) */
+	goldens?: Pick<GoldenBuilder, "connected" | "disconnected" | "list" | "build">;
 	/** aborting closes the uplink (1000) and ends its channels */
 	signal?: AbortSignal;
 };
@@ -150,7 +154,7 @@ function oldRelayProto(text: string): number | undefined {
 /** One uplink connection: hello, stats, policy and channels until it closes. */
 export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 	const channels = new Map<number, Channel>();
-	const { updater } = o;
+	const { updater, goldens } = o;
 	/** one for the socket, which every channel shares */
 	const pace = pacer();
 	const table = createChannelTable({
@@ -265,6 +269,8 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 			updater?.policy(frame);
 		} else if (frame.t === "update-now") updater?.updateNow();
 		else if (frame.t === "check-now") void onCheck(frame.id);
+		else if (frame.t === "golden-list") goldens?.list();
+		else if (frame.t === "golden-build") goldens?.build(frame.profile);
 		else if (frame.t === "direct-grant" || frame.t === "direct-deny" || frame.t === "direct-end") direct?.frame(frame);
 		else if (frame.t === "hello") {
 			updater?.proven();
@@ -304,6 +310,7 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 			o.signal?.removeEventListener("abort", onAbort);
 			direct?.close();
 			updater?.disconnected();
+			goldens?.disconnected();
 			table.endAll();
 			channels.clear();
 			resolve(ending ?? { kind: "closed", code });
@@ -323,9 +330,16 @@ export function serveUplink(o: UplinkOptions): Promise<UplinkEnd> {
 					t: "hello",
 					proto: RELAY_PROTO,
 					...o.hello,
-					caps: [...HOST_CAPS, CHECK_CAP, ...(direct ? [DIRECT_CAP] : []), ...(updater ? [UPDATE_CAP] : [])],
+					caps: [
+						...HOST_CAPS,
+						CHECK_CAP,
+						...(direct ? [DIRECT_CAP] : []),
+						...(updater ? [UPDATE_CAP] : []),
+						...(goldens ? [GOLDEN_CAP] : []),
+					],
 				});
 				updater?.connected({ send: control, commands: table.commands });
+				goldens?.connected(control);
 				direct?.start();
 				void beat();
 			},

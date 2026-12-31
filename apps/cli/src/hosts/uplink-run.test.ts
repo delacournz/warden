@@ -8,7 +8,7 @@ import { type TestContext, testContext } from "../testing";
 import { readActivity } from "./activity-log";
 import { saveEnrollment, uplinkTokenPath } from "./enroll-store";
 import { encodeControl, RELAY_CLOSE } from "./relay-protocol";
-import { clearEarlierBoots, hostToken, uplinkHost, uplinkTarget } from "./uplink-run";
+import { clearEarlierBoots, hostToken, uplinkGoldens, uplinkHost, uplinkTarget } from "./uplink-run";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -66,6 +66,22 @@ describe("uplinkTarget", () => {
 		const c = ctx();
 		enroll(c, "ws://evil.example");
 		expect(uplinkTarget(c, {}).success).toBe(false);
+	});
+});
+
+describe("uplinkGoldens", () => {
+	const never = () => false;
+
+	test("a Mac builds goldens; Linux and Windows cannot", () => {
+		expect(uplinkGoldens(ctx(), never, "darwin")).toBeDefined();
+		expect(uplinkGoldens(ctx(), never, "linux")).toBeUndefined();
+		expect(uplinkGoldens(ctx(), never, "win32")).toBeUndefined();
+	});
+
+	test("not where claims do not use them", () => {
+		const c = ctx();
+		c.env.WARDEN_GOLDEN = "0";
+		expect(uplinkGoldens(c, never, "darwin")).toBeUndefined();
 	});
 });
 

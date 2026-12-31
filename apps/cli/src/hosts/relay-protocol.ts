@@ -47,6 +47,12 @@ export const UPDATE_CAP = "update";
  */
 export const CHECK_CAP = "check";
 
+/**
+ * A Mac that keeps golden simulators lists this in `hello.caps`. The relay sends `golden-list` and `golden-build` only to
+ * such a host, which sends `golden-state` only once a `golden-list` came on this uplink: that relay knows the frame.
+ */
+export const GOLDEN_CAP = "golden";
+
 /** Limits both ends hold to. Exported only: later phases enforce them. */
 export const RELAY_LIMITS = {
 	/** largest frame, text or binary, in bytes (1 MiB) */
@@ -223,6 +229,26 @@ export type CheckNow = { t: "check-now"; id: number };
  */
 export type Checked = { t: "checked"; id: number; fresh: boolean };
 
+/** relay → host: say which goldens there are now, and again as this uplink's own builds move on. Others need asking again */
+export type GoldenList = { t: "golden-list" };
+/** relay → host: build this model's golden, unless it is there. A profile slug and nothing else: the host decides how */
+export type GoldenBuild = { t: "golden-build"; profile: string };
+
+/** `waiting` = asked for, and another one is being built first. */
+export const GOLDEN_STATES = ["waiting", "creating", "created", "failed"] as const;
+export type GoldenBuildState = (typeof GOLDEN_STATES)[number];
+/** Why a build failed. Fixed words: never a path or a command's output. */
+export const GOLDEN_REASONS = ["unsupported", "disk-full", "timeout", "build"] as const;
+export type GoldenReason = (typeof GOLDEN_REASONS)[number];
+/** Most goldens, and most models, one `golden-state` lists; a host with more lists the first ones. */
+export const GOLDEN_LIST_MAX = 128;
+
+export type HostGolden = { profile: string; state: GoldenBuildState; reason: GoldenReason | null };
+/** A model the host can build: `name` is Apple's (`iPhone 17 Pro`), `os` the iOS version it would get. */
+export type HostGoldenModel = { profile: string; name: string; os: string };
+/** host → relay: every golden it has, builds or failed to build, and every model it can build */
+export type GoldenState = { t: "golden-state"; goldens: HostGolden[]; models: HostGoldenModel[] };
+
 /** host → relay: where laptops reach this host on its tailnet; null = Tailscale is down */
 export type DirectReady = { t: "direct-ready"; addr: string | null };
 /** host → relay: may the laptop holding `ticket` run `word` (the command's first word)? `ticket` is a secret */
@@ -304,7 +330,11 @@ export type RelayControl =
 	| UpdateStateFrame
 	/** on the uplink of a host with the `check` cap */
 	| CheckNow
-	| Checked;
+	| Checked
+	/** on the uplink of a host with the `golden` cap */
+	| GoldenList
+	| GoldenBuild
+	| GoldenState;
 
 const TAILNET_ADDR = /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):([1-9]\d{0,4})$/;
 const DIRECT_TICKET = /^wdt_[A-Za-z0-9_-]{43}$/;
@@ -325,6 +355,13 @@ export function isTailnetAddr(value: string): boolean {
 	if (octets.some((o) => String(Number(o)) !== o || Number(o) > 255)) return false;
 	const second = Number(m[1]);
 	return second >= 64 && second <= 127 && Number(m[4]) <= 65_535;
+}
+
+const MODEL_NAME = /^(?:iPhone|iPad)(?: [A-Za-z0-9 ().-]{1,56})?$/;
+
+/** A model name a `golden-state` may carry: `iPad Pro 11-inch (M5)`. Letters, digits, spaces and `().-`, so never a path, a URL or a command. */
+export function isModelName(value: string): boolean {
+	return MODEL_NAME.test(value);
 }
 
 const HEADER = 5;
@@ -666,6 +703,53 @@ function decodeUpdateState(o: object): UpdateStateFrame | undefined {
 	return { t: "update-state", state, latest, reason };
 }
 
+/** Every item of the list at `key` through `decode`; one bad item, or too many, refuses the list */
+function decodeList<T>(o: object, key: string, decode: (item: object) => T | undefined): T[] | undefined {
+	const items = field(o, key);
+	if (!Array.isArray(items) || items.length > GOLDEN_LIST_MAX) return undefined;
+	const out: T[] = [];
+	for (const item of items) {
+		const decoded = isObject(item) ? decode(item) : undefined;
+		if (decoded === undefined) return undefined;
+		out.push(decoded);
+	}
+	return out;
+}
+
+/** a profile slug at `profile` */
+function profileOf(o: object): string | undefined {
+	const profile = str(o, "profile");
+	return profile !== undefined && isStatModel(profile) ? profile : undefined;
+}
+
+function decodeHostGolden(o: object): HostGolden | undefined {
+	const profile = profileOf(o);
+	const state = oneOf(GOLDEN_STATES, field(o, "state"));
+	const reason = field(o, "reason") === null ? null : oneOf(GOLDEN_REASONS, field(o, "reason"));
+	if (profile === undefined || state === undefined || reason === undefined) return undefined;
+	return (state === "failed") === (reason !== null) ? { profile, state, reason } : undefined;
+}
+
+function decodeGoldenModel(o: object): HostGoldenModel | undefined {
+	const profile = profileOf(o);
+	const name = str(o, "name");
+	const os = str(o, "os");
+	if (profile === undefined || name === undefined || os === undefined) return undefined;
+	return isModelName(name) && isStatOs(os) ? { profile, name, os } : undefined;
+}
+
+function decodeGolden(t: unknown, o: object): GoldenList | GoldenBuild | GoldenState | undefined {
+	if (t === "golden-list") return { t };
+	if (t === "golden-build") {
+		const profile = profileOf(o);
+		return profile === undefined ? undefined : { t, profile };
+	}
+	if (t !== "golden-state") return undefined;
+	const goldens = decodeList(o, "goldens", decodeHostGolden);
+	const models = decodeList(o, "models", decodeGoldenModel);
+	return goldens && models ? { t, goldens, models } : undefined;
+}
+
 function decodeDirectReady(o: object): DirectReady | undefined {
 	const addr = field(o, "addr");
 	if (addr === null) return { t: "direct-ready", addr };
@@ -756,6 +840,7 @@ export function decodeControl(text: string): RelayControl | undefined {
 		return id === undefined || fresh === undefined ? undefined : { t, id, fresh };
 	}
 	if (typeof t === "string" && t.startsWith("direct-")) return decodeDirect(t, o);
+	if (typeof t === "string" && t.startsWith("golden-")) return decodeGolden(t, o);
 	const ch = channel(o);
 	if (ch === undefined) return undefined;
 	if (t === "eof") return { t, ...ch };
@@ -844,6 +929,16 @@ function wireShape(frame: RelayControl): RelayControl {
 				exclusive: frame.exclusive,
 				...(frame.network === undefined ? {} : { network: frame.network }),
 				...(frame.autoUpdate === undefined ? {} : { autoUpdate: frame.autoUpdate }),
+			};
+		case "golden-list":
+			return { t: "golden-list" };
+		case "golden-build":
+			return { t: "golden-build", profile: frame.profile };
+		case "golden-state":
+			return {
+				t: "golden-state",
+				goldens: frame.goldens.map(({ profile, state, reason }) => ({ profile, state, reason })),
+				models: frame.models.map(({ profile, name, os }) => ({ profile, name, os })),
 			};
 		case "update-now":
 			return { t: "update-now" };

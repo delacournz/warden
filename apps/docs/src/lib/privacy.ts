@@ -226,6 +226,11 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "So your organization sees whether the runner is online, how busy it is and whether it has room for another device, and so warden can route members to a runner with room. It stops when the connection ends.",
 			},
 			{
+				what: "When our relay asks an enrolled Mac runner for its golden simulators, and as one it was asked to build moves on: the models it has one of, is building or failed to build, with a fixed reason code when a build failed, and the iPhone and iPad models its Xcode can make, by Apple's names, with their iOS version. No simulator ids, paths, logs or error text",
+				to: "Our relay server, hosted by Railway",
+				why: "So your organization can see which simulators the runner has ready and ask for another. `WARDEN_GOLDEN=0 warden host service start` on the runner turns it off.",
+			},
+			{
 				what: "When you use your organization's runners from a laptop (`warden host ls`, `warden claim --host`, `warden host run`): your session token, to list the runners you can use, and for each command you run on one, your session token, your organization, a random identifier warden made for this laptop (kept in `~/.warden`, not the machine identifier above), the command with its arguments, and what the command reads and writes, such as an app build you install and the driver calls of `warden ui`",
 				to: "Our own server, for the list, and our relay server, which passes each command to the runner; both hosted by Railway",
 				why: "So the relay can check that you may use the runner and keep your leases apart from other members'. For each command it records who ran it, the command's name, how long it took and the bytes each way, which your organization's owners and admins see on the runner's page. It does not record the arguments or the data passed through.",

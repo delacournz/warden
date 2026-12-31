@@ -72,7 +72,11 @@ async function answers(relayUrl: string): Promise<boolean> {
 	}
 }
 
-export function uplinkUpdater(ctx: CommandContext, o: { relayUrl: string; restart: () => void }): AutoUpdater {
+/** `building`: this process is making a golden simulator, which its restart would cut off. */
+export function uplinkUpdater(
+	ctx: CommandContext,
+	o: { relayUrl: string; restart: () => void; building: () => boolean }
+): AutoUpdater {
 	const store = ctx.store();
 	const current = currentBuild().version;
 	const deps = {
@@ -97,7 +101,7 @@ export function uplinkUpdater(ctx: CommandContext, o: { relayUrl: string; restar
 			return registry.success ? newestForChannel(timedFetch(LOOKUP_TIMEOUT_MS), registry.data, current) : registry;
 		},
 		apply: (install, version) => installVersion(deps, install, version),
-		inUse: (who) => macInUse(store, who, ctx.now(), processAlive),
+		inUse: (who) => o.building() || macInUse(store, who, ctx.now(), processAlive),
 		offHere: () => updatesOffHere(store),
 		read: () => readUpdateRecord(store),
 		save: (record) => saveUpdateRecord(store, record),
