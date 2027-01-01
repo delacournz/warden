@@ -122,7 +122,7 @@ After booting or reusing an iOS sim, `warden claim` checks that `simctl spawn <u
 warden gc                      # stale leases, idle warden devices (20m), build cache
 ```
 
-`warden gc` reclaims stale leases (pid dead and heartbeat expired, or ended by a restart of the machine) and shuts down unleased warden devices idle for `--idle` (default `20m`). With [ephemeral simulators](#ephemeral-ios-simulators) on (the default) it also deletes every shut-down, unleased, unquarantined warden iOS sim; with them off it deletes no device, and `warden sims prune` frees sim disk. It then prunes the build cache down to `--max-cache-size`. Background auto-gc runs it with `--quiet`. Details: [CLI reference](/docs/reference/cli#warden-gc).
+`warden gc` reclaims stale leases (pid dead and heartbeat expired, or ended by a restart of the machine) and shuts down unleased warden devices idle for `--idle` (default `20m`). With [ephemeral simulators](#ephemeral-ios-simulators) on (the default) it also deletes every shut-down, unleased, unquarantined warden iOS sim that is not persistent (the one `warden dev` uses is); with them off it deletes no device, and `warden sims prune` frees sim disk. It then prunes the build cache down to `--max-cache-size`. Background auto-gc runs it with `--quiet`. Details: [CLI reference](/docs/reference/cli#warden-gc).
 
 <Cards>
   <Card title="Scripts & batches" href="/docs/sims/scripts" description="Claim for a command, release on exit." />

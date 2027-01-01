@@ -222,7 +222,7 @@ export default defineConfig({
     count: { type: "number", description: "Devices to claim (not with `devices`)." },
     runtime: { type: "string", description: "iOS simulator runtime for the run's devices and their golden: `latest`, `iOS-26-5` or `26.5`. Applies to every `devices` leg; `--runtime` overrides it. A runtime that is not installed fails the run before any claim, listing the installed ones. Skipped on Android. `warden golden key --profile <p> --runtime <r>` names the golden the run uses." },
     profile: { type: "string", description: "Device profile (not with `devices`)." },
-    app: { type: "boolean | { installMode?: 'clean' | 'reinstall'; resetKeychain?: boolean; variant?: string; kind?: 'dev' | 'simulator' | 'release' }", description: "Ensure the app on every device first. `{ installMode: \"clean\" | \"reinstall\" }` resets the installed app first (`--install-mode`), `resetKeychain: true` also resets the iOS sim keychain (`--reset-keychain`); `{ clean: true }` is a deprecated alias of reinstall. `{ variant }` installs that `projects[].variants` build (must exist on the suite's project); `{ kind }` (`dev`, `simulator` or `release`) installs that build kind instead, not with `variant`. Default kind for a suite: `simulator`." },
+    app: { type: "boolean | { installMode?: 'clean' | 'reinstall'; resetKeychain?: boolean; variant?: string; kind?: 'dev' | 'simulator' | 'release' }", description: "Ensure the app on every device first. `{ installMode: \"clean\" | \"reinstall\" }` resets the installed app first (`--install-mode`), `resetKeychain: true` also resets the iOS sim keychain (`--reset-keychain`); `{ clean: true }` is a deprecated alias of reinstall. `{ variant }` installs that `projects[].variants` build (must exist on the suite's project); `{ kind }` (`dev`, `simulator` or `release`) installs that build kind instead, not with `variant`. Default kind for a suite: `simulator`, or `release` for a `physical` one." },
     ports: { type: "string[]", description: "Ports leased for the run (`<from>[:<span>]`, like `--port`), exported as `WARDEN_PORT_<i>` / `WARDEN_PORTS` to serve, setup and every spec process." },
     env: { type: "Record<string, string>", description: "Added to the serve, setup and spec env." },
     serve: { type: "string", description: "`sh -c` once per run before the specs, in its own process group; killed at the end. `{port}` / `{metroUrl}` are substituted. `--serve` overrides." },
@@ -268,7 +268,7 @@ Metro runs `bunx expo start --dev-client --port <p> --localhost` (loopback only;
 
 ## Conditions
 
-`conditions` (top level, or per `e2e` suite; a suite's areas replace the top-level ones) is what every spec of the suite starts from. `network`, `location` and `clock` are applied before the app launches and put back after each spec, as are `permissions`, `locale`, `timezone` and `a11y`. It is refused on a `physical` suite. See [Conditions](/docs/e2e/conditions).
+`conditions` (top level, or per `e2e` suite; a suite's areas replace the top-level ones) is what every spec of the suite starts from. `network`, `location` and `clock` are applied before the app launches and put back after each spec, as are `permissions`, `locale`, `timezone` and `a11y`. The config is refused when a `physical` suite sets its own. Top-level `conditions` still reach that suite, and a phone supports none of them, so its specs fail: set them on the simulator and emulator suites instead. See [Conditions](/docs/e2e/conditions).
 
 <TypeTable
   type={{

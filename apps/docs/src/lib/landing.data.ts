@@ -478,7 +478,7 @@ export const PARALLEL = {
 	name: "run in parallel",
 	title: "The whole suite,",
 	accent: "on every simulator at once.",
-	lede: "`warden e2e` leases N devices, splits the specs across them and gives each its own build and port. `warden affected` runs only the specs a diff can reach.",
+	lede: "`warden e2e` leases N devices, installs your build on each and splits the specs across them. `warden affected` runs only the specs a diff can reach.",
 	/** Salient's 37 offline specs on iPhone 17 simulators, Oct 2026 (PRODUCT.md, Evidence). */
 	run: {
 		specs: 37,
