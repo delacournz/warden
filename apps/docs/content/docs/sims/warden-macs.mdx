@@ -106,7 +106,7 @@ Releasing frees the simulator. It does not stop the Mac at once: the Mac [stays 
 ## Limits
 
 - iOS simulators only. A Warden Mac has no Android emulators.
-- No dev client. `warden dev --host` needs a Mac you reach [over ssh](/docs/sims/hosts#add-a-host-over-ssh).
+- `warden dev ios --host cloud` runs your [dev client](/docs/sims/hosts#run-a-dev-client-on-a-host) there with Metro on your machine. Save a file and the app on the Mac refreshes.
 - `warden e2e`, `run` and `batch` take at most 6 devices there. `warden claim --host` takes `--count` up to 8.
 - A [host run](/docs/sims/hosts#run-a-suite-on-a-host) refuses flags that need your own machine, such as Metro, ports or `--record`.
 - Warden Macs may not be available to your organization. The claim then says why.

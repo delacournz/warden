@@ -57,7 +57,8 @@ Use this page when `--host` or `warden host` fails. A [host](/docs/getting-start
 | `Tailscale is not connected on this computer, and the runner only accepts connections over it` | Tailscale is off. | Open Tailscale, or run `tailscale up`. |
 | `cannot reach the runner over Tailscale: check it is on your tailnet and its access rules allow port <port>` | Your tailnet rules block you. | Change the access rules. |
 | `the runner only accepts connections over Tailscale and has reported no Tailscale address` | Tailscale is off on the runner, or its warden is old. | Check Tailscale there and update warden. |
-| `is relayed (host add --cloud): dev --host needs a port forward to Metro, which only ssh carries for now` | `dev --host` needs ssh. | Add the host over ssh. |
+| `its warden (<version>) is too old to reach Metro on this machine` | The runner's warden cannot carry Metro for `warden dev --host` yet. | Run `warden update` on that Mac. A Warden Mac updates itself, so try again later. |
+| `is reached without ssh, and a bare React Native app on an Android emulator only dials port 8081` | A runner opens ports 8091-8122 only, never 8081. | Use a dev client, or add the host over ssh with `warden host add`. |
 
 ## Refused on the host
 

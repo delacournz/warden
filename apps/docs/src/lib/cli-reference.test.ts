@@ -20,6 +20,7 @@ const OMITTED_COMMANDS: Readonly<Record<string, string>> = {
 	"__driver-serve": WORKER,
 	"__device-stream": WORKER,
 	"__far-release": WORKER,
+	"__host-forward": WORKER,
 	"__host-keepalive": WORKER,
 	"__host-recv": WORKER,
 	"__host-send": WORKER,

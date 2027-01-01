@@ -12,15 +12,15 @@ A **remote device** is a simulator or emulator that runs somewhere other than th
 |---|---|---|---|---|---|
 | This machine | iOS on a Mac, Android | free | install warden | you | what the machine can run |
 | [ssh host](/docs/sims/hosts) | what the Mac can run | free | `warden host add`, `host setup` | laptops you grant a key | needs inbound ssh |
-| [Runner over the relay](/docs/sims/runners) | what the machine can run | no per-minute charge. Relay traffic past your plan's allowance bills from credit | `warden host enroll` | members of your organization | needs Pro or Team. No dev client |
-| [Runner, Tailscale only](/docs/sims/runners#keep-a-runner-on-your-tailnet) | what the machine can run | free | `warden host enroll`, Tailscale on both ends | members of your organization | up to 3 runners without a Pro or Team plan. No dev client |
+| [Runner over the relay](/docs/sims/runners) | what the machine can run | no per-minute charge. Relay traffic past your plan's allowance bills from credit | `warden host enroll` | members of your organization | needs Pro or Team. A bare React Native app on an Android emulator cannot use `warden dev --host` there |
+| [Runner, Tailscale only](/docs/sims/runners#keep-a-runner-on-your-tailnet) | what the machine can run | free | `warden host enroll`, Tailscale on both ends | members of your organization | up to 3 runners without a Pro or Team plan. A bare React Native app on an Android emulator cannot use `warden dev --host` there |
 | [Linux or WSL2 runner](/docs/sims/runners#a-linux-machine) | Android only | as its runner type | `warden host enroll` | members of your organization | needs x64 with KVM. No live video |
-| [Warden Mac](/docs/sims/warden-macs) | iOS only | $0.10 a minute while it runs | an owner or admin adds it once | members of your organization | 1 on Free and Pro, 4 on Team. No dev client |
+| [Warden Mac](/docs/sims/warden-macs) | iOS only | $0.10 a minute while it runs | an owner or admin adds it once | members of your organization | 1 on Free and Pro, 4 on Team |
 | [Hosted device](/docs/sims/remote) | iOS and Android | $0.10 a device-minute | `warden login` | members of your organization | `warden ui`, `e2e` and `dev` cannot drive it. Up to 1, 3 or 10 at once on Free, Pro or Team. Hosted devices and Warden Macs share your organization's device slots |
 
 [Pricing](/pricing) has the plans and allowances.
 
-- For your own Mac that you already reach over ssh, add an ssh host. It is the only remote option that runs a dev client.
+- For your own Mac that you already reach over ssh, add an ssh host. It is the only remote option where a bare React Native app on an Android emulator can run under `warden dev --host`.
 - To share a machine, or to reach one behind NAT, enroll a runner.
 - With no Mac at all, use a Warden Mac for iOS.
 - To look at an Android device without an Android SDK, use a hosted device.
@@ -49,7 +49,7 @@ Live video from a host or runner does not go through the relay. It goes directly
 ## What it does not do
 
 - A remote option does not move your project. Builds and specs run on your machine.
-- Over the relay or a tailnet, `warden dev --host` does not work. Metro needs an ssh port forward.
+- Over the relay or a tailnet, `warden dev --host` does not run a bare React Native app on an Android emulator. That app only dials port 8081, which warden forwards over ssh only.
 - A hosted device cannot be driven by `warden ui`, `e2e` or `dev`.
 
 ## Next
