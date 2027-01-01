@@ -52,7 +52,7 @@ async function defaultEnsure(ctx: CommandContext): AsyncResult<ViewerBinary> {
 
 /**
  * Where the app opens from: the downloaded copy, or `~/Applications/Warden.app` after copying it there
- * (`--install`, or refreshing an install from an older warden).
+ * (`--install`, or refreshing an install from an older warden). `version` is the downloaded copy's.
  */
 async function placeApp(
 	ctx: CommandContext,
@@ -94,7 +94,7 @@ async function desktop(ctx: CommandContext, deps: DesktopDeps, opts: DesktopOpts
 		return 1;
 	}
 	const version = deps.version ?? currentBuild().version;
-	const placed = await placeApp(ctx, deps, ensured.data.path, version, opts.install === true);
+	const placed = await placeApp(ctx, deps, ensured.data.path, ensured.data.version ?? version, opts.install === true);
 	if (!placed.success) {
 		reportError(ctx, "desktop", placed.error);
 		return 1;

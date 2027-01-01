@@ -68,6 +68,13 @@ describe("warden desktop", () => {
 		expectContract("warden.desktop", { ...doc, app: "/Users/me/Applications/Warden.app" }, { name: "install" });
 	});
 
+	test("--install records the version of the viewer it copied, not the CLI's", async () => {
+		const h = harness(["--install"]);
+		const ensure = async () => ({ success: true as const, data: { path: DOWNLOADED, fresh: false, version: "1.3.0" } });
+		expect(await createDesktopCommand({ ...h.deps, ensure }).run(h.ctx)).toBe(0);
+		expect(readDesktopRecord(h.ctx.env)).toMatchObject({ version: "1.2.0", installed: { version: "1.3.0" } });
+	});
+
 	test("an installed copy from an older warden is refreshed before it opens", async () => {
 		const h = harness([]);
 		const app = join(h.ctx.env.HOME ?? "", "Applications", "Warden.app");

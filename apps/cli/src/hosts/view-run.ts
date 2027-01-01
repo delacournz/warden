@@ -11,8 +11,8 @@ import { type HostView, serveHostView, type ViewDriver } from "./view";
 
 /**
  * `warden view`'s screenshot page: the device in a browser tab on this Mac. A host's device takes frames and input over
- * the same `__driver-serve` channel `warden ui` uses over ssh; a local lease over its own driver. The fallback when the
- * live stream can't connect, and `--browser`. Holds until Ctrl-C or the lease ends; `warden view` then releases the
+ * the same `__driver-serve` channel `warden ui` uses over ssh; a local lease over its own driver. Opened only by
+ * `--browser`. Holds until Ctrl-C or the lease ends; `warden view` then releases the
  * caller's own host lease unless `--keep` (`releasesOnClose`).
  */
 
@@ -114,8 +114,6 @@ const BEAT_MS = 30_000;
 export type ViewHostOptions = {
 	watch: boolean;
 	json: boolean;
-	/** why the live stream is not used (the fallback), in the JSON document */
-	reason?: string;
 	/** closing releases the lease (`releasesOnClose`): the hints say so, and the caller releases it */
 	releaseOnClose?: boolean;
 	/** that release also shuts the device down on the host (not `--no-shutdown`): the hints say so */
@@ -221,7 +219,6 @@ export async function viewHost(
 				mode: "browser",
 				url: view.url,
 				watch: opts.watch,
-				...(opts.reason ? { reason: opts.reason } : {}),
 			},
 			`${name} on ${where}: ${view.url}\n(Ctrl-C to stop viewing; ${closeHint(opts.releaseOnClose === true, opts.shutdownOnClose === true)})`
 		);

@@ -238,11 +238,12 @@ describe("relay failures a member sees on claim --host", () => {
 });
 
 describe("claim --host … --view", () => {
-	function viewDeps(released: string[], page: ViewDeps["page"]): ViewDeps {
+	type Run = NonNullable<NonNullable<ViewDeps["live"]>["run"]>;
+
+	function viewDeps(released: string[], run: Run): ViewDeps {
 		return {
 			config: async () => "lan",
-			live: { ensure: async () => ({ success: false, error: "no viewer in tests" }) },
-			page,
+			live: { ensure: async () => ({ success: true, data: { path: "/viewer", fresh: false } }), run },
 			release: async (c, lease) => {
 				released.push(lease.id);
 				c.store().deleteLeases([lease.id]);
@@ -256,9 +257,9 @@ describe("claim --host … --view", () => {
 		const released: string[] = [];
 		const shown: string[] = [];
 		const cmd = createClaimCommand({
-			view: viewDeps(released, async (_c, lease) => {
-				shown.push(lease.resource.kind === "host-device" ? lease.resource.host : "local");
-				return 0;
+			view: viewDeps(released, async (_c, input) => {
+				shown.push(input.where);
+				return { kind: "closed", phases: {} };
 			}),
 		});
 		expect(await cmd.run(ctx)).toBe(0);
@@ -271,11 +272,10 @@ describe("claim --host … --view", () => {
 		const { ctx } = setup(["ios", "--host", "mini", "--view"], [runner("mini")]);
 		const released: string[] = [];
 		const cmd = createClaimCommand({
-			view: viewDeps(released, (_c, _lease, _o, d) => {
-				const signal = d?.signal;
-				return new Promise<number>((resolve) => {
-					if (signal === undefined) return resolve(1);
-					signal.addEventListener("abort", () => resolve(0), { once: true });
+			view: viewDeps(released, (_c, { signal }) => {
+				return new Promise((resolve) => {
+					if (signal === undefined) return resolve({ kind: "viewer_failed", reason: "no signal", phases: {} });
+					signal.addEventListener("abort", () => resolve({ kind: "stopped", phases: {} }), { once: true });
 				});
 			}),
 		});
@@ -290,7 +290,9 @@ describe("claim --host … --view", () => {
 	test("a view that fails keeps the lease and says how to release it", async () => {
 		const { ctx } = setup(["ios", "--host", "mini", "--view"], [runner("mini")]);
 		const released: string[] = [];
-		const cmd = createClaimCommand({ view: viewDeps(released, async () => 1) });
+		const cmd = createClaimCommand({
+			view: viewDeps(released, async () => ({ kind: "fallback", reason: "no path", phases: {} })),
+		});
 		expect(await cmd.run(ctx)).toBe(1);
 		expect(released).toEqual([]);
 		const [lease] = ctx.db.listLeases();
@@ -302,9 +304,9 @@ describe("claim --host … --view", () => {
 		const { ctx } = setup(["ios", "--host", "mini", "--view"], [runner("mini")]);
 		const released: string[] = [];
 		const cmd = createClaimCommand({
-			view: viewDeps(released, async (c, lease) => {
-				c.store().deleteLeases([lease.id]);
-				return 11;
+			view: viewDeps(released, async (c) => {
+				c.store().deleteLeases(ctx.db.listLeases().map((l) => l.id));
+				return { kind: "lease_gone", phases: {} };
 			}),
 		});
 		expect(await cmd.run(ctx)).toBe(11);

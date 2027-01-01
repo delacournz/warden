@@ -73,6 +73,19 @@ function setup(over: Partial<WardenSessionInput> = {}) {
 const tick = (ms = 10) => Bun.sleep(ms);
 
 describe("runWardenSession", () => {
+	test("a viewer that cannot be started is a reason, not a crash, and ends the stream", async () => {
+		const t = setup();
+		t.ctx.spawn = () => {
+			throw new Error("ENOENT: no such file or directory, posix_spawn '/viewer'");
+		};
+		expect(await runWardenSession(t.ctx, t.input)).toMatchObject({
+			kind: "fallback",
+			reason: "the viewer could not open: ENOENT: no such file or directory, posix_spawn '/viewer'",
+			noViewer: true,
+		});
+		expect(t.stream.state.killed).toBe(true);
+	});
+
 	test("a stream that dies after connecting falls back with its reason instead of ending quietly", async () => {
 		const t = setup();
 		const run = runWardenSession(t.ctx, t.input);

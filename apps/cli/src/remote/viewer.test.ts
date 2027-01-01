@@ -38,6 +38,17 @@ const heartbeats = (server: ReturnType<typeof fakeServer>) =>
 	server.calls.filter((c) => c.path === "/v1/devices/rd1/heartbeat").length;
 
 describe("openViewer", () => {
+	test("a viewer that cannot be started is an error, not a crash", async () => {
+		const { ctx: c, lease } = setup();
+		c.spawn = () => {
+			throw new Error("ENOENT: posix_spawn '/gone'");
+		};
+		expect(await openViewer(c, { binary: "/gone", lease, scope: "drive", detach: false })).toEqual({
+			success: false,
+			error: "the viewer could not open: ENOENT: posix_spawn '/gone'",
+		});
+	});
+
 	test("first stdin line is the session; the token is on stdin only, never argv or env", async () => {
 		const { ctx: c, server, viewer, lease } = setup(() => new Promise(() => undefined));
 		const opened = openViewer(c, { binary: "/bin/viewer", lease, scope: "drive", detach: false });

@@ -106,7 +106,7 @@ export async function openViewer(ctx: CommandContext, input: OpenViewerInput): A
 	const billingUrl = billing.success ? httpsUrl(billing.data.billingUrl) : undefined;
 	if (!minted.success) return err(`viewer token for ${deviceId}: ${minted.error.message}`);
 
-	const launched = launchViewer(ctx, {
+	const opened = launchViewer(ctx, {
 		binary: input.binary,
 		env: viewerEnv(ctx.env),
 		detach,
@@ -123,6 +123,8 @@ export async function openViewer(ctx: CommandContext, input: OpenViewerInput): A
 			...(billingUrl ? { billingUrl } : {}),
 		}),
 	});
+	if (!opened.success) return opened;
+	const launched = opened.data;
 
 	if (launched.detached) {
 		ctx.store().heartbeat([lease.id], ctx.now());

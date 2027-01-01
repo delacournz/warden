@@ -1,7 +1,7 @@
 //! The dashboard's commands. Each refuses any window but `dashboard`, and runs the CLI off the
 //! runtime workers. Errors are `{code, message}`; a CLI failure carries the CLI's own code.
 
-use super::cli::{valid_lease_id, Cli};
+use super::cli::{valid_lease_id, view_failure, Cli};
 use super::Dashboard;
 use crate::commands::{ApiError, CmdResult};
 use crate::host::DASHBOARD_LABEL;
@@ -11,7 +11,7 @@ use std::io::BufRead;
 use std::process::Stdio;
 use std::sync::Arc;
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 type DashboardState<'a> = State<'a, Arc<Dashboard>>;
 
@@ -50,20 +50,33 @@ async fn blocking<T: Send + 'static>(
     result
 }
 
-/// Start `warden view <id> [--release]` and reap it on its own thread: it runs as long as its window.
-fn spawn_view(state: &Dashboard, cli: &Cli, lease_id: &str, release: bool) -> CmdResult<()> {
+/// Start `warden view <id> [--release]` and reap it on its own thread: it runs as long as its window. One that
+/// fails (no video path to the device) opens nothing, so the dashboard is told why (`dashboard:view-failed`).
+fn spawn_view(
+    app: &AppHandle,
+    state: &Dashboard,
+    cli: &Cli,
+    lease_id: &str,
+    release: bool,
+) -> CmdResult<()> {
     let mut args = vec!["view", lease_id];
     if release {
         args.push("--release");
     }
-    let mut child = cli
+    let child = cli
         .command(&args, state.viewer.as_deref())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| ApiError::new("CLI_MISSING", format!("could not run warden view: {e}")))?;
+    let app = app.clone();
     std::thread::spawn(move || {
-        let _ = child.wait();
+        let Ok(out) = child.wait_with_output() else {
+            return;
+        };
+        if let Some(why) = view_failure(out.status.code(), &out.stderr) {
+            let _ = app.emit_to(DASHBOARD_LABEL, "dashboard:view-failed", why);
+        }
     });
     Ok(())
 }
@@ -163,6 +176,7 @@ pub async fn dashboard_claim(
     if platform != "ios" && platform != "android" {
         return Err(ApiError::new("BAD_PLATFORM", "platform is ios or android"));
     }
+    let app = window.app_handle().clone();
     let state = state.inner().clone();
     blocking(&state.clone(), move || {
         let cli = cli_of(&state)?;
@@ -175,7 +189,7 @@ pub async fn dashboard_claim(
             .filter_map(|l| l.get("leaseId").and_then(Value::as_str))
             .filter(|id| valid_lease_id(id));
         for id in ids {
-            spawn_view(&state, &cli, id, true)?;
+            spawn_view(&app, &state, &cli, id, true)?;
         }
         Ok(doc)
     })
@@ -196,9 +210,10 @@ pub async fn dashboard_view(
     if !valid_lease_id(&lease_id) {
         return Err(ApiError::new("BAD_LEASE", "not a lease id"));
     }
+    let app = window.app_handle().clone();
     let state = state.inner().clone();
     blocking(&state.clone(), move || {
-        spawn_view(&state, &cli_of(&state)?, &lease_id, release)
+        spawn_view(&app, &state, &cli_of(&state)?, &lease_id, release)
     })
     .await
 }

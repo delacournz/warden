@@ -44,16 +44,19 @@ export type ViewLiveDeps = {
 	connectTimeoutMs?: number;
 };
 
-/** Reopened streams in a row that may fail to connect before the view settles for the page. */
+/** Reopened streams in a row that may fail to connect before the view gives up. */
 const REOPEN_TRIES = 3;
 
 /**
  * `done`: the view ended with `code`; `choice` = what the user answered when closing the window, or `keep` when another
- * view took the device over (never release on it). `fallback`: the stream never connected; show the page and say `reason`.
+ * view took the device over (never release on it). `failed`: the live view could not be shown, or its stream died;
+ * `noViewer` when there was no viewer to open, so no path was tried.
  */
-export type LiveOutcome = { kind: "done"; code: number; choice?: CloseChoice } | { kind: "fallback"; reason: string };
+export type LiveOutcome =
+	| { kind: "done"; code: number; choice?: CloseChoice }
+	| { kind: "failed"; reason: string; noViewer?: true };
 
-/** What the ICE policy tried, for the fallback message. */
+/** What the ICE policy tried, for the failure message. */
 export function triedPaths(ice: ResolvedIce): string {
 	if (ice.tailnetOnly) return "your tailnet only";
 	if (ice.mode === "lan") return "LAN and tailnet only, --ice lan";
@@ -105,7 +108,7 @@ async function afterDrop(
 /**
  * The live view: the desktop viewer playing `__device-stream`'s WebRTC stream of `lease`. Holds until the window
  * closes, Ctrl-C or the lease ends (exit 11); the caller acts on `choice`, no lease is released here. No viewer for this OS, or no connection,
- * is a `fallback` for the caller to turn into the screenshot page. A relay that drops a view which was live (a deploy,
+ * is `failed`, for the caller to report. A relay that drops a view which was live (a deploy,
  * a network blip) ends its stream for good, so once the runner answers again the view opens a new one, in a new window.
  */
 export async function viewLive(
@@ -115,14 +118,14 @@ export async function viewLive(
 	deps: ViewLiveDeps = {}
 ): Promise<LiveOutcome> {
 	const binary = await (deps.ensure ?? ensureViewer)(ctx);
-	if (!binary.success) return { kind: "fallback", reason: `no desktop viewer here (${binary.error})` };
+	if (!binary.success) return { kind: "failed", reason: `no desktop viewer here (${binary.error})`, noViewer: true };
 
 	let ice = opts.ice;
 	let connected = false;
 	let failedTries = 0;
 	for (;;) {
 		const session = sessionInput(ctx, lease, { ...opts, ice }, deps, { binary: binary.data, reopened: connected });
-		if (!session.success) return { kind: "fallback", reason: session.error };
+		if (!session.success) return { kind: "failed", reason: session.error };
 		const result = await (deps.run ?? runWardenSession)(ctx, session.data);
 		const live = result.phases.connected !== undefined;
 		connected ||= live;
@@ -207,7 +210,9 @@ function outcome(
 	opts: ViewLiveOptions,
 	result: WardenSessionResult
 ): LiveOutcome {
-	if (result.kind === "fallback") return { kind: "fallback", reason: result.reason };
+	if (result.kind === "fallback") {
+		return { kind: "failed", reason: result.reason, ...(result.noViewer ? { noViewer: true } : {}) };
+	}
 	if (result.kind === "viewer_failed" || result.kind === "refused") {
 		reportError(ctx, "view", `${result.reason}; lease ${lease.id} is kept`);
 		return { kind: "done", code: 1 };

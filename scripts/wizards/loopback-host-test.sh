@@ -321,7 +321,7 @@ pause
 # ── 7 ─────────────────────────────────────────────────────────────────────
 stage "Laptop: view it live (THIRD terminal)"
 say "warden view opens the desktop viewer: the host's warden streams the sim over WebRTC"
-say "(signalling over ssh), the window answers it. No direct path in 5 s = the screenshot page."
+say "(signalling over ssh), the window answers it. No direct path in 5 s = exit 1 with why."
 LEASE_ID=$(host_lease_id)
 if [[ -z "$LEASE_ID" ]]; then
   warn "no '$LABEL' host lease on the laptop side (did stage 5's claim run?)"
@@ -332,7 +332,7 @@ step "Open a THIRD terminal and run:"
 other_terminal "WARDEN_HOME=$LAPTOP_HOME warden view $LEASE_ID"
 step "Expect 'live (connected in ~1 s)' and a window whose HUD reads '… fps · … ms · … Mb/s · P2P lan'."
 step "Click = tap, drag = swipe, typing types. Open Safari on the sim: the fps climbs to ~58."
-step "Ctrl-C there, then try the fallback page: add --browser (or --ice lan to skip STUN)."
+step "Ctrl-C there, then try the screenshot page: add --browser (or --ice lan to skip STUN)."
 step "Ctrl-C there when done (the lease stays yours)."
 pause "Done with the view? Press Enter"
 

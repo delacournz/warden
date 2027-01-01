@@ -337,7 +337,7 @@ LEASE_ID=$(host_lease_id)
 [[ -z "$LEASE_ID" ]] && LEASE_ID="<leaseId from: warden ls --hosts>"
 step "In a SECOND terminal run this (another terminal = another owner, so by id)."
 step "It opens a browser tab on 127.0.0.1:"
-other_terminal "warden view $LEASE_ID"
+other_terminal "warden view $LEASE_ID --browser"
 step "Click = tap, drag = swipe, typing types, Esc = home. Portrait only."
 step "Ctrl-C there when done (the lease stays yours)."
 pause "Done with the browser view? Press Enter"

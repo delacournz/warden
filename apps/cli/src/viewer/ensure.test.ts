@@ -83,7 +83,82 @@ describe("ensureViewer", () => {
 		expect(r).toEqual({ success: true, data: { path: "/dev/viewer", fresh: false } });
 	});
 
-	test("no copy and a failed download is an error (the caller shows the browser page)", async () => {
+	/** A downloaded viewer for each of `versions`; returns where the executable of one is. */
+	function downloaded(c: TestContext, ...versions: string[]) {
+		const binary = (version: string) =>
+			join(c.env.WARDEN_HOME ?? "", "viewer", version, "Warden.app", "Contents", "MacOS", "warden-viewer");
+		for (const version of versions) {
+			mkdirSync(join(binary(version), ".."), { recursive: true });
+			writeFileSync(binary(version), "");
+		}
+		return binary;
+	}
+	const noNetwork = () => Promise.reject(new Error("no network"));
+
+	test("from source, the newest viewer already downloaded is used: the last release's can be older than the code", async () => {
+		ctx = testContext([]);
+		ctx.os = "darwin";
+		const binary = downloaded(ctx, "0.22.0-alpha.9", "0.22.0-alpha.10", "0.20.0");
+		// a download that left no executable is passed over
+		mkdirSync(join(ctx.env.WARDEN_HOME ?? "", "viewer", "0.23.0"), { recursive: true });
+		const r = await ensureViewer(ctx, { version: "0.21.0", channel: "dev", fetch: noNetwork });
+		expect(r).toEqual({
+			success: true,
+			data: { path: binary("0.22.0-alpha.10"), fresh: false, version: "0.22.0-alpha.10" },
+		});
+	});
+
+	test("from source, a viewer older than this version is not used: its own is downloaded", async () => {
+		ctx = testContext([]);
+		ctx.os = "darwin";
+		downloaded(ctx, "0.5.0");
+		const urls: string[] = [];
+		const r = await ensureViewer(ctx, {
+			version: "0.21.0",
+			channel: "dev",
+			fetch: async (url) => {
+				urls.push(String(url));
+				return new Response("", { status: 404 });
+			},
+		});
+		expect(r.success).toBe(false);
+		expect(urls.join(" ")).toContain("0.21.0");
+	});
+
+	test("from source, a newer download wins over the installed app; an equal one does not", async () => {
+		ctx = testContext([]);
+		ctx.os = "darwin";
+		const app = join(ctx.env.HOME ?? "", "Applications", "Warden.app");
+		const installed = join(app, "Contents", "MacOS", "warden-viewer");
+		mkdirSync(join(installed, ".."), { recursive: true });
+		writeFileSync(installed, "");
+		writeDesktopRecord(ctx.env, {
+			cli: ["/w"],
+			wardenHome: "/h",
+			version: "0.21.0",
+			installed: { app, version: "0.21.0" },
+		});
+		downloaded(ctx, "0.21.0");
+		const same = await ensureViewer(ctx, { version: "0.21.0", channel: "dev", fetch: noNetwork });
+		expect(same).toEqual({ success: true, data: { path: installed, fresh: false } });
+		const binary = downloaded(ctx, "0.22.0");
+		const newer = await ensureViewer(ctx, { version: "0.21.0", channel: "dev", fetch: noNetwork });
+		expect(newer).toEqual({ success: true, data: { path: binary("0.22.0"), fresh: false, version: "0.22.0" } });
+	});
+
+	test("a released warden never takes another version's viewer", async () => {
+		ctx = testContext([]);
+		ctx.os = "darwin";
+		downloaded(ctx, "0.22.0");
+		const r = await ensureViewer(ctx, {
+			version: "0.21.0",
+			channel: "release",
+			fetch: async () => new Response("", { status: 404 }),
+		});
+		expect(r.success).toBe(false);
+	});
+
+	test("no copy and a failed download is an error", async () => {
 		ctx = testContext([]);
 		ctx.os = "darwin";
 		const r = await ensureViewer(ctx, {

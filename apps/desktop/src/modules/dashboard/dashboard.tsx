@@ -13,9 +13,9 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@delacournz/ap
 import { Spinner } from "@delacournz/apogee/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@delacournz/apogee/table";
 import { AndroidLogo, AppleLogo } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Platform } from "../../core/api/device.api.ts";
-import { releaseSession, startSession, viewSession } from "./dashboard.api.ts";
+import { onViewFailed, releaseSession, startSession, viewSession } from "./dashboard.api.ts";
 import { formatAge, type Session } from "./sessions.ts";
 import { type SessionsState, useSessions } from "./use-sessions.hook.ts";
 
@@ -148,6 +148,11 @@ export function Dashboard() {
 	const [busy, setBusy] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [confirm, setConfirm] = useState<Session | null>(null);
+
+	useEffect(() => {
+		const off = onViewFailed(setNotice);
+		return () => void off.then((stop) => stop());
+	}, []);
 
 	const run = async (key: string, work: () => Promise<unknown>) => {
 		setBusy(key);

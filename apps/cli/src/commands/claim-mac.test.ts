@@ -154,10 +154,12 @@ describe("where an iOS claim ends up", () => {
 		const command = createClaimCommand({
 			view: {
 				config: async () => "lan",
-				live: { ensure: async () => ({ success: false, error: "no viewer in tests" }) },
-				page: async (_ctx, lease) => {
-					shown.push(lease.resource.name);
-					return 0;
+				live: {
+					ensure: async () => ({ success: true, data: { path: "/viewer", fresh: false } }),
+					run: async (_ctx, input) => {
+						shown.push(String(input.firstLine.deviceId));
+						return { kind: "closed", phases: {} };
+					},
 				},
 				release: async (c, lease) => {
 					c.store().deleteLeases([lease.id]);
@@ -166,7 +168,7 @@ describe("where an iOS claim ends up", () => {
 			},
 		});
 		expect(await command.run(s.ctx)).toBe(0);
-		expect(shown).toEqual(["warden-iphone-1"]);
+		expect(shown).toEqual(["U1"]);
 		const lines = s.ctx.stdout.join("\n").trim().split("\n");
 		expect(lines).toHaveLength(1);
 		expect(JSON.parse(lines[0] ?? "")).toMatchObject({ udids: ["U1"] });

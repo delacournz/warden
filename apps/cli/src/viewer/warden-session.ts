@@ -1,8 +1,8 @@
 /**
  * `warden view`'s live path: the desktop viewer (`kind: "warden"`) answering `warden __device-stream` (run here for a
  * local lease, on the host over ssh for a host lease), NDJSON piped both ways. The publisher's lines go to the viewer's
- * stdin; the viewer's `signal` lines go to the stream's stdin. When no direct path connects the caller falls back to
- * the screenshot page, so this module only reports why.
+ * stdin; the viewer's `signal` lines go to the stream's stdin. When no direct path connects this module
+ * only reports why; the caller tells the user.
  */
 import type { CommandContext } from "../context";
 import { parseRelayFailureLine, type RelayFailureKind } from "../hosts/relay-dial";
@@ -34,13 +34,14 @@ export type WardenSessionResult =
 	| { kind: "viewer_failed"; reason: string; phases: Phases }
 	| { kind: "stopped"; phases: Phases }
 	| { kind: "lease_gone"; phases: Phases }
-	/** the device already has every viewer it takes: say `reason`, and no screenshot page either */
+	/** the device already has every viewer it takes: say `reason` */
 	| { kind: "refused"; reason: string; phases: Phases }
 	/**
-	 * the stream never connected, or died (`phases.connected` tells which): show the screenshot page instead, saying
+	 * the stream never connected, or died (`phases.connected` tells which), for
 	 * `reason`. `relay` = the relay failure that ended it, which `view-live.ts` may wait out.
+	 * `noViewer` = the viewer never opened, so no path was tried.
 	 */
-	| { kind: "fallback"; reason: string; relay?: RelayFailureKind; phases: Phases };
+	| { kind: "fallback"; reason: string; relay?: RelayFailureKind; noViewer?: true; phases: Phases };
 
 export type WardenSessionInput = {
 	/** the viewer executable */
@@ -189,8 +190,14 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 		input.startTimeoutMs ?? START_TIMEOUT_MS
 	);
 
+	const noViewer = (reason: string): WardenSessionResult => ({
+		kind: "fallback",
+		reason,
+		noViewer: true,
+		phases,
+	});
 	const closeViewer = new AbortController();
-	const viewer = launchViewer(ctx, {
+	const launched = launchViewer(ctx, {
 		binary: input.binary,
 		firstLine: JSON.stringify(input.firstLine),
 		detach: false,
@@ -209,6 +216,12 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 			stream.writeLine(JSON.stringify(data));
 		},
 	});
+	if (!launched.success) {
+		clearTimeout(startTimer);
+		stream.kill();
+		return noViewer(launched.error);
+	}
+	const viewer = launched.data;
 	if (viewer.detached) throw new Error("a warden session is never detached");
 
 	const errorOf = (message: Record<string, unknown>) =>
@@ -237,7 +250,7 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 
 	void viewer.exited.then((code) => {
 		const error = viewer.events.find((e) => e.event === "error");
-		if (error?.event === "error" && !connected) fallback(`the viewer could not open: ${error.message}`);
+		if (error?.event === "error" && !connected) settle(noViewer(`the viewer could not open: ${error.message}`));
 		settle(viewerExit(code, viewer.events, phases));
 	});
 	// Whatever ends first wins: a window close or Ctrl-C settles before the stream we then close exits.
