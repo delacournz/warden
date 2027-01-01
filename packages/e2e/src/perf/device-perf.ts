@@ -47,7 +47,29 @@ export type DevicePerfDeps = {
 	unavailable?: string;
 	/** the device is on this host: its warden records the session, and the files are fetched here on `stop` */
 	host?: PerfHost;
+	sleep?: (ms: number) => Promise<void>;
 };
+
+/** The waits between tries of a call the runner had no free channel for, about 30 s in all. */
+export const CHANNEL_WAITS_MS: readonly number[] = [1_000, 2_000, 3_000, 5_000, 5_000, 5_000, 5_000, 5_000];
+/** The runner's and the relay's refusals of a command for want of a channel (`hosts/channels.ts`): it never started. */
+const NO_CHANNEL = /\b\d+ channels open\b|\bno free channel\b/;
+
+/**
+ * A relay allows each person 8 channels per runner. A run on several devices holds one per device, so specs that
+ * profile at the same moment can find none left: wait for one, as the call was refused before it ran.
+ */
+function waitingForChannel(exec: PerfExec, sleep: (ms: number) => Promise<void>): PerfExec {
+	return async (argv) => {
+		let result = await exec(argv);
+		for (const ms of CHANNEL_WAITS_MS) {
+			if (result.code === 0 || !NO_CHANNEL.test(`${result.stdout}\n${result.stderr}`)) break;
+			await sleep(ms);
+			result = await exec(argv);
+		}
+		return result;
+	};
+}
 
 type Envelope = { ok: true; result: unknown } | { ok: false; error: { code: string; message: string; hint?: string } };
 
@@ -144,9 +166,11 @@ function perfArgv({ host, udid }: DevicePerfDeps, sub: string, extra: readonly s
 }
 
 export function createDevicePerf(deps: DevicePerfDeps): DevicePerf {
+	const exec =
+		deps.host === undefined ? deps.exec : waitingForChannel(deps.exec, deps.sleep ?? ((ms) => Bun.sleep(ms)));
 	const run = async (sub: string, extra: readonly string[]): Promise<Record<string, unknown>> => {
 		if (deps.unavailable !== undefined) throw new E2eError("SESSION", `device.perf unavailable: ${deps.unavailable}`);
-		const { code, stdout, stderr } = await deps.exec(perfArgv(deps, sub, extra));
+		const { code, stdout, stderr } = await exec(perfArgv(deps, sub, extra));
 		const env = parseEnvelope(stdout);
 		if (env === undefined || !env.ok) {
 			const why = env === undefined ? stderr.trim() || `exit ${code}` : `${env.error.code}: ${env.error.message}`;
@@ -176,8 +200,7 @@ export function createDevicePerf(deps: DevicePerfDeps): DevicePerf {
 			const report = result.report;
 			if (!isRecord(report)) throw new E2eError("SESSION", "warden perf stop returned no report");
 			const sessionId = typeof result.sessionId === "string" ? result.sessionId : "";
-			const files =
-				deps.host === undefined ? localFiles(result) : await fetchFiles(deps.exec, deps.host.name, sessionId);
+			const files = deps.host === undefined ? localFiles(result) : await fetchFiles(exec, deps.host.name, sessionId);
 			const reportPath = saveReport(deps, files, report, sessionId);
 			const typed = { ...report, ...(reportPath === undefined ? {} : { reportPath }) } as PerfReport;
 			const breaches = checkBudgets(typed, deps.budgets, options.budgets);

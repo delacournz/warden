@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { E2eError } from "../errors";
-import { createDevicePerf, type PerfExec, perfStartFor, spawnWarden } from "./device-perf";
+import { CHANNEL_WAITS_MS, createDevicePerf, type PerfExec, perfStartFor, spawnWarden } from "./device-perf";
 
 const ok = (result: unknown) => ({
 	code: 0,
@@ -166,6 +166,56 @@ describe("device.perf on a host's device", () => {
 		]);
 		expect(result.reportPath).toBe(join(attempt, "perf", "report.json"));
 		expect(readFileSync(join(attempt, "perf", "report.md"), "utf8")).toBe("# fetched");
+	});
+
+	const REFUSALS = [
+		{ code: 2, stdout: "", stderr: "warden host uplink: refused: you have 8 channels open on this runner already" },
+		{ code: 2, stdout: "", stderr: "refused: this runner has no free channel now, try again shortly" },
+		{
+			code: 1,
+			stdout: '{"ok":false,"error":{"message":"mini: the relay: you have 8 channels open on this host"}}',
+			stderr: "",
+		},
+		{ code: 255, stdout: "", stderr: "the relay: the host has 32 channels open" },
+	];
+
+	test("a call refused for want of a free channel is sent again until one is free", async () => {
+		const slept: number[] = [];
+		const answers = [...REFUSALS, ok({})];
+		const perf = createDevicePerf({
+			exec: async () => answers.shift() ?? ok({}),
+			udid: "U1",
+			budgets: {},
+			attemptDir: () => undefined,
+			host: HOST,
+			sleep: async (ms) => void slept.push(ms),
+		});
+		await perf.mark("add todo");
+		expect(answers).toEqual([]);
+		expect(slept).toHaveLength(REFUSALS.length);
+	});
+
+	test("it gives up with the runner's words, and any other failure is not retried", async () => {
+		const tries = async (answer: Awaited<ReturnType<PerfExec>>, host: typeof HOST | undefined) => {
+			let calls = 0;
+			const exec: PerfExec = async () => {
+				calls += 1;
+				return answer;
+			};
+			const shared = { exec, udid: "U1", budgets: {}, attemptDir: () => undefined, sleep: async () => {} };
+			const error = await createDevicePerf({ ...shared, ...(host ? { host } : {}) })
+				.mark("x")
+				.catch((e: Error) => e.message);
+			return { calls, error };
+		};
+		const [busy] = REFUSALS;
+		if (busy === undefined) throw new Error("no refusal");
+		const full = await tries(busy, HOST);
+		expect(full.calls).toBe(CHANNEL_WAITS_MS.length + 1);
+		expect(full.error).toContain("8 channels open");
+		expect((await tries({ code: 11, stdout: "", stderr: "LEASE_LOST" }, HOST)).calls).toBe(1);
+		// a device here uses no channel
+		expect((await tries(busy, undefined)).calls).toBe(1);
 	});
 
 	test("a failed fetch keeps the report and budgets, says why, and never reads the host's paths here", async () => {
