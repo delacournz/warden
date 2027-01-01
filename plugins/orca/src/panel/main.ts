@@ -33,6 +33,8 @@ let snapshot: Snapshot | undefined;
 let busy: Busy | undefined;
 let errors: Record<string, string> = {};
 let latest = 0;
+/** Which question the snapshot on show answers. */
+let shown = 0;
 
 /** The live view takes the list's place while it shows a device. */
 const live = root && liveRoot ? createLiveScreen({ list: root, root: liveRoot, orca, openTab }) : undefined;
@@ -48,13 +50,16 @@ const ask = async <T>(name: string, input: JsonValue, timeoutMs = 15_000): Promi
 async function refresh(): Promise<void> {
 	latest += 1;
 	const current = latest;
+	const asked = workspaceId;
 	let next: Snapshot;
 	try {
 		next = await ask<Snapshot>(REQUESTS.snapshot, workspaceId ? { workspaceId } : {});
 	} catch (error) {
 		next = { kind: "problem", problem: { code: "warden-failed", message: messageOf(error) } };
 	}
-	if (current !== latest) return;
+	// Not only the latest: on a busy Mac an answer takes longer than a poll, and none would ever show.
+	if (asked !== workspaceId || current < shown) return;
+	shown = current;
 	errors = errorsAfter(errors, snapshot, next);
 	snapshot = next;
 	if (next.kind === "ready") live?.leased(next.devices.map(({ leaseId }) => leaseId));

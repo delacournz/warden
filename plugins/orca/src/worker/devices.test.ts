@@ -550,6 +550,15 @@ describe("a device in the tab that this workspace does not lease", () => {
 		expect(await foreign()).toEqual([{ ...named, lease: { kind: "leased" } }]);
 	});
 
+	test("is still named once the workspace that leases it opens it too", async () => {
+		world.leases = [lease({ owner: { kind: "folder", cwd: "/w/b/app" } })];
+		expect(await open("l_1", "b")).toMatchObject({ success: true });
+		world.attached.set("/w/a", "UDID-1");
+		expect(await foreign()).toEqual([
+			{ deviceId: "UDID-1", name: "warden-iphone-17-1", lease: { kind: "leased", workspace: "Bee" } },
+		]);
+	});
+
 	test("without a lease nothing reserves it, and nothing touches it", async () => {
 		world.leases = [];
 		world.attached.set("/w/a", "UDID-X");

@@ -562,7 +562,10 @@ export function createDevices(deps: DevicesDeps): Devices {
 		if (!listed.success) return { kind: "problem", problem: listed.error };
 		const matched = await match(listed.data, scope.data);
 		const cards = [...matched, ...leftInTab(listed.data, matched, workspace.id)];
-		const own = [...cards.filter((lease) => lease.host === undefined), ...state.open];
+		const own = [
+			...cards.filter((lease) => lease.host === undefined),
+			...state.open.filter((device) => device.workspaceId === workspace.id),
+		];
 		const strange = attached.filter((deviceId) => !own.some((device) => device.deviceId === deviceId));
 		const { down, names } = await deps.running([
 			...cards.filter((lease) => !unsupportedReason(lease)),
