@@ -120,6 +120,13 @@ export interface WardenBuild extends WardenPerPlatform {
 	 * @default true
 	 */
 	cache?: boolean | undefined;
+	/**
+	 * `false`: do not opt iOS builds into React Native's precompiled core (RN 0.81 to 0.83; newer RN has it on by
+	 * default). `WARDEN_PREBUILT_RN=0` does the same for every project.
+	 *
+	 * @default true
+	 */
+	prebuiltReactNative?: boolean | undefined;
 }
 
 /**
@@ -600,6 +607,8 @@ export interface WardenE2eDeviceLeg {
 	 * @default true
 	 */
 	default?: boolean | undefined;
+	/** Run this leg on physical devices instead of simulators / emulators: `true` = any ready device, `{ ids }` = exactly these. */
+	physical?: true | { ids: string[] } | undefined;
 }
 
 /** One camera asset: a path (relative to the config file), or `{ path, loop }`. */
@@ -851,12 +860,29 @@ export interface WardenE2eSuite {
 	 * @example { "qa-login": { entries: ["apps/mobile/src/app/(auth)/login.tsx"] }, "store-*": { required: false } }
 	 */
 	specs?: Record<string, WardenE2eSpecEntry> | undefined;
+	/**
+	 * Run the suite on physical devices (every leg without its own `physical`): `true` = any ready device, `{ ids }` =
+	 * exactly these adb serials / CoreDevice UDIDs. Cannot be combined with `slim`, `headless`, `biometrics`,
+	 * `keychainAcl`, `conditions` or `camera`.
+	 */
+	physical?: true | { ids: string[] } | undefined;
 }
 
 /**
  * `warden.config.ts`: set at least one of `projects`, `batches` and `e2e`. Without `projects`, app builds
  * fall back to detecting `app.json` / `app.config.*`.
  */
+/** Live device streaming settings. */
+export interface WardenStreamSettings {
+	/**
+	 * ICE policy of the live stream: `auto` adds a public STUN server, `lan` makes no external call. `--ice` and
+	 * `WARDEN_STREAM_ICE` override it.
+	 *
+	 * @default "auto"
+	 */
+	ice?: "auto" | "lan" | undefined;
+}
+
 export interface WardenConfig {
 	/** Apps warden builds, caches and installs. With several, the one containing the cwd is picked. */
 	projects?: WardenProject[] | undefined;
@@ -910,6 +936,8 @@ export interface WardenConfig {
 	ios?: WardenIosSettings | undefined;
 	/** Physical phone and tablet settings. */
 	physical?: WardenPhysicalSettings | undefined;
+	/** Live device streaming (`warden view`). */
+	stream?: WardenStreamSettings | undefined;
 }
 
 /** Physical phone and tablet settings (`physical`). */
