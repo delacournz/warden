@@ -21,7 +21,7 @@ export type GoldenBuilderDeps = {
 	build: (profile: string) => AsyncResult<unknown>;
 	/** delete what the build going on has made so far */
 	abandon: () => Promise<void>;
-	/** warden is being replaced, which ends this process: a build started now would be cut off */
+	/** warden is being replaced, or members' claims wait for that: a build started now would be cut off, or hold them up */
 	paused: () => boolean;
 	sleep: (ms: number) => Promise<void>;
 	/** this machine's own log: the relay never gets a build's error text */
@@ -36,7 +36,7 @@ export type GoldenBuilder = {
 	list: () => void;
 	/** `golden-build` */
 	build: (profile: string) => void;
-	/** a build is going on or about to begin: warden may not be replaced now. Never true together with `paused` */
+	/** a build is going on or about to begin: warden may not be replaced now */
 	busy: () => boolean;
 	/** the process ends: begin nothing more, and leave no half-built simulator running */
 	stop: () => Promise<void>;
