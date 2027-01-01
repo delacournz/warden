@@ -80,7 +80,7 @@ export type AutoUpdater = {
 	claimed: () => void;
 	/** a new command may not start: the binary is being replaced */
 	installing: () => boolean;
-	/** an install is going on, or members' new claims are held for one: the runner begins no long work of its own */
+	/** an install is going on or asked for, or members' new claims are held for one: the runner begins no long work of its own */
 	draining: () => boolean;
 	/** no install or rollback is running: ending the process during one can leave half of a global install behind */
 	settled: () => Promise<void>;
@@ -358,7 +358,7 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 			void step();
 		},
 		installing: () => busy,
-		draining: () => busy || holding,
+		draining: () => busy || holding || record.asked,
 		settled: () => replacing,
 		stop: () => {
 			stopped = true;

@@ -31,6 +31,7 @@ function rig(o: { record?: Partial<UpdateRecord>; install?: SelfInstall; current
 		at: 1_000_000,
 		newest: ok("1.1.0") as Result<string>,
 		checks: 0,
+		duringCheck: (): void | Promise<void> => {},
 		applied: [] as string[],
 		applyAnswer: ok(undefined) as Result<void, SelfUpdateFailure>,
 		duringApply: (): void | Promise<void> => {},
@@ -62,6 +63,7 @@ function rig(o: { record?: Partial<UpdateRecord>; install?: SelfInstall; current
 		},
 		newest: async () => {
 			world.checks += 1;
+			await world.duringCheck();
 			return world.newest;
 		},
 		apply: async (_install, version) => {
@@ -328,6 +330,19 @@ describe("a queue of golden builds", () => {
 		expect(r.world.applied).toEqual([]);
 		await r.finish();
 		await r.pass(FIRST_CHECK_MS);
+		expect(r.world.applied).toEqual(["1.1.0"]);
+		expect(r.started).toEqual(["iphone-17"]);
+	});
+
+	test("none begins while Update now still looks for the newest version", async () => {
+		const r = await queued(true);
+		const lookup = Promise.withResolvers<void>();
+		r.world.duringCheck = () => lookup.promise;
+		r.updater.updateNow();
+		await r.finish();
+		expect(r.started).toEqual(["iphone-17"]);
+		lookup.resolve();
+		await r.settle();
 		expect(r.world.applied).toEqual(["1.1.0"]);
 		expect(r.started).toEqual(["iphone-17"]);
 	});
