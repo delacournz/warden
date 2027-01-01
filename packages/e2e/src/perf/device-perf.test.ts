@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { E2eError } from "../errors";
-import { createDevicePerf, type PerfExec, perfStartFor, spawnWarden } from "./device-perf";
+import { CHANNEL_WAITS_MS, createDevicePerf, type PerfExec, perfStartFor, spawnWarden } from "./device-perf";
 
 const ok = (result: unknown) => ({
 	code: 0,
@@ -115,6 +115,118 @@ describe("device.perf", () => {
 			unavailable: "no bin",
 		});
 		await expect(perf.mark("x")).rejects.toThrow("device.perf unavailable: no bin");
+	});
+});
+
+describe("device.perf on a host's device", () => {
+	const HOST = { name: "mini", lease: "R1", app: "com.acme.app" };
+	const report = { version: 1, sessionId: "s1", marks: [], metrics: { topFunctions: [], jankPct: 40 } };
+
+	/** `fetched`: what `host fetch` leaves here; undefined = it fails. The host's own paths name a file that exists here. */
+	function onHost(fetched: boolean, budgets = {}) {
+		const root = mkdtempSync(join(tmpdir(), "perf-host-"));
+		const local = join(root, "local");
+		mkdirSync(local);
+		writeFileSync(join(local, "report.json"), JSON.stringify(report));
+		writeFileSync(join(local, "report.md"), "# fetched");
+		const decoy = join(root, "host-path");
+		mkdirSync(decoy);
+		writeFileSync(join(decoy, "report.json"), "laptop file");
+		writeFileSync(join(decoy, "report.md"), "laptop file");
+		const calls: string[][] = [];
+		const exec: PerfExec = async (argv) => {
+			calls.push([...argv]);
+			if (argv[0] === "host") {
+				return fetched
+					? { code: 0, stdout: JSON.stringify({ host: "mini", session: "s1", dir: local }, null, 2), stderr: "" }
+					: { code: 1, stdout: "", stderr: "mini: no lease of yours" };
+			}
+			if (argv[3] === "start") return ok({ sessionId: "s1" });
+			if (argv[3] === "stop") {
+				return ok({ sessionId: "s1", dir: decoy, reportPath: join(decoy, "report.json"), report });
+			}
+			return ok({});
+		};
+		const attempt = join(root, "attempt");
+		const perf = createDevicePerf({ exec, udid: "U1", budgets, attemptDir: () => attempt, host: HOST });
+		return { perf, calls, attempt };
+	}
+
+	test("runs the host's warden perf on its lease, naming the app, and fetches the session before the spec ends", async () => {
+		const { perf, calls, attempt } = onHost(true);
+		await perf.start({ metrics: true });
+		await perf.mark("add todo");
+		const result = await perf.stop();
+		const device = ["--json", "--lease", "R1", "--app", "com.acme.app"];
+		expect(calls).toEqual([
+			["--host", "mini", "perf", "start", ...device, "--metrics"],
+			["--host", "mini", "perf", "mark", ...device, "add todo"],
+			["--host", "mini", "perf", "stop", ...device],
+			["host", "fetch", "mini", "perf", "s1", "--json"],
+		]);
+		expect(result.reportPath).toBe(join(attempt, "perf", "report.json"));
+		expect(readFileSync(join(attempt, "perf", "report.md"), "utf8")).toBe("# fetched");
+	});
+
+	const REFUSALS = [
+		{ code: 2, stdout: "", stderr: "warden host uplink: refused: you have 8 channels open on this runner already" },
+		{ code: 2, stdout: "", stderr: "refused: this runner has no free channel now, try again shortly" },
+		{
+			code: 1,
+			stdout: '{"ok":false,"error":{"message":"mini: the relay: you have 8 channels open on this host"}}',
+			stderr: "",
+		},
+		{ code: 255, stdout: "", stderr: "the relay: the host has 32 channels open" },
+	];
+
+	test("a call refused for want of a free channel is sent again until one is free", async () => {
+		const slept: number[] = [];
+		const answers = [...REFUSALS, ok({})];
+		const perf = createDevicePerf({
+			exec: async () => answers.shift() ?? ok({}),
+			udid: "U1",
+			budgets: {},
+			attemptDir: () => undefined,
+			host: HOST,
+			sleep: async (ms) => void slept.push(ms),
+		});
+		await perf.mark("add todo");
+		expect(answers).toEqual([]);
+		expect(slept).toHaveLength(REFUSALS.length);
+	});
+
+	test("it gives up with the runner's words, and any other failure is not retried", async () => {
+		const tries = async (answer: Awaited<ReturnType<PerfExec>>, host: typeof HOST | undefined) => {
+			let calls = 0;
+			const exec: PerfExec = async () => {
+				calls += 1;
+				return answer;
+			};
+			const shared = { exec, udid: "U1", budgets: {}, attemptDir: () => undefined, sleep: async () => {} };
+			const error = await createDevicePerf({ ...shared, ...(host ? { host } : {}) })
+				.mark("x")
+				.catch((e: Error) => e.message);
+			return { calls, error };
+		};
+		const [busy] = REFUSALS;
+		if (busy === undefined) throw new Error("no refusal");
+		const full = await tries(busy, HOST);
+		expect(full.calls).toBe(CHANNEL_WAITS_MS.length + 1);
+		expect(full.error).toContain("8 channels open");
+		expect((await tries({ code: 11, stdout: "", stderr: "LEASE_LOST" }, HOST)).calls).toBe(1);
+		// a device here uses no channel
+		expect((await tries(busy, undefined)).calls).toBe(1);
+	});
+
+	test("a failed fetch keeps the report and budgets, says why, and never reads the host's paths here", async () => {
+		const { perf, attempt } = onHost(false, { jankPct: 30 });
+		await perf.start();
+		const error = await perf.stop().catch((e: unknown) => e);
+		expect((error as E2eError).code).toBe("PERF_BUDGET");
+		expect(JSON.parse(readFileSync(join(attempt, "perf", "report.json"), "utf8"))).toEqual(report);
+		expect(existsSync(join(attempt, "perf", "report.md"))).toBe(false);
+		const session: unknown = JSON.parse(readFileSync(join(attempt, "perf", "session.json"), "utf8"));
+		expect(session).toEqual({ sessionId: "s1", host: "mini", fetchError: "mini: no lease of yours" });
 	});
 });
 

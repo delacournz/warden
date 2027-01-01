@@ -63,21 +63,38 @@ const withAlert = (...labels: string[]): Snapshot => snapshotOf([alertOf(...labe
 const rowCentre = (index: number): { x: number; y: number } => ({ x: 195, y: index * 50 + 22 });
 
 describe("device.perf on a host's device", () => {
-	test("is refused without running the laptop's warden on the host's udid", async () => {
+	const onHost = (hostLease?: string) => {
 		const calls: string[][] = [];
-		const driver = fakeDriver({ screens: [snapshotOf([])] });
 		const device = createDevice({
 			session: { out: "/tmp/out" },
-			driver,
-			env: { ...env, host: "mini", hostDriver: ["ssh", "mini"], wardenBin: ["/bin/warden"] },
+			driver: fakeDriver({ screens: [snapshotOf([])] }),
+			env: {
+				...env,
+				host: "mini",
+				hostDriver: ["ssh", "mini"],
+				wardenBin: ["/bin/warden"],
+				...(hostLease === undefined ? {} : { hostLease }),
+			},
 			clock: fakeClock(),
 			perfExec: async (args) => {
 				calls.push([...args]);
-				return { code: 0, stdout: "{}", stderr: "" };
+				return { code: 0, stdout: JSON.stringify({ ok: true, result: { sessionId: "s1" } }), stderr: "" };
 			},
 		});
+		return { device, calls };
+	};
+
+	test("goes to the host's warden with the host's lease, never to this machine's on the udid", async () => {
+		const { device, calls } = onHost("R1");
+		await device.perf.start();
+		expect(calls[0]?.slice(0, 7)).toEqual(["--host", "mini", "perf", "start", "--json", "--lease", "R1"]);
+		expect(calls[0]).not.toContain("--udid");
+	});
+
+	test("without the host's lease id it is refused, naming the variable, and nothing runs", async () => {
+		const { device, calls } = onHost();
 		const failure = await device.perf.start().catch((e: unknown) => e);
-		expect(String(failure)).toContain("on a host");
+		expect(String(failure)).toContain("WARDEN_HOST_LEASE");
 		expect(calls).toEqual([]);
 	});
 });

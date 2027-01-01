@@ -1,8 +1,9 @@
 import { wardenHome } from "@delacour/warden-core/store";
-import type { AsyncResult } from "@delacour/warden-types/result";
+import { type AsyncResult, ok, type Result } from "@delacour/warden-types/result";
 import { VIEW_LEASE_ENV } from "../commands/driver-serve";
 import type { CommandContext } from "../context";
-import { lookupHost, wardenArgv } from "../hosts/remote";
+import type { HostLease } from "../hosts/claim";
+import { hostArch, isPassingRelayFailure, lookupHost, wardenArgv } from "../hosts/remote";
 import { sshArgv } from "../hosts/ssh";
 import { closeHint, isHostLease, leaseAliveBeat, type ViewLease } from "../hosts/view-run";
 import { emitLine, note, reportError } from "../output";
@@ -10,6 +11,7 @@ import { selfCommand } from "../self-command";
 import { type IceServer, iceServersFor, type ResolvedIce } from "../stream/ice";
 import { ensureViewer, type ViewerBinary } from "./ensure";
 import type { CloseChoice } from "./launch";
+import { type RunnerWait, waitForRunner } from "./reconnect";
 import {
 	FIRST_CONNECT_TIMEOUT_MS,
 	type Phases,
@@ -22,6 +24,8 @@ export type ViewLiveOptions = {
 	watch: boolean;
 	json: boolean;
 	ice: ResolvedIce;
+	/** the ICE policy again for a reopened stream: warden cloud's TURN servers last 10 minutes (default: `ice`) */
+	refreshIce?: () => Promise<ResolvedIce>;
 	signal?: AbortSignal;
 	/** closing releases the lease (`releasesOnClose`): the hints say so, and the caller releases it */
 	releaseOnClose?: boolean;
@@ -34,9 +38,14 @@ export type ViewLiveDeps = {
 	/** the argv prefix that runs this warden (default `selfCommand()`) */
 	self?: () => string[];
 	run?: (ctx: CommandContext, input: WardenSessionInput) => Promise<WardenSessionResult>;
+	/** waits for a runner whose relay dropped (default `reconnect.ts`, probing it with `warden version`) */
+	waitForRunner?: (ctx: CommandContext, lease: HostLease, signal?: AbortSignal) => Promise<RunnerWait>;
 	tickMs?: number;
 	connectTimeoutMs?: number;
 };
+
+/** Reopened streams in a row that may fail to connect before the view settles for the page. */
+const REOPEN_TRIES = 3;
 
 /**
  * `done`: the view ended with `code`; `choice` = what the user answered when closing the window, or `keep` when another
@@ -67,10 +76,37 @@ function streamArgv(
 
 const seconds = (ms: number | undefined) => (ms === undefined ? "?" : (ms / 1000).toFixed(1));
 
+function defaultWait(ctx: CommandContext, lease: HostLease, signal?: AbortSignal): Promise<RunnerWait> {
+	return waitForRunner(ctx, {
+		probe: async (cutOff) => {
+			const host = lookupHost(ctx, lease.resource.host);
+			return host.success ? hostArch(ctx, host.data, { signal: cutOff }) : host;
+		},
+		leaseAlive: () => leaseAliveBeat(ctx, lease),
+		...(signal ? { signal } : {}),
+	});
+}
+
+/** `back` once a runner whose relay dropped the view answers again; else how the view ends. */
+async function afterDrop(
+	ctx: CommandContext,
+	lease: ViewLease,
+	result: WardenSessionResult,
+	deps: ViewLiveDeps,
+	signal?: AbortSignal
+): Promise<"back" | WardenSessionResult> {
+	if (result.kind !== "fallback" || !isHostLease(lease) || !isPassingRelayFailure(result.relay)) return result;
+	note(ctx, `lost the connection to ${lease.resource.host}; reconnecting when it is back (lease ${lease.id} is kept)…`);
+	const wait = await (deps.waitForRunner ?? defaultWait)(ctx, lease, signal);
+	if (wait === "back") return "back";
+	return wait === "gave_up" ? result : { kind: wait, phases: result.phases };
+}
+
 /**
  * The live view: the desktop viewer playing `__device-stream`'s WebRTC stream of `lease`. Holds until the window
  * closes, Ctrl-C or the lease ends (exit 11); the caller acts on `choice`, no lease is released here. No viewer for this OS, or no connection,
- * is a `fallback` for the caller to turn into the screenshot page.
+ * is a `fallback` for the caller to turn into the screenshot page. A relay that drops a view which was live (a deploy,
+ * a network blip) ends its stream for good, so once the runner answers again the view opens a new one, in a new window.
  */
 export async function viewLive(
 	ctx: CommandContext,
@@ -81,6 +117,31 @@ export async function viewLive(
 	const binary = await (deps.ensure ?? ensureViewer)(ctx);
 	if (!binary.success) return { kind: "fallback", reason: `no desktop viewer here (${binary.error})` };
 
+	let ice = opts.ice;
+	let connected = false;
+	let failedTries = 0;
+	for (;;) {
+		const session = sessionInput(ctx, lease, { ...opts, ice }, deps, { binary: binary.data, reopened: connected });
+		if (!session.success) return { kind: "fallback", reason: session.error };
+		const result = await (deps.run ?? runWardenSession)(ctx, session.data);
+		const live = result.phases.connected !== undefined;
+		connected ||= live;
+		failedTries = live ? 0 : failedTries + 1;
+		const reopen = connected && failedTries < REOPEN_TRIES;
+		const next = reopen ? await afterDrop(ctx, lease, result, deps, opts.signal) : result;
+		if (next !== "back") return outcome(ctx, lease, opts, next);
+		ice = (await opts.refreshIce?.()) ?? ice;
+	}
+}
+
+/** One stream's session: its argv, the viewer's first line and what connecting prints. */
+function sessionInput(
+	ctx: CommandContext,
+	lease: ViewLease,
+	opts: ViewLiveOptions,
+	deps: ViewLiveDeps,
+	view: { binary: ViewerBinary; reopened: boolean }
+): Result<WardenSessionInput> {
 	const servers: IceServer[] = opts.ice.mode === "lan" ? [] : opts.ice.servers;
 	const args = [
 		"--ice",
@@ -89,12 +150,14 @@ export async function viewLive(
 		...(servers.length > 0 ? ["--ice-servers-stdin"] : []),
 	];
 	const argv = streamArgv(ctx, lease, args, deps.self ?? (() => selfCommand()));
-	if (!argv.success) return { kind: "fallback", reason: argv.error };
+	if (!argv.success) return argv;
 
 	const { name } = lease.resource;
 	const host = isHostLease(lease) ? lease.resource.host : undefined;
 	const where = host ?? "this Mac";
 	const onConnected = (phases: Phases) => {
+		// stdout's one document is the first connection's
+		if (view.reopened) return note(ctx, `${name} on ${where}: live again`);
 		emitLine(
 			ctx,
 			opts.json,
@@ -102,8 +165,8 @@ export async function viewLive(
 			`${name} on ${where}: live (connected in ${seconds(phases.connected)} s)\n(close the window to keep the device running or shut it down, or Ctrl-C to stop viewing: ${closeHint(opts.releaseOnClose === true, opts.shutdownOnClose === true)})`
 		);
 	};
-	const result = await (deps.run ?? runWardenSession)(ctx, {
-		binary: binary.data.path,
+	return ok({
+		binary: view.binary.path,
 		firstLine: firstLine(lease, opts, servers),
 		streamArgv: argv.data,
 		...(servers.length > 0 ? { configLine: JSON.stringify({ t: "config", iceServers: servers }) } : {}),
@@ -115,13 +178,12 @@ export async function viewLive(
 		// WebView2's first start) can hold up ICE after the answer is out.
 		...(deps.connectTimeoutMs !== undefined
 			? { connectTimeoutMs: deps.connectTimeoutMs }
-			: binary.data.fresh
+			: view.binary.fresh
 				? { connectTimeoutMs: FIRST_CONNECT_TIMEOUT_MS }
 				: {}),
 		...(opts.signal ? { signal: opts.signal } : {}),
 		onConnected,
 	});
-	return outcome(ctx, lease, opts, result);
 }
 
 /** The viewer's first stdin line: a `warden` session for `lease`. */

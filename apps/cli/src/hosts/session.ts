@@ -131,6 +131,7 @@ export function hostRunDeps(deps: HostSideDeps & Pick<HostRunDeps, "pid" | "ever
 /** Env a spec must not inherit from this shell: each names something on this machine. */
 const LOCAL_ONLY_ENV: readonly string[] = [
 	ENV_NAMES.leaseId,
+	ENV_NAMES.hostLease,
 	ENV_NAMES.simdSocket,
 	ENV_NAMES.iosRunnerSocket,
 	ENV_NAMES.metroUrl,
@@ -346,6 +347,7 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 			return {
 				[ENV_NAMES.host]: lease.resource.host,
 				[ENV_NAMES.hostDriver]: JSON.stringify(argv),
+				[ENV_NAMES.hostLease]: lease.resource.remoteLeaseId,
 				...(appPath !== undefined ? { [ENV_NAMES.appPath]: appPath } : {}),
 			};
 		},

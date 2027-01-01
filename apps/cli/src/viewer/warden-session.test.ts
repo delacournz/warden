@@ -16,7 +16,12 @@ function fakeStream() {
 	const exited = new Promise<number>((r) => {
 		resolveExit = r;
 	});
-	const state = { closed: false, killed: false, argv: [] as string[] };
+	const state = {
+		closed: false,
+		killed: false,
+		argv: [] as string[],
+		stderr: "warden: unknown command __device-stream",
+	};
 	const spawn: SpawnStream = (argv) => {
 		state.argv = argv;
 		return {
@@ -26,7 +31,7 @@ function fakeStream() {
 				resolveExit(0);
 			},
 			onLine: (l) => void listeners.push(l),
-			stderrTail: () => "warden: unknown command __device-stream",
+			stderrTail: () => state.stderr,
 			exited,
 			kill: () => {
 				state.killed = true;
@@ -259,6 +264,20 @@ describe("runWardenSession", () => {
 		expect(result.kind === "fallback" && result.reason).toContain("unknown command __device-stream");
 	});
 
+	test("a relay that restarts mid-view is named in the fallback, behind the publisher's own stderr", async () => {
+		const t = setup({ where: "mac" });
+		t.stream.state.stderr =
+			"warden-stream WARN unhandled STUN packet\nrelay[closed]: the relay is restarting (1012): try again in a moment (retryable)";
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		await connect(t);
+		t.stream.exit(255);
+		const result = await run;
+		expect(result).toMatchObject({ kind: "fallback", relay: "closed" });
+		expect(result.phases.connected).toBeNumber();
+		if (result.kind === "fallback") expect(result.reason).toContain("unhandled STUN packet | relay[closed]");
+	});
+
 	test("the viewer refusing to open → fallback", async () => {
 		const t = setup();
 		const run = runWardenSession(t.ctx, t.input);
@@ -292,5 +311,13 @@ describe("bunSpawnStream", () => {
 		proc.onLine((line) => seen.push(line));
 		expect(await proc.exited).toBe(2);
 		expect(seen).toEqual(["last"]);
+	});
+
+	test("reports the exit only once stderr was read too (the relay's failure is its last line)", async () => {
+		const proc = bunSpawnStream(["/bin/sh", "-c", "(sleep 0.2; echo one >&2; echo two >&2) & exit 255"], {
+			PATH: "/usr/bin:/bin",
+		});
+		expect(await proc.exited).toBe(255);
+		expect(proc.stderrTail()).toBe("one\ntwo");
 	});
 });

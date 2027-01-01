@@ -76,17 +76,22 @@ describe("hostRun", () => {
 		const session = await claim();
 		expect(session.success).toBe(true);
 		expect(abis).toEqual(["arm64-v8a"]);
-		expect(run.jobEnv("D1")).toMatchObject({ WARDEN_HOST: "mini", WARDEN_APP_PATH: "/host/uploads/h1/app.apk" });
+		expect(run.jobEnv("D1")).toMatchObject({
+			WARDEN_HOST: "mini",
+			WARDEN_HOST_LEASE: "R1",
+			WARDEN_APP_PATH: "/host/uploads/h1/app.apk",
+		});
 		expect(run.jobEnv("other")).toEqual({});
 	});
 
 	test("this shell's perf captures and lease id never reach a spec on a host", async () => {
 		const { ctx, claim } = setup("ios");
-		ctx.env = { ...ctx.env, WARDEN_PERF: "react", WARDEN_LEASE_ID: "l_local" };
+		ctx.env = { ...ctx.env, WARDEN_PERF: "react", WARDEN_LEASE_ID: "l_local", WARDEN_HOST_LEASE: "R_old" };
 		const session = await claim();
 		if (!session.success) throw new Error(session.error);
 		expect(session.data.env.WARDEN_PERF).toBeUndefined();
 		expect(session.data.env.WARDEN_LEASE_ID).toBeUndefined();
+		expect(session.data.env.WARDEN_HOST_LEASE).toBeUndefined();
 	});
 
 	test("a relayed runner takes no more devices than leave channels for the heartbeats", async () => {

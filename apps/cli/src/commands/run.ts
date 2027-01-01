@@ -142,16 +142,25 @@ function launch(
 
 /**
  * The child's env on a host's devices: `WARDEN_HOST`, the first device as `WARDEN_UDID` with the argv serving its
- * driver (`WARDEN_HOST_DRIVER`), and `WARDEN_HOST_DRIVER_<i>` beside each `WARDEN_UDID_<i>`.
+ * driver (`WARDEN_HOST_DRIVER`), and `WARDEN_HOST_DRIVER_<i>` / `WARDEN_HOST_LEASE_<i>` beside each `WARDEN_UDID_<i>`.
+ * The bare `WARDEN_HOST_LEASE` is set for one device only: a script that moves to device `<i>` by udid and driver alone
+ * would otherwise profile the first one without noticing.
  */
 function hostEnv(session: LeaseSession, remote: RemoteRun): Record<string, string | undefined> {
 	const udids = session.outcome.claimed.map((c) => c.device.id);
 	const [first] = udids;
-	const drivers = udids.map((udid, i) => [`WARDEN_HOST_DRIVER_${i}`, remote.jobEnv(udid).WARDEN_HOST_DRIVER]);
+	const each = udids.flatMap((udid, i) => {
+		const env = remote.jobEnv(udid);
+		return [
+			[`WARDEN_HOST_DRIVER_${i}`, env.WARDEN_HOST_DRIVER],
+			[`WARDEN_HOST_LEASE_${i}`, env.WARDEN_HOST_LEASE],
+		];
+	});
 	return {
 		...session.env,
 		...(first === undefined ? {} : { ...remote.jobEnv(first), WARDEN_UDID: first }),
-		...Object.fromEntries(drivers),
+		...(udids.length > 1 ? { WARDEN_HOST_LEASE: undefined } : {}),
+		...Object.fromEntries(each),
 	};
 }
 

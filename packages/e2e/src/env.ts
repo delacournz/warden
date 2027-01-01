@@ -74,6 +74,8 @@ export const ENV_NAMES = {
 	host: "WARDEN_HOST",
 	/** JSON argv whose stdio serves the device's driver (`ssh … warden __driver-serve --lease <id>`); set with `WARDEN_HOST` */
 	hostDriver: "WARDEN_HOST_DRIVER",
+	/** the host's own id of the device's lease: `device.perf` runs the host's `warden perf` on it; set with `WARDEN_HOST` */
+	hostLease: "WARDEN_HOST_LEASE",
 } as const;
 
 export const DEFAULT_TIMEOUT_MS = 120_000;
@@ -158,6 +160,7 @@ const schema = z.object({
 	cameraFeeds: cameraFeeds.optional(),
 	host: z.string().min(1).optional(),
 	hostDriver: launchArgs.pipe(z.array(z.string()).min(1)).optional(),
+	hostLease: z.string().min(1).optional(),
 });
 
 export type E2eEnv = {
@@ -208,6 +211,8 @@ export type E2eEnv = {
 	host?: string;
 	/** `WARDEN_HOST_DRIVER`: argv that serves the host device's driver on its stdio */
 	hostDriver?: string[];
+	/** `WARDEN_HOST_LEASE`: the lease's id on the host (not the one this machine gave it) */
+	hostLease?: string;
 	/** `WARDEN_BIOMETRICS`: this is a biometrics device (profile `<p>+bio`); iOS enrollment does not survive a reboot or a spec's `unenroll` */
 	biometrics?: boolean;
 	/** `WARDEN_KEYCHAIN_ACL`: switch the Keychain ACL shim on (`true`) or off (`false`) before the first launch; unset leaves the lease's switch */
@@ -267,6 +272,7 @@ function toEnv(v: Parsed, now: () => Date): E2eEnv {
 		...(v.netproxyCommand === undefined ? {} : { netproxyCommand: v.netproxyCommand }),
 		...(v.host === undefined ? {} : { host: v.host }),
 		...(v.hostDriver === undefined ? {} : { hostDriver: v.hostDriver }),
+		...(v.hostLease === undefined ? {} : { hostLease: v.hostLease }),
 		...(v.biometrics === true ? { biometrics: true } : {}),
 		...(v.keychainAcl === undefined ? {} : { keychainAcl: v.keychainAcl }),
 		...(v.a11yAudit === undefined ? {} : { a11yAudit: v.a11yAudit }),
