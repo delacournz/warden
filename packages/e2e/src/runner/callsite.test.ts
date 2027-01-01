@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { callerFile } from "./callsite";
+import { callerFile, ownFrames } from "./callsite";
 
 const own = (name: string): string => join(import.meta.dir, name);
 
@@ -35,6 +35,22 @@ describe("callerFile", () => {
 			"    at /app/e2e/d.e2e.ts:3:1",
 		].join("\n");
 		expect(callerFile(stack)).toBe("/app/e2e/d.e2e.ts");
+	});
+
+	test("from the sources only the runner's own modules are skipped: a spec may live in this package", () => {
+		const own = ownFrames("/ws/packages/e2e/src/runner", "callsite.ts");
+		expect(own("/ws/packages/e2e/src/runner/test.ts")).toBe(true);
+		expect(own("/ws/packages/e2e/src/index.ts")).toBe(true);
+		expect(own("/ws/packages/e2e/src/runner/fixtures/a.e2e.ts")).toBe(false);
+		expect(own("/ws/packages/e2e/src/runner/runner.test.ts")).toBe(false);
+	});
+
+	test("bundled, every file of the bundle is the runner's, whatever its chunk is called", () => {
+		const own = ownFrames("/home/.warden/e2e-runtime/1.2.3", "chunk-60wgvd0s.mjs");
+		expect(own("/home/.warden/e2e-runtime/1.2.3/chunk-60wgvd0s.mjs")).toBe(true);
+		expect(own("/home/.warden/e2e-runtime/1.2.3/index.mjs")).toBe(true);
+		expect(own("/app/e2e/login.e2e.ts")).toBe(false);
+		expect(own("/home/.warden/e2e-runtime/1.2.3-other/x.e2e.ts")).toBe(false);
 	});
 
 	test("unknown when nothing matches", () => {
