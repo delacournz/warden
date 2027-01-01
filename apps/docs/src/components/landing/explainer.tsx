@@ -21,7 +21,8 @@ export function useOnScreen(ref: RefObject<Element | null>): boolean {
 /**
  * Plays a script's beats on a timer and loops it after `rest` ms. The first render (server and client alike) is the
  * still frame, and stays the frame under reduced motion; motion starts only once the frame is on screen and runs only
- * while it is and the visitor hasn't paused it. New `beats` (a mode toggle) restart it. `pulse` is the wire the
+ * while it is and the visitor hasn't paused it. New `beats` (a mode toggle) restart it, or while halted rest on their
+ * own still frame. `pulse` is the wire the
  * last beat named, with a fresh id each time, so a dot can run along it.
  */
 export function useScript<S>({
@@ -50,6 +51,10 @@ export function useScript<S>({
 		if (reduced) {
 			setState(still);
 			return;
+		}
+		if (haltedRef.current) {
+			setState(still);
+			setPulse(null);
 		}
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let cancelled = false;
