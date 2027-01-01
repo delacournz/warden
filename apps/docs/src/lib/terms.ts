@@ -15,7 +15,7 @@ export const TERMS = {
 	description: "The terms for warden cloud, the hosted simulators and emulators run by Delacour Limited.",
 	provider: "Delacour Limited",
 	contact: "chris@delacour.co.nz",
-	updated: "2026-10-31",
+	updated: "2027-01-01",
 	lede: "These terms cover warden cloud, the hosted devices you reach with `warden login`. The warden CLI and its local simulators are open source and free; their licence is in the repository.",
 } as const;
 
@@ -41,7 +41,7 @@ export const TERMS_SECTIONS: readonly TermsSection[] = [
 		title: "Prepaid credits",
 		body: [
 			`You pay in advance by topping up credit, and devices draw it down at the rate on the [pricing page](${pricingRoute}), billed per second. Prices exclude tax, and GST is added for customers in New Zealand.`,
-			"Credits never expire. Credits are non-refundable, except where the law requires a refund.",
+			"Credits you top up never expire. Credits included in a plan reset each month and do not roll over. Credits are non-refundable, except where the law requires a refund.",
 			"When your credit runs out your devices stop. We warn you shortly before, but you are responsible for watching your balance.",
 		],
 	},

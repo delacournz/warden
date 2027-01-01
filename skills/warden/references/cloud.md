@@ -29,7 +29,7 @@ Org (sent as `X-Warden-Organization`): lease > `WARDEN_ORG=<slug|id>` > link > t
 
 ## Credits
 
-- $0.20 per device-minute, billed per second from start to stop (boot counts). Prepaid only; credits never expire.
+- $0.10 per device-minute by default (`warden billing` shows the current rate), billed per second from start to stop (boot counts). Paid from credit: top-ups never expire, credit included in a plan resets each month.
 - Hosted devices your organization uses other than through warden are billed too: a nightly job debits that usage at the same rate, as `hosted_usage` in the ledger.
 - Free trial: $2 per person, held until the first claim of a hosted device or a Warden Mac from a machine you ran `warden login` on (both send the machine hash). A machine that already had a trial gets none (paid credit still works).
 - At ~2 min left: heartbeats warn, the viewer shows a low-balance banner. At $0 warden cloud stops the device; the viewer shows "You've run out of credits" with **Top up**.

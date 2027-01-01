@@ -13,9 +13,9 @@ export type PricingSection = {
 export const PRICING = {
 	title: "Pricing",
 	description:
-		"warden cloud costs $0.15 per device-minute and $0.10 per Warden Mac minute, billed per second from credit. Top-ups never expire. Local simulators and emulators stay free.",
+		"warden cloud costs $0.10 per device-minute and $0.10 per Warden Mac minute, billed per second from credit. Top-ups never expire. Local simulators and emulators stay free.",
 	lede: "Local simulators and emulators with the warden CLI are free. warden cloud, the hosted devices and Macs you opt into with `warden login`, is pay as you go from prepaid credit, with optional monthly plans.",
-	ratePerMinuteUsd: 0.15,
+	ratePerMinuteUsd: 0.1,
 	macRatePerMinuteUsd: 0.1,
 	macStoragePerGbMonthUsd: 0.08,
 	trialUsd: 2,
@@ -26,7 +26,7 @@ export const PRICING = {
 export const PRICING_SECTIONS: readonly PricingSection[] = [
 	{
 		id: "rate",
-		title: "$0.15 per device-minute",
+		title: "$0.10 per device-minute",
 		body: [
 			"A hosted device is billed per second, from the moment it starts to the moment it stops. Boot time counts. Prices are in US dollars.",
 			"Local simulators and emulators run by the warden CLI on your own machine stay free.",

@@ -7,15 +7,16 @@ const EVERYTHING = plainText(JSON.stringify({ PRICING, PRICING_SECTIONS }));
 
 describe("pricing", () => {
 	test("states the rate, the trial and the top-up amounts", () => {
-		expect(PRICING.ratePerMinuteUsd).toBe(0.15);
+		expect(PRICING.ratePerMinuteUsd).toBe(0.1);
 		expect(PRICING.macRatePerMinuteUsd).toBe(0.1);
 		expect(PRICING.macStoragePerGbMonthUsd).toBe(0.08);
 		expect(PRICING.trialUsd).toBe(2);
 		expect(PRICING.topUpsUsd).toEqual([10, 20, 50]);
 		expect(PRICING.topUpRangeUsd).toEqual({ min: 10, max: 500 });
-		expect(EVERYTHING).toContain("$0.15");
+		expect(EVERYTHING).toContain("$0.10 per device-minute");
 		expect(EVERYTHING).toContain("$0.10 per Warden Mac minute");
 		expect(EVERYTHING).toContain("$0.08 per GB a month");
+		expect(EVERYTHING).not.toContain("$0.15");
 		expect(EVERYTHING).not.toContain("$0.20");
 		expect(EVERYTHING).toContain("$2");
 		expect(EVERYTHING).toContain("per second");
