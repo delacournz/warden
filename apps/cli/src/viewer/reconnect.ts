@@ -8,14 +8,15 @@ import { passesByWaiting } from "../hosts/remote";
  */
 export const RECONNECT_DELAYS_MS: readonly number[] = [2_000, 3_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000];
 /** A probe with no answer in this long counts as the runner still being away. */
-export const PROBE_TIMEOUT_MS = 10_000;
+const PROBE_TIMEOUT_MS = 10_000;
 
 /** What waiting came to: `back` = reopen the stream, `gave_up` = show the page instead. */
 export type RunnerWait = "back" | "gave_up" | "stopped" | "lease_gone";
 
 export type WaitForRunnerInput = {
-	/** one cheap command on the runner */
-	probe: () => Promise<Result<unknown>>;
+	/** one cheap command on the runner, ended when `signal` aborts */
+	probe: (signal: AbortSignal) => Promise<Result<unknown>>;
+	probeTimeoutMs?: number;
 	leaseAlive: () => boolean;
 	signal?: AbortSignal;
 };
@@ -36,10 +37,12 @@ export async function waitForRunner(ctx: CommandContext, input: WaitForRunnerInp
 		await Promise.race([sleep(delay), stop]);
 		if (input.signal?.aborted) return "stopped";
 		if (!input.leaseAlive()) return "lease_gone";
-		const answer = await Promise.race([input.probe(), stop]);
+		const cutOff = AbortSignal.timeout(input.probeTimeoutMs ?? PROBE_TIMEOUT_MS);
+		const answer = await Promise.race([input.probe(cutOff), stop]);
 		if (input.signal?.aborted || answer === undefined) return "stopped";
 		if (answer.success) return "back";
-		if (!passesByWaiting(answer.error)) return "gave_up";
+		// a dial that was cut off says nothing about why
+		if (!cutOff.aborted && !passesByWaiting(answer.error)) return "gave_up";
 	}
 	return "gave_up";
 }

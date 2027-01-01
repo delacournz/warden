@@ -11,7 +11,7 @@ import { selfCommand } from "../self-command";
 import { type IceServer, iceServersFor, type ResolvedIce } from "../stream/ice";
 import { ensureViewer, type ViewerBinary } from "./ensure";
 import type { CloseChoice } from "./launch";
-import { PROBE_TIMEOUT_MS, type RunnerWait, waitForRunner } from "./reconnect";
+import { type RunnerWait, waitForRunner } from "./reconnect";
 import {
 	FIRST_CONNECT_TIMEOUT_MS,
 	type Phases,
@@ -78,9 +78,9 @@ const seconds = (ms: number | undefined) => (ms === undefined ? "?" : (ms / 1000
 
 function defaultWait(ctx: CommandContext, lease: HostLease, signal?: AbortSignal): Promise<RunnerWait> {
 	return waitForRunner(ctx, {
-		probe: async () => {
+		probe: async (cutOff) => {
 			const host = lookupHost(ctx, lease.resource.host);
-			return host.success ? hostArch(ctx, host.data, { timeoutMs: PROBE_TIMEOUT_MS }) : host;
+			return host.success ? hostArch(ctx, host.data, { signal: cutOff }) : host;
 		},
 		leaseAlive: () => leaseAliveBeat(ctx, lease),
 		...(signal ? { signal } : {}),

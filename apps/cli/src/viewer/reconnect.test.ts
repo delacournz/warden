@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import type { Result } from "@delacour/warden-types/result";
 import { type TestContext, testContext } from "../testing";
 import { RECONNECT_DELAYS_MS, waitForRunner } from "./reconnect";
 
@@ -44,6 +45,20 @@ describe("waitForRunner", () => {
 		const t = setup([SESSION]);
 		expect(await waitForRunner(t.ctx, { probe: t.probe, leaseAlive: () => true })).toBe("gave_up");
 		expect(t.probes()).toBe(1);
+	});
+
+	test("a probe that hangs is cut off and counts as the runner still being away", async () => {
+		const t = setup([]);
+		let probes = 0;
+		// what a killed dial leaves: no relay line, only the exit code
+		const probe = (signal: AbortSignal) =>
+			new Promise<Result<unknown>>((resolve) => {
+				probes += 1;
+				if (probes > 2) resolve({ success: true, data: undefined });
+				else signal.addEventListener("abort", () => resolve({ success: false, error: "`warden version` exited 143" }));
+			});
+		expect(await waitForRunner(t.ctx, { probe, leaseAlive: () => true, probeTimeoutMs: 20 })).toBe("back");
+		expect(probes).toBe(3);
 	});
 
 	test("a lease that ends meanwhile stops it without a probe", async () => {
