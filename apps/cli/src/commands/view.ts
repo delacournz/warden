@@ -207,7 +207,7 @@ async function streamIce(
 	return withCloudIce(ctx, resolved.data);
 }
 
-/** The fallback warning's `tried:` list: `turn` tries the relay alone, a cloud-backed `auto` every path plus the relay. */
+/** The failure's `tried:` list: `turn` tries the relay alone, a cloud-backed `auto` every path plus the relay. */
 function triedFor(ice: ResolvedIce, triedPaths: (ice: ResolvedIce) => string): string {
 	if (ice.mode === "turn") return ice.cloudTurn ? "warden cloud TURN relay only" : "TURN relay only";
 	return ice.cloudTurn ? "LAN, tailnet, STUN and warden cloud TURN" : triedPaths(ice);
@@ -263,8 +263,8 @@ async function releaseClosed(
 
 /**
  * A leased device in the desktop viewer. Local and host leases stream live over WebRTC (`viewer/view-live.ts`); no
- * viewer for this OS, or no direct path within 5 s, falls back to the screenshot page in a browser tab
- * (`hosts/view-run.ts`), as does `--browser`. Holds until the window closes, Ctrl-C, or the lease ends (exit 11).
+ * viewer for this OS, or no direct path within 5 s, is an error (exit 1, the lease is kept) that names `--browser`:
+ * the screenshot page in a browser tab (`hosts/view-run.ts`) opens only when asked for. Holds until the window closes, Ctrl-C, or the lease ends (exit 11).
  * Closing the window asks, as it does for a hosted device: Keep running leaves the device and its lease, Shut down stops
  * the device and releases the lease. The flags decide only when nobody was asked (Ctrl-C, the screenshot page, a viewer
  * without the prompt): that releases the caller's own host lease, here and on the host, unless `--keep`; a lease on this
@@ -322,14 +322,10 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 			return live.code;
 		}
 		if (stop.signal.aborted) return 0;
-		const tried = triedFor(ice.data, triedPaths);
-		warn(ctx, `${live.reason} (tried: ${tried}); showing screenshots instead`);
-		return await page(
-			ctx,
-			lease,
-			{ watch, json, reason: live.reason, releaseOnClose, shutdownOnClose },
-			{ signal: stop.signal }
-		);
+		const tried = live.noViewer ? "" : ` (tried: ${triedFor(ice.data, triedPaths)})`;
+		const instead = `Screenshots in a browser instead: warden view ${lease.id} --browser`;
+		reportError(ctx, "view", `${live.reason}${tried}; lease ${lease.id} is kept. ${instead}`);
+		return 1;
 	};
 	try {
 		const code = await shown();

@@ -23,7 +23,7 @@ An organization owner or admin does this once per machine. What it can run depen
 | [Linux](#a-linux-machine) | no | yes |
 | [Windows, inside WSL2](#a-windows-machine) | no | yes |
 
-iOS simulators only run on macOS. An iOS claim on a Linux or Windows runner is refused with exit 7 (`this host runs Android emulators only: iOS simulators need a Mac`), and `--host auto` skips those runners for iOS. Live video (`warden view`) also needs a Mac with Apple silicon: on a Linux or Windows runner, `warden view` shows the [screenshot page](#drive-and-view-the-device) instead.
+iOS simulators only run on macOS. An iOS claim on a Linux or Windows runner is refused with exit 7 (`this host runs Android emulators only: iOS simulators need a Mac`), and `--host auto` skips those runners for iOS. Live video (`warden view`) also needs a Mac with Apple silicon: on a Linux or Windows runner, use `warden view --browser` for the [screenshot page](#drive-and-view-the-device) instead.
 
 You do not need a paid plan to add a runner. Without a Pro or Team plan it is [Tailscale only](#keep-a-runner-on-your-tailnet): install [Tailscale](https://tailscale.com/download) on the machine and on each member's laptop, and connect them to the same tailnet. An organization can have up to 3 runners that way. Pro and Team can have up to 50, and can also use warden's relay, which needs no Tailscale.
 
@@ -253,7 +253,7 @@ If your tailnet limits who can reach what, add a grant for the runner. This one 
 ```
 
 - **TCP 47600** carries commands and app builds. If you set `WARDEN_DIRECT_PORT` on the Mac, use that port.
-- **UDP 49152-65535** carries live video. macOS picks a free port in that range for each stream; a Linux or Windows runner has no live video, so it needs only the TCP port. Without it commands work, but `warden view` falls back to screenshots.
+- **UDP 49152-65535** carries live video. macOS picks a free port in that range for each stream; a Linux or Windows runner has no live video, so it needs only the TCP port. Without it commands work, but `warden view` can't connect; `warden view --browser` still shows screenshots.
 
 Reaching the port is not enough to run anything: each connection also needs a ticket that the runner checks with the relay.
 
@@ -312,7 +312,7 @@ What a member sees on the laptop, and what an owner finds on the runner. A membe
 | `cannot reach the runner over Tailscale: …` (exit 12) | Nothing answered at the runner's tailnet address: it is on another tailnet, or access rules block the port | Allow your laptops the port in the message in your [tailnet's access rules](#keep-a-runner-on-your-tailnet) |
 | `the runner: it stopped answering before the command ended: try again` (exit 12) | The runner is set to Tailscale only and vanished while a command ran: the Mac went to sleep or lost its network. The laptop gives up after about two minutes without an answer. The command may have run | Check the Mac is awake and online, then run it again |
 | `the relay: this runner only accepts connections over Tailscale: update warden and join its tailnet` (exit 12) | The runner is set to Tailscale only and this laptop's warden is too old to dial it there | Update `warden` on this laptop, and connect Tailscale |
-| `warden view` shows screenshots on a Tailscale only runner while its commands work | Your tailnet's access rules let laptops reach the command port, but not the UDP ports live video uses | Allow [UDP too](#keep-a-runner-on-your-tailnet) |
+| `warden view` finds no direct path on a Tailscale only runner while its commands work | Your tailnet's access rules let laptops reach the command port, but not the UDP ports live video uses | Allow [UDP too](#keep-a-runner-on-your-tailnet) |
 | `the runner: Without a Pro or Team plan, only the first 3 self-hosted runners …` (exit 12; `the relay: …` for a runner on warden's relay) | Your organization has more than 3 runners without a Pro or Team plan, and this is not one of the 3 added first. Other commands and a claim already running go on | Use one of the first 3, remove a runner you do not need, or upgrade at the link in the message |
 | `the relay: Without a Pro or Team plan, self-hosted runners work over Tailscale only. …` (exit 12) | The runner uses warden's relay, which your organization's plan does not include, so no new claim starts. Other commands and a claim already running go on | [Make the runner Tailscale only](#a-runner-you-already-have), or upgrade at the link in the message, then claim again |
 | `the runner: the runner cannot take this connection now, try again shortly` (exit 12) | The runner is set to Tailscale only and turned the command away without a reason: warden's relay did not answer it in time, or `warden` on the runner is too old to pass the reason on | Try again; if it stays, update `warden` on the runner and look at its page in the web app |
@@ -434,9 +434,9 @@ Ctrl-C doesn't ask, and neither does the screenshot page. It stops viewing and r
 
 `--ice auto` (the default) also asks Cloudflare's public STUN server for your public address, so two machines on different networks can find each other, and while you are signed in it adds warden cloud's TURN servers as a fallback path; `--ice lan` makes no outside request. A runner set to Tailscale only always streams over your tailnet, with no outside request, and refuses `--ice turn`. You can also bring your own TURN server with `WARDEN_STREAM_ICE_SERVERS`.
 
-If no direct path connects within 5 seconds (15 seconds on a viewer's first launch after its download), there is no viewer for your OS, or the host is a Linux or Windows machine, `warden view` says why and opens the screenshot page instead: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
+If no direct path connects within 5 seconds (15 seconds on a viewer's first launch after its download), there is no viewer for your OS, or the host is a Linux or Windows machine, `warden view` says why, exits 1 and keeps the lease. It never opens a browser by itself. Run `warden view --browser` for the screenshot page: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
 
-If warden's relay drops a live view, for example while it restarts, `warden view` keeps the lease, waits about 35 seconds for the runner to come back and opens the stream again in a new window. If the runner stays away, you get the screenshot page.
+If warden's relay drops a live view, for example while it restarts, `warden view` keeps the lease, waits about 35 seconds for the runner to come back and opens the stream again in a new window. If the runner stays away, the view ends with an error and the lease is kept.
 
 ### Run a suite on a host
 

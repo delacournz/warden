@@ -6,14 +6,16 @@ import type { CommandContext } from "../context";
 import { isWsl } from "../npm/viewer";
 import { selfCommand } from "../self-command";
 import { withSpinner } from "../spinner-context";
-import { currentBuild } from "../update/build-info";
+import { type BuildInfo, currentBuild } from "../update/build-info";
 import type { Fetch } from "../update/npm-registry";
 import { readDesktopRecord, recordRunnable, toolEnv, writeDesktopRecord } from "./desktop-record";
-import { fetchViewer, locateViewer, tarExtractViewer } from "./locate";
+import { fetchViewer, locateViewer, newestViewer, tarExtractViewer } from "./locate";
 
 export type EnsureViewerDeps = {
 	fetch?: Fetch;
 	version?: string;
+	/** where this warden came from (default `currentBuild()`) */
+	channel?: BuildInfo["channel"];
 	/** `/proc/sys/kernel/osrelease` (default: read it, only when `ctx.os` is unset, i.e. the real OS) */
 	osrelease?: () => string;
 	/** argv that runs this warden, recorded for the dashboard (default `selfCommand()`) */
@@ -71,8 +73,8 @@ export async function wslViewerRoot(ctx: CommandContext): Promise<string | undef
 /**
  * The viewer executable for this Mac / PC: `WARDEN_VIEWER_PATH`, the copy already downloaded, or a download of this
  * warden version's release asset under a spinner. Under WSL (x64) that is the Windows viewer, kept on the Windows
- * drive. An error (no build for this OS, offline, a dev build with no release) is the caller's cue to show the
- * browser page instead.
+ * drive. A warden run from source takes the newest copy downloaded by any version first: its own version is the last
+ * release's, whose viewer can be older than the code. An error: no build for this OS, offline, no release.
  */
 export async function ensureViewer(ctx: CommandContext, deps: EnsureViewerDeps = {}): AsyncResult<ViewerBinary> {
 	const platform = ctx.os ?? process.platform;
@@ -91,7 +93,8 @@ export async function ensureViewer(ctx: CommandContext, deps: EnsureViewerDeps =
 	const self = deps.self ?? (() => selfCommand());
 	const installed =
 		!ctx.env.WARDEN_VIEWER_PATH && platform === "darwin" ? installedApp(ctx.env, input.version) : undefined;
-	const found = installed ?? locateViewer(input);
+	const fromSource = (deps.channel ?? currentBuild().channel) === "dev";
+	const found = installed ?? (fromSource ? newestViewer(input) : undefined) ?? locateViewer(input);
 	if (found) {
 		record(ctx, input.version, self);
 		return { success: true, data: { path: found, fresh: false } };

@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { Exec } from "@delacour/warden-core/exec";
 import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import { VIEWER_BINARY, type ViewerTarget, viewerAsset, viewerTarget } from "../npm/viewer";
@@ -7,6 +7,7 @@ import { checkedTarExtract } from "../update/checked-extract";
 import { checkDownloadUrl } from "../update/download-url";
 import { type ExtractAsset, type FetchedAsset, fetchReleaseAsset, releaseBaseUrl } from "../update/fetch-asset";
 import type { Fetch } from "../update/npm-registry";
+import { compareVersions } from "../update/version";
 
 export type LocateViewerInput = {
 	env: Readonly<Record<string, string | undefined>>;
@@ -38,6 +39,16 @@ export function locateViewer(input: LocateViewerInput): string | undefined {
 	if (!target.success) return undefined;
 	const binary = join(viewerDir(input), VIEWER_BINARY[target.data]);
 	return existsSync(binary) ? binary : undefined;
+}
+
+/** The newest downloaded viewer of any version that has its executable. `undefined` = none. */
+export function newestViewer(input: LocateViewerInput): string | undefined {
+	const root = dirname(viewerDir(input));
+	const versions = existsSync(root) ? readdirSync(root) : [];
+	return versions
+		.sort((a, b) => compareVersions(b, a))
+		.map((version) => locateViewer({ ...input, version }))
+		.find((binary) => binary !== undefined);
 }
 
 export type FetchViewerInput = LocateViewerInput & { fetch: Fetch; extract: (target: ViewerTarget) => ExtractAsset };
@@ -82,7 +93,7 @@ function buildItHint(target: ViewerTarget): string {
  * Unpack a viewer tarball (`checkedTarExtract`): read through before `tar` runs, walked after, then moved into place.
  * Modes are kept as packed (less setuid / setgid / sticky and group / other write), so a signed `.app` keeps the
  * execute bits it was signed with. A filesystem error (a Windows drive under WSL refusing a `chmod`) is returned, not
- * thrown, so `warden view` falls back to the screenshot page.
+ * thrown, so `warden view` can say why.
  */
 export function tarExtractViewer(exec: Exec, target: ViewerTarget): ExtractAsset {
 	const asset = viewerAsset(target);
