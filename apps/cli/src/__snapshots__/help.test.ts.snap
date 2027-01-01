@@ -382,8 +382,9 @@ Options:
   --no-keychain-acl           turn the Keychain ACL shim off for the device
   --no-open                   don't open the dev client (Metro + the leases
                               only)
-  --host <name>               run on a device of this warden host: Metro stays
-                              here, reached over ssh -R
+  --host <name>               run on a device of this warden host (a name, auto
+                              or cloud): Metro stays here and the app there
+                              loads from it
   --no-tui                    plain output: Metro on this terminal, no dashboard
                               (also WARDEN_TUI=0; --json and pipes are always
                               plain)
@@ -5221,6 +5222,20 @@ Options:
   --key <fingerprint>
   --relay-owner <json>
   -h, --help            display help for command"
+`;
+
+exports[`help output warden __host-forward --help (and nested subcommands) 1`] = `
+"$ warden __host-forward --help
+Usage: warden __host-forward [options]
+
+answer for a laptop's Metro on this host's loopback, over stdin and stdout
+(internal)
+
+Options:
+  --port <port>
+  --lease <id>
+  --check
+  -h, --help     display help for command"
 `;
 
 exports[`help output warden __host-tunnel --help (and nested subcommands) 1`] = `

@@ -36,7 +36,6 @@ import { isPickedHost } from "./cloud";
 import { hostDriverArgv } from "./driver";
 import { ensureKeepalive } from "./keepalive";
 import { lookupHost, reportHostFailure } from "./remote";
-import { RELAY_NO_TUNNEL } from "./tunnel";
 
 /**
  * A run on a host's devices: claim them there, send and install the app through each lease, give every job the
@@ -56,13 +55,11 @@ function relayedCountRefusal(host: string, relayed: boolean, count: number): str
 
 /**
  * What no host `auto` or `cloud` picks could do for a run, asked before one is picked: it may be a Mac that has to
- * start first, and that costs money. `forwards`: the run needs a port forward (Metro, `--port`). `devices`: how many
- * it claims, once its jobs are known.
+ * start first, and that costs money. `devices`: how many it claims.
  */
-export function pickedHostRefusal(host: string, run: { forwards: boolean; devices?: number }): string | undefined {
+export function pickedHostRefusal(host: string, run: { devices: number }): string | undefined {
 	if (!isPickedHost(host)) return undefined;
-	const runner = "a runner of your organization";
-	return run.forwards ? `${runner} ${RELAY_NO_TUNNEL}` : relayedCountRefusal(runner, true, run.devices ?? 1);
+	return relayedCountRefusal("a runner of your organization", true, run.devices);
 }
 
 /**

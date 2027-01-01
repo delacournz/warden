@@ -222,11 +222,10 @@ describe("warden batch --host", () => {
 		expect(ctx.db.listLeases()).toEqual([]);
 	});
 
-	test("--port with --host on a relayed host is refused with the tunnel text, nothing claimed", async () => {
+	test("--port with --host on a relayed host is refused as over ssh, nothing claimed", async () => {
 		const host = setup([...BASE, "--port", "8091:20", ...CMD], { relayed: true });
 		expect(await run(hostHarness())).toBe(1);
-		expect(said()).toContain("mini is relayed (host add --cloud)");
-		expect(said()).toContain("only ssh carries");
+		expect(said()).toContain("--host does not support --port");
 		expect(host.remote).toEqual([]);
 		expect(ctx.db.listLeases()).toEqual([]);
 	});

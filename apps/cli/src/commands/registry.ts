@@ -235,6 +235,12 @@ export const COMMANDS: readonly CommandEntry[] = [
 		load: async () => (await import("./host-serve")).hostServeCommand,
 	},
 	{
+		name: "__host-forward",
+		summary: "answer for a laptop's Metro on this host's loopback, over stdin and stdout (internal)",
+		hidden: true,
+		load: async () => (await import("./host-forward")).hostForwardCommand,
+	},
+	{
 		name: "__host-tunnel",
 		summary: "hold a laptop's Metro forward open on this host while its ssh lives (internal)",
 		hidden: true,

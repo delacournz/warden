@@ -586,7 +586,7 @@ async function e2e(
 	const run = await preparedRun(ctx, deps, suite, selection.platform, specs, { ...opts, headless }, passed, kind.data);
 	if (!run.success) return fail(run.error);
 	if (opts.buildOnly) return buildOnly(ctx, deps, base, run.data.args.app, run.data.physical, opts);
-	const on = await hostTarget(ctx, selection.platform, opts, run.data, needsMetro(suite, kind.data));
+	const on = await hostTarget(ctx, selection.platform, opts, run.data);
 	if (!on.ok) return on.exit;
 	const leasable = await leaseTarget(ctx, deps, selection.platform, on, run.data, opts, warmsDevices(suite, opts));
 	if (!leasable.ok) return leasable.exit;
@@ -653,15 +653,11 @@ async function hostRefusal(
 	kind: RunKind
 ): Promise<string | undefined> {
 	if (opts.host === undefined) return undefined;
-	const [{ hostRunRefusal }, { pickedHostRefusal }] = await Promise.all([
-		import("../e2e/host-run"),
-		import("../hosts/session"),
-	]);
+	const { hostRunRefusal, HOST_NO_METRO } = await import("../e2e/host-run");
 	const selected = selectLegs(suite.config, opts, passed);
 	const legs = selected.success && (selected.data?.length ?? 0) > 0;
 	return (
-		hostRunRefusal({ suite, opts, passed, platform, legs }) ??
-		pickedHostRefusal(opts.host, { forwards: needsMetro(suite, kind) })
+		hostRunRefusal({ suite, opts, passed, platform, legs }) ?? (needsMetro(suite, kind) ? HOST_NO_METRO : undefined)
 	);
 }
 
@@ -673,33 +669,25 @@ async function hostTarget(
 	ctx: CommandContext,
 	platform: Platform,
 	opts: E2eOpts,
-	{ args, plan: jobs }: RunPlan,
-	metro: boolean
+	{ args, plan: jobs }: RunPlan
 ): Promise<HostTarget | { ok: false; exit: number }> {
 	if (opts.host === undefined) return { ok: true };
 	const refuse = (message: string) => {
 		reportError(ctx, "e2e", message);
 		return { ok: false as const, exit: 1 };
 	};
-	const [{ lookupHost }, { hostForCommand, startWaitMs }, { pickedHostRefusal }] = await Promise.all([
-		import("../hosts/remote"),
+	const [{ hostForCommand, startWaitMs }, { pickedHostRefusal }] = await Promise.all([
 		import("../hosts/acquire-host"),
 		import("../hosts/session"),
 	]);
 	const devices = clampToJobs(args, jobs.jobs.length).flags.request.count;
-	const tooMany = pickedHostRefusal(opts.host, { forwards: metro, devices });
+	const tooMany = pickedHostRefusal(opts.host, { devices });
 	if (tooMany !== undefined) return refuse(tooMany);
-	if (args.app === undefined && !metro) return refuse(HOST_NEEDS_APP);
+	if (args.app === undefined) return refuse(HOST_NEEDS_APP);
 	const waitMs = startWaitMs(opts.wait);
 	if (!waitMs.success) return refuse(waitMs.error);
 	const host = await hostForCommand(ctx, "e2e", opts.host, platform, { waitMs: waitMs.data });
 	if (!host.ok) return { ok: false, exit: host.code };
-	if (metro) {
-		const record = lookupHost(ctx, host.name);
-		const relayed = record.success && record.data.relay !== undefined;
-		if (relayed) return refuse(`${host.name} ${(await import("../hosts/tunnel")).RELAY_NO_TUNNEL}`);
-		return refuse((await import("../e2e/host-run")).HOST_NO_METRO);
-	}
 	return { ok: true, host: host.name, replace: host.replace };
 }
 

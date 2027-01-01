@@ -4,7 +4,9 @@ import { putHost } from "@delacour/warden-core/hosts/registry";
 import type { Platform } from "@delacour/warden-core/types";
 import { err, ok } from "@delacour/warden-types/result";
 import { type HostLease, hostLeases } from "../hosts/claim";
-import { RELAY_NO_TUNNEL } from "../hosts/tunnel";
+import { RELAY_NO_BARE_ANDROID } from "../hosts/tunnel";
+import { acquires, macAcquired, signedInTo } from "../hosts/warden-mac.testing";
+import { fakeServer } from "../remote/api.testing";
 import { type TestContext, testContext } from "../testing";
 import { createDevCommand, defaultDevDeps } from "./dev";
 import {
@@ -97,7 +99,7 @@ describe("dev --host: a bare React Native app", () => {
 			owner: { kind: "agent", sessionId: "me", cwd: ctx.cwd },
 			timeoutMs: 1_000,
 			project: {
-				project: { root: ctx.cwd, framework: "react-native" },
+				project: { root: ctx.cwd, framework: "react-native", bundleId: { ios: "com.x", android: "com.x" } },
 			} as HostDevRequest["project"],
 			app: { eas: true, build: true },
 			scheme: async () => err("a bare app has no dev-client scheme"),
@@ -188,21 +190,108 @@ describe("dev --host: a bare React Native app", () => {
 		putHost(ctx.db, { name: "mac", ssh: { hostname: "mac.tail" }, wardenPath: "/w/warden", addedAt: 1 });
 		const effects = hostDevDeps(ctx, defaultDevDeps, request(ctx, "android"), "com.x");
 		if (!effects.success) throw new Error(effects.error);
-		const tunnel = await effects.data.openTunnel(8085);
+		const tunnel = await effects.data.openTunnel(8085, "mac");
 		expect(!tunnel.success && tunnel.error).toContain("port 8081 is in use on mac");
 		expect(calls[0]?.join(" ")).toContain("port claim --from 8081 ");
 		expect(calls.some((c) => c[0] === "adb" || c.includes("simctl"))).toBe(false);
 	});
 
-	test("a relayed host is still refused", async () => {
-		const { ctx } = recorded();
+	test("Android on a runner is refused before anything runs there: only ssh opens 8081", async () => {
+		const { ctx, calls } = recorded();
 		putHost(ctx.db, {
 			name: "mac",
 			ssh: { hostname: "relay" },
 			relay: { apiUrl: "http://a", hostId: "h1" },
 			addedAt: 1,
 		});
-		expect(await devOnHost(ctx, defaultDevDeps, request(ctx, "ios"))).toBe(1);
-		expect(ctx.stderr.join("\n")).toContain(RELAY_NO_TUNNEL);
+		expect(await devOnHost(ctx, defaultDevDeps, request(ctx, "android"))).toBe(1);
+		expect(ctx.stderr.join("\n")).toContain(RELAY_NO_BARE_ANDROID);
+		expect(calls).toEqual([]);
+	});
+});
+
+describe("dev --host on a runner", () => {
+	function request(ctx: TestContext, over: Partial<HostDevRequest> = {}): HostDevRequest {
+		return {
+			host: "mini",
+			platform: "ios",
+			owner: { kind: "agent", sessionId: "me", cwd: ctx.cwd },
+			timeoutMs: 1_000,
+			project: {
+				project: { root: ctx.cwd, framework: "expo", bundleId: { ios: "nz.example.app" } },
+			} as HostDevRequest["project"],
+			app: { eas: true, build: true },
+			scheme: async () => ok("example"),
+			flags: { port: "8300:10", open: false },
+			...over,
+		};
+	}
+
+	function runner(check: { exitCode: number; stdout: string; stderr: string }) {
+		const remote: string[][] = [];
+		const ctx = testContext([], {
+			exec: async (cmd) => {
+				remote.push(cmd.slice(cmd.indexOf("--") + 2));
+				return check;
+			},
+		});
+		ctxs.push(ctx);
+		putHost(ctx.db, {
+			name: "mini",
+			ssh: { hostname: "relay" },
+			relay: { apiUrl: "http://a", hostId: "h1" },
+			version: "0.21.0",
+			addedAt: 1,
+		});
+		return { ctx, remote };
+	}
+
+	test("a runner whose warden cannot forward Metro is refused before a device is claimed", async () => {
+		const { ctx, remote } = runner({ exitCode: 2, stdout: "", stderr: "refused: `__host-forward` is not allowed" });
+		expect(await devOnHost(ctx, defaultDevDeps, request(ctx))).toBe(1);
+		expect(ctx.stderr.join("\n")).toContain("mini: its warden (0.21.0) is too old to reach Metro");
+		expect(ctx.stderr.join("\n")).toContain("warden update");
+		expect(remote).toEqual([["__host-forward", "--check"]]);
+	});
+
+	test("one that can goes on to the claim", async () => {
+		const { ctx } = runner({ exitCode: 0, stdout: '{"ok":true,"v":1}\n', stderr: "" });
+		const claim = async () => err("claim reached");
+		expect(await devOnHost(ctx, defaultDevDeps, request(ctx), { claim })).toBe(1);
+		expect(ctx.stderr.join("\n")).toContain("claim reached");
+	});
+
+	test("--host cloud starts a Warden Mac, and only once the request itself is sound", async () => {
+		for (const [flags, asked] of [
+			[{ port: "8300:10", ttl: "soon", open: false }, 0],
+			[{ port: "no", open: false }, 0],
+			[{ port: "8300:10", wait: "soon", open: false }, 0],
+			[{ port: "8300:10", open: false }, 1],
+		] as const) {
+			const { ctx, remote } = runner({ exitCode: 0, stdout: '{"ok":true,"v":1}\n', stderr: "" });
+			const server = fakeServer();
+			server.acquire = [macAcquired(200, "online")];
+			ctx.fetch = server.fetch;
+			ctx.env = { ...ctx.env, ...signedInTo(server) };
+			const claim = async () => err("claim reached");
+			expect(await devOnHost(ctx, defaultDevDeps, request(ctx, { host: "cloud", flags }), { claim })).toBe(1);
+			expect(acquires(server)).toHaveLength(asked);
+			expect(remote.filter((cmd) => cmd.includes("__host-forward"))).toHaveLength(asked);
+		}
+	});
+
+	test("the claim moved to another Warden Mac: the forward and the session follow the lease", async () => {
+		const { ctx, remote } = runner({ exitCode: 1, stdout: "", stderr: "stop here" });
+		putHost(ctx.db, {
+			name: "other",
+			ssh: { hostname: "relay" },
+			relay: { apiUrl: "http://a", hostId: "h2" },
+			addedAt: 1,
+		});
+		const effects = hostDevDeps(ctx, defaultDevDeps, request(ctx), "nz.example.app");
+		if (!effects.success) throw new Error(effects.error);
+		const r = await effects.data.openTunnel(8300, "other");
+		expect(!r.success && r.error).toStartWith("other:");
+		expect(remote[0]?.slice(0, 2)).toEqual(["port", "claim"]);
 	});
 });

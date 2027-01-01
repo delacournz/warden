@@ -65,7 +65,8 @@ On Linux and in WSL2 a plain `warden claim ios`, and `warden ui open --claim`, g
 - **When every Mac is busy** and your organization is at its limit, the claim queues on one of them.
 - **A Mac that is about to stop takes no new claims.** `--host auto`, `--host cloud` and `--remote` then get another one, once, and wait for it. With `--host warden-mac-1` the claim exits 7 and suggests `--host auto`.
 - **No credit** ends the claim with `The organization has no credit` and the link to top up (`--json`: `credits_exhausted`, `billingUrl`).
-- It has no Android emulators, and like any runner reached through the relay it takes no dev client: `warden dev --host` needs a Mac you reach [over ssh](/docs/sims/hosts#add-a-host-over-ssh).
+- It has no Android emulators.
+- `warden dev ios --host cloud` runs your [dev client](/docs/sims/hosts#run-a-dev-client-on-a-host) there with Metro on your machine: save a file and the app on the Mac refreshes.
 
 `warden host ls` lists the Macs beside your organization's own runners.
 
