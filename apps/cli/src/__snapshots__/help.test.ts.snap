@@ -107,9 +107,9 @@ Commands:
                                 scroll, …
 
 Setup:
-  hook                          Claude Code / Codex hook: on session end shut
-                                down what the session booted + release its
-                                leases
+  hook                          Claude Code / Codex hooks: name the session on
+                                warden's MCP calls; on session end shut down
+                                what it booted + release its leases
   install                       install warden to ~/.local/bin + hooks for
                                 detected agents (Claude Code: skill, rule, hook;
                                 Codex: hook)
@@ -5531,8 +5531,8 @@ exports[`help output warden hook --help (and nested subcommands) 1`] = `
 "$ warden hook --help
 Usage: warden hook [options] [command]
 
-Claude Code / Codex hook: on session end shut down what the session booted +
-release its leases
+Claude Code / Codex hooks: name the session on warden's MCP calls; on session
+end shut down what it booted + release its leases
 
 Options:
   -h, --help      display help for command
@@ -5540,6 +5540,8 @@ Options:
 Commands:
   session-end     SessionEnd: shut down what the session booted + release its
                   leases (reads hook JSON on stdin)
+  mcp-session     PreToolUse: add the session's id to a warden MCP tool call
+                  (reads hook JSON on stdin); never decides it
   help [command]  display help for command
 
 $ warden hook session-end --help
@@ -5547,6 +5549,15 @@ Usage: warden hook session-end [options]
 
 SessionEnd: shut down what the session booted + release its leases (reads hook
 JSON on stdin)
+
+Options:
+  -h, --help  display help for command
+
+$ warden hook mcp-session --help
+Usage: warden hook mcp-session [options]
+
+PreToolUse: add the session's id to a warden MCP tool call (reads hook JSON on
+stdin); never decides it
 
 Options:
   -h, --help  display help for command"

@@ -1,5 +1,6 @@
 import { appendFileSync } from "node:fs";
 import { getGrant, HOST_OWNER_ENV, hostOwnerEnv, parseHostOwner } from "@delacour/warden-core/hosts/registry";
+import { SESSION_ENV } from "@delacour/warden-core/owner";
 import { type HostOwner, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import { CAPACITY_ADMISSION_ENABLED } from "../capacity-switch";
@@ -23,14 +24,7 @@ const EXIT_REFUSED = 2;
 const DEFAULT_REMOTE_TTL = "90s";
 
 /** Env names that pick an owner (`detectOwner`): never passed on, so only the grant decides who runs. */
-const OWNER_ENV = [
-	"WARDEN_SESSION_ID",
-	"CLAUDE_CODE_SESSION_ID",
-	"CLAUDE_SESSION_ID",
-	"CI",
-	"GITHUB_ACTIONS",
-	"SSH_ORIGINAL_COMMAND",
-];
+const OWNER_ENV = [...SESSION_ENV, "CI", "GITHUB_ACTIONS", "SSH_ORIGINAL_COMMAND"];
 
 /**
  * Env every channel the relay uplink opens runs with, whatever the host's own `WARDEN_CAPACITY` says: capacity limits

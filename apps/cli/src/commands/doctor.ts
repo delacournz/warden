@@ -9,7 +9,7 @@ import { type Command, defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { type DoctorGroup, emitDoctor, whileChecking } from "../doctor-report";
 import { codexDetected } from "../hooks/agents";
-import { hasWardenHook } from "../hooks/claude-settings";
+import { hasWardenHook, WARDEN_HOOKS } from "../hooks/claude-settings";
 import { codexConfigPath, codexHooksPath, codexTomlHasWardenHook } from "../hooks/codex-hooks";
 import { errorMessage } from "../hooks/json";
 import { NPM_PACKAGE } from "../npm/platforms";
@@ -135,7 +135,7 @@ function claudeHook(home: string): Probe {
 	const path = join(home, ".claude", "settings.json");
 	return attempt(() => {
 		const settings: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
-		const missing = (["session-end"] as const).filter((name) => !hasWardenHook(settings, name));
+		const missing = WARDEN_HOOKS.map((h) => h.name).filter((name) => !hasWardenHook(settings, name));
 		return missing.length === 0
 			? { ok: true, detail: path }
 			: needs(`missing warden hook ${missing.join(", ")}`, INSTALL_HINT);

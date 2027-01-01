@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createGitFactsCache, type GitSyncRun } from "./git-facts";
-import { detectOwner, inPlaceShellOwner, parseGitInfo, readGitInfo } from "./owner";
+import { detectOwner, inPlaceShellOwner, parseGitInfo, readGitInfo, SESSION_ENV } from "./owner";
 import type { Lease, Owner } from "./types";
 
 const base = { pid: 100, ppid: 50, cwd: "/work/app", env: {} };
@@ -21,6 +21,36 @@ describe("detectOwner", () => {
 		});
 		expect(detectOwner({ ...base, env: { CLAUDE_SESSION_ID: "old" } })).toMatchObject({ sessionId: "old" });
 		expect(detectOwner({ ...base, env: { WARDEN_SESSION_ID: "w" } })).toMatchObject({ sessionId: "w" });
+	});
+
+	test("codex env session id: the root session, else the thread", () => {
+		expect(detectOwner({ ...base, env: { CODEX_SESSION_ID: "root", CODEX_THREAD_ID: "sub" } })).toMatchObject({
+			kind: "agent",
+			sessionId: "root",
+		});
+		expect(detectOwner({ ...base, env: { CODEX_THREAD_ID: "t" } })).toMatchObject({ kind: "agent", sessionId: "t" });
+	});
+
+	test("session env precedence: WARDEN_SESSION_ID, then Codex, then Claude", () => {
+		const env: Record<string, string> = Object.fromEntries(SESSION_ENV.map((key) => [key, key]));
+		expect(SESSION_ENV).toEqual([
+			"WARDEN_SESSION_ID",
+			"CODEX_SESSION_ID",
+			"CODEX_THREAD_ID",
+			"CLAUDE_CODE_SESSION_ID",
+			"CLAUDE_SESSION_ID",
+		]);
+		for (const key of SESSION_ENV) {
+			expect(detectOwner({ ...base, env })).toMatchObject({ kind: "agent", sessionId: key });
+			delete env[key];
+		}
+		expect(detectOwner({ ...base, env })).toMatchObject({ kind: "user" });
+	});
+
+	test("CI outranks every session env", () => {
+		expect(detectOwner({ ...base, env: { CI: "1", WARDEN_SESSION_ID: "w", CODEX_SESSION_ID: "c" } })).toMatchObject({
+			kind: "ci",
+		});
 	});
 
 	test("CI", () => {
