@@ -1,5 +1,9 @@
 # Suites: `warden e2e`, `warden affected`, `e2e.<suite>` config
 
+**Read this when** you run, select, configure or debug a suite, `run` / `batch`, CI, or lease history.
+
+**Contents:** `warden e2e [suite]` · `warden affected [suite]` · Suite schema `e2e.<suite>` · Build kinds and the repack · CI: reuse a prebuilt base and the golden · Pin the iOS runtime · Example config (`apps/example/warden.config.ts`) · Physical devices · Env the spec process gets · Batch dir · When it fails, in order · `warden run` and `warden batch` · Headless, slim, warm, versions · Lease drift: `warden doctor --leases` · Lease history: `warden events` and `warden stats`
+
 Read this to run, select, configure or debug a suite. Spec authoring is in `specs.md`.
 
 ## `warden e2e [suite]`

@@ -1,5 +1,9 @@
 # Native projects (SwiftUI / Xcode, Kotlin / Gradle, Flutter, CI artifacts)
 
+**Read this when** the app is SwiftUI / Xcode, Kotlin / Gradle, Flutter or a CI-built `.app` / `.apk`.
+
+**Contents:** Install a built app · Project config · Build, cache, run · Does not apply · Selectors
+
 No Expo, no React Native, no JS. warden leases the device, installs the build, drives it (`warden ui`) and runs specs.
 
 | You have | Route |
@@ -10,13 +14,16 @@ No Expo, no React Native, no JS. warden leases the device, installs the build, d
 ## Install a built app
 
 ```bash
-U=$(warden claim ios --json | jq -r '.leases[0].udid')       # android: `claim android`, same field (it holds the serial)
+CLAIM=$(mktemp)
+warden claim ios --json > "$CLAIM"                           # android: `claim android`
+U=$(jq -r '.leases[0].udid' "$CLAIM")                        # android: same field (it holds the serial)
 warden app install build/MyApp.app --udid $U --json           # or --lease <leaseId> (a host's device too)
 warden ui open com.example.myapp --udid $U
 warden ui snapshot -i --udid $U
-warden ui close --release
+warden ui close --release --udid $U
 ```
 
+- Claim into a file, not inside `$(…)`: some shells give that claim to a throwaway subshell and the next command is refused.
 - Exactly one of `--udid` / `--lease`; there is no launch flag (`ui open` launches). `warden app ensure [ios|android] --artifact <path>` is the same command.
 - `--json`: `{ schemaVersion, appPath, platform, bundleId?, leaseId, deviceId, installed, host?, hostPath? }`. Android `bundleId` needs `aapt2` (Android SDK).
 

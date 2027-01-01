@@ -1,5 +1,9 @@
 # Specs: `*.e2e.ts` with `@delacour/warden-e2e`
 
+**Read this when** you write or fix a `*.e2e.ts` spec or read failure artifacts.
+
+**Contents:** Install and preload · Layout · Imports · Test API · Fixtures · Host commands (`run`) · Matchers · Example spec (`apps/example/e2e/app/todos.e2e.ts`) · Helper patterns (`apps/example/e2e/helpers/steps.ts`) · Accessibility rule · By hand · Artifacts · Not in the API · Don'ts
+
 Read this to write or fix a spec. A spec is a `bun test` file. `warden e2e` runs it on leased devices (see `suites.md`). To explore the UI first, use `warden ui` (see `ui.md`). To create a spec from a driven session, use `warden ui record` (see `authoring.md`); it writes the file and you review it against this page.
 
 ## Install and preload
