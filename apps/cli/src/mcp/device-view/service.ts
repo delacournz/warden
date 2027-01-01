@@ -17,7 +17,7 @@ import type { CommandContext } from "../../context";
 import { holderOf } from "../../embed/holder";
 import { openableDevice } from "../../embed/leases";
 import type { EmbedSessions, ViewableLease } from "../../embed/types";
-import { createGrants, grantIdOf, type ViewCaller, type ViewGrant } from "./grants";
+import { type ClaimedLease, createGrants, grantIdOf, type ViewCaller, type ViewGrant } from "./grants";
 
 /** What the views reach the devices through; tests inject every one. */
 export type DeviceViewDeps = {
@@ -104,23 +104,36 @@ export function createDeviceViews(ctx: CommandContext, deps: DeviceViewDeps): De
 	/** which grant opened each stream of this process */
 	const streams = new Map<string, Stream>();
 
-	/** Whom a lease must belong to for `caller` to show it. */
-	const ownerFor = (caller: ViewCaller, leaseId: string): Owner | undefined =>
-		caller.kind === "session" ? caller.owner : claimedOwner(leaseId);
+	/** Whom a lease must belong to for `caller` to show it; `elsewhere` = what the server that minted its token claimed. */
+	const ownerFor = (caller: ViewCaller, leaseId: string, elsewhere: readonly ClaimedLease[] = []): Owner | undefined =>
+		caller.kind === "session"
+			? caller.owner
+			: (claimedOwner(leaseId) ?? elsewhere.find((claim) => claim.leaseId === leaseId)?.owner);
 
-	const devicesOf = (caller: ViewCaller): ViewableLease[] => {
-		if (caller.kind === "session") return sessions.list(caller.owner);
-		const claimed = ctx
+	/** The living leases this process claimed for callers without a session. */
+	const claimedHere = (): ClaimedLease[] =>
+		ctx
 			.store()
 			.listLeases()
-			.flatMap((lease) => claimedOwner(lease.id) ?? [])
-			.flatMap((owner) => sessions.list(owner))
-			.filter((device) => claimedOwner(device.leaseId) !== undefined);
+			.flatMap(({ id }) => {
+				const owner = claimedOwner(id);
+				return owner === undefined ? [] : [{ leaseId: id, owner }];
+			});
+
+	const devicesOf = (caller: ViewCaller, elsewhere: readonly ClaimedLease[] = []): ViewableLease[] => {
+		if (caller.kind === "session") return sessions.list(caller.owner);
+		const claimed = [...claimedHere(), ...elsewhere]
+			.flatMap(({ owner }) => sessions.list(owner))
+			.filter((device) => ownerFor(caller, device.leaseId, elsewhere) !== undefined);
 		return [...new Map(claimed.map((device) => [device.leaseId, device])).values()];
 	};
 
-	const leaseGrant = (caller: ViewCaller, leaseId: string): Result<string, ViewError> => {
-		const owner = ownerFor(caller, leaseId);
+	const leaseGrant = (
+		caller: ViewCaller,
+		leaseId: string,
+		elsewhere?: readonly ClaimedLease[]
+	): Result<string, ViewError> => {
+		const owner = ownerFor(caller, leaseId, elsewhere);
 		if (owner === undefined) return refuse("NOT_OWNER", `lease ${leaseId} was not claimed here`, PROCESS_HINT);
 		const minted = grants.mint({ scope: "lease", leaseId, caller, owner, mintedAt: ctx.now() });
 		return minted.success ? minted : refuse("INTERNAL", `cannot save the view: ${minted.error}`);
@@ -140,7 +153,12 @@ export function createDeviceViews(ctx: CommandContext, deps: DeviceViewDeps): De
 	};
 
 	const startList = (caller: ViewCaller, found: number): Result<ViewStart, ViewError> => {
-		const minted = grants.mint({ scope: "list", caller, mintedAt: ctx.now() });
+		const minted = grants.mint({
+			scope: "list",
+			caller,
+			...(caller.kind === "process" ? { claimed: claimedHere() } : {}),
+			mintedAt: ctx.now(),
+		});
 		if (!minted.success) return refuse("INTERNAL", `cannot save the view: ${minted.error}`);
 		const message =
 			found === 0
@@ -173,10 +191,13 @@ export function createDeviceViews(ctx: CommandContext, deps: DeviceViewDeps): De
 	const list: DeviceViews["list"] = (token) => {
 		const grant = grants.resolve(token);
 		if (grant === undefined) return expired();
-		const devices = devicesOf(grant.caller).filter((d) => grant.scope === "list" || d.leaseId === grant.leaseId);
+		const elsewhere = grant.scope === "list" ? grant.claimed : [{ leaseId: grant.leaseId, owner: grant.owner }];
+		const devices = devicesOf(grant.caller, elsewhere).filter(
+			(d) => grant.scope === "list" || d.leaseId === grant.leaseId
+		);
 		const choices: ListReply["devices"] = [];
 		for (const { leaseId, name, platform } of devices) {
-			const own = grant.scope === "lease" ? ok(token) : leaseGrant(grant.caller, leaseId);
+			const own = grant.scope === "lease" ? ok(token) : leaseGrant(grant.caller, leaseId, elsewhere);
 			if (!own.success) return own;
 			choices.push({ token: own.data, name, platform });
 		}

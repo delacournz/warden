@@ -12,14 +12,17 @@ type Env = Record<string, string | undefined>;
 /** Who called `device_view`: an agent session, or a host that names none, whose reach is this server process. */
 export type ViewCaller = { kind: "session"; owner: Owner } | { kind: "process" };
 
+/** A lease a server process took for a caller without a session, and whom it took it for. */
+export type ClaimedLease = { leaseId: string; owner: Owner };
+
 /**
  * What a view's token stands for. `lease` opens that one lease, as the owner checked when it was minted. `list` only
  * lists its caller's devices (each then gets a `lease` token of its own): it is what a session with none, or several,
- * gets.
+ * gets. `claimed` = what the server that minted it had claimed, for a caller without a session.
  */
 export type ViewGrant =
 	| { scope: "lease"; leaseId: string; caller: ViewCaller; owner: Owner; mintedAt: number }
-	| { scope: "list"; caller: ViewCaller; mintedAt: number };
+	| { scope: "list"; caller: ViewCaller; claimed?: ClaimedLease[]; mintedAt: number };
 
 export type Grants = {
 	/** a new token for `grant` */
@@ -35,12 +38,17 @@ const digestOf = (token: string) => createHash("sha256").update(token).digest("h
 /** A name for a token's view that is safe to write down. */
 export const grantIdOf = (token: string) => digestOf(token).slice(0, 16);
 
-/** Only an identified session's grants are written, and `sameOwner` judges the owner: the shape is all that is checked. */
-const ownerSchema = z.looseObject({ kind: z.enum(["agent", "host"]) });
-const common = { caller: z.object({ kind: z.literal("session"), owner: ownerSchema }), mintedAt: z.number() };
+/** `sameOwner` judges the owner: the shape is all that is checked. */
+const ownerSchema = z.looseObject({ kind: z.enum(["agent", "user", "ci", "host"]) });
+const callerSchema = z.discriminatedUnion("kind", [
+	z.object({ kind: z.literal("session"), owner: ownerSchema }),
+	z.object({ kind: z.literal("process") }),
+]);
+const common = { caller: callerSchema, mintedAt: z.number() };
+const claimedSchema = z.array(z.object({ leaseId: z.string().min(1), owner: ownerSchema }));
 const grantSchema = z.discriminatedUnion("scope", [
 	z.object({ scope: z.literal("lease"), leaseId: z.string().min(1), owner: ownerSchema, ...common }),
-	z.object({ scope: z.literal("list"), ...common }),
+	z.object({ scope: z.literal("list"), claimed: claimedSchema.optional(), ...common }),
 ]);
 
 function readGrant(path: string): ViewGrant | undefined {
@@ -53,20 +61,18 @@ function readGrant(path: string): ViewGrant | undefined {
 }
 
 /**
- * The tokens `device_view` hands to views. A session's are kept in `$WARDEN_HOME/embed/views/` under their hash, so
- * another `warden mcp` of the same home (a host may start one per window, or restart it) answers the view too. Those of
- * a caller without a session stay in this process's memory, as the leases it may show do.
+ * The tokens `device_view` hands to views, kept in `$WARDEN_HOME/embed/views/` under their hash, so another `warden mcp`
+ * of the same home answers the view too. Hosts need that: Claude's desktop app runs two servers, and sends the model's
+ * calls to one and the view's to the other. A token reaches only what it was minted for, whoever presents it.
  */
 export function createGrants(deps: { env: Env; now: () => number; leaseExists: (leaseId: string) => boolean }): Grants {
 	const { env, now, leaseExists } = deps;
 	const dir = join(wardenHome(env), "embed", "views");
-	const held = new Map<string, ViewGrant>();
 
 	const spent = (grant: ViewGrant) =>
 		now() - grant.mintedAt > KEEP_MS && !(grant.scope === "lease" && leaseExists(grant.leaseId));
 
 	const sweep = (): void => {
-		for (const [digest, grant] of held) if (spent(grant)) held.delete(digest);
 		try {
 			for (const file of readdirSync(dir)) {
 				if (!file.endsWith(".json")) continue;
@@ -95,17 +101,9 @@ export function createGrants(deps: { env: Env; now: () => number; leaseExists: (
 		mint(grant) {
 			sweep();
 			const token = randomBytes(32).toString("base64url");
-			const digest = digestOf(token);
-			if (grant.caller.kind === "process") held.set(digest, grant);
-			else {
-				const saved = save(digest, grant);
-				if (!saved.success) return saved;
-			}
-			return ok(token);
+			const saved = save(digestOf(token), grant);
+			return saved.success ? ok(token) : saved;
 		},
-		resolve(token) {
-			const digest = digestOf(token);
-			return held.get(digest) ?? readGrant(join(dir, `${digest}.json`));
-		},
+		resolve: (token) => readGrant(join(dir, `${digestOf(token)}.json`)),
 	};
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Owner } from "@delacour/warden-core/types";
 import { sweepHolders, takeHold } from "../../embed/holder";
@@ -60,13 +60,23 @@ describe("view grants", () => {
 		expect(make().resolve(token)).toEqual(lease("session"));
 	});
 
-	test("a token of a caller without a session never leaves the process that minted it", () => {
-		const { make, dir } = setup();
-		const grants = make();
-		const token = mint(grants, lease("process"));
-		expect(grants.resolve(token)).toEqual(lease("process"));
-		expect(make().resolve(token)).toBeUndefined();
-		expect(existsSync(dir)).toBe(false);
+	test("so does one of a caller without a session: its host may send the view's calls to a sibling", () => {
+		const { make } = setup();
+		const user: Owner = { kind: "user", pid: 77, cwd: "/" };
+		const one: ViewGrant = {
+			scope: "lease",
+			leaseId: "L1",
+			caller: { kind: "process" },
+			owner: user,
+			mintedAt: 1_000,
+		};
+		const several: ViewGrant = {
+			scope: "list",
+			caller: { kind: "process" },
+			claimed: [{ leaseId: "L1", owner: user }],
+			mintedAt: 1_000,
+		};
+		for (const grant of [one, several]) expect(make().resolve(mint(make(), grant))).toEqual(grant);
 	});
 
 	test("the disk holds the token's hash only, readable by its owner alone", () => {
@@ -79,11 +89,12 @@ describe("view grants", () => {
 		expect(statSync(dir).mode & 0o077).toBe(0);
 	});
 
-	test("a damaged record, or one that claims another caller kind, is no grant", () => {
+	test("a damaged record, or one of an unknown caller kind, is no grant", () => {
 		const { make, dir } = setup();
 		const token = mint(make(), lease("session"));
 		const path = join(dir, readdirSync(dir)[0] ?? "");
-		for (const text of ["", "{", "[]", "{}", '{"scope":"lease","leaseId":1}', JSON.stringify(lease("process"))]) {
+		const stranger = JSON.stringify({ ...lease("session"), caller: { kind: "anyone" } });
+		for (const text of ["", "{", "[]", "{}", '{"scope":"lease","leaseId":1}', stranger]) {
 			writeFileSync(path, text);
 			expect(make().resolve(token), text).toBeUndefined();
 		}

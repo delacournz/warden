@@ -153,13 +153,36 @@ describe("device_view for a host that names no session", () => {
 		expect(value(views.list(start.token)).devices).toEqual([]);
 	});
 
-	test("its token is unknown to another process, which asks for device_view again", async () => {
+	test("its view is answered by a sibling server: the host sends the view's calls to another one", async () => {
 		const { ctx, server } = setup();
 		const lease = leaseFor(ctx, { owner: HOST_PID });
 		const token = tokenOf(value(server({}, { [lease.id]: HOST_PID }).show(NOBODY, {})));
-		const answer = await server({}, {}).open(mount(token));
-		expect(code(answer)).toBe("VIEW_EXPIRED");
-		expect(answer.success ? "" : answer.error.message).toContain("device_view");
+		const sibling = server({}, {});
+		expect(value(sibling.list(token)).devices.map((d) => d.name)).toEqual(["warden-iphone-1"]);
+		const { sessionId } = opened(value(await sibling.open(mount(token))));
+		expect(value(await sibling.frames(ask(token, sessionId))).state).toBe("live");
+		expect(code(sibling.show(NOBODY, { leaseId: lease.id }))).toBe("NOT_OWNER");
+	});
+
+	test("a choice of several is answered by a sibling too, with the devices claimed here only", async () => {
+		const { ctx, server } = setup();
+		const a = leaseFor(ctx, { owner: HOST_PID });
+		const b = leaseFor(ctx, { id: "SIM-2", owner: HOST_PID });
+		leaseFor(ctx, { id: "SIM-3", owner: HOST_PID });
+		const start = value(server({}, { [a.id]: HOST_PID, [b.id]: HOST_PID }).show(NOBODY, {}));
+		expect(start.kind).toBe("list");
+		const sibling = server({}, {});
+		const { devices } = value(sibling.list(start.token));
+		expect(devices).toHaveLength(2);
+		expect(value(await sibling.open(mount(devices[0]?.token ?? ""))).state).toBe("open");
+	});
+
+	test("a token outlives its server, but not the lease", async () => {
+		const { ctx, server } = setup();
+		const lease = leaseFor(ctx, { owner: HOST_PID });
+		const token = tokenOf(value(server({}, { [lease.id]: HOST_PID }).show(NOBODY, {})));
+		ctx.db.deleteLeases([lease.id]);
+		expect(code(await server({}, {}).open(mount(token)))).toBe("LEASE_GONE");
 	});
 });
 
