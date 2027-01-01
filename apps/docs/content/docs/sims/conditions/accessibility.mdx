@@ -11,6 +11,8 @@ simulatorOnly: true
 
 `warden ui a11y set` changes the system accessibility settings the app renders with, so you can see whether a screen still fits at the largest text size or takes its reduced-motion path.
 
+**Result:** your leased device renders the app with the settings you chose, until release.
+
 ```bash
 warden ui a11y set --text-size accessibility-large --bold --reduce-motion
 warden ui a11y set --no-bold        # each flag has a --no- form
@@ -32,4 +34,10 @@ Release puts every setting back, including TalkBack's accessibility services and
 | `--high-contrast-text`, `--color-inversion` | skipped | live |
 | `--screen-reader` / `screenReader` | a simulated flag | real TalkBack |
 
-An option the platform cannot set is reported `skipped`; a call where every option is skipped fails `E_UNSUPPORTED`. Physical devices refuse every setting.
+An option the platform cannot set is reported `skipped`. A call where every option is skipped fails `E_UNSUPPORTED`. Physical devices refuse every setting.
+
+## Next
+
+- [Accessibility settings in E2E tests](/docs/e2e/conditions/accessibility): the same from a spec or a suite.
+- [Accessibility testing](/docs/e2e/accessibility): audits, reading order and TalkBack.
+- [Device conditions](/docs/sims/conditions): every condition and what each platform supports.

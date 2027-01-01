@@ -11,26 +11,31 @@ icon: ShieldCheck
 `warden` is an open-source CLI plus e2e framework for iOS, Android and Expo apps. Use it when coding agents, worktrees and CI share one Mac and each needs its own simulator.
 
 ```bash
-warden claim ios --json                  # your agent leases a simulator
-warden ui snapshot -i --udid $UDID       # reads the screen as text
-warden ui press id=todo-add --udid $UDID # taps, types, waits
-warden e2e                               # the saved spec runs on N leased devices
+CLAIM=$(mktemp)
+warden claim ios --ttl 30m --json > "$CLAIM"   # your agent leases a simulator
+UDID=$(jq -r '.leases[0].udid' "$CLAIM")
+warden app ensure ios --kind simulator --udid "$UDID"   # installs your Expo or React Native app
+warden ui open com.example.app --udid "$UDID"           # launches it
+warden ui snapshot -i --udid "$UDID"                    # reads the screen as text
+warden ui close --release --udid "$UDID"                # gives the simulator back
 ```
+
+Run it in your app's directory with your bundle id. Saved specs then run on N leased devices with `warden e2e`.
 
 ## The loop
 
-1. **Claim.** Your agent leases a simulator or emulator no one else holds.
+1. **Claim.** Your agent [leases](/docs/getting-started/glossary#lease) a simulator or emulator no one else holds.
 2. **Drive.** It runs the app with [`warden dev`](/docs/sims/dev) and drives it with [`warden ui`](/docs/sims/ui): snapshot, tap, type, wait.
 3. **Verify.** It checks the result with `wait` / `is` / `get`, not a screenshot.
 4. **Keep.** It writes what it verified as a `*.e2e.ts` [spec](/docs/e2e/specs) with `@delacour/warden-e2e`, using the same selectors it drove by hand.
 5. **Scale.** [`warden e2e`](/docs/e2e) runs the suite across N leased devices in parallel.
 
-Underneath, every device, port and app build on the Mac is leased machine-wide. One sqlite registry (`~/.warden/warden.db`) is shared by every agent session, worktree, repo, CI job and shell. Two claims at the same instant are serialised with `BEGIN IMMEDIATE`; there are no lockfiles. See [How warden works](/docs/getting-started/concepts).
+Underneath, every device, port and app build on the Mac is leased machine-wide. One sqlite registry (`~/.warden/warden.db`) is shared by every agent session, worktree, repo, CI job and shell. Two claims at the same instant are serialised with `BEGIN IMMEDIATE`. There are no lockfiles. See [How warden works](/docs/getting-started/concepts).
 
 ## What it does
 
 - Leases iOS simulators, Android emulators and TCP ports to one owner at a time.
-- Leases hosted simulators and emulators from warden cloud (`warden login`, then `warden claim --remote`), billed from prepaid credit, and devices on another Mac or your organization's runner (`--host`). See [Remote devices](/docs/sims/remote), [Hosts](/docs/sims/hosts) and [Self-hosted runners](/docs/sims/runners).
+- Leases devices that are not on your machine, after `warden login`. `warden claim ios --remote` takes an iOS simulator on your organization's runner, else a Warden Mac, else a hosted simulator. `warden claim android --remote` takes a hosted emulator. Warden Macs and hosted devices are billed from prepaid credit. `--host` names another Mac or a runner. See [Remote devices](/docs/sims/remote), [Hosts](/docs/sims/hosts) and [Self-hosted runners](/docs/sims/runners).
 - Drives a leased device from the command line with `warden ui`.
 - Runs `*.e2e.ts` specs on the same driver, in parallel, with failure artifacts.
 - Picks the specs a git diff needs with `warden affected`.
@@ -50,10 +55,12 @@ The skill installs into any agent the [`skills`](https://github.com/vercel-labs/
 
 ## Limits
 
-- Local iOS needs macOS with Xcode. Local Android needs the Android SDK (`adb`, `emulator`). Without them, claim a [hosted device](/docs/sims/remote) or a [host's](/docs/sims/hosts). `warden ui`, `e2e` and `dev` can't drive hosted devices yet.
+- Local iOS needs macOS with Xcode. `warden ui` and `warden e2e` drive local iOS simulators on an Apple silicon Mac only. Local Android needs the Android SDK (`adb`, `emulator`). Without them, claim on a [Warden Mac or a hosted device](/docs/sims/remote) or on a [host](/docs/sims/hosts). See [platform support](/docs/getting-started/installation#platform-support). `warden ui`, `e2e` and `dev` can't drive hosted devices yet.
 - Everything local, and a Mac you reach over ssh, works with no account. warden cloud and your organization's [runners](/docs/sims/runners) need `warden login`.
 - A Linux binary exists. Windows has no native build. Use WSL2 with a remote Mac host ([Installation](/docs/getting-started/installation#windows-via-wsl2-and-a-remote-mac)).
 - The accessibility tree exposes only accessible views: mark a view `accessible` and give it a `testID` to make it targetable.
+
+## Next
 
 <Cards>
   <Card title="Quickstart" href="/docs/getting-started/quickstart" description="Install, init, dev, verify, test." />

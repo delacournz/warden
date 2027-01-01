@@ -10,13 +10,17 @@
 		"agent-loop",
 		"ui",
 		"dev",
+		"native-apps",
 		"debug",
 		"rules",
+		"security",
 		"---Device control---",
 		"leases",
 		"conditions",
 		"physical-devices",
+		"remote-options",
 		"remote",
+		"warden-macs",
 		"hosts",
 		"runners",
 		"perf",
@@ -26,7 +30,6 @@
 		"capacity",
 		"golden-images",
 		"app-builds",
-		"native-apps",
 		"headless"
 	]
 }

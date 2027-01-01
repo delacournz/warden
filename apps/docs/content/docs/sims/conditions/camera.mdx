@@ -11,6 +11,8 @@ simulatorOnly: true
 
 [`warden ui`](/docs/sims/ui) feeds a file into the app's real camera API, so the app's own preview, photo capture, video recording and QR scanning run against a known picture. There is no app-side bypass. Simulators and emulators only: a physical device fails with `E_UNSUPPORTED`.
 
+**Result:** the app's camera shows the image or video you chose.
+
 ```bash
 warden ui camera set fixtures/qr-hello.png            # back camera
 warden ui camera set clip.mp4 --facing both --no-loop
@@ -21,6 +23,13 @@ warden ui camera clear
 The feed is recorded on your lease and undone on release. With `--json` the answer is `result.camera`. From a spec or a suite: [Camera in E2E tests](/docs/e2e/conditions/camera).
 
 Accepted files: png, jpg, heic (image), mp4, mov (video). warden reads the leading bytes, not the extension. Anything else is `E_CAMERA_MEDIA`, and a missing file is `E_CAMERA_NOT_FOUND`.
+
+## Before you start
+
+| Requirement | What it is for |
+|---|---|
+| A leased iOS simulator | feeding the camera on iOS |
+| An Android emulator claimed with `--camera` | feeding the camera on Android ([Android](#android)) |
 
 ## iOS
 
@@ -40,3 +49,8 @@ The emulator's cameras read files fixed at boot, so only a `--camera` emulator c
 - Frame the subject for the preview, not the file. The emulator fills the app's preview from the image and crops the rest, so a code near an edge can fall outside it, and a scanner only reads what reaches the app. With expo-camera on a Pixel emulator, a landscape preview shows about the left half of a 4:3 image: keep a QR code there, with a white margin. iOS passes the whole frame.
 
 Errors and fixes are in [Debugging](/docs/e2e/debugging).
+
+## Next
+
+- [Camera in E2E tests](/docs/e2e/conditions/camera): the same from a spec or a suite.
+- [Device conditions](/docs/sims/conditions): every condition and what each platform supports.

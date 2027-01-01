@@ -1,0 +1,51 @@
+---
+title: Specs and suites
+description: Fix warden e2e, affected, run and batch messages.
+---
+
+Use this page when a [suite](/docs/getting-started/glossary#suite) refuses to start or a run stops before your specs finish. For a failed spec, read `screen-at-failure.txt` in the test's evidence folder first.
+
+## Choosing a suite and specs
+
+| Message | Cause | Fix |
+|---|---|---|
+| `several e2e suites — name one (<names>)` | You have more than one suite. | Name one. |
+| `no e2e suite "<name>" in warden.config.ts` | The name is not in your config. | Use a name the message lists. |
+| ``no e2e suites in warden.config.ts and no e2e/ specs in <dir> — run `warden init` to scaffold them`` | There is nothing to run. | Run `warden init`. |
+| `suite "<name>" runs on ios and android — pass --platform (or set e2e.<suite>.platform)` | The suite sets no platform. | Pass `--platform`. |
+| `--all and --specs are exclusive` | Both select specs. | Use one. |
+| `--all / --specs select without a diff — drop --files` | Neither reads a diff. | Drop `--files`. |
+| `--specs matched no spec` | The ids or globs match nothing. | List ids with `warden e2e <suite> --all --dry-run`. |
+
+## Flags and config
+
+| Message | Cause | Fix |
+|---|---|---|
+| `--passes <n> needs isolate "spec"` | The suite sets `isolate: "device"`, which reruns a whole shard. | Set `isolate: "spec"` in the suite, or drop `--passes`. |
+| `need an app to install, but suite "<name>" has no` | An install flag needs an app to install. | Set `app` on the suite, or pass `--app`. |
+| `--reset-keychain needs --install-mode` | The keychain reset needs an install mode. | Add `--install-mode clean` or `reinstall`. |
+| `--dev and --kind can't be combined` | Each flag picks the build. | Drop one. |
+| `--kind / --dev and --variant can't be combined` | The kind picks the whole build. A variant is a different one. | Drop the variant, or the kind. |
+| `--build-only and --dry-run can't be combined` | One only builds. The other does nothing. | Drop one. |
+
+## On a host (`run` and `batch`)
+
+| Message | Cause | Fix |
+|---|---|---|
+| `--host can't run a dev build (it needs Metro, which a host run has none of): use --kind simulator (the default) or release, or a --variant that embeds its JS` | A dev build needs Metro, and a host run has none. | Do what the message says. |
+| `--host does not support --port: the host's device can't reach a port on this machine (only warden dev --host forwards one, for Metro)` | A host's device cannot reach a port on your machine. | Drop `--port`. |
+| `--host does not support <flag>` | The flag works only on this machine. | Drop the flag, or run without `--host`. |
+
+## While a run is going
+
+| Message | Cause | Fix |
+|---|---|---|
+| `serve exited (<code>) before ready` | Your `--serve` command stopped. An old server may hold the port. | Read `logs/serve.log`. Stop the old process or change the port. |
+| `something is already listening on <port>` | A server from an earlier run is still up. | Stop it, or change the port. |
+| `verify_unavailable` | `record stop` found no suite to verify with, or could not start it. | Pass `--suite <name>`, or `--no-verify`. |
+| `verify_failed` | The recorded spec failed on the device. | Read `screen-at-failure.txt`, fix it, and run `record stop` again. |
+
+## Next
+
+- [Debugging failed runs](/docs/e2e/debugging)
+- [Suites](/docs/e2e/suites)

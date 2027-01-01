@@ -17,11 +17,11 @@ await device.clock.reset();
 | Call | Does |
 |---|---|
 | `advance(duration)` | move the clock forward from now |
-| `set(instant, { frozen? })` | jump to an ISO instant; `frozen` holds it there (iOS only) |
+| `set(instant, { frozen? })` | jump to an ISO instant. `frozen` holds it there (iOS only) |
 | `during(instant, fn)` | run `fn` at that instant, then restore |
 | `reset()` | back to the suite's `conditions.clock`, or real time without one |
 
-Durations are milliseconds or `"10s"`, `"2m"`, `"2d"`. The wall clock moves; monotonic clocks do not, so timers and animations keep running. On iOS the clock changes only for an app launched with the network dylib, as for the [network](/docs/e2e/conditions/network#set-a-condition).
+Durations are milliseconds or `"10s"`, `"2m"`, `"2d"`. The wall clock moves. Monotonic clocks do not, so timers and animations keep running. On iOS the clock changes only for an app launched with the network dylib, as for the [network](/docs/e2e/conditions/network#set-a-condition).
 
 ## Practice
 
@@ -37,3 +37,9 @@ conditions: { clock: { offset: "2d" } },
 `clock` takes an ISO instant (it keeps running), `{ at, frozen? }` or `{ offset: "2d" }`. On iOS, declaring it launches every app with the dylib.
 
 Per-platform behaviour and `warden ui clock`: [Clock on a simulator](/docs/sims/conditions/clock).
+
+## Next
+
+- [Network](/docs/e2e/conditions/network): shape the network the app sees.
+- [Device conditions](/docs/e2e/conditions): every condition a spec can set.
+- [Clock on a simulator](/docs/sims/conditions/clock): per-platform behaviour and `warden ui`.

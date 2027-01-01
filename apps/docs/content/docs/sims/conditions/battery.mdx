@@ -5,7 +5,9 @@ icon: BatteryMedium
 simulatorOnly: true
 ---
 
-`warden ui battery` sets the level (0-100) and charging state.
+`warden ui battery` sets a leased device's battery level (0-100) and charging state, so you can check low-power or charging-only screens.
+
+**Result:** the device shows the level and charging state you chose, until release.
 
 ```bash
 warden ui battery set --level 5 --no-charging
@@ -18,3 +20,8 @@ Release puts the real battery back. From a spec: [Battery in E2E tests](/docs/e2
 | | iOS simulator | Android emulator |
 |---|---|---|
 | What changes | the status bar only: the result has `cosmetic: true` and a warning | the battery the app reads (`dumpsys battery`) |
+
+## Next
+
+- [Battery in E2E tests](/docs/e2e/conditions/battery): the same from a spec or a suite.
+- [Device conditions](/docs/sims/conditions): every condition and what each platform supports.

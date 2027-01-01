@@ -5,7 +5,7 @@ icon: BatteryMedium
 simulatorOnly: true
 ---
 
-`device.battery` sets the level and charging state. On an Android emulator the app sees it; on an iOS simulator only the status bar changes (the result has `cosmetic: true` and a warning), so assert battery-driven behaviour on Android.
+`device.battery` sets the level and charging state. Use it to test low-power banners and charging-only work. On an Android emulator the app sees it. On an iOS simulator only the status bar changes (the result has `cosmetic: true` and a warning), so assert battery-driven behaviour on Android.
 
 ```ts
 await device.battery({ level: 5, charging: false });
@@ -18,3 +18,8 @@ await device.battery(null); // the real battery back
 | `charging` | boolean |
 
 The real battery comes back when the test ends. By hand with `warden ui battery`: [Battery on a simulator](/docs/sims/conditions/battery).
+
+## Next
+
+- [Device conditions](/docs/e2e/conditions): every condition a spec can set.
+- [Battery on a simulator](/docs/sims/conditions/battery): per-platform behaviour and `warden ui`.

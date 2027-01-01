@@ -1,0 +1,85 @@
+---
+title: Hosts and Warden Macs
+description: Fix ssh host, runner, relay and Warden Mac messages.
+---
+
+Use this page when `--host` or `warden host` fails. A [host](/docs/getting-started/glossary) is another machine running warden. A [runner](/docs/getting-started/glossary) is a host your organization shares. A [Warden Mac](/docs/getting-started/glossary) is a hosted Mac that warden starts when a claim needs one.
+
+## Warden Macs
+
+| Message | Cause | Fix |
+|---|---|---|
+| `a Warden Mac is starting for your organization: it is billed per minute while it runs` | A notice, not an error. | Wait. See [pricing](/pricing). |
+| `no Warden Mac is available: using a hosted simulator` | `claim ios --remote` found no Warden Mac to use. A notice, not an error. | Nothing. The claim goes to a hosted simulator. See [pricing](/pricing). |
+| `every Warden Mac is busy: the claim queues on <name>` | All are in use. | Wait, or set `--wait`. |
+| `is still starting (<state>) after <duration>: claim again to wait for the same Mac` | The start outlasted your wait. | Claim again. |
+| `is still starting (<state>) and --no-wait was given: claim again without it to wait for the same Mac` | `--no-wait` does not wait for a start. | Drop `--no-wait`. |
+| `no Warden Mac is online, and --no-wait starts none: claim again without it to start one` | `--no-wait` never starts a Mac. | Drop `--no-wait`. |
+| `<name> did not start: <reason>` | The start failed. | Claim again. If it repeats, see Runners in the web app. |
+| `<name> is paused by an organization admin` | An admin paused it. | Ask an admin to resume it. |
+| `This Warden Mac is stopping and takes no new claims: claim again to get another one` | The Mac is shutting down. | Claim again. |
+| `this Warden Mac is stopping and takes no new claims: warden claim ios --host auto gets another` | You named a Mac that is shutting down. | Use `--host auto`. |
+| `this Warden Mac is still starting: warden claim ios --host auto waits for it` | You named a Mac that is not up yet. | Use `--host auto`. |
+| `this Warden Mac is not running: warden claim ios --host auto gets another` | You named a stopped Mac. | Use `--host auto`. |
+| `your idempotency key holds a lease on it: run warden release <leaseIds>, then claim again to get another` | Your key still points at that Mac. | Release those leases, then claim. |
+| `reports something this version does not know: update warden (warden update)` | Your warden is older than the server. | Run `warden update`. |
+| `a Warden Mac has no Android emulators` | Warden Macs run iOS only. | Claim Android elsewhere. |
+| `this warden server has no Warden Macs` | The API you use does not offer them. | Use your own runner. |
+| `(session expired? run warden login)` | Your login ended. | Run `warden login`. |
+| `the hosted Mac's session ended; renew it or add another host` | The Warden Mac's session reached its end time. | Claim again with `--host cloud`. The claim records the Mac again. |
+
+## Choosing a runner
+
+| Message | Cause | Fix |
+|---|---|---|
+| `iOS simulators need a Mac, and you are not logged in` | You are off macOS with no login. | Run `warden login`, or use `--host <name>` for a host you added. |
+| `iOS simulators need a Mac, and your organization has no runners you can use` | There is nowhere to run iOS. | Follow the hint. An owner or admin adds a Mac in the web app. |
+| `this host runs Android emulators only: iOS simulators need a Mac` | Another machine asked a Linux runner for iOS. | Use a Mac. |
+| `no runner can take an <platform> device now: <reasons>` | Every runner is offline, paused or full. | Start or resume one, or retry later. |
+| `your organization has no runners you can use` | None is enrolled for you. | Ask an owner or admin to add one. |
+| `no host named <name>` (`HOST_UNKNOWN`, exit 15) | No local host or runner has that name. | Run `warden host ls`. |
+| `the runner this host record points to is gone (removed, or you no longer have access)` | The runner was removed or enrolled again. | Run `warden host rm <name>`, then repeat your command. |
+| `no such runner, or you do not have access` | The organization does not grant it to you. | Run `warden host ls`. |
+
+## Reaching the host
+
+| Message or code | Cause | Fix |
+|---|---|---|
+| `HOST_UNREACHABLE` (exit 12) | ssh or the relay could not reach it. | Run `warden host doctor <name>`. |
+| `HOST_AUTH` (exit 13) | Your key was refused, or the host key changed. | Run `warden host setup <name>` again. Confirm a changed host key with its owner. |
+| `runs warden <version>, this laptop runs <version>` (`HOST_VERSION_SKEW`, exit 14) | An ssh host has another version. | Run `warden host setup <name>`. |
+| `the runner is offline: start it again on that Mac (warden host service start), or pick another with warden host ls` | The runner is not connected. | Do what the message says. |
+| `the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls` | An admin paused it. | Do what the message says. |
+| `your session has expired: run warden login` | Your login ended. | Run `warden login`. |
+| `cannot reach the relay (<address>): check the network and try again (retryable)` | Your network cannot reach the relay. | Check it and retry. |
+| `the relay is restarting (<code>): try again in a moment (retryable)` | A relay deploy. | Retry. |
+| `the relay closed the connection before the command ended (<code>): try again` | The connection dropped. | Retry. |
+| `Tailscale is not connected on this computer, and the runner only accepts connections over it` | Tailscale is off. | Open Tailscale, or run `tailscale up`. |
+| `cannot reach the runner over Tailscale: check it is on your tailnet and its access rules allow port <port>` | Your tailnet rules block you. | Change the access rules. |
+| `the runner only accepts connections over Tailscale and has reported no Tailscale address` | Tailscale is off on the runner, or its warden is old. | Check Tailscale there and update warden. |
+| `is relayed (host add --cloud): dev --host needs a port forward to Metro, which only ssh carries for now` | `dev --host` needs ssh. | Add the host over ssh. |
+
+## Refused on the host
+
+| Message | Cause | Fix |
+|---|---|---|
+| `is not allowed over warden host` | A host accepts a fixed list of commands and flags. | Drop the flag, or run the command on the host. |
+| `is given more than once over warden host` | A flag is repeated. | Pass it once. |
+| `this runner is exclusive and another user is using it now: try again later` | The runner's policy. | Wait, or use another runner. |
+| `this runner's device cap (<n>) is reached` | The runner's policy. | Wait, or use another runner. |
+| `this runner has runner limits set, so golden images are built on it by its owner only: claim a device instead` | Golden builds need the owner. | Claim a device. |
+| `the setup shell reached warden's forced command, not a normal shell` | `host setup` logged in with a granted key. | Pass `--setup-identity <key>`. |
+| `the relay refused this runner's credential: warden host unenroll, then warden host enroll with a new code from the web app` | The credential is no longer accepted. | Do what the message says. |
+| `this runner's credential was revoked: warden host unenroll, then warden host enroll with a new code from the web app` | An admin revoked it. | Do what the message says. |
+| `another uplink for this runner took over (is it enrolled on another Mac too?)` | One credential runs twice. | Keep one uplink, or enroll each Mac. |
+
+## Watching a device
+
+| Message | Cause | Fix |
+|---|---|---|
+| `the device is rotated: drive it in portrait (watching works either way); warden ui works in any orientation` | The browser view cannot send input to a rotated device. | Rotate to portrait, or use `warden ui`. |
+
+## Next
+
+- [Hosts](/docs/sims/hosts)
+- [Runners](/docs/sims/runners)

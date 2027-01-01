@@ -5,6 +5,10 @@ icon: Keyboard
 simulatorOnly: true
 ---
 
+`warden ui keyboard` shows or hides the on-screen keyboard of a leased device, so you can check sheets and footers that move with it.
+
+**Result:** the keyboard is shown or hidden as you chose, until release.
+
 Two modes:
 
 | Mode | What the device does |
@@ -25,7 +29,7 @@ warden ui keyboard status   # keyboard  software  visible
 warden ui keyboard reset
 ```
 
-With `--json` the answer is `result.mode` (and `result.visible` for `status`). When the running iOS app was launched without warden's library, `software` / `hardware` answer `appliesOnLaunch: true` with a warning: relaunch it with `warden ui open <bundle> --relaunch`. `software` and `reset` drop the record on your lease; `hardware` is put back on release.
+With `--json` the answer is `result.mode` (and `result.visible` for `status`). When the running iOS app was launched without warden's library, `software` / `hardware` answer `appliesOnLaunch: true` with a warning: relaunch it with `warden ui open <bundle> --relaunch`. `software` and `reset` drop the record on your lease. `hardware` is put back on release.
 
 ## Per platform
 
@@ -34,3 +38,8 @@ With `--json` the answer is `result.mode` (and `result.visible` for `status`). W
 | How | the injected library keeps the software keyboard from minimising; live, no relaunch | `hardware` disables every input method (`ime disable`; `input text` still types); the originals are saved on the device and your lease. `software` puts the saved `enabled_input_methods` and `default_input_method` back, and release does too. After `software` the keyboard reappears at the next field focus or tap | `E_UNSUPPORTED` on an iPhone and on an Android phone |
 | Reaches | an app launched by warden; for an app warden did not launch the mode applies from its next launch | the whole device | |
 | Visible read | the accessibility tree | the input method window (`dumpsys window InputMethod`) | |
+
+## Next
+
+- [Keyboard in E2E tests](/docs/e2e/conditions/keyboard): the same from a spec or a suite.
+- [Device conditions](/docs/sims/conditions): every condition and what each platform supports.

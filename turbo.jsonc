@@ -98,7 +98,8 @@
 		// landing.test checks each claim's proof file (apps/cli/src, packages/core/src, skills/warden) and the bench
 		// e2e package's pinned @e2e-dev/mobile version (packages/e2e-bench/package.json),
 		// and privacy.test reads the CLI's update hosts + package.json; bench-data.test reads docs/bench;
-		// usage/config.test reads turbo.jsonc.
+		// usage/config.test reads turbo.jsonc; cli-reference.test reads the CLI's help snapshot; doc-links.test reads
+		// the docs URLs printed by apps/cli/src and packages/*/src.
 		"@delacour/warden-docs#test": {
 			"dependsOn": ["transit", "@delacour/warden#transit"],
 			"cache": true,
@@ -108,6 +109,8 @@
 				"$TURBO_ROOT$/skills/**",
 				"$TURBO_ROOT$/docs/bench/**",
 				"$TURBO_ROOT$/packages/e2e-bench/package.json",
+				"$TURBO_ROOT$/apps/cli/src/**",
+				"$TURBO_ROOT$/packages/*/src/**",
 				"$TURBO_ROOT$/turbo.jsonc"
 			]
 		},

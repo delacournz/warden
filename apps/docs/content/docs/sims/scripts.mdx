@@ -4,11 +4,19 @@ description: Claim devices and ports for your own script with warden run or ward
 icon: Play
 ---
 
-`warden run` claims devices and ports, runs your command and releases everything on exit; use it (or `warden batch`) when you have your own e2e script. For specs written with `@delacour/warden-e2e`, use [`warden e2e`](/docs/e2e/suites), which does all of this for you.
+`warden run` claims devices and ports, runs your command and releases everything on exit. Use it (or `warden batch`) when you have your own e2e script. For specs written with `@delacour/warden-e2e`, use [`warden e2e`](/docs/e2e/suites), which does all of this for you.
+
+**Result:** your script runs against leased devices and ports, and nothing is left leased afterwards.
 
 ```bash
 warden run ios --count 2 --port 8091:20 --port 3208:20 [--app] -- bun run e2e
 ```
+
+## Before you start
+
+| Requirement | What it is for |
+|---|---|
+| An app project warden can detect or has [configured](/docs/reference/configuration) | only with `--app` |
 
 ## What the command gets
 
@@ -27,17 +35,17 @@ It heartbeats every 30 s, forwards SIGINT / SIGTERM, releases everything on exit
 
 ## Installing the app first
 
-With `--app`, warden first ensures the project's dev build is installed on each device — see [App builds](/docs/sims/app-builds).
+With `--app`, warden first ensures the project's dev build is installed on each device ([App builds](/docs/sims/app-builds)).
 
 ```bash
 warden run ios --count 2 --app --project apps/mobile -- bun run e2e
 ```
 
-`--kind dev|simulator|release` installs that build kind (the `simulator` build is Release with this worktree's JS repacked in seconds) and `--variant <name>` a `projects[].variants` build. `--no-eas` skips EAS downloads; `--no-build` refuses to build locally on a cache miss. By default the app is installed only when the device lacks this fingerprint's build (a different build is installed over the old one, keeping its data). `--install-mode clean` gives each run fresh app data without reinstalling an unchanged build (iOS: terminate, `defaults delete`, wipe the data and app-group containers, privacy reset; Android: `pm clear`); if the reset fails it falls back to a reinstall. `--install-mode reinstall` uninstalls the app (`xcrun simctl uninstall` / `adb uninstall`) and installs it every run. `--reset-keychain` (needs `--install-mode`) also resets the iOS simulator's whole keychain, which an uninstall does not clear either. In a preset or suite, `"app": { "installMode": "clean", "resetKeychain": true }` is the same as `--app --install-mode clean --reset-keychain`. `--clean` and `"app": { "clean": true }` are deprecated aliases of `reinstall`.
+`--kind dev|simulator|release` installs that build kind (the `simulator` build is a repack: this worktree's JavaScript put into a cached Release simulator build in seconds, see the [glossary](/docs/getting-started/glossary#repack)) and `--variant <name>` a `projects[].variants` build. `--no-eas` skips EAS downloads. `--no-build` refuses to build locally on a cache miss. By default the app is installed only when the device lacks this fingerprint's build (a different build is installed over the old one, keeping its data). `--install-mode clean` gives each run fresh app data without reinstalling an unchanged build (iOS: terminate, `defaults delete`, wipe the data and app-group containers, privacy reset; Android: `pm clear`). If the reset fails it falls back to a reinstall. `--install-mode reinstall` uninstalls the app (`xcrun simctl uninstall` / `adb uninstall`) and installs it every run. `--reset-keychain` (needs `--install-mode`) also resets the iOS simulator's whole keychain, which an uninstall does not clear either. In a preset or suite, `"app": { "installMode": "clean", "resetKeychain": true }` is the same as `--app --install-mode clean --reset-keychain`. `--clean` and `"app": { "clean": true }` are deprecated aliases of `reinstall`.
 
 ## On a host or a phone
 
-`--host <name|auto|cloud>` claims the devices on a [warden host](/docs/sims/hosts) (an ssh host you added) or an [organization runner](/docs/sims/runners), and runs your command here against them; `auto` picks the least busy online runner (iOS: else a Warden Mac, a hosted Mac billed per minute) and `cloud` is always a Warden Mac. Both sides are released on exit, and Ctrl-C releases there too. Once the command (every job of a batch) succeeds, devices warden created are also shut down on the host, and an iOS simulator is then deleted; `--no-shutdown`, a failure, Ctrl-C or `CI` leaves them running. The command gets:
+`--host <name|auto|cloud>` claims the devices on a [warden host](/docs/sims/hosts) (an ssh host you added) or an [organization runner](/docs/sims/runners), and runs your command here against them. `auto` picks the least busy online runner (iOS: else a Warden Mac, a hosted Mac billed per minute) and `cloud` is always a Warden Mac. Both sides are released on exit, and Ctrl-C releases there too. Once the command (every job of a batch) succeeds, devices warden created are also shut down on the host, and an iOS simulator is then deleted. `--no-shutdown`, a failure, Ctrl-C or `CI` leaves them running. The command gets:
 
 | Variable | Value |
 |---|---|
@@ -61,7 +69,7 @@ const metroPort = Number(process.env.WARDEN_PORT_0);
 
 ## Batches: one job per device
 
-When the work is a list of independent jobs — test specs, screenshot scenes — `warden batch` does the scheduling. It claims N devices, gives each one a worker, and hands the next job to whichever device frees up first:
+When the work is a list of independent jobs (test specs, screenshot scenes), `warden batch` does the scheduling. It claims N devices, gives each one a worker, and hands the next job to whichever device frees up first:
 
 ```bash
 ls specs | warden batch ios --count 5 --max 5 --port 8091:20 \
@@ -85,11 +93,11 @@ Each job gets the `warden run` variables plus:
 
 `--keychain-acl` makes iOS Keychain items with access control prompt on read, like a phone, and sets `WARDEN_KEYCHAIN_ACL=1` for every job (`--no-keychain-acl` sets `0` even when the preset says `keychainAcl`). `--job-timeout 10m` kills a job that is still running after that long (its device is screenshotted first) and counts it as failed with exit 124, so one hung runner cannot stall the queue.
 
-`--serve` runs in its own process group with the full lease in its env; it is SIGTERMed (then SIGKILLed after 15 s) once the jobs are done. If it exits before `--serve-ready` passes, the batch fails without waiting out the timeout.
+`--serve` runs in its own process group with the full lease in its env. It is SIGTERMed (then SIGKILLed after 15 s) once the jobs are done. If it exits before `--serve-ready` passes, the batch fails without waiting out the timeout.
 
-`--passes N` makes a job pass only after N consecutive green runs on its device; the first red run is that attempt's result (and `--retry` can re-run it).
+`--passes N` makes a job pass only after N consecutive green runs on its device. The first red run is that attempt's result (and `--retry` can re-run it).
 
-A live grid shows every device's current job, elapsed time and pass/fail counts; with `--no-tui` or no terminal it prints plain lines like `[03/30] warden-iphone-17-2 ▶ login` / `✓ login (12.4 s)` / `✗ login exit 1 (9.0 s)` (03/30 = the job's place in start order). Each job's output goes to `logs/<worker>-<seq>-<job>.log`.
+A live grid shows every device's current job, elapsed time and pass/fail counts. With `--no-tui` or no terminal it prints plain lines like `[03/30] warden-iphone-17-2 ▶ login` / `✓ login (12.4 s)` / `✗ login exit 1 (9.0 s)` (03/30 = the job's place in start order). Each job's output goes to `logs/<worker>-<seq>-<job>.log`.
 
 ### Saving a batch as a preset
 
@@ -127,7 +135,7 @@ To queue only the specs a change needs, see [Affected e2e](/docs/e2e/affected).
 
 ### Dev-client suites: `warden e2e` owns Metro
 
-A Release build embeds its JS and needs no bundler. A dev-client build does, and "whatever answers on the port" is not good enough: with several worktrees, that can be another checkout's Metro, and the specs then test the wrong code. Give the suite a `metro` block and warden runs the bundler itself:
+A Release build embeds its JS and needs no bundler. A dev-client build does, and "whatever answers on the port" is not good enough: with several worktrees, that can be another checkout's Metro, and the specs then test the wrong code. Give the suite a `metro` block and warden runs the bundler itself. A leg in the example below is one entry of a suite's `devices` list ([glossary](/docs/getting-started/glossary#leg)). Each leg claims its own devices and runs the selected specs.
 
 ```ts title="warden.config.ts"
 export default defineConfig({
@@ -160,12 +168,12 @@ One command does the whole run: claim the devices of every leg, install the buil
 
 By default (`isolate: "device"`) one `bun test` process runs per device: the selected specs are sharded over the leg's devices round-robin by spec id, so the same specs always land together and a device's specs run in order in one process. That saves bun's start, the preload and the driver connect (150-250 ms) on every spec after a device's first. Under device isolation the batch jobs are named `shard-<k>` (`WARDEN_JOB`, `logs/<worker>-<seq>-shard-<k>.log`). Every spec still gets its own verdict, read from that process's `results.jsonl`, and its own per-test artifact directory.
 
-- **A crash** (the process is killed, or exits without finishing): specs whose tests passed before it keep their pass; the spec that was running and every spec it never reached fail, with the process log.
+- **A crash** (the process is killed, or exits without finishing): specs whose tests passed before it keep their pass. The spec that was running and every spec it never reached fail, with the process log.
 - **Retries** (`retry`, `--retry`) rerun only the specs that did not pass, in a fresh process. A spec's verdict is the one from the last attempt that ran it, and `attempts` in `e2e-report.json` counts the attempts that ran it.
 - **`jobTimeoutMs` is per spec**: a process gets it once for each spec it runs.
 - **Load is split up front**, by spec id, not as devices free up. A suite whose specs differ a lot in length, on several devices, can keep one device busy after the others finish.
 
-`isolate: "spec"` keeps one process per spec and one worker per device: each spec starts from a fresh process and the devices share the specs dynamically, at the cost of the start-up above. A suite with `passes` above 1 defaults to this (a spec's passes are re-runs of that spec); `passes` above 1 with `isolate: "device"` is a config error, and so is `--passes N` on a suite that sets `isolate: "device"`.
+`isolate: "spec"` keeps one process per spec and one worker per device: each spec starts from a fresh process and the devices share the specs dynamically, at the cost of the start-up above. A suite with `passes` above 1 defaults to this (a spec's passes are re-runs of that spec). `passes` above 1 with `isolate: "device"` is a config error, and so is `--passes N` on a suite that sets `isolate: "device"`.
 
 ### Failure screenshots
 
@@ -173,4 +181,10 @@ When a job exits non-zero, warden screenshots its device right away (iOS `simctl
 
 ### Recording a run
 
-`--record <dir>` (iOS) records every simulator with `simctl io recordVideo` from the moment the serve is ready, mirrors the grid into an asciicast (`tui.cast`) and writes a `batch.json` timeline of every job. `scripts/demo/compose.ts` in the warden repo turns that directory into a single tiled video — it's how the landing page demo (`public/demos/e2e/batch.*`) was made.
+`--record <dir>` (iOS) records every simulator with `simctl io recordVideo` from the moment the serve is ready, mirrors the grid into an asciicast (`tui.cast`) and writes a `batch.json` timeline of every job. `scripts/demo/compose.ts` in the warden repo turns that directory into a single tiled video. The landing page demo (`public/demos/e2e/batch.*`) was made this way.
+
+## Next
+
+- [App builds](/docs/sims/app-builds): where the `--app` build comes from.
+- [Run e2e suites](/docs/e2e/suites): the same scheduling for `*.e2e.ts` specs.
+- [Ports](/docs/sims/ports): lease a port without a device.

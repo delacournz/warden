@@ -5,11 +5,22 @@ description: Add end-to-end tests to an existing Expo (React Native) app with wa
 icon: FlaskConical
 ---
 
-warden is an end-to-end testing framework for Expo (React Native) apps, for coding agents. Specs are TypeScript files (`*.e2e.ts`) that drive your app on a real iOS simulator or Android emulator; `warden e2e` leases the devices, installs your app and runs the specs on all of them at once.
+warden is an end-to-end testing framework for Expo (React Native) apps, for coding agents. [Specs](/docs/getting-started/glossary#spec) are TypeScript files (`*.e2e.ts`) that drive your app on a real iOS simulator or Android emulator. `warden e2e` [leases](/docs/getting-started/glossary#lease) the devices, installs your app and runs the specs on all of them at once. Use this page to add it to an app you already have.
+
+**Result:** a first spec that you write, run and gate in CI.
 
 <Callout type="warn">
-`warden e2e` needs an Expo app: the Expo SDK, including a prebuilt or dev-client Expo project. A bare React Native app (only `react-native` in `package.json`) cannot run `warden e2e` today. It can use [`warden dev`](/docs/sims/dev) (Metro and the app on a leased simulator) and [`warden ui`](/docs/sims/ui) (drive the app by hand). An app that is not React Native (SwiftUI, Gradle, Flutter) is set up differently: see [Native apps](/docs/sims/native-apps).
+For a React Native app, `warden e2e` needs an Expo app: the Expo SDK, including a prebuilt or dev-client Expo project. A bare React Native app (only `react-native` in `package.json`) cannot run `warden e2e` today. It can use [`warden dev`](/docs/sims/dev) (Metro and the app on a leased simulator) and [`warden ui`](/docs/sims/ui) (drive the app by hand). An app that is not React Native (SwiftUI, Gradle, Flutter) is set up differently. Its suite installs your own build: see [Native apps](/docs/sims/native-apps).
 </Callout>
+
+## Before you start
+
+| Requirement | What it is for |
+|---|---|
+| warden ([Installation](/docs/getting-started/installation)) | runs the specs. The prompt below installs it if it is missing |
+| An Expo app | `warden e2e` builds and drives it |
+| macOS with Xcode and an iOS runtime | iOS simulators |
+| The Android SDK | Android emulators |
 
 ## Paste this into your coding agent
 
@@ -20,9 +31,9 @@ Works in Claude Code, Codex, Cursor and any agent that can run shell commands.
   label="prompt"
   text={`Add end-to-end tests to this Expo app with warden.
 1. Read package.json. If it has no expo dependency (a bare React Native app), stop here and tell me: warden e2e needs an Expo app, and a bare React Native app can use warden dev and warden ui today (https://warden.co.nz/docs/sims/dev). Do not continue.
-2. If warden is missing: install it with bunx @delacour/warden install if bun is installed (check with command -v bun), otherwise npx @delacour/warden install. Show me the diff before you approve it. If warden is not found afterwards, add ~/.local/bin to PATH. Then run warden doctor and fix what it reports.
+2. If warden is missing: install it with bunx @delacour/warden install if bun is installed (check with command -v bun), otherwise npx @delacour/warden install. Add --dry-run first and show me the diff. Only after I approve it, run it again with --yes and without --dry-run: without --yes a non-interactive install skips the settings, hook and shell file edits. If warden is not found afterwards, add ~/.local/bin to PATH. Then run warden doctor and fix what it reports.
 3. Run warden skill show and read it, including the specs and suites references. Follow its rules.
-4. Run warden init (add --bundle-id <id> if the app has none) and install every package it names.
+4. Run warden init (add --bundle-id <id> if app.json has none) and install every package it names.
 5. Add @delacour/warden-e2e as a dev dependency, at the version warden --version prints.
 6. Pick the app's main user flow. Add testID and accessible to every element the flow touches.
 7. Write e2e/<flow>.e2e.ts with test and expect from @delacour/warden-e2e: open the app, act with screen.getByTestId(...), assert with expect(...).toBeVisible().
@@ -33,8 +44,6 @@ Report the spec you wrote, the testIDs you added and the result.`}
 />
 
 ## Or do it by hand
-
-You need warden installed ([Installation](/docs/getting-started/installation)), and an Expo app on macOS with Xcode and an iOS runtime (Android needs the Android SDK).
 
 <Steps>
 <Step>
@@ -54,13 +63,13 @@ warden doctor
 warden init --bundle-id com.example.app
 ```
 
-`--bundle-id` is only needed when the app has none. `init` writes `warden.config.ts` and `e2e/smoke.e2e.ts` and prints install commands for anything missing, such as `expo-dev-client`. Existing files are kept.
+`init` reads ids from `app.json` only. Pass `--bundle-id` when `app.json` has none, including when your ids live in `app.config.ts`. `init` writes `warden.config.ts` and `e2e/smoke.e2e.ts` and prints install commands for anything missing, such as `expo-dev-client`. Existing files are kept.
 </Step>
 <Step>
 ### Add the spec package
 
 ```bash
-bun add -d @delacour/warden-e2e@<warden version>
+bun add -d @delacour/warden-e2e@<version>
 ```
 
 Use the version `warden --version` prints: the spec preload refuses any other.
@@ -128,7 +137,7 @@ warden e2e my-app              # the suite's own count
 warden e2e my-app --count 3    # three simulators
 ```
 
-The first run of a native fingerprint builds the app (minutes); later runs reuse the cache. When a spec fails, read `screen-at-failure.txt` in the batch dir first: a query that found nothing is an element that is missing or not `accessible`. See [Debugging](/docs/e2e/debugging).
+The first run of a native fingerprint builds the app (minutes). Later runs reuse the cache. When a spec fails, read `screen-at-failure.txt` in the batch dir first: a query that found nothing is an element that is missing or not `accessible`. See [Debugging](/docs/e2e/debugging).
 </Step>
 <Step>
 ### Run it in CI
@@ -136,15 +145,21 @@ The first run of a native fingerprint builds the app (minutes); later runs reuse
 ```yaml title=".github/workflows/e2e.yml"
 jobs:
   e2e:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: oven-sh/setup-bun@v2
       - run: bun install
+      - id: warden
+        run: echo "version=v$(node -p "require('./node_modules/@delacour/warden-e2e/package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: delacournz/warden/.github/actions/install-warden@main
+        with:
+          version: ${{ steps.warden.outputs.version }}
       - run: warden e2e my-app --base origin/main --count 2 --report e2e-report.json
 ```
+
+The `warden` step installs the release that matches your `@delacour/warden-e2e`. The spec preload refuses any other.
 
 `--base` runs only the specs a change can break ([Affected](/docs/e2e/affected)). More: [CI](/docs/e2e/ci).
 </Step>

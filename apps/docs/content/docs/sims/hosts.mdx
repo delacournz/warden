@@ -5,13 +5,15 @@ description: Use the simulators and emulators of a Mac you can reach over ssh. C
 icon: Server
 ---
 
-A **host** is another machine running its own warden. It keeps its own lease store, sims, golden images and driver helper, so everything warden does locally works there too. There are three kinds:
+A **[host](/docs/getting-started/glossary#host)** is another machine running its own warden. It keeps its own lease store, sims, golden images and driver helper, so everything warden does locally works there too. [Which remote option](/docs/sims/remote-options) compares the kinds of host with hosted devices. There are three kinds:
 
 - **An ssh host**, this page. You add a Mac you can already reach over ssh: a Mac mini on your desk, one on Tailscale, an EC2 Mac, a CI runner. No warden account is needed.
 - **An [organization runner](/docs/sims/runners).** A Mac, Linux or Windows machine your organization shares, with no ssh keys and no inbound port.
-- **A [Warden Mac](/docs/sims/remote#warden-macs).** A hosted Mac warden starts for your organization when no runner of its own can take an iOS claim.
+- **A [Warden Mac](/docs/sims/warden-macs).** A hosted Mac your organization shares. An owner or admin adds it once, and warden starts it when a claim needs it.
 
 Once a device is claimed, all three work the same way: [claim](#claim-a-device-on-a-host), [drive and view](#drive-and-view-the-device), and [run warden commands](#run-warden-commands-on-a-host) there. `warden claim --host <name>` takes any of their names.
+
+**Result:** you can claim and drive a device on another machine from your own.
 
 ## Add a host over ssh
 
@@ -62,7 +64,7 @@ The host's lease is short (90 s by default; set `WARDEN_REMOTE_TTL` on the lapto
 
 A claim that can't reach the host is tried three times with the same idempotency key, so a claim that landed before the link dropped is returned rather than made twice.
 
-An iOS claim returns once the simulator answers. A simulator that a slow host has just booted can take a few minutes before it answers anything, and an app launched in that time may not stay up. So `warden claim --host`, `warden dev --host` and `warden e2e --host` read the screen once through the host's driver and keep trying for up to 4 minutes, saying so while they wait (`<host>: <device>: not answering yet …`, then `ready after 68 s`). If the device still hasn't answered, the claim succeeds with a warning that the first app launch may not stay up. A driver the host refuses outright (five quick refusals in a row) ends the wait early with the same kind of warning. Set `WARDEN_HOST_WARM=0` to skip the wait; `warden e2e --host --no-warm` and a suite's `warmDrivers: false` skip it for that run. Ctrl-C during the claim or the wait releases the device on the host and exits 130.
+An iOS claim returns once the simulator answers. A simulator that a slow host has just booted can take a few minutes before it answers anything, and an app launched in that time may not stay up. So `warden claim --host`, `warden dev --host` and `warden e2e --host` read the screen once through the host's driver and keep trying for up to 4 minutes, saying so while they wait (`<host>: <device>: not answering yet …`, then `ready after 68 s`). If the device still hasn't answered, the claim succeeds with a warning that the first app launch may not stay up. A driver the host refuses outright (five quick refusals in a row) ends the wait early with the same kind of warning. Set `WARDEN_HOST_WARM=0` to skip the wait. `warden e2e --host --no-warm` and a suite's `warmDrivers: false` skip it for that run. Ctrl-C during the claim or the wait releases the device on the host and exits 130.
 
 A lease on a host can also end without a release. `warden events` records it as `host_lost`, and a `warden run` or `warden dev` holding it stops with `LEASE_LOST`:
 
@@ -70,7 +72,7 @@ A lease on a host can also end without a release. `warden events` records it as 
 |---|---|
 | `unreachable` | three renewals in a row couldn't reach the host |
 | `remote_gone` | the host no longer holds the lease |
-| `host_expired` | a hosted Mac's session reached its end; `warden heartbeat` warns 10 minutes before |
+| `host_expired` | a Warden Mac that is being stopped reached its deadline. `warden heartbeat` warns 10 minutes before |
 
 ## Drive and view the device
 
@@ -92,13 +94,13 @@ warden view --watch    # read-only
 warden view --browser  # the screenshot page in a browser tab instead
 ```
 
-The host streams the device over WebRTC at about 60 fps, straight to the viewer window; only the connection setup goes over ssh or the relay. Click to tap, drag to swipe, type on the keyboard; the bar under the screen has open URL, screenshot, home, shake, rotate, location and the watch/drive toggle, while the device name, status and window controls stay at the top. Hover the status in the title bar to see the frame rate, round trip and the path the video takes (`P2P lan`, `P2P tailnet`, `P2P srflx` or `TURN`); nothing covers the picture. Screenshot saves the device's screen at full resolution, named after the device and the time, and the picture keeps the device's shape at any window size. It works the same for a device on your own Mac. Up to 5 viewers can watch and drive the same device at once, for example you on your laptop and someone at the Mac through the Warden dashboard; each gets its own stream, and a 6th is told the device is full. If one of them shuts the device down or releases it, the other views end too.
+The host streams the device over WebRTC at about 60 fps, straight to the viewer window. Only the connection setup goes over ssh or the relay. Click to tap, drag to swipe, type on the keyboard. The bar under the screen has open URL, screenshot, home, shake, rotate, location and the watch/drive toggle, while the device name, status and window controls stay at the top. Hover the status in the title bar to see the frame rate, round trip and the path the video takes (`P2P lan`, `P2P tailnet`, `P2P srflx` or `TURN`). Nothing covers the picture. Screenshot saves the device's screen at full resolution, named after the device and the time, and the picture keeps the device's shape at any window size. It works the same for a device on your own Mac. Up to 5 viewers can watch and drive the same device at once, for example you on your laptop and someone at the Mac through the Warden dashboard. Each gets its own stream, and a 6th is told the device is full. If one of them shuts the device down or releases it, the other views end too.
 
 Closing the window asks what to do with the device, the same for one on your Mac, on a runner or hosted. **Keep running** leaves the device and its lease in the background: `warden view` opens it again, and the lease ends on its own when nothing keeps it alive. **Shut down device** stops the device and releases the lease, even one another session holds. A simulator warden created is deleted once it is shut down, with its installed apps and logins, and the window warns you first. A device warden may not stop (one that was already running when it was leased) stays on: the window says why before you choose and offers **Release device** instead, which only releases the lease.
 
 Ctrl-C doesn't ask, and neither does the screenshot page. It stops viewing and releases your host lease, on the host and on the laptop, and shuts the device down on the host, just as `warden release` does for a host's device: only a device warden created or that your claim booted, never one someone else booted. Pass `--no-shutdown` to release the lease but leave the device running, warm for the next claim. If the shutdown fails, the view says so, and the lease is still released. Pass `--keep` to keep both the lease and the device, for example when an agent opens the view for you and will keep using the device afterwards. If the host can't be reached at that moment, the lease is released on the laptop and ends on the host within its remote TTL (90 s without a heartbeat). A viewer that crashes keeps the lease, and so does a view closed because another `warden view` opened the same device. Another terminal's lease viewed by id is kept. A lease on your own Mac is kept too, unless you pass `--release`: then Ctrl-C releases it and leaves the device running (what the [Warden dashboard](/docs/reference/cli#warden-desktop) does for sessions it starts).
 
-`--ice auto` (the default) also asks Cloudflare's public STUN server for your public address, so two machines on different networks can find each other, and while you are signed in it adds warden cloud's TURN servers as a fallback path; `--ice lan` makes no outside request. A runner set to Tailscale only always streams over your tailnet, with no outside request, and refuses `--ice turn`. You can also bring your own TURN server with `WARDEN_STREAM_ICE_SERVERS`.
+`--ice auto` (the default) also asks Cloudflare's public STUN server for your public address, so two machines on different networks can find each other, and while you are signed in it adds warden cloud's TURN servers as a fallback path. `--ice lan` makes no outside request. A runner set to Tailscale only always streams over your tailnet, with no outside request, and refuses `--ice turn`. You can also bring your own TURN server with `WARDEN_STREAM_ICE_SERVERS`.
 
 If no direct path connects within 5 seconds (15 seconds on a viewer's first launch after its download), there is no viewer for your OS, or the host is a Linux or Windows machine, `warden view` says why, exits 1 and keeps the lease. It never opens a browser by itself. Run `warden view --browser` for the screenshot page: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
 
@@ -148,7 +150,7 @@ Metro and the project stay on your laptop. `warden dev --host` claims a device o
 
 A runner has no ssh, so its own warden carries Metro's connections through the relay (or straight over your tailnet), the way it carries commands. Nothing is opened to the internet: the port answers on the runner's loopback only, and the runner can reach nothing on your machine but that Metro. The runner needs a warden that can do this; an older one is refused before a device is claimed, with how to update it. If the relay restarts or your network drops, the session ends and releases the device: run the command again.
 
-`warden dev logs` and the MCP `dev_sessions` / `metro_logs` tools find the session, under the host device's udid. If the same id is also in use on your Mac (two `emulator-5554`), `--udid` picks the session on your Mac; pass the host session's lease id to read the host's. Metro's output is recorded when you pass `--json` or run without a terminal; at a terminal Metro keeps it, so Expo's key commands work and `dev logs` answers `metro_log_unavailable`. `warden dev status`, `enable`, `disable` and `restart-metro` work on sessions on this Mac only. A `--host` session has no devtools broker, so the MCP `app_*`, `logpoint_*` and `profile_*` tools say so.
+`warden dev logs` and the MCP `dev_sessions` / `metro_logs` tools find the session, under the host device's udid. If the same id is also in use on your Mac (two `emulator-5554`), `--udid` picks the session on your Mac. Pass the host session's lease id to read the host's. Metro's output is recorded when you pass `--json` or run without a terminal. At a terminal Metro keeps it, so Expo's key commands work and `dev logs` answers `metro_log_unavailable`. `warden dev status`, `enable`, `disable` and `restart-metro` work on sessions on this Mac only. A `--host` session has no devtools broker, so the MCP `app_*`, `logpoint_*` and `profile_*` tools say so.
 
 Output is plain (no dashboard). Ctrl-C stops Metro, closes the tunnel and releases the device here and on the host, also while the session is still coming up. `--udid`, `--lease`, `--install-mode`, `--hud` and `--devtools` don't apply to a host run yet.
 
@@ -162,7 +164,7 @@ warden host fetch mac perf <session id>
 warden perf report <session id>
 ```
 
-`warden --host <name> <command>` (or `warden host run <name> -- <command>`) runs a command with the host's warden and shows its output here: `perf`, `golden ls` / `ensure`, `builds ls`, `capacity` and `queue`. Perf acts only on a device you hold there; with one device on that host you don't need `--lease`. `warden host fetch` copies a perf session you started back into your own perf directory, so `warden perf report`, `query` and `diff` read it as if it ran here. Fetch before you release the device.
+`warden --host <name> <command>` (or `warden host run <name> -- <command>`) runs a command with the host's warden and shows its output here: `perf`, `golden ls` / `ensure`, `builds ls`, `capacity` and `queue`. Perf acts only on a device you hold there. With one device on that host you don't need `--lease`. `warden host fetch` copies a perf session you started back into your own perf directory, so `warden perf report`, `query` and `diff` read it as if it ran here. Fetch before you release the device.
 
 Specs don't run this way, because they would run code on the host.
 
@@ -187,7 +189,7 @@ Manage grants on the host itself: `warden host grants`, `warden host revoke --ke
 - Key auth only, `BatchMode=yes`, never agent or X11 forwarding.
 - A granted key can't open any `ssh -L` (its one allowed target, `192.0.2.1:9`, is a reserved documentation address), so ssh itself gives it no path to the host's adb server, other leases' Metro or the host's network (an app it installs is another matter: [what access to a host is worth](#what-access-to-a-host-is-worth)). Its `ssh -R` listens only on the host's loopback, and only on ports 8091-8122, the ones a host leases for `warden dev --host`. A bare React Native app on an Android emulator dials port 8081 only: on the host, `warden host grant --key <key> --bare-android` adds that port to the key's line, and later grants of the same key keep it. A grant written by an older warden lets the key listen on any loopback port until `warden host setup` (or `warden host grant`) runs again.
 - `authorized_keys` can't limit a remote Unix-socket forward. Add `AllowStreamLocalForwarding no` to the host's `/etc/ssh/sshd_config`. The sshd `warden host attach` runs already sets it. `warden host doctor <name>` reads the host's sshd configuration and warns (`ssh-forwarding`) while the setting is anything but `no` or `local`.
-- The host key is pinned per host (`~/.warden/hosts/<name>.known_hosts`); a changed key fails with `HOST_AUTH` instead of being accepted.
+- The host key is pinned per host (`~/.warden/hosts/<name>.known_hosts`). A changed key fails with `HOST_AUTH` instead of being accepted.
 - No warden-api or cloud token ever goes to the host.
 - `warden host setup` never uses sudo.
 
@@ -195,7 +197,7 @@ Manage grants on the host itself: `warden host grants`, `warden host revoke --ke
 
 | Code | Exit | Fix |
 |---|---|---|
-| `HOST_UNREACHABLE` | 12 | `warden host doctor <name>`; check the network, Remote Login, the proxy or jump host |
+| `HOST_UNREACHABLE` | 12 | `warden host doctor <name>`. Check the network, Remote Login, the proxy or jump host |
 | `HOST_AUTH` | 13 | run `warden host setup <name>` again, or re-pin a changed host key with `host add --host-key` |
 | `HOST_VERSION_SKEW` | 14 | `warden host setup <name>` installs this version. Only for hosts over ssh: an organization runner [updates itself](/docs/sims/runners#updates) |
 | `HOST_UNKNOWN` | 15 | `warden host ls` |
@@ -209,3 +211,9 @@ A Linux machine can be a runner for Android emulators. The setup is in [Runners]
 ## A Windows machine
 
 A Windows PC runs warden inside WSL2, as a runner for Android emulators. The setup, with the task that keeps the distro running, is in [Runners](/docs/sims/runners#a-windows-machine).
+
+## Next
+
+- [Runners](/docs/sims/runners)
+- [Warden Macs](/docs/sims/warden-macs)
+- [Which remote option](/docs/sims/remote-options)

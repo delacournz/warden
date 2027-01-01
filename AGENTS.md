@@ -7,6 +7,6 @@ Bun + Turborepo TS monorepo: the `warden` CLI leases iOS sims, Android emulators
 - TDD: failing colocated `*.test.ts` first, then `bun test <path>`.
 - A test or `tsc` that reads outside its workspace declares it in `turbo.jsonc` (`$TURBO_ROOT$/…` input), else turbo replays a stale green.
 - Telemetry sends names only (never values, positionals, ids, paths, URLs). A new property changes `apps/cli/src/telemetry/properties.ts`, the CLI reference and `apps/docs/src/lib/privacy.ts` together.
-- A user-visible CLI or spec-API change (command, flag, default, error code, env var, config key, `@delacour/warden-e2e` API, MCP tool) updates `skills/warden/` in the same change: it is how agents learn the CLI.
+- A user-visible CLI or spec-API change (command, flag, default, error code, env var, config key, `@delacour/warden-e2e` API, MCP tool) updates `skills/warden/` and the docs site (`apps/docs/content/docs`, rules in `apps/docs/AGENTS.md`) in the same change: the skill is how agents learn the CLI, the site is how people do.
 - A change that ships (`apps/cli`, `packages/{core,e2e,perf,types,warden-api}`, `skills/warden`) adds `.changeset/<slug>.md` naming only `"@delacour/warden": patch|minor|major` (minor = new command/flag/API or changed default; major = removed/renamed or a passing spec now fails). User-facing bullets, present tense. `bun run changeset:check` verifies.
 - PRs target `develop`. After opening one and after every push to it: `bun run signoff`. A red check is work to fix, never to skip.

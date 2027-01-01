@@ -5,7 +5,7 @@ icon: Languages
 simulatorOnly: true
 ---
 
-`device.locale` and `device.timezone` change what the app formats dates, numbers and strings with. Both take `null` to put the setting back, and both are undone when the test ends.
+`device.locale` and `device.timezone` change what the app formats dates, numbers and strings with. Use them to test translations, date formats and day boundaries. Both take `null` to put the setting back, and both are undone when the test ends.
 
 ```ts
 await device.locale("fr-FR");
@@ -18,7 +18,7 @@ await app.open(); // iOS: the next launch picks both up
 | `locale(tag \| null, { bundleId? })` | a BCP 47 tag (`"fr-FR"`) for the app |
 | `timezone(tz \| null)` | an IANA name (`"Asia/Tokyo"`) |
 
-On iOS, set both before `app.open()`, or relaunch the app. Android changes them live; the per-app locale needs Android 13+ ([per platform](/docs/sims/conditions/locale#per-platform)).
+On iOS, set both before `app.open()`, or relaunch the app. Android changes them live. The per-app locale needs Android 13+ ([per platform](/docs/sims/conditions/locale#per-platform)).
 
 ## In a suite
 
@@ -27,3 +27,8 @@ conditions: { locale: "fr-FR", timezone: "Asia/Tokyo" },
 ```
 
 By hand with `warden ui locale` and `warden ui timezone`: [Locale and timezone on a simulator](/docs/sims/conditions/locale).
+
+## Next
+
+- [Device conditions](/docs/e2e/conditions): every condition a spec can set.
+- [Locale and timezone on a simulator](/docs/sims/conditions/locale): per-platform behaviour and `warden ui`.

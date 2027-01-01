@@ -1,6 +1,6 @@
 ---
 title: Capacity & queue
-description: How warden sizes the host, queues boots by priority and frees idle devices.
+description: Capacity limits are off in this version. How warden sizes the host and queues boots when they are on.
 icon: Gauge
 ---
 
@@ -10,11 +10,13 @@ Capacity limits are turned off in this version of warden, for every claim: local
 
 warden puts no limit on how many sims and emulators boot: a claim boots what it asks for, even on a host with little RAM or CPU, and nothing queues on host specs. A runner's own [device cap and other limits](/docs/sims/runners#limits) still apply. `warden capacity` and `warden queue` keep printing the numbers and say that limits are not enforced.
 
-The rest of this page describes how the limits work when they are on: warden decides how many devices may run at once from the host's RAM and CPU, and a claim that needs a new boot while the host is full joins a priority queue and boots when a slot frees.
+The rest of this page describes how the limits work when they are on. warden then decides how many devices may run at once from the host's RAM and CPU. A claim that needs a new boot while the host is full joins a priority queue and boots when a slot frees.
 
-A `--max` you pass (or set in config) caps a profile's pool whether limits are on or off. Without it the pool is uncapped; with limits on it defaults to cores / 4 and grows to what the budget has room for.
+A `--max` you pass (or set in config) caps a profile's pool whether limits are on or off. Without it the pool is uncapped. With limits on, it defaults to cores / 4 (at least 1, at most 4, or `--count` if that is larger) and grows to what the budget has room for.
 
 ## Cost model
+
+This section applies with limits on.
 
 Weighted units, not a flat count: an Android emulator costs about twice an iOS sim.
 
@@ -25,9 +27,9 @@ iOS sim    = 4 GB, 1 cpu unit      (slim iOS sim: 1.75 GB)
 Android    = 4 GB, 2 cpu units
 ```
 
-A slim iOS sim (the default for warden-created ones) counts at the slim figure, 1792 MB; `cost.ios.slimMemMb` overrides it, and `warden sim measure` shows what a sim really uses.
+A slim iOS sim (the default for warden-created ones) counts at the slim figure, 1792 MB. `cost.ios.slimMemMb` overrides it, and `warden sim measure` shows what a sim really uses.
 
-A boot fits when summed memory and cpu of everything booted, plus the request, stay inside both budgets (and under `capacity.max` if set). On macOS `perfCores` is the performance cluster (`hw.perflevel0.physicalcpu`); elsewhere all cores.
+A boot fits when summed memory and cpu of everything booted, plus the request, stay inside both budgets (and under `capacity.max` if set). On macOS `perfCores` is the performance cluster (`hw.perflevel0.physicalcpu`). Elsewhere all cores.
 
 | Host | Budget | iOS sims | Android emulators |
 |---|---|---|---|
@@ -35,7 +37,7 @@ A boot fits when summed memory and cpu of everything booted, plus the request, s
 | 48 GB, 10 performance cores | 36 GB, 6 cpu | 6 | 3 |
 | 128 GB, 16 cores | 96 GB, 9.6 cpu | 9 | 4 |
 
-Mixed loads share the budget: on the 48 GB host, 4 iOS + 1 Android fills it. CPU usually binds before memory; `warden capacity` says which.
+Mixed loads share the budget: on the 48 GB host, 4 iOS + 1 Android fills it. CPU usually binds before memory. `warden capacity` says which.
 
 - **CI has no headroom.** With `CI=true` / `1` or `GITHUB_ACTIONS=true` the headroom defaults to 0 (a 7 GB runner would otherwise budget 0 MB and the claim would queue forever). `WARDEN_CAPACITY_HEADROOM_GB` overrides it.
 - **Foreign devices count, never get touched.** Every booted device on the host (warden's and not) uses budget. Foreign ones are never shut down, erased or installed on.
@@ -45,17 +47,17 @@ Mixed loads share the budget: on the 48 GB host, 4 iOS + 1 Android fills it. CPU
 
 ## Queue
 
-A claim that cannot fit (or is not first in line) writes a row in warden's store and waits; progress goes to stderr:
+With limits on, a claim that cannot fit (or is not first in line) writes a row in warden's store and waits. Progress goes to stderr:
 
 ```
-queued #2 of 4 (high) — no room, cpu binds: need 7.0 of 6.0 cpu (units); using 6.0/6.0 cpu units, 12288/36864 MB
+queued #2 of 4 (high) — no room, cpu binds: need 7.0 of 6.0 cpu (units); using 6.0/6.0 cpu units, 12288/36864 MB [cpu-budget]
 ```
 
 - **Order:** effective priority (high first), then arrival time. Only the head may take slots.
-- **Priority:** `interactive` 30, `high` 20, `normal` 10, `low` 0, or any integer.
+- **Priority:** `interactive` 30, `high` 20, `normal` 10, `low` 0, or any non-negative integer.
 - **Aging:** a waiting row climbs one priority level (+10) per 10 min, so a `low` claim overtakes a fresh `high` one after 20 min, inside the default 30 min wait.
-- **Backfill:** a claim that needs no slot (pure reuse of a booted device) goes ahead of the queue; it never takes slots the head waits for.
-- **Eviction:** when the head waits and idle, unleased, booted warden devices exist (not golden, not quarantined, not planned for this claim), warden shuts down the least recently used ones until the head fits. Devices with a live lease are never evicted.
+- **Backfill:** a claim that needs no slot (pure reuse of a booted device) goes ahead of the queue. It never takes slots the head waits for.
+- **Eviction:** when the head waits and idle, unleased, booted warden devices exist (not a [golden image](/docs/getting-started/glossary#golden-image), the settled simulator new ones are cloned from, also called a golden simulator; not quarantined; not planned for this claim), warden shuts down the least recently used ones until the head fits. Devices with a live lease are never evicted.
 - **Dead rows:** a row whose process died is reclaimed like a stale lease.
 - **Timeout:** the default `--wait` is `30m`. After it the claim fails with `timed out in the boot queue at #N of M: <reason>`. `--no-wait` fails right away when nothing fits.
 
@@ -67,13 +69,13 @@ Default priorities by caller:
 | `warden claim`, `warden run` | `normal` |
 | `warden batch`, `warden e2e` | `low` |
 
-`warden e2e` batch workers are elastic: the suite starts with the devices that fit and adds workers as slots free up, instead of waiting for all of them.
+With limits on, `warden e2e` batch workers are elastic: the suite starts with the devices that fit and adds workers as slots free up, instead of waiting for all of them.
 
 ## Commands
 
 ```bash
 warden capacity [--json]   # budget, usage, per-device cost, what binds, memory pressure
-warden queue [--json]      # claims waiting on a runner's limits: position, effective priority, age, owner
+warden queue [--json]      # claims waiting on a runner's limits: position, priority, reason, age, owner (a local claim does not queue while limits are off)
 ```
 
 ## Flags and overrides
@@ -89,4 +91,10 @@ warden queue [--json]      # claims waiting on a runner's limits: position, effe
 
 With limits on, `warden claim --host`, `run --host`, `batch --host` and `e2e --host` queue on the [host's](/docs/sims/hosts) own boot queue at the same priority as here. `warden --host <name> capacity` and `queue` show that host's budget and waiting claims. A physical phone costs no capacity and never queues for it.
 
-`--max` caps how many devices of one profile warden creates; with limits on it does not raise the capacity budget, so passing it never jumps the queue. `WARDEN_CAPACITY_MAX`, `WARDEN_CAPACITY_HEADROOM_GB` and `--priority` only matter with limits on. `--wait` also covers waiting for a leased-out device or a runner's cap.
+`--max` caps how many devices of one profile warden creates. With limits on it does not raise the capacity budget, so passing it never jumps the queue. `WARDEN_CAPACITY_MAX`, `WARDEN_CAPACITY_HEADROOM_GB` and `--priority` only matter with limits on. `--wait` also covers waiting for a leased-out device or a runner's cap.
+
+## Next
+
+- [Leases](/docs/sims/leases): what holds a device and when it is freed.
+- [Runners](/docs/sims/runners#limits): the limits that still apply on a shared machine.
+- [CLI reference](/docs/reference/cli): every flag of `claim`, `capacity` and `queue`.

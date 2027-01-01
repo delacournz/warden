@@ -1,0 +1,7 @@
+{
+	"title": "Troubleshooting",
+	"description": "Find the message warden printed, its cause and the fix",
+	"icon": "LifeBuoy",
+	"root": true,
+	"pages": ["index", "install", "claims", "driving", "devices", "view", "e2e", "hosts"]
+}

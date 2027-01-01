@@ -106,9 +106,9 @@ describe("docs tabs", () => {
 		.map((file) => ({ file: file.slice(CONTENT.length + 1), meta: JSON.parse(readFileSync(file, "utf-8")) }))
 		.filter(({ meta }) => meta.root === true);
 
-	test("the five top tabs exist, in order, each with a landing page", () => {
+	test("the six top tabs exist, in order, each with a landing page", () => {
 		const root = JSON.parse(readFileSync(join(CONTENT, "meta.json"), "utf-8"));
-		expect(root.pages).toEqual(["getting-started", "sims", "e2e", "reference", "releases"]);
+		expect(root.pages).toEqual(["getting-started", "sims", "e2e", "reference", "troubleshooting", "releases"]);
 		expect(tabs.map(({ file }) => file.split("/")[0]).sort()).toEqual([...root.pages].sort());
 	});
 

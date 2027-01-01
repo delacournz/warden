@@ -1,10 +1,12 @@
 ---
 title: App builds
-description: Install the native build matching your Expo fingerprint — from the device, cache, EAS or a local build.
+description: Install the native build matching your Expo fingerprint, from the device, cache, EAS or a local build.
 icon: Package
 ---
 
-warden installs the native build that matches your Expo fingerprint on a device, taken from the device, the shared cache, EAS or a local build, whichever is first; use it to skip a native rebuild.
+warden installs the native build that matches your Expo fingerprint on a device. Use it to skip a native rebuild. The build comes from the device, the shared cache, EAS or a local build, whichever has it first.
+
+**Result:** your leased device has the build for this checkout installed.
 
 ```bash
 warden app fingerprint ios
@@ -12,9 +14,17 @@ warden app ensure ios --udid <udid> --json
 # { "appPath": "…", "hash": "…", "source": "installed" | "cache" | "eas" | "build", "installed": true }
 ```
 
+## Before you start
+
+| Requirement | What it is for |
+|---|---|
+| An Expo or React Native project | the [project detection](#project-detection) that finds the app and its fingerprint |
+| A leased simulator or emulator | where the build is installed |
+| Xcode (iOS) or the Android SDK | a local build on a cache miss |
+
 ## Worktrees: `warden dev`
 
-`expo run:ios` rebuilds natively in every worktree; warden caches the built app by native fingerprint, shared by every worktree of the repo. `warden dev` claims a sim, installs the cached build, starts Metro and opens the dev client: same fingerprint as any earlier build means no prebuild, no Xcode, seconds to a running app; a native change means one local build, cached for every other worktree. Two worktrees missing the same hash at once share one build (build lock). See [Dev client per worktree](/docs/sims/dev).
+`expo run:ios` rebuilds natively in every worktree. warden caches the built app by native fingerprint, shared by every worktree of the repo. `warden dev` claims a sim, installs the cached build, starts Metro and opens the dev client: same fingerprint as any earlier build means no prebuild, no Xcode, seconds to a running app. A native change means one local build, cached for every other worktree. Two worktrees missing the same hash at once share one build (build lock). See [Dev client per worktree](/docs/sims/dev).
 
 ### Variants: a dev client next to an e2e build
 
@@ -30,7 +40,7 @@ projects: [{
 }]
 ```
 
-`warden dev` picks `dev` when it exists; `warden app ensure --variant <name>`, `run|batch --app --variant <name>` and `e2e.<suite>.app: { variant }` pick one explicitly. A variant's keys replace the project's own wholesale. The example app's `bench` variant is the EAS-aware one: it names the `bench` profile and workflow, and the benchmark's `bench app build --eas` uses it. A native-only Release key is salted, so Debug and Release builds of one fingerprint never share a cache entry or an install record (EAS is still looked up by the plain native hash). EAS is on for any project directory with an `eas.json`; set `eas: false` on a project or variant to never consult eas-cli.
+`warden dev` picks `dev` when it exists. `warden app ensure --variant <name>`, `run|batch --app --variant <name>` and `e2e.<suite>.app: { variant }` pick one explicitly. A variant's keys replace the project's own wholesale. The example app's `bench` variant is the EAS-aware one: it names the `bench` profile and workflow, and the benchmark's `bench app build --eas` uses it. A native-only Release key is salted, so Debug and Release builds of one fingerprint never share a cache entry or an install record (EAS is still looked up by the plain native hash). EAS is on for any project directory with an `eas.json`. Set `eas: false` on a project or variant to never consult eas-cli.
 
 ### Faster misses: shared compiler caches
 
@@ -54,22 +64,24 @@ React Native 0.81 added a precompiled iOS core (`RCT_USE_PREBUILT_RNCORE=1`, `RC
 | 0.81 – 0.83 | opt-in upstream: warden sets both vars (the default build command runs `pod install` when the Pods sandbox is stale or missing, so they take effect) |
 | ≥ 0.84 | on by default upstream (Expo SDK 54+ templates also default it): no-op, nothing set, key unchanged |
 
-Warden never overrides a var you already set, and skips the injection when the project builds React Native from source (`ios.buildReactNativeFromSource: true` via `expo-build-properties`, read from `ios/Podfile.properties.json` or `app.json`). Opt out with `build.prebuiltReactNative: false` or `WARDEN_PREBUILT_RN=0`. Prebuilt output differs from a from-source build, so the cache / install key is salted (`react-native:prebuilt`) while the env is in effect; builds of the same fingerprint never mix. The precompiled core is incompatible with `use_frameworks!`, and you can't step into React Native internals.
+Warden never overrides a var you already set, and skips the injection when the project builds React Native from source (`ios.buildReactNativeFromSource: true` via `expo-build-properties`, read from `ios/Podfile.properties.json` or `app.json`). Opt out with `build.prebuiltReactNative: false` or `WARDEN_PREBUILT_RN=0`. Prebuilt output differs from a from-source build, so the cache / install key is salted (`react-native:prebuilt`) while the env is in effect. Builds of the same fingerprint never mix. The precompiled core is incompatible with `use_frameworks!`, and you can't step into React Native internals.
 
 Why not share DerivedData? Its build database and dependency files hold absolute paths, so another checkout looks entirely changed and rebuilds anyway, and two concurrent builds in one DerivedData corrupt or block each other.
 
 ## Resolution order
 
 <Steps>
-<Step>**Installed** — the device already has this fingerprint hash.</Step>
-<Step>**Cache** — `~/.warden/builds/<projectKey>/<platform>/<hash>`, then legacy caches. All worktrees of a repo share one cache.</Step>
-<Step>**EAS** — `build:list --fingerprint-hash`, then download. Waits for builds already in flight; triggers the workflow only if `eas.trigger` is set.</Step>
-<Step>**Local build** — verified against the fingerprint. Debug by default; set `build.configuration: "Release"` to build and find a Release simulator build (the JS bundle is embedded, so no Metro is needed at test time). The artifact is the `.app` / `.apk` the build wrote; when Gradle or Xcode was up to date and rewrote nothing, it is this project's existing one (`android/app/build/outputs`, `ios/build`, or the DerivedData dir whose workspace is `<root>/ios`). Two unchanged candidates (e.g. two Release flavors) are refused rather than guessed: delete the stale one. A git-ignored (CNG) `ios/` / `android/` that was prebuilt for another native fingerprint, or one warden has no record of, is removed first so the build command prebuilds it again (and runs `pod install`): an old native dir would otherwise build without the new native modules. A committed native dir and a custom `build` command that runs neither `expo prebuild` nor `expo run:*` are left alone.</Step>
+<Step>**Installed:** the device already has this fingerprint hash.</Step>
+<Step>**Cache:** `~/.warden/builds/<projectKey>/<platform>/<hash>`, then legacy caches. All worktrees of a repo share one cache.</Step>
+<Step>**EAS:** `build:list --fingerprint-hash`, then download. Waits for builds already in flight. Triggers the workflow only if `eas.trigger` is set.</Step>
+<Step>**Local build:** verified against the fingerprint. Debug by default. Set `build.configuration: "Release"` to build and find a Release simulator build (the JS bundle is embedded, so no Metro is needed at test time). The artifact is the `.app` / `.apk` the build wrote. When Gradle or Xcode was up to date and rewrote nothing, it is this project's existing one (`android/app/build/outputs`, `ios/build`, or the DerivedData dir whose workspace is `<root>/ios`). Two unchanged candidates (e.g. two Release flavors) are refused rather than guessed: delete the stale one. A git-ignored (CNG) `ios/` / `android/` that was prebuilt for another native fingerprint, or one warden has no record of, is removed first so the build command prebuilds it again (and runs `pod install`): an old native dir would otherwise build without the new native modules. A committed native dir and a custom `build` command that runs neither `expo prebuild` nor `expo run:*` are left alone.</Step>
 </Steps>
 
 ## Build kinds and repack
 
-`--kind dev|simulator|release` (on `warden app ensure`, `run|batch --app`, `warden e2e`, `warden ui open`) picks what is built; `projects[].kinds.<kind>` overrides its `build` command, `env` and (`simulator` / `release`) `jsInputs`.
+A repack puts this worktree's JavaScript into a cached Release simulator build, so you skip a native build ([glossary](/docs/getting-started/glossary#repack)).
+
+`--kind dev|simulator|release` (on `warden app ensure`, `run|batch --app`, `warden e2e`, `warden ui open`) picks what is built. `projects[].kinds.<kind>` overrides its `build` command, `env` and (`simulator` / `release`) `jsInputs`.
 
 | Kind | Native config | JS | Cache key |
 |---|---|---|---|
@@ -86,11 +98,11 @@ warden app ensure ios --kind simulator --udid <udid>
 warden builds ls                      # kind, base, jsKey, worktree, branch, size, age
 ```
 
-`jsKey` is a hash of the `jsInputs` files, the bundle env (`kinds.<kind>.env`, `EXPO_PUBLIC_*`, `NODE_ENV`), the project's `.env*` files (git-ignored ones too), the bundler flags and the native fingerprint, so a repack is never stale and never keyed by branch; worktree and branch are metadata only. A repack is valid only for the exact base it was cloned from: its `meta.json` records the base's identity (iOS: a hash of the executable with its embedded signature and entitlements, `Info.plist` and `_CodeSignature/CodeResources`; Android: the apk), and replacing the base under the same fingerprint (`warden builds import`, another signer) makes the next `warden repack` / `warden e2e` repack instead of reuse (`reason: "base-changed"`). No `--force` needed. A repack from before this tracking is rebuilt once. A repack is an APFS clone of the base with the new bundle (iOS: `main.jsbundle` and assets, re-signed ad hoc; Android: the apk's `assets/index.android.bundle`, zipaligned and re-signed with the base's key). The bundler keeps Metro's cache between repacks in `$WARDEN_HOME/metro-cache/<project>/<platform>-<hash>` (the hash covers the bundle env, the project's `.env*` files and the bundler flags, because Metro's cache does not see the `EXPO_PUBLIC_*` values it inlines), so a JS change re-transforms only the files that changed. warden points the bundler's `TMPDIR` and Expo's `EXPO_METRO_CACHE_OUTPUT_DIR` at it and passes `--reset-cache` only until Metro has written its store there: a `metro.config.js` with its own `cacheStores` still resets on every bundle. A cache is started afresh once it is 7 days old (Metro never evicts), another env's cache no repack used for 7 days is deleted, and `warden repack --force` empties it first. iOS writes the source maps beside the app: `main.jsbundle.map` for a JS bundle, or for Hermes Metro's `main.jsbundle.packager.map` and hermesc's `main.jsbundle.hbc.map`, uncomposed (`node node_modules/react-native/scripts/compose-source-maps.js main.jsbundle.packager.map main.jsbundle.hbc.map -o main.jsbundle.map` joins them). Repacks are simulator-only. On Android, new or renamed images cannot be repacked (they live in the compiled resource table): that run builds the `release` kind and says why. `warden repack` exits 1 in that case. `fingerprint.include` / `fingerprint.jsInputs` belong to the kind-less flow and warn when set with `--kind dev|simulator`.
+`jsKey` is a hash of the `jsInputs` files, the bundle env (`kinds.<kind>.env`, `EXPO_PUBLIC_*`, `NODE_ENV`), the project's `.env*` files (git-ignored ones too), the bundler flags and the native fingerprint, so a repack is never stale and never keyed by branch. Worktree and branch are metadata only. A repack is valid only for the exact base it was cloned from: its `meta.json` records the base's identity (iOS: a hash of the executable with its embedded signature and entitlements, `Info.plist` and `_CodeSignature/CodeResources`; Android: the apk), and replacing the base under the same fingerprint (`warden builds import`, another signer) makes the next `warden repack` / `warden e2e` repack instead of reuse (`reason: "base-changed"`). No `--force` needed. A repack from before this tracking is rebuilt once. A repack is an APFS clone of the base with the new bundle (iOS: `main.jsbundle` and assets, re-signed ad hoc; Android: the apk's `assets/index.android.bundle`, zipaligned and re-signed with the base's key). The bundler keeps Metro's cache between repacks in `$WARDEN_HOME/metro-cache/<project>/<platform>-<hash>` (the hash covers the bundle env, the project's `.env*` files and the bundler flags, because Metro's cache does not see the `EXPO_PUBLIC_*` values it inlines), so a JS change re-transforms only the files that changed. warden points the bundler's `TMPDIR` and Expo's `EXPO_METRO_CACHE_OUTPUT_DIR` at it and passes `--reset-cache` only until Metro has written its store there: a `metro.config.js` with its own `cacheStores` still resets on every bundle. A cache is started afresh once it is 7 days old (Metro never evicts), another env's cache no repack used for 7 days is deleted, and `warden repack --force` empties it first. iOS writes the source maps beside the app: `main.jsbundle.map` for a JS bundle, or for Hermes Metro's `main.jsbundle.packager.map` and hermesc's `main.jsbundle.hbc.map`, uncomposed (`node node_modules/react-native/scripts/compose-source-maps.js main.jsbundle.packager.map main.jsbundle.hbc.map -o main.jsbundle.map` joins them). Repacks are simulator-only. On Android, new or renamed images cannot be repacked (they live in the compiled resource table): that run builds the `release` kind and says why. `warden repack` exits 1 in that case. `fingerprint.include` / `fingerprint.jsInputs` belong to the kind-less flow and warn when set with `--kind dev|simulator`.
 
 ## Release builds and JS changes
 
-A Release build embeds its JS bundle, but the native fingerprint doesn't change when only JS does — so a JS edit would count as "already installed" and keep running stale code. Opt in to a JS-aware key:
+A Release build embeds its JS bundle, but the native fingerprint doesn't change when only JS does. So a JS edit would count as "already installed" and keep running stale code. Opt in to a JS-aware key:
 
 ```ts title="warden.config.ts"
 import { defineConfig } from "@delacour/warden/config";
@@ -109,9 +121,9 @@ The cache and install key becomes `sha256(native fingerprint + a content hash of
 
 Trade-offs:
 
-- **Workspace packages count too.** A `../` glob (`"../../../packages/engine/src/**"`) hashes files outside the project root; they are listed with `git ls-files` from where they live and keyed by their root-relative path, so the key is identical in every checkout.
+- **Workspace packages count too.** A `../` glob (`"../../../packages/engine/src/**"`) hashes files outside the project root. They are listed with `git ls-files` from where they live and keyed by their root-relative path, so the key is identical in every checkout.
 - **Any matched edit is a rebuild.** A Release build is minutes, so keep `jsInputs` to what the bundle really reads (not tests, docs or e2e specs).
-- **EAS is looked up by commit, not fingerprint.** EAS indexes builds by the native hash, which can't see JS. With `native+js`, warden asks for a build of `HEAD` (`eas build:list --git-commit-hash`) and only on a clean working tree; otherwise EAS is skipped and the build is local. `eas.trigger` is ignored.
+- **EAS is looked up by commit, not fingerprint.** EAS indexes builds by the native hash, which can't see JS. With `native+js`, warden asks for a build of `HEAD` (`eas build:list --git-commit-hash`) and only on a clean working tree. Otherwise EAS is skipped and the build is local. `eas.trigger` is ignored.
 - `warden app fingerprint --json` prints the key under `fingerprints`, and the native hash under `native`.
 
 A build lock stops two agents from downloading or building the same hash twice.
@@ -126,7 +138,7 @@ Expo, with a git-ignored `ios/`:
 { "scripts": { "prebuild": "warden pods install" } }
 ```
 
-On a miss it runs `expo prebuild --platform ios --clean --no-install` and `pod install`, then stores the result; on a hit it restores the whole `ios/` and skips both. With a committed `ios/` (or Expo with checked-in native code), keep your own prebuild and add the step after it: `expo prebuild --platform ios --no-install && warden pods install`.
+On a miss it runs `expo prebuild --platform ios --clean --no-install` and `pod install`, then stores the result. On a hit it restores the whole `ios/` and skips both. With a committed `ios/` (or Expo with checked-in native code), keep your own prebuild and add the step after it: `expo prebuild --platform ios --no-install && warden pods install`.
 
 Bare React Native: replace `cd ios && pod install` with `warden pods install` (`--project-directory ios` is the default).
 
@@ -167,9 +179,9 @@ What it saves, measured on a React Native + Expo app (CocoaPods 1.16.2):
 | `warden pods install`, hit in another worktree (key 1.1 s, clone 1.0 s, path rewrite 0.06 s) | 2.9 s |
 | `warden pods install`, already up to date | 1.9 s |
 
-Against a warm install that is about 30 s plus the prebuild per new worktree; against a cold one about 2.5 minutes. The larger win is disk and the number of worktrees: N worktrees cost about one 1.4 GB sandbox, not N. A restored checkout built with `xcodebuild` without ever running its own `pod install`.
+Against a warm install that is about 30 s plus the prebuild per new worktree. Against a cold one about 2.5 minutes. The larger win is disk and the number of worktrees: N worktrees cost about one 1.4 GB sandbox, not N. A restored checkout built with `xcodebuild` without ever running its own `pod install`.
 
-`warden dev`, `warden app ensure` and `warden e2e` use the same cache for their own iOS builds, and `warden pods install` installs with the same env they do (`USE_CCACHE=1` and the prebuilt React Native vars), so a build after it finds its pods ready. A plain `pod install` was run without that env: the next warden build installs once more, with ccache wired in. `WARDEN_PODS_CACHE=0` turns the cache off for those builds; `warden pods install --no-cache` skips it for one run. Manage entries with `warden pods ls | rm | prune` (see the [CLI reference](/docs/reference/cli#warden-pods-install--ls--rm--prune)); `warden gc` removes entries unused for 30 days.
+`warden dev`, `warden app ensure` and `warden e2e` use the same cache for their own iOS builds, and `warden pods install` installs with the same env they do (`USE_CCACHE=1` and the prebuilt React Native vars), so a build after it finds its pods ready. A plain `pod install` was run without that env: the next warden build installs once more, with ccache wired in. `WARDEN_PODS_CACHE=0` turns the cache off for those builds. `warden pods install --no-cache` skips it for one run. Manage entries with `warden pods ls | rm | prune` (see the [CLI reference](/docs/reference/cli#warden-pods-install--ls--rm--prune)). `warden gc` removes entries unused for 30 days.
 
 ## Project detection
 
@@ -186,7 +198,7 @@ export default {
 };
 ```
 
-On a hit Expo installs the cached `.app` instead of running `xcodebuild`; on a miss it builds as usual and the provider runs `warden builds import --kind dev`, so the next worktree hits. The cache is the same `<fp>:dev` build `warden dev` and `warden app ensure --kind dev` share.
+On a hit Expo installs the cached `.app` instead of running `xcodebuild`. On a miss it builds as usual and the provider runs `warden builds import --kind dev`, so the next worktree hits. The cache is the same `<fp>:dev` build `warden dev` and `warden app ensure --kind dev` share.
 
 The provider takes part only for an iOS simulator run in the Debug configuration whose native build is warden's default dev build. A project with a [variant](#variants-a-dev-client-next-to-an-e2e-build), a custom `build` command or `fingerprint.include: "native+js"` builds a binary that could differ, so the run is left to Expo (one `warden:` line says why). Release runs, device runs and Android are left to Expo too. Any warden problem is a `warden:` warning, never an error in Expo.
 
@@ -209,3 +221,9 @@ warden builds path ios --kind dev                    # where the dev build is ca
 `--kind dev` files a Debug simulator `.app` as the dev build under `<nativeFp>:dev` (`--hash <nativeFp>` or `<nativeFp>:dev`, default warden's own fingerprint). It refuses another app, a device build, a missing slice for this Mac, and a Release build (an embedded `main.jsbundle`). `warden builds path ios --kind dev` prints the cached path without building anything and exits 2 on a miss.
 
 `--max-size` defaults to `20G` (or `$WARDEN_MAX_CACHE_SIZE`). `warden gc` runs the same prune (`--max-cache-size`), keeping builds used in the last 30 min, so the cache stays bounded without you calling it. The cache lives under `$WARDEN_HOME/builds` (`~/.warden/builds`).
+
+## Next
+
+- [Dev client per worktree](/docs/sims/dev): the command that uses this cache most.
+- [Scripts & batches](/docs/sims/scripts): install the build with `--app` before your script runs.
+- [Configuration](/docs/reference/configuration): `projects`, `variants` and `kinds`.

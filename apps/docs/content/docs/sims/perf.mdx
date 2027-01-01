@@ -5,7 +5,18 @@ description: warden perf - CPU, memory, frames, startup, JS, React and native pr
 icon: Gauge
 ---
 
-`warden perf` measures an app running on a warden-managed iOS simulator or Android emulator and answers "why is it slow" with ranked findings, not raw traces. Each capturer works on its own (`metrics`, `frames`, `js`, ...); `start` / `stop` / `record` run several as **one session** whose `report` lines them up on a single timeline, so a hang, the React commit that caused it and the `warden perf mark` you dropped before it appear together. Flags are in the [CLI reference](/docs/reference/cli#warden-perf).
+`warden perf` measures an app running on a warden-managed iOS simulator or Android emulator and answers "why is it slow" with ranked findings, not raw traces. Each capturer works on its own (`metrics`, `frames`, `js`, ...). `start` / `stop` / `record` run several as **one session**. Its `report` lines them up on a single timeline, so a hang, the React commit that caused it and the `warden perf mark` you dropped before it appear together. Flags are in the [CLI reference](/docs/reference/cli#warden-perf).
+
+**Result:** a ranked report of what is slow, and a before/after diff once you fix it.
+
+## Before you start
+
+| Requirement | What it is for |
+|---|---|
+| A booted warden simulator or emulator | the device you measure. A step that changes it needs your own lease (see the lease rules below) |
+| A dev client with Metro | the `js` and `react` captures |
+| Xcode (iOS) or `adb` (Android) | the native, log and memory captures |
+| A debuggable or profileable Android app | native profiling on Android |
 
 ## What it measures
 
@@ -38,7 +49,7 @@ warden perf diff <before-id> latest                      # metric by metric
 warden ui close --release --udid $UDID
 ```
 
-`report` prints a capped summary; `--full` prints the whole `report.md`, `--json` prints `report.json`. Findings are sorted by severity then cost, and each carries evidence, a suggested fix and a `next:` command.
+`report` prints a capped summary. `--full` prints the whole `report.md`, `--json` prints `report.json`. Findings are sorted by severity then cost, and each carries evidence, a suggested fix and a `next:` command.
 
 ## The agent fix loop
 
@@ -51,7 +62,7 @@ warden ui close --release --udid $UDID
 Lease rules:
 
 - **Observing** (metrics, attach-only traces, `js`, `react`, `logs`, `crashes`, plain `frames` / `memory`) works on any warden device and never takes a lease.
-- **Mutating** (`--relaunch`, `--reset`, `startup`, `memory --snapshot`, `heap snapshot`, `frames --reset`, `native --leaks`) needs your own lease. Pass `--claim` to take a free device; `perf start` takes a short `warden perf` lease and `stop` gives it back.
+- **Mutating** (`--relaunch`, `--reset`, `startup`, `memory --snapshot`, `heap snapshot`, `frames --reset`, `native --leaks`) needs your own lease. Pass `--claim` to take a free device. `perf start` takes a short `warden perf` lease and `stop` gives it back.
 - A device held by someone else with a live process is refused (`device_foreign` / `device_busy`). `--allow-mutate-foreign` only helps when no live warden process holds the lease.
 - One session per device (`session_active` names it). `warden release` and `warden ui close --release` stop a running session first.
 - Several candidate devices exit 2 with `ambiguous_device`: pass `--udid`, `--serial` or `--lease`.
@@ -81,7 +92,7 @@ Run `warden perf doctor` first: it also tells you whether an Android app is debu
 
 ## trace_processor download
 
-Android native analysis runs PerfettoSQL through Perfetto's `trace_processor_shell` (about 14 MB, sha256-verified, cached in `$WARDEN_HOME/tools/`). warden asks before downloading on a terminal; without a terminal it exits 3 with `tool_missing`. Say yes up front:
+Android native analysis runs PerfettoSQL through Perfetto's `trace_processor_shell` (about 14 MB, sha256-verified, cached in `$WARDEN_HOME/tools/`). warden asks before downloading on a terminal. Without a terminal it exits 3 with `tool_missing`. Say yes up front:
 
 ```bash
 warden perf tools install trace-processor --yes
@@ -103,7 +114,7 @@ See [Write specs](/docs/e2e/specs) and [Run e2e](/docs/e2e/suites). Budgets meas
 
 ## Sessions and artifacts
 
-Sessions live in `$WARDEN_HOME/perf/<id>/` (`id` is `<yyyymmdd-hhmmss>-<hash6>`, UTC). `warden perf ls` lists them; `report.md` and `report.json` are written by `stop`.
+Sessions live in `$WARDEN_HOME/perf/<id>/` (`id` is `<yyyymmdd-hhmmss>-<hash6>`, UTC). `warden perf ls` lists them. `stop` writes `report.md` and `report.json`.
 
 | File | From | Open with |
 |---|---|---|
@@ -121,7 +132,13 @@ Sessions live in `$WARDEN_HOME/perf/<id>/` (`id` is `<yyyymmdd-hhmmss>-<hash6>`,
 ## Caveats
 
 - **Simulator and emulator numbers run on host CPU and GPU.** Trust relative changes and diffs, not absolutes. Every report carries a banner saying so. Final sign-off belongs on a physical device.
-- **Dev builds inflate JS and React costs** (`__DEV__`, unminified bundle, DevTools hook). The React profiler needs a dev or profiling build; confirm hot spots on a release or profileable build and use those for native work. Release builds have no Metro, so `js` exits 3 (`devtools_unavailable`).
+- **Dev builds inflate JS and React costs** (`__DEV__`, unminified bundle, DevTools hook). The React profiler needs a dev or profiling build. Confirm hot spots on a release or profileable build and use those for native work. Release builds have no Metro, so `js` exits 3 (`devtools_unavailable`).
 - **Overhead.** Hermes sampling and Perfetto callstacks cost CPU. Keep sessions short: a session stops itself at `--max-duration` (default 30 s, hard cap 5 m, longer values are clamped with a warning). A dead or overdue session is swept the next time one starts.
-- **Privacy.** Logs are redacted (bearer tokens, API keys, JWTs, passwords, emails become `[redacted]`). Heap snapshots, `.hprof`, `.memgraph` and traces contain app memory and are never uploaded; do not attach them to a ticket without checking.
+- **Privacy.** Logs are redacted (bearer tokens, API keys, JWTs, passwords, emails become `[redacted]`). Heap snapshots, `.hprof`, `.memgraph` and traces contain app memory and are never uploaded. Do not attach them to a ticket without checking.
 - A JS reload during a capture loses the JS profile.
+
+## Next
+
+- [Debug the running app](/docs/sims/debug): logs, logpoints and CPU profiles through the broker.
+- [warden ui](/docs/sims/ui): drive the screen while a capture runs.
+- [Run e2e suites](/docs/e2e/suites): keep the budgets in CI.

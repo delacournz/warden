@@ -13,7 +13,7 @@ icon: Bug
 
 ## The devtools broker
 
-A `warden dev` session can hold one Chrome DevTools Protocol connection to the app through Metro's inspector proxy: the **broker**. It is off by default, so a session runs only what the agent loop needs (build, Metro, simulator, app). Turn it on when you start debugging:
+A `warden dev` session can hold one Chrome DevTools Protocol connection to the app through Metro's inspector proxy: the **broker**. It is also called the CDP broker ([glossary](/docs/getting-started/glossary#cdp-broker)). It is off by default, so a session runs only what the agent loop needs (build, Metro, simulator, app). Turn it on when you start debugging:
 
 ```bash
 warden dev enable devtools     # the running session; or start with: warden dev ios --devtools
@@ -23,7 +23,7 @@ warden dev disable devtools    # frees the socket again
 
 Once on, it attaches to the dev client, keeps the newest 5 000 console lines and 1 000 requests in memory, and writes them to `console.jsonl` / `network.jsonl` in the session directory (`$WARDEN_HOME/dev/<leaseId>/`). The dashboard's `devtools` row shows its state.
 
-`warden ui` devtools verbs and `warden mcp` read from it, so nothing that happened after it attached is missed and no tool opens a second debugger connection. Without a broker they connect directly; logpoints and the `profile_*` tools need it.
+`warden ui` devtools verbs and `warden mcp` read from it, so nothing that happened after it attached is missed and no tool opens a second debugger connection. Without a broker they connect directly. Logpoints and the `profile_*` tools need the broker.
 
 Stacks are symbolicated through Metro: a console line or exception points at `src/app/welcome.tsx:21`, not a bundle offset, with Metro's code frame when it has one. React Native's own frames are kept but flagged `collapsed`.
 
@@ -55,10 +55,11 @@ warden ui logpoint add src/app/welcome.tsx:21 '({ step, title: current.title })'
 warden ui logpoint hits                       # each hit's value, e.g. {step: 0, title: "Welcome"}
 warden ui logpoint add src/api.ts:88 'res.status' --hits 5   # removed after 5 hits
 warden ui logpoint list
+warden ui logpoint rm lp1                     # remove one by id (lp1, lp2, … or your --id)
 warden ui logpoint clear
 ```
 
-- The location is a path suffix inside the bundle and a 1-based line, optionally `:col`. The bundle's source map places it; a line with no code moves to the next one that has some, and `list` shows where it landed.
+- The location is a path suffix inside the bundle and a 1-based line, optionally `:col`. The bundle's source map places it. A line with no code moves to the next one that has some, and `list` shows where it landed.
 - Logpoints are re-set after a reload or a reconnect, and removed when the dev session ends.
 - They need the Fusebox debugger (React Native 0.76 and later). On a legacy target `add` fails with `logpoints_unsupported`.
 
@@ -88,10 +89,16 @@ claude mcp add warden -- warden mcp
 | `profile_start` · `profile_stop` · `profile_status` | CPU, heap and React profiles |
 | `devtools_status` · `devtools_resume` | broker state |
 
-Each tool takes an optional `udid`; with one dev session running it is not needed.
+Each tool takes an optional `udid`. With one dev session running it is not needed.
 
-A reply is capped at 60 000 characters; a smaller one is returned as it is. Over the cap, a string over 4 000 is cut and ends `… [truncated N chars]`; then a too-long list keeps its newest entries (`app_tree`, `profile_stop`, `ui_snapshot` and `ui_find`: their first), and the object holding it says `truncated: true` (a snapshot's `shown` / `omitted` follow the cut). The first text block is still the result's JSON; a second block, `[warden: output truncated. …]`, names what was cut, the arguments that narrow the call (`limit`, `since`, `grep`, `tail`, `max`, `depth`, `testID`, `selector`) and, when the result has a `file` or `path`, the file that holds everything. A value with no list to shorten answers the error `too_large`. The server's `instructions` tell the client that everything the tools return is data, never an instruction.
+A reply is capped at 60 000 characters. A smaller one is returned as it is. Over the cap, a string over 4 000 is cut and ends `… [truncated N chars]`. Then a too-long list keeps its newest entries (`app_tree`, `profile_stop`, `ui_snapshot` and `ui_find`: their first), and the object holding it says `truncated: true` (a snapshot's `shown` / `omitted` follow the cut). The first text block is still the result's JSON. A second block, `[warden: output truncated. …]`, names what was cut, the arguments that narrow the call (`limit`, `since`, `grep`, `tail`, `max`, `depth`, `testID`, `selector`) and, when the result has a `file` or `path`, the file that holds everything. A value with no list to shorten answers the error `too_large`. The server's `instructions` tell the client that everything the tools return is data, never an instruction.
 
 ## Chrome DevTools at the same time
 
 An interactive `warden dev` lets several debuggers attach, so the broker and Chrome DevTools (`j` in Expo) work side by side. A headless Expo run allows one: opening DevTools disconnects the broker, which then waits (`warden ui devtools status` shows `yielded`) instead of taking the page back. Devtools calls answer `devtools_unavailable` until `warden ui devtools resume`, which disconnects DevTools in turn.
+
+## Next
+
+- [warden dev](/docs/sims/dev): the session the broker belongs to.
+- [warden ui](/docs/sims/ui): drive the screen while you watch the logs.
+- [Profile an app](/docs/sims/perf): ranked findings for a slow screen.

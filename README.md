@@ -3,7 +3,7 @@
 An AI agent toolkit for React Native, Expo and native iOS and Android apps: your agent drives, debugs, profiles and E2E tests the app on its own simulator. **End-to-end (E2E) testing for Expo (React Native) apps, written and run by AI coding agents:** specs are TypeScript (`*.e2e.ts`, `@delacour/warden-e2e`) and `warden e2e` runs them in parallel on iOS simulators and Android emulators. Underneath, warden leases **iOS simulators, Android emulators, ports and native app builds** machine-wide for agents, Orca worktrees, repos and humans sharing one Mac. A device or port leased by one owner is never handed to another. `warden e2e` needs an Expo app; a bare React Native app can use `warden dev` and `warden ui` today. To add E2E tests to an existing Expo app, see [Add E2E tests to an existing Expo app](https://warden.co.nz/docs/e2e/add-to-existing-app).
 
 - **Leases** live in one sqlite db (`~/.warden/warden.db`, WAL). Claims run under `BEGIN IMMEDIATE`, which serialises them across processes.
-- **Owners**: a Claude session (hook stdin, `CLAUDE_CODE_SESSION_ID`, `WARDEN_SESSION_ID`), CI (`CI`, `GITHUB_RUN_ID`), or a user shell (parent pid). The repo and worktree are recorded for messages.
+- **Owners**: a Claude session (hook stdin, `CLAUDE_CODE_SESSION_ID`, `WARDEN_SESSION_ID`), CI (`CI` set to `true` / `1`, or `GITHUB_ACTIONS=true`), or a user shell (parent pid). The repo and worktree are recorded for messages.
 - **Liveness**: a lease stays alive while its pid is alive or its heartbeat is within the TTL (default 30 min; a bare `warden claim` by an agent gets 5 min and prints a hint, so only wrappers or `warden heartbeat` hold a device longer). Stale leases are reclaimed on every claim and by `warden gc`. Leases of a `warden run` / `dev` / `batch` / `e2e` that died go stale after three missed heartbeats (90 s).
 - **Devices**: warden creates and reuses its own `warden-<profile>-N` simulators and launches `-read-only` emulators. It never allocates, shuts down or erases a device it didn't create, unless you pass `--adopt`.
 - **Builds**: Expo fingerprint → installed → local cache → EAS → local build. All worktrees of a repo share one cache.
@@ -14,7 +14,7 @@ An AI agent toolkit for React Native, Expo and native iOS and Android apps: your
 npm i -g @delacour/warden && warden install    # or: bun add -g @delacour/warden && warden install
 ```
 
-`warden install` wires hooks for every detected agent (Claude Code / Codex), showing a diff and asking first. Hooks call `~/.local/bin/warden`, which install links to the global package, so `npm i -g @delacour/warden@latest` upgrades both.
+`warden install` wires hooks for every detected agent (Claude Code / Codex), showing a diff and asking before it edits your settings or shell rc file (without a TTY, pass `--yes` or those edits are skipped). Hooks call `~/.local/bin/warden`, which install links to the global package, so `npm i -g @delacour/warden@latest` upgrades both.
 
 One-shot, nothing installed globally:
 
@@ -24,14 +24,14 @@ npx @delacour/warden install     # or: bunx @delacour/warden install
 
 This copies the binary to `~/.local/bin/warden` and wires the hooks. It only puts `warden` on your `PATH` if `~/.local/bin` is already on it (macOS doesn't add it by default). If `warden` isn't found afterwards, use the global install above. To update a one-shot install, run `warden update`, which fetches it from npm, or re-run `npx @delacour/warden@latest install`.
 
-The npm package is a small node shim plus one prebuilt binary per platform (`@delacour/warden-{darwin,linux}-{arm64,x64}`, installed as an optional dependency). There is no native Windows build: use the Linux one inside WSL2. Package managers that skip optional dependencies (`--omit=optional`) leave the shim without a binary, and it says so.
+The npm package is a small node shim plus one prebuilt binary per platform (`@delacour/warden-{darwin,linux}-{arm64,x64}`, installed as an optional dependency). There is no native Windows build: use the Linux one inside WSL2. iOS simulators need macOS with Xcode, and `warden ui` and `warden e2e` drive local ones on an Apple silicon Mac only. Package managers that skip optional dependencies (`--omit=optional`) leave the shim without a binary, and it says so.
 
-From source:
+From source (`bun install` needs a classic `read:packages` token in `NPM_TOKEN`, see `bunfig.toml`):
 
 ```bash
 bun install
 bun run --cwd apps/cli install:global   # local build of this checkout → ~/.local/bin/warden
-warden install                           # binary + hooks for every detected agent (Claude Code / Codex); shows diff, asks first
+warden install                           # binary + hooks for every detected agent (Claude Code / Codex); asks before it edits settings
 warden install --claude                  # force Claude Code only: skill + SessionEnd hook
 warden install --codex                   # force Codex only: hooks in $CODEX_HOME/hooks.json
 warden doctor
@@ -254,7 +254,7 @@ export default defineConfig({
 
 With no config, warden detects a single project from `app.json` / `app.config.*` (pass `--bundle-id` for a dynamic config). It resolves builds in this order: already installed at this hash → `~/.warden/builds/<projectKey>/<platform>/<hash>` → legacy caches → EAS (`build:list --fingerprint-hash`, then download; waits for builds in flight; triggers the workflow only if `trigger` is set) → local build, which is verified against the fingerprint. A build lock stops two agents from downloading or building the same hash twice.
 
-`warden install` wires hooks into every agent it detects: Claude Code (`~/.claude` or `claude` on PATH) and Codex (`$CODEX_HOME` / `~/.codex` or `codex` on PATH). `--claude` / `--codex` force one (or both) regardless of detection. Every agent config change shows a diff and asks first (`--yes` skips, `--dry-run` only prints, a non-TTY without `--yes` skips). Merges are idempotent and keep all other config.
+`warden install` wires hooks into every agent it detects: Claude Code (`~/.claude` or `claude` on PATH) and Codex (`$CODEX_HOME` / `~/.codex` or `codex` on PATH). `--claude` / `--codex` force one (or both) regardless of detection. It writes the Claude Code skill and rule directly. Every settings or hooks file change shows a diff and asks first (`--yes` skips, `--dry-run` only prints, a non-TTY without `--yes` skips). Merges are idempotent and keep all other config.
 
 ### Driving a device (agents)
 

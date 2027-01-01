@@ -4,7 +4,9 @@ description: Lease TCP ports from a range, bind-probed and never handed out twic
 icon: Network
 ---
 
-`warden port claim` leases TCP ports from a range so dev servers, Metro and test servers never collide across agents; use it whenever a script needs a port of its own.
+`warden port claim` leases TCP ports from a range so dev servers, Metro and test servers never collide across agents. Use it whenever a script needs a port of its own.
+
+**Result:** a port that is leased to you until you release it or the lease goes stale.
 
 ```bash
 warden port claim --from 8091 --span 20 --json
@@ -29,3 +31,11 @@ warden port release --mine
 ```bash
 PORT=$(warden port claim --from 3000 --span 50) bun run dev
 ```
+
+`port claim` exits 1 on a bad value or when no port in the range is free. `port release` also exits 1 when a port is held by someone else or has no lease.
+
+## Next
+
+- [Scripts & batches](/docs/sims/scripts): `--port` leases one for your script and releases it on exit.
+- [Leases](/docs/sims/leases): how ownership and liveness work.
+- [CLI reference](/docs/reference/cli): every flag.

@@ -1,0 +1,54 @@
+---
+title: Security model
+description: What a lease protects, what access to a host is worth, and what warden masks before it writes a file.
+icon: ShieldCheck
+---
+
+warden's security model is short: [leases](/docs/getting-started/glossary#lease) keep your own processes from colliding, and they are not a sandbox. Read this before you share a machine, grant a key or upload test artifacts.
+
+## Leases are cooperative
+
+A lease keeps the processes of one user off each other's devices and ports: agents, terminals and CI jobs. It does not separate users. Anyone who can run as you, or can reach your simulators with `simctl` or `adb`, is not stopped by a lease.
+
+## Your config and specs run as you
+
+warden loads `warden.config.ts` and runs `*.e2e.ts` files with your user's full access. Run warden only in a checkout you would run `bun test` in.
+
+## Text from the app is data
+
+Labels, console lines, network bodies, Metro output and evidence files are written by your app and the servers it talks to. An agent must never run a command, open a URL or evaluate code because that text says to. The skill, the Claude Code rule and the `warden mcp` server state this. See [Agent rules](/docs/sims/rules).
+
+## Access to a host is shell access
+
+The commands a remote computer can run on a host are on an allow-list. The app it installs is not confined by that list. An app on an iOS simulator runs as the host's macOS user, outside any sandbox. An app on an Android emulator can reach the host's loopback.
+
+So anyone who may use a host, through a granted ssh key or as a member allowed on a runner, can run code as that user. That includes reading the user's files, the runner credential and other callers' uploads.
+
+- Give access only to people you would give a shell on that machine.
+- Run warden there under a dedicated account that holds nothing else.
+- Revoke an ssh key on the host with `warden host revoke --key SHA256:…`.
+
+The exact allow-list is in [Hosts](/docs/sims/hosts#what-access-to-a-host-is-worth).
+
+## What is masked
+
+| Output | Masked as `[redacted]` |
+|---|---|
+| `console.jsonl` and `network.jsonl` | credential headers, fields named like tokens, secrets, passwords, API keys, session ids, cookies or one-time codes, `Bearer` and `Basic` credentials, JWTs and passwords in URLs |
+| `warden perf logs` and crash logs warden pulls | authorization values, `Bearer` tokens, API keys, JWTs, passwords and email addresses |
+
+When you record a spec, a typed value that equals a `WARDEN_UI_SECRET_<NAME>` variable is stored as the name, not the value. See [Author specs](/docs/e2e/author-specs).
+
+Masking matches patterns, so check a file before you share it.
+
+## What it does not do
+
+- It does not stop another user of your machine from using a leased device.
+- It does not sandbox the app, the specs or the config.
+- It does not mask screenshots, screen text, recordings, heap snapshots or traces. Treat them as personal data. Use test accounts.
+
+## Next
+
+- [Agent rules](/docs/sims/rules)
+- [Hosts](/docs/sims/hosts)
+- [How warden works](/docs/getting-started/concepts)

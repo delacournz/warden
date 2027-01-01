@@ -7,7 +7,7 @@ simulatorOnly: true
 
 import { Accessibility, BatteryMedium, BellRing, Camera, Clock, FingerprintPattern, KeyRound, Keyboard, Languages, LockKeyhole, MapPin, ShieldCheck, Wifi } from "lucide-react";
 
-A spec can put the device into a condition (offline, 3G, one host failing, a moving GPS fix, a clock two weeks ahead, a failed Face ID, a denied permission, a QR code in front of the camera) and check what the app does. Everything a test changes belongs to its lease: when the test ends, warden puts it back, so the next spec never inherits a shaped device.
+A [spec](/docs/getting-started/glossary#spec) can put the device into a condition (offline, 3G, one host failing, a moving GPS fix, a clock two weeks ahead, a failed Face ID, a denied permission, a QR code in front of the camera) and check what the app does. Use conditions to test how your app behaves when things go wrong. Everything a test changes belongs to its [lease](/docs/getting-started/glossary#lease): when the test ends, warden puts it back, so the next spec never inherits a shaped device.
 
 ```ts title="e2e/network-offline.e2e.ts"
 import { expect, test } from "@delacour/warden-e2e";
@@ -75,7 +75,7 @@ conditions: {
 
 ## Suite baseline: the `conditions` key
 
-`conditions` at the top level of `warden.config.ts`, or inside a suite, is the device state every spec starts from. It is applied before the app launches and put back after each spec.
+`conditions` at the top level of `warden.config.ts`, or inside a [suite](/docs/getting-started/glossary#suite), is the device state every spec starts from. It is applied before the app launches and put back after each spec.
 
 ```ts title="warden.config.ts"
 e2e: {
@@ -121,3 +121,9 @@ A timeline changes the network and the location on a schedule. `at` is an offset
 ## What is undone after each spec
 
 The end of a spec puts the device back to the suite's baseline (or the real state without one): the network, location, clock, permissions, accessibility settings, locale, timezone, battery, keyboard, camera feed and passkey mode (credentials stay for the lease). Each change a spec makes is a `condition` line in `results.jsonl`. The full list is in [What is undone on release](/docs/sims/conditions#what-is-undone-on-release).
+
+## Next
+
+- [Write specs](/docs/e2e/specs): the spec API.
+- [Device conditions on a simulator](/docs/sims/conditions): the same conditions by hand.
+- [Troubleshooting e2e](/docs/troubleshooting/e2e): fix a run that fails.

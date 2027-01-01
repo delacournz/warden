@@ -4,68 +4,71 @@ description: Variables warden reads, and the ones warden run sets.
 icon: Variable
 ---
 
-Every environment variable warden reads, and the ones `warden run`, `batch` and `e2e` set for your commands; look here when a setting needs to apply to a whole shell or CI job instead of one flag.
+Every environment variable warden reads, and the ones `warden run`, `batch` and `e2e` set for your commands. Look here when a setting needs to apply to a whole shell or CI job instead of one flag.
 
 ## Read by warden
 
-warden's environment is the one its caller passes: the shell's, the CI job's or the agent's. It never reads a `.env` file or a `bunfig.toml` from the directory it runs in, so a checkout cannot set these, or any other variable warden or the native build it runs reads, for you: the `pod install` warden runs sees only warden's environment, so Podfile variables kept in a `.env` (`USE_FRAMEWORKS`, `RCT_*`, `projects[].ios.pods.env` names) and `WARDEN_IOS_TEAM_ID` reach neither it nor the pods cache key. A prebuild (`expo prebuild`, `expo run:*`) is the project's own command, and Expo CLI loads the project's `.env` files itself, so they still reach it and the `pod install` `expo run:ios` runs. `export` them or set them on the job. Your specs run in their own process, which loads the project's `.env` files as `bun test` does, and the bundler loads the project's `.env*` files itself.
+warden's environment is the one its caller passes: the shell's, the CI job's or the agent's. It never reads a `.env` file or a `bunfig.toml` from the directory it runs in, so a checkout cannot set these, or any other variable warden or the native build it runs reads, for you: the `pod install` warden runs sees only warden's environment, so Podfile variables kept in a `.env` (`USE_FRAMEWORKS`, `RCT_*`, `projects[].ios.pods.env` names) and `WARDEN_IOS_TEAM_ID` reach neither it nor the pods cache key. A prebuild (`expo prebuild`, `expo run:*`) is the project's own command, and Expo CLI loads the project's `.env` files itself, so they still reach it and the `pod install` `expo run:ios` runs. `export` them or set them on the job. Your [specs](/docs/getting-started/glossary#spec) run in their own process, which loads the project's `.env` files as `bun test` does, and the bundler loads the project's `.env*` files itself.
 
 | Variable | Effect |
 |---|---|
 | `WARDEN_HOME` | state directory (default `~/.warden`): `warden.db`, `builds`, `batches`, `ccache`, `metro-cache`, `affected`, `dev`, `logs`, `skill`, `ui`, `simd`, `android`, `perf`, `tools`. Owner-only: warden creates it `0700` and its database `0600`, tightens one that group or others can reach, and stops with an error when another user owns it. Without `HOME` the default is the user's home directory |
 | `WARDEN_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID` | treat the caller as this agent session (first one set wins; a CI owner outranks them) |
-| `CI` (`true` / `1`), `GITHUB_ACTIONS=true` | detected as a CI owner; run id from `GITHUB_RUN_ID`, `CI_PIPELINE_ID` or `BUILDKITE_BUILD_ID`. Either also flips the e2e `shutdown` default to `idle` (devices stay booted after a pass) |
+| `CI` (`true` / `1`), `GITHUB_ACTIONS=true` | detected as a CI owner. Run id from `GITHUB_RUN_ID`, `CI_PIPELINE_ID` or `BUILDKITE_BUILD_ID`. Either also flips the e2e `shutdown` default to `idle` (devices stay booted after a pass) |
 | `WARDEN_TRACE_PROCESSOR` | path to a `trace_processor_shell` for `warden perf` Android native analysis, instead of the pinned copy in `$WARDEN_HOME/tools/` ([profile an app](/docs/sims/perf)) |
 | `WARDEN_GOLDEN=0` | don't clone new sims from golden images |
 | `WARDEN_TOKEN` | warden cloud: an API token used instead of a saved `warden login` account (CI). The organization comes from `WARDEN_ORG`, else the session's active one. Wins over every saved account |
 | `WARDEN_API_URL` | the warden-api to talk to (default `https://api.warden.co.nz`): `warden login --api-url`, `host enroll --api` and every cloud call. A saved account is used only against the API it logged in to |
 | `WARDEN_ACCOUNT` | the saved warden cloud account to use (name from `warden account`), over a `warden org link` and the default account |
 | `WARDEN_ORG` | the warden cloud organization (slug or id) remote devices are billed to, over a `warden org link` and the account's saved one |
-| `WARDEN_IDEMPOTENCY_KEY` | `warden claim`: the `--idempotency-key` when the flag is not given; a repeat claim with the same key by the same owner returns the same leases |
-| `WARDEN_MAX_PER_OWNER` | most separate claims one owner may hold: `2` for every platform, or `ios=2,android=1`. Unset: unlimited. One command's claims count once; over the limit a claim fails `REQUESTER_LIMIT`. A malformed value fails the claim before any lease |
+| `WARDEN_IDEMPOTENCY_KEY` | `warden claim`: the `--idempotency-key` when the flag is not given. A repeat claim with the same key by the same owner returns the same leases |
+| `WARDEN_MAX_PER_OWNER` | most separate claims one owner may hold: `2` for every platform, or `ios=2,android=1`. Unset: unlimited. One command's claims count once. Over the limit a claim fails `REQUESTER_LIMIT`. A malformed value fails the claim before any lease |
 | `WARDEN_SLIM=0` | iOS: don't slim simulator daemons, unless a flag, suite / preset `slim` or top-level `slim` decides ([`warden sim slim`](/docs/reference/cli#warden-sim-slim-udid)) |
 | `WARDEN_RECLAIM` | `erase`, `uninstall` or `none` (default): what happens to a warden device's state when its lease is released, when no suite, preset or top-level `reclaim` decides. An unknown value is ignored |
 | `WARDEN_EPHEMERAL=0` (or `false`, `off`, `no`) | keep shut-down warden iOS simulators instead of letting `warden gc` delete them. Also off with `WARDEN_GOLDEN=0` |
-| `WARDEN_EPHEMERAL_DEV=1` (or `true`, `on`, `yes`) | make `warden dev`'s simulator ephemeral too; by default it is kept, with its installs and logins |
+| `WARDEN_EPHEMERAL_DEV=1` (or `true`, `on`, `yes`) | make `warden dev`'s simulator ephemeral too. By default it is kept, with its installs and logins |
 | `WARDEN_AX_PREFS=0` | iOS: don't write the accessibility preferences into a warden simulator before it boots |
 | `WARDEN_GOLDEN_PRUNE=0` | `warden gc`: don't prune stale goldens (otherwise once a day) |
 | `WARDEN_WARM=1` | `warden gc` keeps a learned warm pool: as many slim, idle, warden-created devices booted per platform and profile as the last 24 h needed at once |
-| `WARDEN_EVENTS_DAYS` | days `warden gc` keeps lease events (default `7`); a bad value keeps the default, with a note |
+| `WARDEN_EVENTS_DAYS` | days `warden gc` keeps lease events (default `7`). A bad value keeps the default, with a note |
 | `WARDEN_HEALTH_MONITOR=0` | turn off the health monitor that `run`, `dev`, `batch` and `e2e` run under a held lease: it reboots a warden-created device that stops answering, under the same lease (`0`, `off`, `false` or `no`) |
 | `WARDEN_PREBUILT_RN=0` | iOS builds: don't opt into React Native's precompiled core (RN 0.81 to 0.83; newer RN has it on by default). Same as `build.prebuiltReactNative: false` |
 | `WARDEN_NATIVE_LOG_PRIVATE=0` | specs on an iOS simulator: don't switch the simulator's logd to private data on, so `native.log` keeps `<private>` values |
 | `WARDEN_REMOTE_TTL` | `claim --host`: how long a lease on a host lives without a heartbeat (default `90s`), so a laptop that vanishes frees the device soon |
 | `WARDEN_REMOTE_TTL_MAX` | on a host: the longest TTL it grants a laptop (default `10m`, never below `60s`) ([Hosts](/docs/sims/hosts)) |
 | `WARDEN_STREAM_ICE` | `warden view`: `auto`, `lan` or `turn`, over config `stream.ice` and under `--ice` |
-| `WARDEN_STREAM_ICE_SERVERS` | `warden view`: your own `iceServers` as JSON (TURN / STUN); read here and handed to `warden-stream` in its environment, never its arguments or logs. Same as `--ice-servers` |
+| `WARDEN_STREAM_ICE_SERVERS` | `warden view`: your own `iceServers` as JSON (TURN / STUN). Read here and handed to `warden-stream` in its environment, never its arguments or logs. Same as `--ice-servers` |
 | `WARDEN_STREAM_PATH` | `warden view`: the `warden-stream` binary to use instead of the one beside the iOS helper. A set value that names nothing is an error |
 | `WARDEN_ANDROID_HOST_IDLE_TIMEOUT`, `WARDEN_IOS_RUNNER_IDLE_TIMEOUT` | how long the resident Android host / physical-iPhone runner host `warden ui` starts waits with no client before it exits (default 10 minutes; a duration such as `90s`) |
-| `WARDEN_ANDROID_SNAPSHOT=0` | Android: cold-boot claimed emulators instead of launching them from warden's quick-boot snapshot of the AVD, and never build one; `=1` turns it on over a config `android.snapshot: false`. Only `0/1/true/false/on/off/yes/no` count; another value is warned about and the config decides ([Golden images](/docs/sims/golden-images#android-wardens-quick-boot-snapshot)) |
-| `WARDEN_IOS_TEAM_ID=<team id>` | physical iPhone: the Apple developer team (10 characters) that signs warden's on-device runner; wins over config `ios.teamId`. Without either, warden uses the keychain's `Apple Development` team when there is exactly one and fails `ios_team_ambiguous` otherwise |
-| `WARDEN_PHYSICAL_IDS=<id>,<id>` | physical devices: an allowlist (adb serials / CoreDevice UDIDs, comma-separated). A `--physical` claim with no `--serial` / `--udid` picks only from it; naming a device still works. Wins over config `physical.allow` ([Physical devices](/docs/sims/physical-devices#restrict-which-devices-warden-may-take)) |
+| `WARDEN_ANDROID_SNAPSHOT=0` | Android: cold-boot claimed emulators instead of launching them from warden's quick-boot snapshot of the AVD, and never build one. `=1` turns it on over a config `android.snapshot: false`. Only `0/1/true/false/on/off/yes/no` count. Another value is warned about and the config decides ([Golden images](/docs/sims/golden-images#android-wardens-quick-boot-snapshot)) |
+| `WARDEN_IOS_TEAM_ID=<team id>` | physical iPhone: the Apple developer team (10 characters) that signs warden's on-device runner. It wins over config `ios.teamId`. Without either, warden uses the keychain's `Apple Development` team when there is exactly one and fails `ios_team_ambiguous` otherwise |
+| `WARDEN_PHYSICAL_IDS=<id>,<id>` | physical devices: an allowlist (adb serials / CoreDevice UDIDs, comma-separated). A `--physical` claim with no `--serial` / `--udid` picks only from it. Naming a device still works. It wins over config `physical.allow` ([Physical devices](/docs/sims/physical-devices#restrict-which-devices-warden-may-take)) |
 | `REACT_NATIVE_PACKAGER_HOSTNAME` | `warden dev` on a physical iPhone: the address the phone reaches Metro at, instead of the Mac's LAN address |
 | `WARDEN_EMULATOR_AUDIO=1` | Android: keep the emulator's audio (claimed emulators run `-no-audio` otherwise) |
-| `WARDEN_EMULATOR_GRPC=0` | Android: launch emulators without the gRPC bridge. By default each emulator warden launches gets `-grpc <port> -grpc-use-token` on a port leased with it (from 8554), which the live stream reads frames from; without it the stream falls back to `screenrecord` |
-| `WARDEN_EMULATOR_GPU=<mode>` | Android: launch emulators with `-gpu <mode>` (e.g. `host`). Unset, a headless emulator renders in software (~15-20 fps on a busy Mac); `host` reaches ~60. Part of the golden snapshot key, so changing it builds a new snapshot |
+| `WARDEN_EMULATOR_GRPC=0` | Android: launch emulators without the gRPC bridge. By default each emulator warden launches gets `-grpc <port> -grpc-use-token` on a port leased with it (from 8554), which the live stream reads frames from. Without it the stream falls back to `screenrecord` |
+| `WARDEN_EMULATOR_GPU=<mode>` | Android: launch emulators with `-gpu <mode>` (e.g. `host`). Unset, a headless emulator renders in software (~15-20 fps on a busy Mac). `host` reaches ~60. Part of the golden snapshot key, so changing it builds a new snapshot |
 | `WARDEN_ARRANGE=0` | don't tile Simulator.app windows after iOS claims |
 | `WARDEN_HOST_WARM=0` | `claim --host`, `dev --host`, `e2e --host`, `run --host`, `batch --host`: return an iOS device without waiting (up to 4 min) for the host's simulator to answer its first read ([Hosts](/docs/sims/hosts#claim-a-device-on-a-host)) |
 | `WARDEN_DIRECT_PORT` | on a runner set to Tailscale only: the port it takes laptops on (default `47600`, 1024 to 65535). Run `warden host service start` after changing it, so the service gets it ([Runner security](/docs/sims/runners#security)) |
-| `WARDEN_HEADLESS=1` (or `true`) | `claim`, `run`, `batch`, `e2e`: close the claimed sims' Simulator.app windows when no flag or config `headless` decides ([Headless e2e](/docs/sims/headless)); `warden dev` ignores it |
-| `WARDEN_PRIORITY` | boot queue priority (`interactive\|high\|normal\|low\|N`) when no `--priority` is given; used only while capacity limits are on, which they are not in this version ([Capacity & queue](/docs/sims/capacity)) |
+| `WARDEN_HEADLESS=1` (or `true`) | `claim`, `run`, `batch`, `e2e`: close the claimed sims' Simulator.app windows when no flag or config `headless` decides ([Headless e2e](/docs/sims/headless)). `warden dev` ignores it |
+| `WARDEN_PRIORITY` | boot queue priority (`interactive\|high\|normal\|low\|N`) when no `--priority` is given. It is used only while capacity limits are on, which they are not in this version ([Capacity & queue](/docs/sims/capacity)) |
 | `WARDEN_CAPACITY=on` | ignored in this version: the host [capacity budget and boot queue](/docs/sims/capacity) are turned off, no spec-based limits |
-| `WARDEN_CAPACITY_MAX` | hard cap on weighted cpu units booted machine-wide (1 per iOS sim, 2 per Android emulator) in the budget `warden capacity` prints; not enforced in this version |
-| `WARDEN_CAPACITY_HEADROOM_GB` | RAM held back from the budget `warden capacity` prints; not enforced in this version (default `max(8, 25% of RAM)`, `0` in CI) |
+| `WARDEN_CAPACITY_MAX` | hard cap on weighted cpu units booted machine-wide (1 per iOS sim, 2 per Android emulator) in the budget `warden capacity` prints. Not enforced in this version |
+| `WARDEN_CAPACITY_HEADROOM_GB` | RAM held back from the budget `warden capacity` prints. Not enforced in this version (default `max(8, 25% of RAM)`, `0` in CI) |
 | `WARDEN_TUI=0` | `warden dev`: plain output instead of the dashboard, like `--no-tui` ([dashboard](/docs/sims/dev#dashboard)) |
 | `WARDEN_AUTO_GC=0` | turn off background auto-gc |
 | `WARDEN_MAX_CACHE_SIZE` | build cache cap (e.g. `50G`, default `20G`) for `warden gc` (`--max-cache-size`), `warden builds prune` (`--max-size`) and auto-gc, which runs when the cache is over it |
 | `WARDEN_PODS_CACHE` | `0` makes warden's own iOS builds run a plain `pod install` instead of the [pods cache](/docs/sims/app-builds#share-cocoapods-across-worktrees) |
-| `WARDEN_ANDROID_ABI` | `arm64-v8a` or `x86_64`: the one ABI warden's own Android builds target instead of this machine's (`uname -m`: `arm64` / `aarch64` → `arm64-v8a`, else `x86_64`); another value fails the build. `warden app ensure --lease` and `warden dev --host` set it from the host's CPU ([Remote hosts](/docs/sims/hosts)) |
-| `ANDROID_HOME`, `ANDROID_SDK_ROOT` | Android SDK location (`adb`, `emulator`, system images). Without them warden runs the `adb` / `emulator` on `PATH`, then, for one that is not there, the SDK's in `~/Library/Android/sdk` (macOS) or `~/Android/Sdk` (Linux); quick-boot snapshots and `--biometrics` read system images from that directory |
+| `WARDEN_ANDROID_ABI` | `arm64-v8a` or `x86_64`: the one ABI warden's own Android builds target instead of this machine's (`uname -m`: `arm64` / `aarch64` → `arm64-v8a`, else `x86_64`). Another value fails the build. `warden app ensure --lease` and `warden dev --host` set it from the host's CPU ([Remote hosts](/docs/sims/hosts)) |
+| `ANDROID_AVD_HOME` | where AVDs live. Else `$ANDROID_EMULATOR_HOME/avd`, `$ANDROID_USER_HOME/avd`, `$ANDROID_SDK_HOME/.android/avd`, then `~/.android/avd` |
+| `DEVELOPER_DIR` | the Xcode warden builds with, instead of the one `xcode-select` names |
+| `DELACOUR_CONFIG_DIR`, `XDG_CONFIG_HOME` | move `telemetry.json`, where the telemetry choice is stored (default `~/.config/delacour`) ([Telemetry](/docs/reference/cli#telemetry)) |
+| `ANDROID_HOME`, `ANDROID_SDK_ROOT` | Android SDK location (`adb`, `emulator`, system images). Without them warden runs the `adb` / `emulator` on `PATH`, then, for one that is not there, the SDK's in `~/Library/Android/sdk` (macOS) or `~/Android/Sdk` (Linux). Quick-boot snapshots and `--biometrics` read system images from that directory |
 | `NO_COLOR`, `FORCE_COLOR` | output colour (a non-empty `NO_COLOR` turns it off) |
-| `WARDEN_A11Y=1` | iOS: launch apps with the injected accessibility library (hint, actions, order, announcements); same as `warden ui open --a11y`, `warden e2e --a11y` or an `a11y` key on the suite ([Accessibility](/docs/e2e/accessibility)) |
-| `WARDEN_KEYCHAIN_ACL=1` / `0` | spec process, iOS simulators: switch the Keychain ACL shim on / off before the first launch; set by `warden e2e` / `warden batch` from `keychainAcl` or `--keychain-acl` ([Keychain access control](/docs/e2e/conditions/keychain-acl)) |
-| `WARDEN_ANDROID_UIAD=0` | Android: don't use the resident UiAutomation server (`warden-uiad`); snapshots, settle and input go through `uiautomator dump` and `input` ([Android driver](/docs/reference/e2e-driver#android-driver)) |
-| `WARDEN_ANDROID_SETTEXT=1` | Android: `fill` over a field that already holds text replaces it with one `warden-uiad` `setText` call instead of select-all and typing (specs, `warden ui fill`); off by default until the server re-reads focus before setting ([Android driver](/docs/reference/e2e-driver#android-driver)) |
+| `WARDEN_A11Y=1` | iOS: launch apps with the injected accessibility library (hint, actions, order, announcements). Same as `warden ui open --a11y`, `warden e2e --a11y` or an `a11y` key on the suite ([Accessibility](/docs/e2e/accessibility)) |
+| `WARDEN_KEYCHAIN_ACL=1` / `0` | spec process, iOS simulators: switch the Keychain ACL shim on / off before the first launch. Set by `warden e2e` / `warden batch` from `keychainAcl` or `--keychain-acl` ([Keychain access control](/docs/e2e/conditions/keychain-acl)) |
+| `WARDEN_ANDROID_UIAD=0` | Android: don't use the resident UiAutomation server (`warden-uiad`). Snapshots, settle and input go through `uiautomator dump` and `input` ([Android driver](/docs/reference/e2e-driver#android-driver)) |
+| `WARDEN_ANDROID_SETTEXT=1` | Android: `fill` over a field that already holds text replaces it with one `warden-uiad` `setText` call instead of select-all and typing (specs, `warden ui fill`). Off by default until the server re-reads focus before setting ([Android driver](/docs/reference/e2e-driver#android-driver)) |
 | `WARDEN_BACKGROUND=0` | turn off every detached worker (auto-gc, SessionEnd shutdown, the release of expired and ended-session leases on other hosts' and hosted devices, which `warden gc` then does) |
 | `WARDEN_RELEASE_REPO` | GitHub repo `warden update` downloads releases from (default `delacournz/warden`) |
 | `WARDEN_VIEWER_PATH`, `WARDEN_VIEWER_URL` | the desktop viewer for `warden view`: the executable to run instead of the download, or the directory URL to download `warden-viewer-<target>.tgz` and `SHA256SUMS` from (`https:`, `http://localhost` / `127.0.0.1`, or `file:`) ([installation](/docs/getting-started/installation)) |
@@ -74,8 +77,8 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 | `WARDEN_ATF_JAR`, `WARDEN_PASSKEYS_APK` | Android: a local copy of the accessibility-audit jar or the passkeys APK, for hosts that cannot download it from the GitHub release. Nothing else is tried when set |
 | `WARDEN_SIMD_GUEST_MAX_AGE_S` | read by the `warden-simd` helper: seconds after which it replaces its iOS accessibility guests before they wedge (default 12; `0` never; a non-positive or non-numeric value keeps the default) |
 | `WARDEN_SIMD_BRIDGE_DEADLINE_MS` | read by the `warden-simd` helper: how long one read through the in-sim accessibility bridge may take before it counts as stalled and the read moves to the host `ax` reader (default 4000; `0` no deadline) |
-| `WARDEN_SIMD_BRIDGE_COLD_DEADLINE_MS` | read by the `warden-simd` helper and the iOS driver: the bridge read deadline while the in-sim guest is cold (helper start, a recycled guest, an app just launched), until one read answers; a stall then does not start the cooldown, once per cold guest (default 12000; never below `WARDEN_SIMD_BRIDGE_DEADLINE_MS`). The driver's timeout for a cold read is this plus 8 s |
-| `WARDEN_SIMD_BRIDGE_COOLDOWN_S` | read by the `warden-simd` helper: seconds after a stalled bridge read during which reads go straight to `ax` (default 20; `0` never skip); a background probe (one hit-test, 1.5 s deadline, or the cold deadline on a guest that is starting again; every 5 s, doubling while it stays silent up to 30 s) ends it early once the bridge answers and keeps reads on `ax` while the bridge stays silent. A stall on a guest that had already answered ends that guest so the next read starts on a fresh one (at most `WARDEN_SIMD_BRIDGE_MAX_RECYCLES` times per helper) |
+| `WARDEN_SIMD_BRIDGE_COLD_DEADLINE_MS` | read by the `warden-simd` helper and the iOS driver: the bridge read deadline while the in-sim guest is cold (helper start, a recycled guest, an app just launched), until one read answers. A stall then does not start the cooldown, once per cold guest (default 12000; never below `WARDEN_SIMD_BRIDGE_DEADLINE_MS`). The driver's timeout for a cold read is this plus 8 s |
+| `WARDEN_SIMD_BRIDGE_COOLDOWN_S` | read by the `warden-simd` helper: seconds after a stalled bridge read during which reads go straight to `ax` (default 20; `0` never skip). A background probe (one hit-test, 1.5 s deadline, or the cold deadline on a guest that is starting again; every 5 s, doubling while it stays silent up to 30 s) ends it early once the bridge answers and keeps reads on `ax` while the bridge stays silent. A stall on a guest that had already answered ends that guest so the next read starts on a fresh one (at most `WARDEN_SIMD_BRIDGE_MAX_RECYCLES` times per helper) |
 | `WARDEN_SIMD_AX_WEDGE_RESTARTS` | read by the `warden-simd` helper: how many times one helper may restart the sim's wedged accessibility service (default 1; `0` never; anything that is not a whole number keeps the default, with a warning in the helper log). When a read finds both accessibility readers silent, the helper checks the sim log for `Could not auto-register for pid status change`, confirms with one short read that still times out, then restarts backboardd (`launchctl kickstart -k`), which quits the app, ends its stale guests and reads on. A spec that failed across the restart runs once more |
 | `WARDEN_SIMD_BRIDGE_MAX_RECYCLES` | read by the `warden-simd` helper: how many stalled in-sim accessibility guests one helper may end and replace (default 3; `0` never recycles, a stalled guest is then left to the cooldown and the probe; anything that is not a whole number keeps the default, with a warning in the helper log). A replaced guest is treated like one the helper just started: the cold deadline on its first read, a first stall that does not start the cooldown, and a background warm-up whose answer ends the cooldown |
 | `WARDEN_SIMD_FRONTMOST_COOLDOWN_S` | read by the `warden-simd` helper: seconds after the simulator could not name its frontmost app during which snapshots are read by pid (the launched app, else SpringBoard) without asking again (default 20, doubling while the lookup keeps failing, up to 300; `0` always ask first) |
@@ -84,7 +87,7 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 | `DELACOUR_TELEMETRY_DEBUG=1` | print the telemetry request body to stderr instead of sending it |
 | `CODEX_HOME` | Codex config directory (default `~/.codex`) |
 | `WARDEN_BINARY` | npm package only: run this binary instead of the platform package's |
-| `WARDEN_NPM_REGISTRY` | npm registry `warden update` uses for npm installs (default `https://registry.npmjs.org`). `https:`, or `http://localhost` / `127.0.0.1`; the tarball it lists must be on the same host. A runner's own [updates](/docs/sims/runners#updates) use it too: run `warden host service start` after changing it. A URL with a login in it is not passed on to the service |
+| `WARDEN_NPM_REGISTRY` | npm registry `warden update` uses for npm installs (default `https://registry.npmjs.org`). `https:`, or `http://localhost` / `127.0.0.1`. The tarball it lists must be on the same host. A runner's own [updates](/docs/sims/runners#updates) use it too: run `warden host service start` after changing it. A URL with a login in it is not passed on to the service |
 
 ## Set by `warden run`
 
@@ -97,7 +100,7 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 | `WARDEN_PORTS` | every leased port |
 | `WARDEN_PORT_<i>` | the i-th `--port` lease |
 | `WARDEN_APP_PATH`, `WARDEN_APP_HASH` | with `--app`: installed build + fingerprint |
-| `WARDEN_HEADLESS` | `1` when the run is headless (also for `batch` / `e2e` serve, setup and jobs, and `dev`'s Metro); removed otherwise |
+| `WARDEN_HEADLESS` | `1` when the run is headless (also for `batch` / `e2e` serve, setup and jobs, and `dev`'s Metro). Removed otherwise |
 
 ## Set for Metro
 
@@ -106,7 +109,7 @@ Every Metro warden starts (`warden dev`, `warden e2e` / `batch` serve) also gets
 | Variable | Value |
 |---|---|
 | `WARDEN_WORKTREE` | the checkout's folder name (`basename` of the git toplevel) |
-| `WARDEN_BRANCH` | the current branch; absent on a detached HEAD |
+| `WARDEN_BRANCH` | the current branch. Absent on a detached HEAD |
 
 Name the dev server after the worktree in expo-dev-launcher's server list and "Recently opened":
 
@@ -125,34 +128,34 @@ export default { name: worktree ? `My App · ${worktree}` : "My App" /* … */ }
 | `WARDEN_UDID` | this job's device |
 | `WARDEN_WORKER`, `WARDEN_JOB`, `WARDEN_JOB_SEQ`, `WARDEN_PASS`, `WARDEN_BATCH_DIR`, `WARDEN_PORT` | worker index, job, run count on the worker, consecutive-pass index, batch directory, first leased port |
 | `WARDEN_LEASE_ID` | the id of the lease holding this job's device, so a spec can record its conditions on it |
-| `WARDEN_LEG` | with `devices` legs: the leg's profile name; `WARDEN_UDIDS` / `WARDEN_UDID_<i>` then hold only that leg's devices |
+| `WARDEN_LEG` | with `devices` legs: the leg's profile name. `WARDEN_UDIDS` / `WARDEN_UDID_<i>` then hold only that leg's devices |
 | `WARDEN_METRO_URL` | `e2e` suites with a `metro` section: the run's Metro, also set for `serve` and `setup` |
 | `WARDEN_LOG_TIMESTAMPS` | `1`: warden stamps every log line with its arrival time, so the job prints no clock of its own |
 
 ## Set for spec processes
 
-`warden e2e` starts each run of `*.e2e.ts` specs as `bun test` with these set. Setting `WARDEN_UDID` yourself runs a spec by hand ([Write e2e specs](/docs/e2e/specs#run-a-spec-by-hand)); without it the `@delacour/warden-e2e` preload does nothing.
+`warden e2e` starts each run of `*.e2e.ts` specs as `bun test` with these set. Setting `WARDEN_UDID` yourself runs a spec by hand ([Write e2e specs](/docs/e2e/specs#run-a-spec-by-hand)). Without it the `@delacour/warden-e2e` preload does nothing.
 
 | Variable | Value |
 |---|---|
 | `WARDEN_UDID` | the device (iOS udid or Android serial). Required for a by-hand run |
-| `WARDEN_DEVICE_NAME` | the leased device's name; pins devtools to its own Metro inspector page when several devices share a Metro |
+| `WARDEN_DEVICE_NAME` | the leased device's name. Pins devtools to its own Metro inspector page when several devices share a Metro |
 | `WARDEN_PLATFORM` | `ios` (default) or `android` |
 | `WARDEN_BUNDLE_ID` | the app under test: `spec.bundleId`, else the project's. Required for a by-hand run |
 | `WARDEN_APP_PATH` | the installed build, for `app.reinstall()` |
-| `WARDEN_VERSION` | the `warden` version that started the run. The `@delacour/warden-e2e` preload exits 2 with the `bun add -d @delacour/warden-e2e@<version>` fix when its own (published) version differs; unset in a by-hand run, nothing is compared |
+| `WARDEN_VERSION` | the `warden` version that started the run. The `@delacour/warden-e2e` preload exits 2 with the `bun add -d @delacour/warden-e2e@<version>` fix when its own (published) version differs. Unset in a by-hand run, nothing is compared |
 | `WARDEN_METRO_URL` | warden's Metro, for a dev client |
 | `WARDEN_LAUNCH_ARGS` | JSON array of the launch arguments `app.open()` passes: `--initialUrl <metro url>`, `metro.launchArgs`, `spec.launchArgs` |
 | `WARDEN_E2E_OUT` | where `results.jsonl` and the per-test artifacts go: `<batchDir>/e2e/<worker>-<seq>` |
-| `WARDEN_BIN` | JSON array (or a bare path) of the `warden` that started the run; `device.perf` shells out to it. Set by `warden e2e`; without it `device.perf` throws `SESSION` ("WARDEN_BIN is not set") |
+| `WARDEN_BIN` | JSON array (or a bare path) of the `warden` that started the run. `device.perf` shells out to it. Set by `warden e2e`. Without it `device.perf` throws `SESSION` ("WARDEN_BIN is not set") |
 | `WARDEN_A11Y_AUDIT` | JSON of the suite's `a11y` key (`rules`, `ignore`, `minSeverity`): defaults for `device.a11yAudit()` and `toPassA11yAudit()`. Set by `warden e2e` for a suite with an `a11y` key |
-| `WARDEN_PERF` | comma list of captures every attempt records (`js`, `react`, `native`, `metrics`, `frames`, `logs`, `all`), from `warden e2e --perf[=…]`; empty means the default set (metrics, frames, logs). Unset: no automatic profiling |
-| `WARDEN_PERF_BUDGETS` | JSON of the suite's `perf.budgets` (`startupColdMs`, `jankPct`, `maxCommitMs`, `p95CpuPct`, `peakMemoryMb`); a breach fails the test with `PERF_BUDGET`. Set by `warden e2e` when the config has budgets |
+| `WARDEN_PERF` | comma list of captures every attempt records (`js`, `react`, `native`, `metrics`, `frames`, `logs`, `all`), from `warden e2e --perf[=…]`. Empty means the default set (metrics, frames, logs). Unset: no automatic profiling |
+| `WARDEN_PERF_BUDGETS` | JSON of the suite's `perf.budgets` (`startupColdMs`, `jankPct`, `maxCommitMs`, `p95CpuPct`, `peakMemoryMb`). A breach fails the test with `PERF_BUDGET`. Set by `warden e2e` when the config has budgets |
 | `WARDEN_E2E_TIMEOUT`, `WARDEN_E2E_ACTION_TIMEOUT`, `WARDEN_E2E_ASSERTION_TIMEOUT` | the `spec` timeouts in milliseconds (defaults 120000, 30000, 5000) |
 | `WARDEN_E2E_SPECS_DIR` | the suite's `specsDir`, used to name each spec's spec id |
-| `WARDEN_SIMD_SOCKET` | the pre-warmed iOS helper's socket (`warmDrivers`); unset, the driver starts a helper itself |
-| `WARDEN_SIMD`, `WARDEN_HELPER_DIR` | where the `warden-simd` binary is ([iOS driver helper](/docs/reference/e2e-driver)); `warden e2e` sets `WARDEN_HELPER_DIR` |
-| `WARDEN_SIMD_PACE_MS`, `WARDEN_SIMD_HOLD_MS`, `WARDEN_SIMD_REPEAT_GAP_MS`, `WARDEN_SIMD_LEAD_MS` | read by the helper process: default keyboard pacing in ms (quiet after each key 5, key down to up 20, extra pause before a repeated key 50, extra pause between the first typed key and the second 60). A request's `paceMs` / `holdMs` / `repeatGapMs` / `leadMs` wins: the first attempt of a verified `fill` asks for quick pacing (no gap, 10 ms hold, 10 ms before a repeated key, 60 ms lead-in) and retypes at the defaults if the read-back does not match. Setting any of these variables turns that quick first attempt off. A controlled React Native text field re-renders on its first change and loses or reorders the second key without the lead-in. A controlled React Native text field drops the character after a shifted one below 20 ms of hold, so lower values lose characters; `fill` types too unless it is given `via: "paste"` (`--via paste`) |
+| `WARDEN_SIMD_SOCKET` | the pre-warmed iOS helper's socket (`warmDrivers`). Unset, the driver starts a helper itself |
+| `WARDEN_SIMD`, `WARDEN_HELPER_DIR` | where the `warden-simd` binary is ([iOS driver helper](/docs/reference/e2e-driver)). `warden e2e` sets `WARDEN_HELPER_DIR` |
+| `WARDEN_SIMD_PACE_MS`, `WARDEN_SIMD_HOLD_MS`, `WARDEN_SIMD_REPEAT_GAP_MS`, `WARDEN_SIMD_LEAD_MS` | read by the helper process: default keyboard pacing in ms (quiet after each key 5, key down to up 20, extra pause before a repeated key 50, extra pause between the first typed key and the second 60). A request's `paceMs` / `holdMs` / `repeatGapMs` / `leadMs` wins: the first attempt of a verified `fill` asks for quick pacing (no gap, 10 ms hold, 10 ms before a repeated key, 60 ms lead-in) and retypes at the defaults if the read-back does not match. Setting any of these variables turns that quick first attempt off. A controlled React Native text field re-renders on its first change and loses or reorders the second key without the lead-in. A controlled React Native text field drops the character after a shifted one below 20 ms of hold, so lower values lose characters. `fill` types too unless it is given `via: "paste"` (`--via paste`) |
 | `WARDEN_SIMD_IDLE_TIMEOUT` | how long a `warden-simd` that `warden` starts keeps running with no client and no request: a duration, `10m` by default ([iOS driver helper](/docs/reference/e2e-driver)) |
 | `WARDEN_SIMD_TIMEOUT` | how long one request to a `warden-simd` that `warden ui` connects to may take before the client reports `E_TIMEOUT`: a duration, the client's 10 s by default. The first `snapshot` of a cold simulator on a hosted worker can need more ([iOS driver helper](/docs/reference/e2e-driver)) |
 | `WARDEN_SIMD_STREAM_IDLE_S` | read by the helper process: close the quiescence stream after this many seconds without a `settle`. Unset or `0` keeps it open for the helper's life ([iOS driver helper](/docs/reference/e2e-driver)) |
@@ -175,3 +178,8 @@ Set these in the shell that runs `warden ui fill --secure` (and `record`) so the
 | Variable | Value |
 |---|---|
 | `WARDEN_UI_SECRET_<NAME>` | a secret value. A `fill --secure` (or any typed text equal to a non-empty value) is recorded as `process.env.WARDEN_UI_SECRET_<NAME>`, guarded to throw when unset. Set it for the spec run too (suite `env`). With none set, a secure fill uses `WARDEN_UI_SECRET_SECURE_TEXT` and a note to set it or edit the step |
+
+## Next
+
+- [warden.config.ts](/docs/reference/configuration)
+- [CLI](/docs/reference/cli)

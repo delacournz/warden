@@ -9,6 +9,8 @@ simulatorOnly: true
 
 `warden ui location` sets the fix the app gets from the platform's location service, so plain `expo-location` or `CLLocationManager` code sees it. A route plays fixes at a speed.
 
+**Result:** the app receives the position or route you chose.
+
 ```bash
 warden ui location set 37.3349,-122.009
 warden ui location route 37.3398,-122.009 37.3349,-122.009 --speed 20
@@ -27,3 +29,8 @@ On iOS `simctl` plays a route once. On Android a ticker owned by the lease sends
 
 - `route --loop` is unsupported on iOS (`E_UNSUPPORTED`): `simctl` has no loop.
 - Android keeps the last GPS fix after `clear` and after release: the emulator cannot unset one. iOS clears it.
+
+## Next
+
+- [Location in E2E tests](/docs/e2e/conditions/location): the same from a spec or a suite.
+- [Device conditions](/docs/sims/conditions): every condition and what each platform supports.

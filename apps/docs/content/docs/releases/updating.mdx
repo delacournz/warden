@@ -14,9 +14,9 @@ icon: RefreshCw
 | **release** — copied by `npx`/`bunx @delacour/warden install` | npm registry: `@delacour/warden/latest` → newer? download `@delacour/warden-<os>-<arch>` → verify sha512 `dist.integrity` → self-check → swap in place |
 | **npm** — `@delacour/warden` via npm / bun / pnpm / npx / bunx | prints the package manager's upgrade command (`npm i -g @delacour/warden@latest`, `bun add -g @delacour/warden@latest`, `npx @delacour/warden@latest install`, …) and leaves `node_modules` alone. `--to <path>` still installs a standalone release binary |
 
-The binary is swapped atomically at the same path, so the next `warden` in your current shell runs the new version — no new shell needed. If `PATH` resolves `warden` elsewhere, update warns you.
+The binary is swapped atomically at the same path, so the next `warden` in your current shell runs the new version. No new shell is needed. If `PATH` resolves `warden` elsewhere, update warns you.
 
-Flags: `--check` (report only), `--release` (install the latest GitHub release; also switches a dev / local build to it), `--force` (reinstall the same version), `--allow-downgrade`, `--to <path>` (install the binary there instead), `--json`. A latest release older than the running binary is never installed by itself: `--force` and `--release` exit 1 and name `--allow-downgrade`, which installs it. GitHub releases come from the public `delacournz/warden` repo through the `gh` CLI; set `WARDEN_RELEASE_REPO` to use another, and `WARDEN_NPM_REGISTRY` for another npm registry (`https:`, or `http:` on `localhost` / `127.0.0.1`; the tarball must come from the registry's own host).
+Flags: `--check` (report only), `--release` (install the latest GitHub release; also switches a dev / local build to it), `--force` (reinstall the same version), `--allow-downgrade`, `--to <path>` (install the binary there instead), `--json`. A latest release older than the running binary is never installed by itself: `--force` and `--release` exit 1 and name `--allow-downgrade`, which installs it. GitHub releases come from the public `delacournz/warden` repo through the `gh` CLI. Set `WARDEN_RELEASE_REPO` to use another, and `WARDEN_NPM_REGISTRY` for another npm registry (`https:`, or `http:` on `localhost` / `127.0.0.1`; the tarball must come from the registry's own host).
 
 ## Runners
 
@@ -25,7 +25,7 @@ A machine enrolled as an [organization runner](/docs/sims/runners#updates) updat
 ## Releasing
 
 <Steps>
-<Step>A PR into `develop` that changes what `@delacour/warden` ships adds a changeset with `bun changeset`. Pick `@delacour/warden` only; `@delacour/warden-e2e` follows in lock-step. The one-line summary becomes the changelog entry.</Step>
+<Step>A PR into `develop` that changes what `@delacour/warden` ships adds a changeset with `bun changeset`. Pick `@delacour/warden` only. `@delacour/warden-e2e` follows in lock-step. The one-line summary becomes the changelog entry.</Step>
 <Step>Every push to `develop` opens or updates the "chore(release): vX.Y.Z" PR, titled with the version it will ship. It bumps `apps/cli/package.json` and `packages/e2e/package.json`, writes both `CHANGELOG.md` files and consumes the changesets. Its `signoff` status is written automatically.</Step>
 <Step>Merge the version PR. `.github/workflows/promote.yml` fast-forwards `main` to that commit and pushes tag `v<version>`. The docs site deploys from `main`.</Step>
 <Step>The tag runs `.github/workflows/release.yml`. It checks the tag matches the version and is on `main`, runs typecheck / check / test, builds `warden-{darwin,linux}-{arm64,x64}`, the `warden-simd` iOS driver helper and `checksums.txt`, and publishes the GitHub release.</Step>
@@ -44,3 +44,8 @@ bun add -d @delacour/warden-e2e@alpha
 ```
 
 Pin `@delacour/warden` and `@delacour/warden-e2e` to the same alpha: they are lock-step.
+
+## Next
+
+- [Contributing](/docs/releases/contributing)
+- [Installation](/docs/getting-started/installation)

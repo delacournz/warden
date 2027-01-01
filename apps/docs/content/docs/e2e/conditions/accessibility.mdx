@@ -21,7 +21,7 @@ await device.a11y(null); // defaults back
 | `reduceMotion` | boolean |
 | `screenReader` | boolean |
 
-It returns `{ applied, skipped, notes }`. An option the platform cannot set is reported `skipped`; a call where every option is skipped throws `E_UNSUPPORTED`. Which platform takes which option: [Accessibility settings on a simulator](/docs/sims/conditions/accessibility#per-platform).
+It returns `{ applied, skipped, notes }`. An option the platform cannot set is reported `skipped`. A call where every option is skipped throws `E_UNSUPPORTED`. Which platform takes which option: [Accessibility settings on a simulator](/docs/sims/conditions/accessibility#per-platform).
 
 Auditing screens, reading order, announcements and driving TalkBack are in [Accessibility testing](/docs/e2e/accessibility).
 
@@ -34,3 +34,9 @@ conditions: { a11y: { textSize: "accessibility-large", reduceMotion: true } },
 The suite key takes `textSize`, `boldText`, `contrast` and `reduceMotion`.
 
 By hand with `warden ui a11y`: [Accessibility settings on a simulator](/docs/sims/conditions/accessibility).
+
+## Next
+
+- [Accessibility testing](/docs/e2e/accessibility): audits, reading order and TalkBack.
+- [Device conditions](/docs/e2e/conditions): every condition a spec can set.
+- [Accessibility settings on a simulator](/docs/sims/conditions/accessibility): per-platform behaviour and `warden ui`.

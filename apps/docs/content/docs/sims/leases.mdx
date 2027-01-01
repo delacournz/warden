@@ -11,12 +11,16 @@ icon: KeyRound
   facts="2 worktrees · 2 simulators · Metro on :8081 and :8082 · 4 leases in warden ls · real time"
 />
 
-`warden claim` leases a booted, ready simulator or emulator that nothing else on the Mac can take until you release it; use it whenever you need a device outside `warden ui`, `warden dev` or `warden e2e`, which claim for you.
+`warden claim` leases a booted, ready simulator or emulator that nothing else on the Mac can take until you release it. Use it whenever you need a device outside `warden dev` or `warden e2e`, which claim for you. `warden ui` claims only when you pass `--claim`.
+
+**Result:** a [lease](/docs/getting-started/glossary#lease) on a ready device, which you keep alive and then release.
 
 ```bash
-warden claim ios --json        # → { udid, leaseId, … }
-warden ui snapshot -i --udid <udid>
-warden release --mine          # or: warden release <leaseId> --shutdown
+CLAIM=$(mktemp)
+warden claim ios --json > "$CLAIM"
+UDID=$(jq -r '.leases[0].udid' "$CLAIM")
+warden check --udid "$UDID"      # exit 0: free or yours
+warden release --udid "$UDID"    # or: warden release <leaseId> --shutdown
 ```
 
 Pass the returned udid / serial on every later call. Never pick a device from `simctl list` or `adb devices`: you may take another agent's.
@@ -35,21 +39,21 @@ warden claim android --profile pixel-10 --no-wait
 | `--profile <slug>` | `iphone-17` / first AVD | device profile, e.g. `iphone-17`, `pixel-10` |
 | `--runtime <runtime>` | `latest` | `latest`, `iOS-26-5`, `26.5` … |
 | `--count <n>` | `1` | how many devices |
-| `--label <label>` | | shown in `warden ls`; lets a subagent release only its own leases |
+| `--label <label>` | | shown in `warden ls`. Lets a subagent release only its own leases |
 | `--ttl <duration>` | `30m` (bare `claim` by an agent: `5m`) | lease TTL without heartbeat |
 | `--wait <duration>` | `30m` | how long to wait for a free device |
 | `--no-wait` | | fail at once instead of queueing |
 | `--priority <interactive\|high\|normal\|low\|N>` | `WARDEN_PRIORITY`, else per command | boot queue priority, used only while [capacity limits](/docs/sims/capacity) are on |
 | `--max <n>` | uncapped | max warden devices of this profile (pool size) |
-| `--headless` / `--no-headless` | `WARDEN_HEADLESS`, else off | iOS: close the claimed sims' Simulator.app windows instead of tiling them; see [Headless](/docs/sims/headless) |
-| `--slim` / `--no-slim` | slim on | iOS: slim the simulator daemons (see [Slim simulators](#slim-simulators)); `WARDEN_SLIM=0` or `slim: false` also turn it off |
+| `--headless` / `--no-headless` | `WARDEN_HEADLESS`, else off | iOS: close the claimed sims' Simulator.app windows instead of tiling them. See [Headless](/docs/sims/headless) |
+| `--slim` / `--no-slim` | slim on | iOS: slim the simulator daemons (see [Slim simulators](#slim-simulators)). `WARDEN_SLIM=0` or `slim: false` also turn it off |
 | `--biometrics` | | claim a device with a fingerprint / Face ID enrolled (its own pool and golden; config `biometrics`) |
-| `--camera` | | Android: launch the emulator with a file-fed camera (a `+cam` device); iOS: no effect |
+| `--camera` | | Android: launch the emulator with a file-fed camera (a `+cam` device). iOS: no effect |
 | `--adopt` | | allow allocating foreign (non-warden) devices |
-| `--physical` · `--serial <serial…>` · `--udid <udid…>` | | claim a connected phone or tablet, never booted, shut down or created by warden; `--serial` (Android) and `--udid` (iPhone) name them and imply `--physical`. See [Physical devices](/docs/sims/physical-devices) |
+| `--physical` · `--serial <serial…>` · `--udid <udid…>` | | claim a connected phone or tablet, never booted, shut down or created by warden. `--serial` (Android) and `--udid` (iPhone) name them and imply `--physical`. See [Physical devices](/docs/sims/physical-devices) |
 | `--host <name>` | | claim on a [warden host](/docs/sims/hosts): an ssh host you added, an organization runner of that name (see [Runners](/docs/sims/runners)), `auto` for the least busy online runner (iOS: else a Warden Mac, a hosted Mac billed per minute), or `cloud` (iOS: always a Warden Mac) |
-| `--remote` | | lease a device that is not on this machine (`warden login` first): iOS as `--host auto`, or a hosted simulator when that has none to offer; Android a hosted device |
-| `--view` | | with `--remote` or `--host`: open the device in the [viewer](/docs/sims/ui#watch-and-drive-in-the-desktop-app) and stay until it closes; closing asks whether to keep it running or shut it down |
+| `--remote` | | lease a device that is not on this machine (`warden login` first): iOS as `--host auto`, or a hosted simulator when that has none to offer. Android a hosted device |
+| `--view` | | with `--remote` or `--host`: open the device in the [viewer](/docs/sims/ui#watch-and-drive-in-the-desktop-app) and stay until it closes. Closing asks whether to keep it running or shut it down |
 | `--idempotency-key <key>` | `WARDEN_IDEMPOTENCY_KEY` | a repeat claim with this key (same owner, leases alive) returns the same leases |
 | `--json` | | machine-readable output |
 
@@ -77,13 +81,13 @@ warden devices [ios|android]   # every simulator / emulator, booted or not, plus
 warden check --udid <udid>     # exit 0 if free or yours, 2 if another owner holds it
 ```
 
-`warden devices` shows warden ownership and leases, and labels goldens `golden`, plus `quarantined` and `slim` next to the warden column; `--mem` adds each booted iOS sim's real memory and `--physical` lists only real phones and tablets, with why an unusable one is skipped. `warden check --session <id>` checks against that agent session instead of the caller. `warden capacity` and `warden queue` show the host budget and waiting claims ([Capacity & queue](/docs/sims/capacity)).
+`warden devices` shows warden ownership and leases, and labels goldens `golden`, plus `quarantined` and `slim` next to the warden column. `--mem` adds each booted iOS sim's real memory and `--physical` lists only real phones and tablets, with why an unusable one is skipped. `warden check --session <id>` checks against that agent session instead of the caller. `warden capacity` and `warden queue` show the host budget and waiting claims ([Capacity & queue](/docs/sims/capacity)).
 
 ## Slim simulators
 
 Before every boot of an iOS simulator warden created, warden writes `AutomationEnabled` and `IgnoreAXServerEntitlements` as `true` into its Accessibility preferences on the host. The accessibility server reads them when it first starts, so the driver does not switch automation on live, and a reader without Apple's entitlement is not refused. A simulator that has never booted (no first-boot data migration on record yet) is left alone and gets them from its next boot: written before the first boot, they wedge the accessibility service. Set `WARDEN_AX_PREFS=0` to skip it.
 
-Every iOS simulator warden creates boots slim: the daemons specs never need (Siri, Health, News, Mail…) are disabled before the first boot, so clones start light. A claim never undoes it. Opt out with `warden claim ios --no-slim`, `slim: false` in config, or `WARDEN_SLIM=0`; keep some daemons with `slim: { except: [...] }`. See [`warden sim slim`](/docs/reference/cli#warden-sim-slim-udid) and [what a slim simulator loses](/docs/reference/cli#what-a-slim-simulator-loses).
+Every iOS simulator warden creates boots slim: the daemons specs never need (Siri, Health, News, Mail…) are disabled before the first boot, so clones start light. A claim never undoes it. Opt out with `warden claim ios --no-slim`, `slim: false` in config, or `WARDEN_SLIM=0`. Keep some daemons with `slim: { except: [...] }`. See [`warden sim slim`](/docs/reference/cli#warden-sim-slim-udid) and [what a slim simulator loses](/docs/reference/cli#what-a-slim-simulator-loses).
 
 ## Release
 
@@ -99,7 +103,7 @@ warden release <leaseId> --bad "wedged SpringBoard"
 | `--mine` | every lease held by this owner |
 | `--label <label>` | with `--mine`: only leases with that label (what subagents should use) |
 | `--session <id>` | every lease held by this agent session |
-| `--all` | every lease on this machine, whoever holds it; takes no other selector. Only where nobody else is working, e.g. a CI runner at boot |
+| `--all` | every lease on this machine, whoever holds it. Takes no other selector. Only where nobody else is working, e.g. a CI runner at boot |
 | `--shutdown` | also shut down devices warden created, or that the lease owner booted itself. The default for a device on a [host](/docs/sims/hosts). An iOS simulator warden created is also deleted once shut down |
 | `--no-shutdown` | leave a host's device running, its apps and logins kept, for a quick re-claim |
 | `--bad [reason]` | also quarantine the released devices (warden devices only) |
@@ -110,7 +114,7 @@ A sim that was already running when it was picked up is released but left on. Su
 
 After booting or reusing an iOS sim, `warden claim` checks that `simctl spawn <udid> launchctl print system` answers within 5 s and that SpringBoard is running. A sim this claim just booted only needs SpringBoard running.
 
-- A device that fails is quarantined (recorded with a reason starting `claim:`, shut down if warden created it) and the claim picks another; after 2 retries it fails with a clear error.
+- A device that fails is quarantined (recorded with a reason starting `claim:`, shut down if warden created it) and the claim picks another. After 2 retries it fails with a clear error.
 - A probe that times out while the 1-min load average is at or above the core count is asked once more after 5 s. A second timeout only skips the device for that round: a busy host is not a hung sim. It is not quarantined, and a sim this claim booted is shut down again. If it was the only candidate, the claim fails with `host overloaded (load X ≥ N cores); retry later`.
 - A claim's quarantine expires after 24 h, but only while the pool has room under `--max`. A quarantine set by `release --bad` never expires.
 - Quarantined devices are never allocated and free their pool slot. `warden sim unquarantine <udid|serial>` clears it.
@@ -123,6 +127,8 @@ warden gc                      # stale leases, idle warden devices (20m), build 
 ```
 
 `warden gc` reclaims stale leases (pid dead and heartbeat expired, or ended by a restart of the machine) and shuts down unleased warden devices idle for `--idle` (default `20m`). With [ephemeral simulators](#ephemeral-ios-simulators) on (the default) it also deletes every shut-down, unleased, unquarantined warden iOS sim that is not persistent (the one `warden dev` uses is); with them off it deletes no device, and `warden sims prune` frees sim disk. It then prunes the build cache down to `--max-cache-size`. Background auto-gc runs it with `--quiet`. Details: [CLI reference](/docs/reference/cli#warden-gc).
+
+## Next
 
 <Cards>
   <Card title="Scripts & batches" href="/docs/sims/scripts" description="Claim for a command, release on exit." />

@@ -5,7 +5,9 @@ description: Use warden with a native iOS or Android project. Install a built .a
 icon: Hammer
 ---
 
-warden works with apps that have no Expo, React Native or JavaScript: it leases the device, installs your build, drives it with [`warden ui`](/docs/sims/ui) and runs specs.
+warden works with apps that have no Expo, React Native or JavaScript: it leases the device, installs your build, drives it with [`warden ui`](/docs/sims/ui) and runs specs. Use this page when your app is built with Xcode, Gradle or Flutter.
+
+**Result:** your own build runs on a [leased](/docs/getting-started/glossary#lease) device.
 
 | You have | Route |
 |---|---|
@@ -15,14 +17,16 @@ warden works with apps that have no Expo, React Native or JavaScript: it leases 
 ## Install a built app
 
 ```bash
-U=$(warden claim ios --json | jq -r '.leases[0].udid')       # android: `claim android`, same field (it holds the serial)
+CLAIM=$(mktemp)
+warden claim ios --json > "$CLAIM"                           # android: `claim android`
+U=$(jq -r '.leases[0].udid' "$CLAIM")                        # android: same field (it holds the serial)
 warden app install build/MyApp.app --udid $U --json           # or --lease <leaseId>, also a host's device
 warden ui open com.example.myapp --udid $U
 warden ui snapshot -i --udid $U
-warden ui close --release
+warden ui close --release --udid $U
 ```
 
-Pass exactly one of `--udid` or `--lease`. The command installs only; `ui open` launches. `warden app ensure [ios|android] --artifact <path>` is the same command.
+The claim writes to a file on purpose: some shells give a claim run inside `$(...)` to a throwaway subshell, and your next command is then refused. Pass exactly one of `--udid` or `--lease`. The command installs only. `ui open` launches. `warden app ensure [ios|android] --artifact <path>` is the same command.
 
 | Refused | Fix |
 |---|---|
@@ -104,7 +108,7 @@ Add every other module's directory to the fingerprint paths.
 
 ### Flutter
 
-Use the same pattern: run `flutter build`, then copy the output into the location above (remove the old `.app` there first). warden does not search Flutter's `build/` directory. This route is not yet validated; [installing the built app](#install-a-built-app) is the fallback.
+Use the same pattern: run `flutter build`, then copy the output into the location above (remove the old `.app` there first). warden does not search Flutter's `build/` directory. This route is not yet validated. [Installing the built app](#install-a-built-app) is the fallback.
 
 ## Build, cache and run
 
@@ -121,7 +125,7 @@ warden e2e smoke                                       # --no-build fails instea
 The suite's `app` must be `{ variant: "native" }`, with `variants: { native: {} }` on the project. `app: true` picks the `simulator` build kind, which bundles JavaScript and fails with `repack: no entry file`.
 </Callout>
 
-Specs need no `package.json`: the installed `warden` supplies `@delacour/warden-e2e`. A spec with no `paths` or `entries` runs on every change. Building, caching and spec selection are verified for native projects; a live spec run on a native app is not yet validated.
+Specs need no `package.json`: the installed `warden` supplies `@delacour/warden-e2e`. A spec with no `paths` or `entries` runs on every change. Building, caching and spec selection are verified for native projects, but a live spec run on a native app is not yet validated.
 
 ## What does not apply
 
@@ -129,7 +133,7 @@ Specs need no `package.json`: the installed `warden` supplies `@delacour/warden-
 |---|---|
 | `warden dev` | Metro and the Expo dev client. It does not refuse a repo without `package.json`: it claims a device and installs before it can fail |
 | `warden repack`, `--kind simulator` | They swap a JavaScript bundle into the app |
-| `--kind dev` or `release`, `e2e --dev`, suite `metro`, `ui open --metro` | Kind builds ignore `build.<platform>` and run Expo's command; `dev` starts Metro |
+| `--kind dev` or `release`, `e2e --dev`, suite `metro`, `ui open --metro` | Kind builds ignore `build.<platform>` and run Expo's command. `dev` starts Metro |
 | `ui eval`, `tree`, `route`, `logs`, `exceptions`, `network log`, `reload`, `logpoint`, `devtools` | They need Metro: `devtools_unavailable` (exit 3) |
 | `warden init` | Needs `app.json` or `app.config.*` |
 | `warden e2e` on a physical iPhone | A variant is a simulator build. Use `app install` with a signed `iphoneos` `.app` and `warden ui` |
@@ -141,10 +145,16 @@ Specs need no `package.json`: the installed `warden` supplies `@delacour/warden-
 | SwiftUI `.accessibilityIdentifier("home-title")`, UIKit `accessibilityIdentifier` | `id=home-title` | Validated: a SwiftUI app, `ui press id=…` on a host's simulator |
 | Android View `android:id="@+id/home_title"` | `id=home_title` (not `id=<package>:id/home_title`, which matches nothing) | Validated: a plain View app, on an emulator here and on a host |
 | Android `contentDescription` | `label=` (substring, any case; `label=/^Increment counter$/` for exact), `text=` (also matches the visible text) | Validated in the same run |
-| Android visible text of a view that has a `contentDescription` | `text=Add one`; `label=Add one` does not match | Validated in the same run |
+| Android visible text of a view that has a `contentDescription` | `text=Add one`. `label=Add one` does not match | Validated in the same run |
 | Jetpack Compose `testTag` with `testTagsAsResourceId` | `id=` | Not yet validated |
 | Flutter `Semantics` | | Not yet validated |
 
 On Android, a view with a `contentDescription` shows that as its name in `snapshot`, and `ui get <selector> text` prints it instead of the visible text: a counter labelled `Counter value` reads `Counter value`, not `count 2`. To read or wait on changing text, match the text (`ui wait text "count 2"`, `ui wait 'id=native_count text=count 2'`), or leave `contentDescription` off views whose text you assert. `ui get <selector> value` reads what a text field holds.
 
 `warden ui snapshot -i` shows what each view exposes. In specs, `screen.getByTestId("home-title")` matches the same identifier.
+
+## Next
+
+- [warden ui](/docs/sims/ui)
+- [App builds](/docs/sims/app-builds)
+- [Write specs](/docs/e2e/specs)

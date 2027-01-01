@@ -6,7 +6,7 @@ description: Run React Native and Expo E2E tests (warden e2e) in CI on a macOS m
 
 import { Cloud, GitBranch, Workflow } from "lucide-react";
 
-`warden e2e` is the same command on a laptop and in CI. Any CI that gives you a macOS machine runs it; this section has ready workflows for GitHub Actions and Expo Workflows.
+`warden e2e` is the same command on a laptop and in CI. Use this section to run your suites on every push or pull request. Any CI that gives you a macOS machine runs it. This section has ready workflows for GitHub Actions and Expo Workflows.
 
 ## What every CI job does
 
@@ -18,7 +18,7 @@ import { Cloud, GitBranch, Workflow } from "lucide-react";
    ```
 
    The macOS `arm64` package carries the simulator helper beside the binary. Cache the install per version to skip it on later runs.
-3. **Reuse a prebuilt app.** A suite with `app: true` installs a Release simulator build with this checkout's JavaScript repacked into it. Without a build, warden makes one on the machine (minutes). With a Release simulator `.app` from an earlier job or from EAS Build, import it and only the JavaScript is bundled (seconds):
+3. **Reuse a prebuilt app.** A suite with `app: true` installs a Release simulator build with this checkout's JavaScript [repacked](/docs/getting-started/glossary#repack) into it. Without a build, warden makes one on the machine (minutes). With a Release simulator `.app` from an earlier job or from EAS Build, import it and only the JavaScript is bundled (seconds):
 
    ```sh
    warden builds import path/to/App.app --kind simulator-base   # the native base, keyed on warden's fingerprint
@@ -61,4 +61,10 @@ A CI job does not have to own the simulators. `warden e2e --host` runs the suite
 
 ## Headless and cleanup
 
-Simulators boot without a window. Under `CI` the simulators warden created are left booted after a run, passed or failed, since the runner is thrown away; `shutdown: "always"` on the suite shuts them down after a pass. See [Headless and cleanup](/docs/e2e/ci/github-actions#headless-and-cleanup).
+Simulators boot without a window. Under `CI` the simulators warden created are left booted after a run, passed or failed, since the runner is thrown away. `shutdown: "always"` on the suite shuts them down after a pass. See [Headless and cleanup](/docs/e2e/ci/github-actions#headless-and-cleanup).
+
+## Next
+
+- [GitHub Actions](/docs/e2e/ci/github-actions): the e2e action and its inputs.
+- [Expo Workflows](/docs/e2e/ci/eas-workflows): run on an EAS macOS worker.
+- [Troubleshooting e2e](/docs/troubleshooting/e2e): fix a run that fails.

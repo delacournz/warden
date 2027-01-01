@@ -7,7 +7,9 @@ simulatorOnly: true
 
 <DemoTabs ids={["clock"]} />
 
-`warden ui clock` moves the wall clock the app reads with `Date.now()`. The real time comes back on release.
+`warden ui clock` moves the wall clock the app reads with `Date.now()`, so you can check expiry and date-dependent screens without waiting. The real time comes back on release.
+
+**Result:** the app reads the time you chose.
 
 ```bash
 warden ui clock advance 15d
@@ -15,11 +17,11 @@ warden ui clock set 2027-01-01T00:00:00Z --frozen   # iOS only
 warden ui clock reset
 ```
 
-Durations are milliseconds or `10s`, `2m`, `2d`. The wall clock moves; monotonic clocks do not, so timers and animations keep running. See [warden ui](/docs/sims/ui) for every flag. From a spec or a suite: [Clock in E2E tests](/docs/e2e/conditions/clock).
+A duration is `500ms`, `10s`, `2m`, `3h` or `2d`. A bare number is seconds. The wall clock moves. Monotonic clocks do not, so timers and animations keep running. See [warden ui](/docs/sims/ui) for every flag. From a spec or a suite: [Clock in E2E tests](/docs/e2e/conditions/clock).
 
 ## Per platform
 
-- **iOS:** the clock changes for an app launched with the network dylib (the same rule as the [network](/docs/sims/conditions/network#how-it-reaches-the-app)); without it the clock applies from the next launch, or pass `--relaunch`. A frozen clock holds the wall clock at one instant.
+- **iOS:** the clock changes for an app launched with the network dylib (the same rule as the [network](/docs/sims/conditions/network#how-it-reaches-the-app)). Without it the clock applies from the next launch, or pass `--relaunch`. A frozen clock holds the wall clock at one instant.
 - **Android:** the emulator's clock changes. It cannot be frozen (`E_UNSUPPORTED`).
 
 ## Limitations
@@ -27,3 +29,9 @@ Durations are milliseconds or `10s`, `2m`, `2d`. The wall clock moves; monotonic
 - A frozen clock is iOS only.
 - HTTPS fails while the clock is far from real time: certificates look expired or not yet valid.
 - A JS timer armed while the clock was ahead waits for the shifted time once the clock goes back: relaunch the app after `reset`.
+
+## Next
+
+- [Clock in E2E tests](/docs/e2e/conditions/clock): the same from a spec or a suite.
+- [Network](/docs/sims/conditions/network): the other condition that needs the dylib on iOS.
+- [Device conditions](/docs/sims/conditions): every condition and what each platform supports.

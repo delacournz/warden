@@ -36,8 +36,8 @@ await device.network.reset(); // back to the suite's conditions.network (online 
 |---|---|
 | `set(c, { relaunch? })` | change the network. A running flap stops first |
 | `during(c, fn)` | run `fn` under `c`, then restore |
-| `flap({ up, down, jitterPct?, seed?, base? })` | alternate `base` (default online) and offline until `stop()` or the end of the test; returns `{ stop(), done, status() }` |
-| `fault(rule \| rules)` | per-host faults; `[]` clears |
+| `flap({ up, down, jitterPct?, seed?, base? })` | alternate `base` (default online) and offline until `stop()` or the end of the test. Returns `{ stop(), done, status() }` |
+| `fault(rule \| rules)` | per-host faults. `[]` clears |
 | `status()` | `{ condition, faults, flapping }` |
 | `reset()` | stop the flap, clear faults, back to the baseline |
 
@@ -79,3 +79,9 @@ conditions: { network: "online" },
 - Set `offline` before `app.open()` to test a cold start offline.
 
 Platform details, limitations and `warden ui network`: [Network on a simulator](/docs/sims/conditions/network).
+
+## Next
+
+- [Device conditions](/docs/e2e/conditions): every condition a spec can set.
+- [Network on a simulator](/docs/sims/conditions/network): per-platform behaviour and `warden ui`.
+- [Troubleshooting e2e](/docs/troubleshooting/e2e): fix a run that fails.

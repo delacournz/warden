@@ -12,7 +12,7 @@ Almost every `warden` command takes `--json` (not `completion`, `mcp`, `hook ses
 - It only goes up for a breaking change: a field removed, renamed or given another type. A new optional field is not a breaking change, so the version stays and old readers keep working.
 - When a version goes up, the old schema stays published beside the new one.
 - A top-level array is never wrapped in an object to carry the field. Its version lives in the [index](https://warden.co.nz/schemas/index.json) only.
-- `results.jsonl` lines carry no `schemaVersion`. The spec runtime that writes them ships apart from the CLI, so the index holds their version.
+- `results.jsonl` lines carry no `schemaVersion`. The [spec](/docs/getting-started/glossary#spec) runtime that writes them ships apart from the CLI, so the index holds their version.
 
 ## The `warden ui` envelope
 
@@ -41,13 +41,13 @@ A failed `--json` run that printed nothing of its own prints the failure envelop
 { "ok": false, "schemaVersion": 1, "command": "claim", "error": { "code": "NO_DEVICE", "message": "…", "hint": "…" } }
 ```
 
-`code` is `usage` (an unknown option, a missing argument), `failed`, `ambiguous_device` (with `details`), `device_locked`, or a claim error. The exit code is unchanged for `usage` and `failed` (1) and `device_locked` / `ambiguous_device` (2); a claim error carries its own:
+`code` is `usage` (an unknown option, a missing argument), `failed`, `ambiguous_device` (with `details`), `device_locked`, or a claim error. The exit code is unchanged for `usage` and `failed` (1) and `device_locked` / `ambiguous_device` (2). A claim error carries its own:
 
 | `code` | Exit | Meaning |
 |---|---|---|
 | `NO_DEVICE` | 5 | every matching device is leased at `--max` |
 | `QUEUE_TIMEOUT` | 6 | timed out behind higher-priority claims in the boot queue |
-| `NO_CAPACITY` | 7 | the host has no room to boot another device; `capacityReason` is `ram-budget`, `cpu-budget`, `memory-pressure`, `host-load`, or `no-runner` (`claim --host auto` found no organization runner that can take the device) |
+| `NO_CAPACITY` | 7 | the host has no room to boot another device. `capacityReason` is `ram-budget`, `cpu-budget`, `memory-pressure`, `host-load`, or `no-runner` (`claim --host auto` found no organization runner that can take the device) |
 | `REQUESTER_LIMIT` | 8 | this owner holds its limit of separate claims (`WARDEN_MAX_PER_OWNER`) |
 | `RUNTIME_MISSING` | 9 | no installed runtime / system image matches the profile |
 | `HEALTH_FAILED` | 10 | devices kept failing their post-boot health probe and were quarantined |
@@ -57,7 +57,9 @@ A failed `--json` run that printed nothing of its own prints the failure envelop
 | `HOST_VERSION_SKEW` | 14 | the host runs another warden version |
 | `HOST_UNKNOWN` | 15 | no host by that name (a runner: you have no access to it) |
 
-Capacity limits are turned off in this version, so a claim on this machine does not raise `QUEUE_TIMEOUT` or `ram-budget`; `NO_CAPACITY` comes from a runner's own limits, an overloaded host or `no-runner`.
+Capacity limits are turned off in this version, so a claim on this machine does not raise `QUEUE_TIMEOUT` or `ram-budget`. `NO_CAPACITY` comes from a runner's own limits, an overloaded host or `no-runner`.
+
+Every code, with its cause and fix, is in [Errors and exit codes](/docs/reference/errors). Branch on `code`, not on the message.
 
 Each claim error also carries a `hint`. Failures of warden cloud calls (`claim --remote`, `billing`) add `credits_exhausted` (with `billingUrl` when the API gave one), `machine_required_for_trial` and `billing_role` under the same envelope. Other exit codes: 2 a device someone else holds, 3 a missing tool or an unavailable engine, 4 a stale ref (`warden ui`), 124 a timed-out job, 130 interrupted.
 
@@ -86,8 +88,13 @@ Each claim error also carries a `hint`. Failures of warden cloud calls (`claim -
 | `warden host bootstrap` | [`warden.host.bootstrap`](https://warden.co.nz/schemas/warden.host.bootstrap/1.json) | stdout |
 | `warden dev --json` | [`warden.dev`](https://warden.co.nz/schemas/warden.dev/1.json) | first stdout line |
 
-The URL pattern is `https://warden.co.nz/schemas/<schema>/<version>.json`. [`index.json`](https://warden.co.nz/schemas/index.json) lists every contract with its command and output. The other commands' `--json` output is not versioned yet; its shape can change in a minor release.
+The URL pattern is `https://warden.co.nz/schemas/<schema>/<version>.json`. [`index.json`](https://warden.co.nz/schemas/index.json) lists every contract with its command and output. The other commands' `--json` output is not versioned yet. Its shape can change in a minor release.
 
 ## Validate a document
 
 Any JSON Schema draft 2020-12 validator takes these files. Each schema rejects a field it does not list, so a validator also catches a reader that drifted from the contract.
+
+## Next
+
+- [Errors and exit codes](/docs/reference/errors)
+- [CLI](/docs/reference/cli)

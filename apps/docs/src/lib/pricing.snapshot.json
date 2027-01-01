@@ -1,0 +1,46 @@
+{
+	"devicePerMinuteUsd": 0.1,
+	"macPerMinuteUsd": 0.1,
+	"macStoragePerGbMonthUsd": 0.08,
+	"topUp": {
+		"minUsd": 10,
+		"maxUsd": 500,
+		"bonusUsd": 5,
+		"bonusMinUsd": 15
+	},
+	"plans": [
+		{
+			"id": "free",
+			"name": "Free",
+			"priceUsd": 0,
+			"includedMinutes": 0,
+			"includedCreditUsd": 0,
+			"hostedDevices": 1,
+			"wardenMacs": 1,
+			"includedRelayGb": 0,
+			"relay": false
+		},
+		{
+			"id": "pro",
+			"name": "Pro",
+			"priceUsd": 29,
+			"includedMinutes": 120,
+			"includedCreditUsd": 12,
+			"hostedDevices": 3,
+			"wardenMacs": 1,
+			"includedRelayGb": 25,
+			"relay": true
+		},
+		{
+			"id": "team",
+			"name": "Team",
+			"priceUsd": 99,
+			"includedMinutes": 500,
+			"includedCreditUsd": 50,
+			"hostedDevices": 10,
+			"wardenMacs": 4,
+			"includedRelayGb": 150,
+			"relay": true
+		}
+	]
+}

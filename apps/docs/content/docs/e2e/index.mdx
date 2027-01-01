@@ -12,7 +12,11 @@ icon: FlaskConical
   facts="37/37 passed · shown at 5× speed"
 />
 
-Three commands from an Expo app to a passing end-to-end test on a leased simulator or emulator:
+Use this page to set up end-to-end tests in an Expo app with warden. It takes three commands to get from the app to a passing test on a [leased](/docs/getting-started/glossary#lease) simulator or emulator.
+
+**Result:** a [spec](/docs/getting-started/glossary#spec) in `e2e/` that passes under `warden e2e`.
+
+The three commands:
 
 ```bash
 warden init --bundle-id com.example.app   # writes warden.config.ts and e2e/smoke.e2e.ts
@@ -30,7 +34,7 @@ The rest of this page walks through each one, then turns the smoke test into a r
 | warden | installed ([Installation](/docs/getting-started/installation)), `warden doctor` green | same |
 | App | an Expo app | an Expo app |
 
-No bun install is needed for the specs: `warden e2e` runs them with the bun built into warden.
+No bun install is needed for the specs: `warden e2e` runs them with the bun built into warden. A SwiftUI or Gradle app is set up differently: see [Native apps](/docs/sims/native-apps).
 
 ## Set up with your agent
 
@@ -40,9 +44,9 @@ Paste this into your coding agent. It sets up warden e2e, writes a real spec for
   id="e2e-first-spec"
   label="prompt"
   text={`Set up warden e2e tests for this Expo app and write the first real spec.
-1. If warden is missing: install it with bunx @delacour/warden install if bun is installed (check with command -v bun), otherwise npx @delacour/warden install. Show me the diff before you approve it. If warden is not found afterwards, add ~/.local/bin to PATH. Then run warden doctor and fix what it reports.
+1. If warden is missing: install it with bunx @delacour/warden install if bun is installed (check with command -v bun), otherwise npx @delacour/warden install. Add --dry-run first and show me the diff. Only after I approve it, run it again with --yes and without --dry-run: without --yes a non-interactive install skips the settings, hook and shell file edits. If warden is not found afterwards, add ~/.local/bin to PATH. Then run warden doctor and fix what it reports.
 2. Run warden skill show and read it, including the specs and suites references. Follow its rules.
-3. Run warden init (add --bundle-id <id> if the app has none, --platform android for an Android suite) and run every install command it prints. They use this project's package manager and pin @delacour/warden-e2e to the right version.
+3. Run warden init (add --bundle-id <id> if app.json has none, --platform android for an Android suite) and run every install command it prints. They use this project's package manager and pin @delacour/warden-e2e to the right version.
 4. Pick the app's main flow. Add testID and accessible to every element the flow touches.
 5. Write e2e/<flow>.e2e.ts with test and expect from @delacour/warden-e2e: open the app, act with screen.getByTestId(...), assert with expect(...).toBeVisible().
 6. Run warden e2e. If a spec fails, read screen-at-failure.txt and e2e-report.json in the batch dir and fix the cause, never weaken an assertion.
@@ -51,7 +55,7 @@ Report the spec you wrote, the testIDs you added and the result.`}
 
 ## Or set up manually
 
-An e2e test is a `*.e2e.ts` file that drives your app on a real simulator or emulator and asserts on what is on screen. Pick your platform once; every tab on this page follows it.
+An e2e test is a `*.e2e.ts` file that drives your app on a real simulator or emulator and asserts on what is on screen. Pick your platform once. Every tab on this page follows it.
 
 <Steps>
 <Step>
@@ -70,18 +74,18 @@ warden init --platform android --bundle-id com.example.app
 </Tab>
 </Tabs>
 
-`--bundle-id` is only needed when `app.json` has no id for the platform; it is written there. `init` writes `warden.config.ts` (one suite, `platform` set from `--platform`, default `ios`) and `e2e/smoke.e2e.ts`. Existing files are kept (`--force` overwrites), and an app that already has specs gets no smoke spec. `--dry-run` prints the plan.
+`init` reads ids from `app.json` only. Pass `--bundle-id` when `app.json` has none, including when your ids live in `app.config.ts`. The id is written to `app.json` when you have one, else only to `warden.config.ts`. `init` writes `warden.config.ts` (one suite, `platform` set from `--platform`, default `ios`) and `e2e/smoke.e2e.ts`. Existing files are kept (`--force` overwrites), and an app that already has specs gets no smoke spec. `--dry-run` prints the plan.
 </Step>
 <Step>
 ### Install the spec package
 
-`init` installs nothing: it prints one install line per missing package, in your project's package manager (from the lockfile; bun without one). Run the `@delacour/warden-e2e` line as printed, e.g.:
+`init` installs nothing: it prints one install line per missing package, in your project's package manager (from the lockfile, or bun without one). Run the `@delacour/warden-e2e` line as printed, e.g.:
 
 ```bash
-npm install -D @delacour/warden-e2e@0.21.0
+npm install -D @delacour/warden-e2e@<version>
 ```
 
-It is pinned to the version `warden --version` prints: the spec runner refuses any other. `init` also names `expo-dev-client` when it is missing; that one is for `warden dev`, not for `warden e2e`.
+It is pinned to the version `warden --version` prints: the spec runner refuses any other. `init` also names `expo-dev-client` when it is missing. That one is for `warden dev`, not for `warden e2e`.
 </Step>
 <Step>
 ### Add testIDs to your components
@@ -121,7 +125,7 @@ test("adding a todo updates the count", async ({ app, screen }) => {
 
 The runner opens the app before every test and does not wait for a screen. `launch: "none"` skips that open so the test can open it and wait for the screen it names: `app.open({ wait: { until: locator } })` returns once that locator is visible, so the first tap lands.
 
-`screen.getByTestId(id)` is the stable locator; a locator is lazy and nothing is read until you act or assert. `expect(locator)` polls until it holds. Full reference: [Write specs](/docs/e2e/specs).
+`screen.getByTestId(id)` is the stable locator. A locator is lazy and nothing is read until you act or assert. `expect(locator)` polls until it holds. Full reference: [Write specs](/docs/e2e/specs).
 </Step>
 <Step>
 ### Run it
@@ -130,15 +134,14 @@ The runner opens the app before every test and does not wait for a screen. `laun
 warden e2e
 ```
 
-With one suite in the config the name is optional; the suite's `platform` picks iOS or Android. The first run of a native fingerprint builds the app, which takes minutes; later runs reuse the cache.
+With one [suite](/docs/getting-started/glossary#suite) in the config the name is optional. The suite's `platform` picks iOS or Android. The first run of a native fingerprint builds the app, which takes minutes. Later runs reuse the cache.
 
-A green run ends like this on stderr:
+A green run ends like this on stderr (an interactive terminal adds a `✓` before the verdict line):
 
 ```text
 warden e2e: tests 2 passed · 0 failed · 0 skipped
-evidence in <batchDir>
-2/2 spec(s) passed — gate passed
-took <total> — setup <s> · tests <t> · teardown <d>
+warden e2e: 2/2 spec(s) passed — gate passed
+warden e2e: took <total> — setup <s> · tests <t> · teardown <d>
 ```
 
 Exit code `0` means every required spec passed. A project without `@delacour/warden-e2e` fails before any device is claimed.
@@ -156,7 +159,7 @@ The run lists the failed specs and tests and prints `evidence in <batchDir>`. Op
 warden e2e --count 5
 ```
 
-`--count` leases that many devices and spreads the specs over them, one `bun test` process per device (the clip at the top is 37 specs on 5 simulators). Suite keys (`count`, `platform`, `app`, `metro` and the rest) are in [Suites](/docs/e2e/suites); one spec against a device you claimed yourself is [Run a spec by hand](/docs/e2e/specs#run-a-spec-by-hand).
+`--count` leases that many devices and spreads the specs over them, one `bun test` process per device. The clip at the top is 37 specs on 5 simulators. Suite keys (`count`, `platform`, `app`, `metro` and the rest) are in [Suites](/docs/e2e/suites). One spec against a device you claimed yourself is [Run a spec by hand](/docs/e2e/specs#run-a-spec-by-hand).
 
 ## Run on another Mac
 
@@ -164,7 +167,7 @@ warden e2e --count 5
 warden e2e --host auto
 ```
 
-`--host <name|auto>` runs the suite on another Mac's simulators or emulators: a runner of your organization, or a host you added with `warden host add`. The specs run here and the evidence lands here. See [Run on another Mac](/docs/e2e/suites#run-on-another-mac) for what it needs and refuses.
+`--host <name|auto>` runs the suite on another Mac's simulators or emulators: a [runner](/docs/getting-started/glossary#runner) of your organization, or a [host](/docs/getting-started/glossary#host) you added with `warden host add`. The specs run here and the evidence lands here. See [Run on another Mac](/docs/e2e/suites#run-on-another-mac) for what it needs and refuses.
 
 ## Let your agent write specs
 

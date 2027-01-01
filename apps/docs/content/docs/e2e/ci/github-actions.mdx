@@ -4,7 +4,11 @@ sidebarTitle: GitHub Actions
 description: Run React Native and Expo E2E tests (warden e2e) in GitHub Actions on a macOS runner, reuse an EAS build, install warden with the action or npm, and gate a pull request on the affected specs.
 ---
 
-`warden e2e` runs on a macOS GitHub Actions runner ([other CI](/docs/e2e/ci)). The smallest workflow that works is the e2e action, which installs warden, restores the build and golden caches and uploads the evidence when a spec fails:
+`warden e2e` runs on a macOS GitHub Actions runner ([other CI](/docs/e2e/ci)). Use this page to run your suite on pushes and pull requests.
+
+**Result:** a workflow that fails the job when a required spec fails.
+
+The smallest workflow that works is the e2e action, which installs warden, restores the build and [golden](/docs/getting-started/glossary#golden-image) caches and uploads the evidence when a spec fails:
 
 ```yaml title=".github/workflows/e2e.yml"
 name: e2e
@@ -23,12 +27,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: delacournz/warden/.github/actions/e2e@v0.21.0
+      - uses: delacournz/warden/.github/actions/e2e@v<version>
         with:
+          warden-version: v<version>
           suite: my-app
           args: --base origin/main
           save-cache: ${{ github.event_name != 'pull_request' }}
 ```
+
+Replace `<version>` with the version of `@delacour/warden-e2e` in your app. The action installs the latest warden unless you set `warden-version`, and the spec preload refuses a mismatch.
 
 `suite` is the name under `e2e` in `warden.config.ts` (optional with one suite). `--base origin/main` runs only the specs the diff needs ([Affected](/docs/e2e/affected)), so `fetch-depth: 0` is needed for the merge-base. The job fails when a required spec fails. Details of what the action does and every input: [Run e2e in GitHub Actions](#run-e2e-in-github-actions).
 
@@ -39,7 +46,11 @@ Without the action, install warden and call it yourself:
         with: { fetch-depth: 0 }
       - uses: oven-sh/setup-bun@v2
       - run: bun install
+      - id: warden
+        run: echo "version=v$(node -p "require('./node_modules/@delacour/warden-e2e/package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: delacournz/warden/.github/actions/install-warden@main
+        with:
+          version: ${{ steps.warden.outputs.version }}
       - run: warden e2e my-app --base origin/main --count 2 --report e2e-report.json
 ```
 
@@ -49,18 +60,18 @@ The same command runs locally or in a pre-push hook.
 
 Two routes:
 
-- **npm:** `npm i -g @delacour/warden`, or `bunx @delacour/warden`. It is a node shim plus one prebuilt binary per platform (macOS and Linux, `arm64` and `x64`); an install with `--omit=optional` leaves the shim without a binary.
-- **Install action:** `delacournz/warden/.github/actions/install-warden` downloads the release binary for the runner (`warden-darwin-arm64` …), checks it against `checksums.txt`, installs it to `~/.local/bin/warden` and puts that on `PATH`. Inputs: `token` (default: the workflow's `github.token`, which can read the public releases), `version` (a tag such as `v0.1.0`; default `latest`) and `repo` (default `delacournz/warden`).
+- **npm:** `npm i -g @delacour/warden@<version>`, or `bunx @delacour/warden@<version>`. It is a node shim plus one prebuilt binary per platform (macOS and Linux, `arm64` and `x64`). An install with `--omit=optional` leaves the shim without a binary.
+- **Install action:** `delacournz/warden/.github/actions/install-warden` downloads the release binary for the runner (`warden-darwin-arm64` …), checks it against `checksums.txt`, installs it to `~/.local/bin/warden` and puts that on `PATH`. Inputs: `token` (default: the workflow's `github.token`, which can read the public releases), `version` (a release tag, `v<version>`, default `latest`) and `repo` (default `delacournz/warden`).
 
 A private fork in `repo` needs a `token` with Contents: read on that repo.
 
-`@delacour/warden-e2e` is a dev dependency of your app at the same version as warden; `bun install` brings it in. A mismatch makes the preload exit 2.
+`@delacour/warden-e2e` is a dev dependency of your app at the same version as warden. `bun install` brings it in. A mismatch makes the preload exit 2.
 
 ## What the runner needs
 
-- macOS for iOS simulators, with Xcode and the iOS runtime installed; Android needs the SDK. There is no Windows support.
+- macOS for iOS simulators, with Xcode and the iOS runtime installed. Android needs the SDK. There is no Windows support.
 - No bun install: warden runs the specs with the bun built into its own binary, so CI needs no bun install (`WARDEN_BUN` picks a different one).
-- No prior state. The `--profile` is created on claim, cloned from a golden image that is built on first use (about four minutes on a hosted runner); keep it between runs with `warden golden export` / `import` and `actions/cache` ([below](#reuse-a-prebuilt-app-and-the-golden)). If cloning fails it falls back to `simctl create`.
+- No prior state. The `--profile` simulator is created on claim with `simctl create`. A suite with `golden: true` clones it from a golden image instead, built on first use (about four minutes on a hosted runner). Keep the golden between runs with `warden golden export` / `import` and `actions/cache` ([below](#reuse-a-prebuilt-app-and-the-golden)). If cloning fails it falls back to `simctl create`.
 
 ## Gate a pull request
 
@@ -80,7 +91,7 @@ Keep the evidence when a run fails:
 
 ## Reuse a prebuilt app and the golden
 
-On a fresh runner, a `simulator`-kind suite (`app: true`) pays twice before the first spec runs: a native Release build of the simulator base, and the golden image's first boot. When another job already builds the Release simulator `.app`, import it; cache the golden between runs.
+On a fresh runner, a `simulator`-kind suite (`app: true`) pays for a native Release build of the simulator base before the first spec runs. A suite with `golden: true` also pays the golden image's first boot. When another job already builds the Release simulator `.app`, import it. Cache the golden between runs. The golden steps below apply to a suite with `golden: true`.
 
 ```yaml title=".github/workflows/ios.yml"
 jobs:
@@ -107,7 +118,11 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: oven-sh/setup-bun@v2
       - run: bun install
+      - id: warden
+        run: echo "version=v$(node -p "require('./node_modules/@delacour/warden-e2e/package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: delacournz/warden/.github/actions/install-warden@main
+        with:
+          version: ${{ steps.warden.outputs.version }}
 
       - uses: actions/download-artifact@v4
         with: { name: ios-simulator-app }
@@ -129,11 +144,11 @@ jobs:
         with: { path: ~/warden-goldens, key: "${{ steps.golden.outputs.name }}" }
 ```
 
-**The base.** `warden builds import <App.app> --kind simulator-base` files the `.app` as the base every repack clones, under warden's own native fingerprint of the project (`--project <dir>` when the app is not in the working directory). The next `warden e2e` / `warden repack` bundles this checkout's JS into it in seconds instead of building. The import refuses a `.app` that is not a simulator build, has no slice for this Mac (`arm64` on Apple silicon), has another bundle id (`--bundle-id` overrides), is a Debug or expo-dev-client build, or whose executable lost its mode bits. A `main.jsbundle` embedded by the build (no `SKIP_BUNDLING`) is stripped from the cached copy; every repack writes its own.
+**The base.** `warden builds import <App.app> --kind simulator-base` files the `.app` as the base every repack clones, under warden's own native fingerprint of the project (`--project <dir>` when the app is not in the working directory). The next `warden e2e` / `warden repack` bundles this checkout's JS into it in seconds instead of building. The import refuses a `.app` that is not a simulator build, has no slice for this Mac (`arm64` on Apple silicon), has another bundle id (`--bundle-id` overrides), is a Debug or expo-dev-client build, or whose executable lost its mode bits. A `main.jsbundle` embedded by the build (no `SKIP_BUNDLING`) is stripped from the cached copy. Every repack writes its own.
 
 The fingerprint is warden's, not `@expo/fingerprint`'s: they differ. To key an artifact or check which base a run will look for, print it with `warden app fingerprint ios --kind simulator --json` (`fingerprints.ios`, and `hashes.ios` = `<fp>:base`). `--hash <fp>` files the import under a fingerprint you computed earlier. A base whose fingerprint no longer matches the checkout is never used: the run builds one, as without an import.
 
-**The golden.** `warden golden key` prints the golden's name, `warden-golden-<profile>-<key>-r<recipe>`, where the key covers the Xcode build, the runtime build, the device type and the recipe: a runner image with another Xcode or runtime gets another cache entry. `warden golden import <dir>` exits 0 whatever it finds: a cache miss, an archive for another Xcode or runtime, or a broken one is skipped with the reason, and the first claim builds the golden as before. `golden.json` records a summary of the archived tree (names, kinds, sizes and link targets), and `import` skips an archive that no longer matches it (a partly restored cache), one whose symlinks lead out of the device, and one exported by an older warden that has no summary. The action's key ends with the archive format (`-a2`), so it starts a fresh entry by itself; if you keyed a cache on `warden golden key` alone, delete the old entry (`gh cache delete <key>`) so the next green run saves a new archive. Use the same `--profile` (and `--runtime`) as the suite's devices. Keep the export and save steps on the default `success()` condition (not `always()` or `!cancelled()`): a golden saved by a failed run is restored by every later run. `warden golden export` itself refuses a golden that never settled after its first boot. An archive is about 2 GB before compression; GitHub keeps 10 GB of caches per repository. See [Golden images](/docs/sims/golden-images#carry-a-golden-between-machines).
+**The golden.** `warden golden key` prints the golden's name, `warden-golden-<profile>-<key>-r<recipe>`, where the key covers the Xcode build, the runtime build, the device type and the recipe: a runner image with another Xcode or runtime gets another cache entry. `warden golden import <dir>` exits 0 whatever it finds: a cache miss, an archive for another Xcode or runtime, or a broken one is skipped with the reason, and the first claim builds the golden as before. `golden.json` records a summary of the archived tree (names, kinds, sizes and link targets), and `import` skips an archive that no longer matches it (a partly restored cache), one whose symlinks lead out of the device, and one exported by an older warden that has no summary. The action's key ends with the archive format (`-a2`), so it starts a fresh entry by itself. If you keyed a cache on `warden golden key` alone, delete the old entry (`gh cache delete <key>`) so the next green run saves a new archive. Use the same `--profile` (and `--runtime`) as the suite's devices. Keep the export and save steps on the default `success()` condition (not `always()` or `!cancelled()`): a golden saved by a failed run is restored by every later run. `warden golden export` itself refuses a golden that never settled after its first boot. An archive is about 2 GB before compression. GitHub keeps 10 GB of caches per repository. See [Golden images](/docs/sims/golden-images#carry-a-golden-between-machines).
 
 ## Run e2e in GitHub Actions
 
@@ -156,10 +171,11 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: delacournz/warden/.github/actions/e2e@v0.21.0
+      - uses: delacournz/warden/.github/actions/e2e@v<version>
         with:
+          warden-version: v<version>
           working-directory: apps/mobile
           suite: mobile
           count: 1
@@ -170,8 +186,8 @@ jobs:
 
 Pin the action to a commit SHA or release tag. In order, it:
 
-1. Sets `WARDEN_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1`, selects `xcode-path` through `DEVELOPER_DIR` when given, and lets `simctl` answer once so the first CoreSimulator call does not land inside a claim's 30 s timeout. Then builds every installed runtime's dyld shared cache (`xcrun simctl runtime dyld_shared_cache update --all`, at most 10 min, logged as `runtime dyld shared caches ready after N s`; a failure only warns), so the first sim does not boot against a half-built cache (`dyld-cache: false` skips). Last, it creates and deletes one iPhone on each available iOS runtime, asking again every 5 s within 120 s, because CoreSimulator can list a runtime before it accepts a device on it (`Invalid runtime`); logged as `simulator runtime probe done after N s`, and a runtime still refusing only warns (warden's own create also waits up to 60 s for it).
-2. Installs bun from npm (`npm i -g bun@<version>`) when none is on `PATH`, so it needs no third-party action; `bun-version` defaults to the root `packageManager`. Runs `install-command` (default `bun install --frozen-lockfile`) with `npm-token` as `NPM_TOKEN` (the job token by default; empty on a pull request from a fork, so pass a token of your own there only for code you have read).
+1. Sets `WARDEN_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1`, selects `xcode-path` through `DEVELOPER_DIR` when given, and lets `simctl` answer once so the first CoreSimulator call does not land inside a claim's 30 s timeout. Then builds every installed runtime's dyld shared cache (`xcrun simctl runtime dyld_shared_cache update --all`, at most 10 min, logged as `runtime dyld shared caches ready after N s`, and a failure only warns), so the first sim does not boot against a half-built cache (`dyld-cache: false` skips). Last, it creates and deletes one iPhone on each available iOS runtime, asking again every 5 s within 120 s, because CoreSimulator can list a runtime before it accepts a device on it (`Invalid runtime`). Logged as `simulator runtime probe done after N s`, and a runtime still refusing only warns (warden's own create also waits up to 60 s for it).
+2. Installs bun from npm (`npm i -g bun@<version>`) when none is on `PATH`, so it needs no third-party action. `bun-version` defaults to the root `packageManager`. Runs `install-command` (default `bun install --frozen-lockfile`) with `npm-token` as `NPM_TOKEN` (the job token by default). It is empty on a pull request from a fork, so pass a token of your own there only for code you have read.
 3. Installs the release binary of `warden-version` (checksum verified) and runs `warden doctor --fetch-helper`.
 4. Restores the caches below and imports `app-path` when given. On a native build cache miss it says so first (a `native build cache miss` notice: the app is built from source before the first spec), installs `ccache` (a pinned release binary when none is on `PATH`, Homebrew if that download fails) and restores the compiler cache. Then it builds the app in its own step (`warden e2e --build-only` with the same suite, profile and `args`, so the run finds it cached), runs `warden e2e` with `--report` and the inputs as flags, and prints one line splitting the job's time up to the suite's end:
 
@@ -181,7 +197,7 @@ Pin the action to a commit SHA or release tag. In order, it:
    job timing: prep 1m46s (workflow steps 1m20s · action 26s) · app build 12s · warden e2e 2m41s · total 4m39s
    ```
 
-   `workflow steps` is the job's steps before this action, `action` is its own install and cache steps, `app build` is the build step (seconds on a cache hit, minutes on a native build), and `warden e2e` matches warden's `took` line (claim, boot, install and the specs). Each iOS boot logs its phases, e.g. `warden: <udid>: booted in 98.0 s (booting 9.0 s, backboard 4.0 s, data migration 85.0 s)` (`not ready after …` on a timeout). `data migration` is a new sim's first boot; a [golden](#reuse-a-prebuilt-app-and-the-golden) clone skips it. The job's start comes from the jobs API with `github-token`, which needs `actions: read` in the workflow's `permissions`; without it the line reads `action prep 26s · warden e2e 2m41s (job start unknown: …)`.
+   `workflow steps` is the job's steps before this action, `action` is its own install and cache steps, `app build` is the build step (seconds on a cache hit, minutes on a native build), and `warden e2e` matches warden's `took` line (claim, boot, install and the specs). Each iOS boot logs its phases, e.g. `warden: <udid>: booted in 98.0 s (booting 9.0 s, backboard 4.0 s, data migration 85.0 s)` (`not ready after …` on a timeout). `data migration` is a new sim's first boot. A [golden](#reuse-a-prebuilt-app-and-the-golden) clone skips it. The job's start comes from the jobs API with `github-token`, which needs `actions: read` in the workflow's `permissions`. Without it the line reads `action prep 26s · warden e2e 2m41s (job start unknown: …)`.
 5. Prints each native build log the run wrote into a collapsed `::group::`, with ccache's hit rate. While a build runs, warden logs `still building ios (6m 0s): <last build line>` every minute, so a long build never looks hung.
 6. On failure prints every `screen-at-failure.txt` into the job log (one `::group::` each), then collects the run's [artifacts](#artifacts) and uploads each group as its own artifact (`retention-days`, default 3).
 7. After a green run only, and only when `save-cache` is `true`, saves the caches. Restore and save are separate steps, so a failed run saves nothing. The compiler cache is the exception: it is saved after a failed run too, since its objects are content-addressed, but only when the build stored new objects, under a per-run key (`<key>-<run id>-<attempt>`) so it keeps growing.
@@ -238,6 +254,7 @@ To upload with your own steps, set `upload-artifacts: false` and read `artifact-
 - id: e2e
   uses: delacournz/warden/.github/actions/e2e@<sha>
   with:
+    warden-version: v<version>
     working-directory: apps/mobile
     artifacts: report,batches,app
     upload-artifacts: false
@@ -251,14 +268,14 @@ To upload with your own steps, set `upload-artifacts: false` and read `artifact-
 ### The caches
 
 | Cache | Path | Key | Saved |
-|---|---|---|---|
+|---|---|---|
 | Native build | `~/.warden/builds` without the repacks | runner + `warden app fingerprint ios --kind simulator --json` (`.fingerprints.ios`) | after a green run on a miss |
 | JS repack | `~/.warden/builds/*/ios/*/simulator/repacks` | the fingerprint + a hash of `js-inputs` (`git ls-files -s`) | after a green run on a miss |
 | Golden simulator | `~/warden-goldens` | `warden golden key --profile <p>` (Xcode build, runtime build, device type, recipe) | after a green run on a miss; only for a suite with `golden: true` |
 | Compiler (ccache) | `~/.warden/ccache` | runner + the fingerprint + the run; restores the newest save for this fingerprint, else for any (`restore-keys`) | after any run whose native build stored new objects; capped at 2 GB (`CCACHE_MAXSIZE`) |
 | Metro | `~/.warden/metro-cache` | runner + a hash of `js-inputs` + the run; restores the newest save for these inputs, else for any (`restore-keys`) | on a JS repack cache miss, after the app built |
 
-A native build is minutes of `xcodebuild`, the JS bundle about 3.5 minutes on a hosted runner, and a cold golden up to five more minutes of first boot and settling. A pull request restores what the default branch saved but never saves (`save-cache: false`), so a branch cannot evict the default branch's entries; a push to the default branch fills them. A native change (a new native dependency, a config plugin, an SDK upgrade) misses the native build cache: the app is built from source, 15-20 minutes on a 3-core hosted runner. The compiler cache restored from the previous fingerprint cuts that for the C, C++ and Objective-C sources that did not change (most pods); Swift is not cached. A JS-only change misses only the repack cache, and the Metro cache restored from an earlier save leaves Metro to transform just the files that changed. A new Xcode or runtime image misses only the golden. The caches hold files, not `warden.db`: a base or repack dir that comes back complete with no row is registered on its first lookup (`warden builds --json` shows `"source": "restored"`) and used as it is.
+A native build is minutes of `xcodebuild`, the JS bundle about 3.5 minutes on a hosted runner, and a cold golden up to five more minutes of first boot and settling. A pull request restores what the default branch saved but never saves (`save-cache: false`), so a branch cannot evict the default branch's entries. A push to the default branch fills them. A native change (a new native dependency, a config plugin, an SDK upgrade) misses the native build cache: the app is built from source, 15-20 minutes on a 3-core hosted runner. The compiler cache restored from the previous fingerprint cuts that for the C, C++ and Objective-C sources that did not change (most pods). Swift is not cached. A JS-only change misses only the repack cache, and the Metro cache restored from an earlier save leaves Metro to transform just the files that changed. A new Xcode or runtime image misses only the golden. The caches hold files, not `warden.db`: a base or repack dir that comes back complete with no row is registered on its first lookup (`warden builds --json` shows `"source": "restored"`) and used as it is.
 
 ### Bring your own cache
 
@@ -280,7 +297,7 @@ With `cache: none` the action never calls `actions/cache`. It still imports the 
 }
 ```
 
-A `paths` group is stored as it is (a `!` path is left out of the one before it). `restoreKeys` (`ccache` and `metro`) are prefixes to fall back to on a miss: any older compiler or Metro cache helps (Metro keys each file on its content, so an older cache is never stale, only partly used). The compiler cache only helps when `ccache` is on `PATH` (`brew install ccache`). An exact key is immutable in most CI caches, so save both under a key of your own that starts with `key` (the action appends the run id): the compiler cache only when `ccache --print-stats` reports `local_storage_write` above 0, the Metro cache only when the repack cache missed. `ccache` is `null` when the project sets `build.cache: false`: the build never calls it. An `archive` group needs its commands around it: `afterRestore` after you restore it, `beforeSave` before you save it. With `cache: none` the action runs `afterRestore` for you; `beforeSave` is yours. Run it from the project (`--project <dir>`), with the same `--prefix`, `--profile` and `--js-input` you pass the action. On a runner with a persistent cache volume (Namespace, a self-hosted Mac), mount the paths and skip the keys:
+A `paths` group is stored as it is (a `!` path is left out of the one before it). `restoreKeys` (`ccache` and `metro`) are prefixes to fall back to on a miss: any older compiler or Metro cache helps (Metro keys each file on its content, so an older cache is never stale, only partly used). The compiler cache only helps when `ccache` is on `PATH` (`brew install ccache`). An exact key is immutable in most CI caches, so save both under a key of your own that starts with `key` (the action appends the run id): the compiler cache only when `ccache --print-stats` reports `local_storage_write` above 0, the Metro cache only when the repack cache missed. `ccache` is `null` when the project sets `build.cache: false`: the build never calls it. An `archive` group needs its commands around it: `afterRestore` after you restore it, `beforeSave` before you save it. With `cache: none` the action runs `afterRestore` for you. `beforeSave` is yours. Run it from the project (`--project <dir>`), with the same `--prefix`, `--profile` and `--js-input` you pass the action. On a runner with a persistent cache volume (Namespace, a self-hosted Mac), mount the paths and skip the keys:
 
 ```yaml
 - uses: namespacelabs/nscloud-cache-action@v1
@@ -290,6 +307,7 @@ A `paths` group is stored as it is (a `!` path is left out of the one before it)
       ~/warden-goldens
 - uses: delacournz/warden/.github/actions/e2e@<sha>
   with:
+    warden-version: v<version>
     working-directory: apps/mobile
     cache: none
 - name: Keep the golden on the volume
@@ -318,8 +336,9 @@ Build the `.app` with ad-hoc signing and pass it in. `CODE_SIGNING_ALLOWED=NO` l
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- \
             -derivedDataPath ios/build/dd build
-      - uses: delacournz/warden/.github/actions/e2e@v0.21.0
+      - uses: delacournz/warden/.github/actions/e2e@v<version>
         with:
+          warden-version: v<version>
           app-path: ios/build/dd/Build/Products/Release-iphonesimulator/App.app
 ```
 
@@ -330,7 +349,7 @@ Build the `.app` with ad-hoc signing and pass it in. `CODE_SIGNING_ALLOWED=NO` l
 | Symptom | Cause | Fix |
 |---|---|---|
 | `queued #1 of 1 … mem binds: need 1792 of 0 memory` (older warden only: [capacity limits](/docs/sims/capacity) are turned off in this version) | a 7 GB hosted runner leaves no budget after warden's 8 GB headroom | the action sets `WARDEN_CAPACITY_HEADROOM_GB=1`; a lone claim is admitted either way |
-| ``xcrun simctl list devices … did not finish within 30s`` | the first CoreSimulator call of a cold image, under a native build's load | the action calls it once before the run; keep `count` at 1 on a 3-core runner |
+| ``xcrun simctl list devices … did not finish within 30s`` | the first CoreSimulator call of a cold image, under a native build's load | the action calls it once before the run. Keep `count` at 1 on a 3-core runner |
 | first spec on each simulator fails, the rest pass | the in-sim bridge is up but silent | `retry: 1`; warm-up retries its snapshot for 120 s and warms one device at a time |
 | one simulator's every spec fails `E_TIMEOUT` (`did not answer within the query's 10.0s timeout`), warm-up `timed out after 120s` | the sim's accessibility service in backboardd wedged on first use (its log: `Could not auto-register for pid status change`) | the warm-up restarts backboardd once on that line (`warm-<n>.log`: `accessibility service wedged: restarted backboardd`). A host whose `log show` cannot read the runtime's messages (`native.log` full of `<compose failure>`) hides that line: the warm-up then reboots the sim after 3 reads in a row time out over 60 s (`rebooting <udid>: …`), and drops and quarantines it if it is still silent. Upgrade warden if you still see it |
 | `errSecMissingEntitlement` / `-34018` in the app | simulator app built with `CODE_SIGNING_ALLOWED=NO` | build with `CODE_SIGN_IDENTITY=-` |
@@ -341,7 +360,7 @@ Build the `.app` with ad-hoc signing and pass it in. `CODE_SIGNING_ALLOWED=NO` l
 
 ## Reuse an EAS build
 
-When EAS Build already makes a Release simulator build of the app (an `eas.json` profile with `ios.simulator: true`, `ios.buildConfiguration: "Release"` and `developmentClient: false`; see [Expo Workflows](/docs/e2e/ci/eas-workflows#add-a-build-profile)), the runner can download the one for this native fingerprint instead of building it. Add an Expo access token as the `EXPO_TOKEN` repository secret, set up EAS CLI with `expo/expo-github-action`, and hand the `.app` to the e2e action:
+When EAS Build already makes a Release simulator build of the app (an `eas.json` profile with `ios.simulator: true`, `ios.buildConfiguration: "Release"` and `developmentClient: false`, see [Expo Workflows](/docs/e2e/ci/eas-workflows#add-a-build-profile)), the runner can download the one for this native fingerprint instead of building it. Add an Expo access token as the `EXPO_TOKEN` repository secret, set up EAS CLI with `expo/expo-github-action`, and hand the `.app` to the e2e action:
 
 ```yaml title=".github/workflows/e2e.yml"
 name: e2e
@@ -377,8 +396,9 @@ jobs:
             echo "app-path=$(eas build:download --build-id "$id" --json | jq -r .path)" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: delacournz/warden/.github/actions/e2e@v0.21.0
+      - uses: delacournz/warden/.github/actions/e2e@v<version>
         with:
+          warden-version: v<version>
           suite: my-app
           args: --base origin/main
           install-command: ""
@@ -417,4 +437,10 @@ jobs:
 
 ## Headless and cleanup
 
-Simulators boot without a window. On a CI runner nothing else is open, so no flag is needed; `--headless` guarantees it when Simulator.app is running ([Headless](/docs/sims/headless)). Under `CI` the simulators and emulators warden created are left booted after the run, passed or failed, since the runner is thrown away; `shutdown: "always"` on the suite shuts them down after a pass. A leftover `test.only` fails the run under `CI`.
+Simulators boot without a window. On a CI runner nothing else is open, so no flag is needed. `--headless` guarantees it when Simulator.app is running ([Headless](/docs/sims/headless)). Under `CI` the simulators and emulators warden created are left booted after the run, passed or failed, since the runner is thrown away. `shutdown: "always"` on the suite shuts them down after a pass. A leftover `test.only` fails the run under `CI`.
+
+## Next
+
+- [Affected specs](/docs/e2e/affected): how `--base` picks specs.
+- [Debugging](/docs/e2e/debugging): read the uploaded evidence.
+- [Troubleshooting e2e](/docs/troubleshooting/e2e): fix a run that fails.

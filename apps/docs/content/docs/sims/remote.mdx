@@ -4,7 +4,11 @@ description: Claim iOS simulators on a Warden Mac and Android emulators from war
 icon: Cloud
 ---
 
-warden cloud runs simulators and emulators for you, so a Linux CI runner or a busy laptop can still claim a device. You log in once, and `warden claim --remote` leases a device somewhere else the same way `warden claim` leases a local one: an iOS simulator on your organization's own runner or a [Warden Mac](#warden-macs), an Android emulator as a [hosted device](#hosted-devices). Both are billed from prepaid credit; see [Credits](#credits).
+warden cloud runs simulators and emulators for you, so a Linux CI runner or a busy laptop can still claim a device. It has two kinds: a **hosted device** (one simulator or emulator, billed per device-minute) and a [Warden Mac](/docs/sims/warden-macs) (a hosted Mac your organization shares). [Which remote option](/docs/sims/remote-options) compares them with your own machines. Use this page to log in, claim, pay for and watch these devices.
+
+**Result:** a [lease](/docs/getting-started/glossary#lease) on a device that is not on your machine.
+
+You log in once, and `warden claim --remote` leases a device somewhere else the same way `warden claim` leases a local one: an iOS simulator on your organization's own runner or a Warden Mac, an Android emulator as a [hosted device](#hosted-devices). A Warden Mac and a hosted device are billed from prepaid credit. See [Credits](#credits). A simulator on your own runner is not billed.
 
 A machine of your own, shared with your organization, is a [self-hosted runner](/docs/sims/runners).
 
@@ -41,8 +45,8 @@ warden whoami
 ```
 
 - `account … via` says why this directory uses that account: the linked path or git remote, `WARDEN_ACCOUNT`, or `default`. With `WARDEN_TOKEN` there is no account line, and the `api` line ends `(WARDEN_TOKEN)`.
-- `remote` is `connected`, `pending`, `awaiting_approval`, `failed`, `disconnected` or `not set up`; `N/M devices` is hosted devices running against the organization's concurrency limit.
-- `awaiting_approval` means the organization owner already had a Revyl account. `whoami` then prints `approve hosted devices with code <code>` and a link, and devices cannot start until the owner approves it there.
+- `remote` is `connected`, `pending`, `awaiting_approval`, `failed`, `disconnected` or `not set up`. `N/M devices` is hosted devices running against the organization's concurrency limit.
+- `awaiting_approval` means the organization owner must approve hosted devices once. `whoami` then prints `approve hosted devices with code <code>` and a link, and devices cannot start until the owner approves.
 - `balance` and `trial` are left out when billing can't be read. `--json` adds `account`, `accountVia`, `orgVia`, `link`, `remote` and `billing`.
 
 ## Several accounts and linked directories
@@ -63,38 +67,24 @@ warden org links                       # every link; * marks the one for this di
 warden org unlink --path ~/code/client
 ```
 
-`warden org link` with no `--path` links the repository you are in (its git top-level, else the current directory); with no organization argument it asks at a terminal. The longest matching path wins, and a path link wins over a remote link. Each request names its organization, so two terminals in two linked directories can claim at the same time without stepping on each other. A hosted device remembers the account and organization it was claimed under, so `warden release`, `warden heartbeat` and `warden view` reach it from any directory. Account names are lowercase letters, digits and `-`, up to 32. Links live in `~/.warden/links.json`.
+`warden org link` with no `--path` links the repository you are in (its git top-level, else the current directory). With no organization argument it asks at a terminal. The longest matching path wins, and a path link wins over a remote link. Each request names its organization, so two terminals in two linked directories can claim at the same time without stepping on each other. A hosted device remembers the account and organization it was claimed under, so `warden release`, `warden heartbeat` and `warden view` reach it from any directory. Account names are lowercase letters, digits and `-`, up to 32. Links live in `~/.warden/links.json`.
 
-Which account a command uses, first match wins: the lease it acts on, `WARDEN_ACCOUNT=<name>`, a matching link, the default account. Which organization: the lease, `WARDEN_ORG=<slug>`, a matching link, the account's saved organization (`warden org use`), then the session's active one. `warden whoami` shows the account and why; `warden claim --remote` prints a `billing <org> (<account>, via <link path | WARDEN_ORG | default>)` note.
+Which account a command uses, first match wins: the lease it acts on, `WARDEN_ACCOUNT=<name>`, a matching link, the default account. Which organization: the lease, `WARDEN_ORG=<slug>`, a matching link, the account's saved organization (`warden org use`), then the session's active one. `warden whoami` shows the account and why. `warden claim --remote` prints a `billing <org> (<account>, via <link path | WARDEN_ORG | default>)` note.
 
 ## Warden Macs
 
-A **Warden Mac** is a hosted Mac your organization's members share. warden starts one when a claim needs it and stops it once nobody uses it. Your simulator on it is an ordinary [host device](/docs/sims/hosts#claim-a-device-on-a-host): `warden ui`, `warden e2e`, `warden view`, `warden heartbeat` and `warden release` work on it.
+An iOS claim with `--remote` goes to your organization's own runner when one has room, else to a Warden Mac. A Warden Mac is billed while it runs. [Warden Macs](/docs/sims/warden-macs) covers setup, cost and limits.
 
 ```bash
 warden claim ios --remote --json          # your organization's own runner when one has room, else a Warden Mac
-warden claim ios --host auto --json       # the same
+warden claim ios --host auto --json       # the same, without the hosted simulator fallback
 warden claim ios --host cloud --json      # always a Warden Mac
-warden e2e mobile --host auto             # a whole suite there
 # { "leases": [{ "leaseId": "…", "host": "warden-mac-1", "remoteLeaseId": "…", "udid": "…", "name": "warden-iphone-1" }], "udids": ["…"] }
 ```
 
 <Callout type="warn">
-**`warden claim ios --remote --json` can answer two shapes.** It used to lease a hosted simulator every time and answer `remoteIds`. On your organization's runner or a Warden Mac it now answers `udids` and no `remoteIds`, as above, also when all your organization has is its own online runner. It still answers `remoteIds` when it falls back to a [hosted simulator](#hosted-devices). A script that parses `remoteIds` must handle both.
+**`warden claim ios --remote --json` can answer two shapes.** On your organization's runner or a Warden Mac it answers `udids` and no `remoteIds`, as above. It answers `remoteIds` when it falls back to a [hosted simulator](#hosted-devices). A script that parses `remoteIds` must handle both.
 </Callout>
-
-On Linux and in WSL2 a plain `warden claim ios`, and `warden ui open --claim`, go there with no flag. On a Mac a plain `warden claim ios` always stays on that Mac.
-
-- **It is billed per minute while it runs.** The first claim that waits for a Mac to start says so once, with the price when the server gives one.
-- **Its saved disk is billed while it is kept.** A Mac that stops keeps its disk, so the next start finds its simulators ready. That storage is billed per GB a month from your organization's credit, at the price the same notice gives, for what the Mac added to its disk, not the whole disk. A disk nobody starts for 30 days is deleted.
-- **A start takes a few minutes.** The claim shows each step (`requested`, `creating`, `booting`) and then claims. `--wait` caps it (default 10 minutes); `--no-wait` claims only on a Mac that is already online and never starts one, so it fails at once when none is. (`--remote` leases a hosted simulator instead when your organization has no Warden Mac listed at all.) Claiming again waits for the same Mac. If the start fails, the claim says why.
-- **When every Mac is busy** and your organization is at its limit, the claim queues on one of them.
-- **A Mac that is about to stop takes no new claims.** `--host auto`, `--host cloud` and `--remote` then get another one, once, and wait for it. With `--host warden-mac-1` the claim exits 7 and suggests `--host auto`.
-- **No credit** ends the claim with `The organization has no credit` and the link to top up (`--json`: `credits_exhausted`, `billingUrl`).
-- It has no Android emulators.
-- `warden dev ios --host cloud` runs your [dev client](/docs/sims/hosts#run-a-dev-client-on-a-host) there with Metro on your machine: save a file and the app on the Mac refreshes.
-
-`warden host ls` lists the Macs beside your organization's own runners.
 
 ## Hosted devices
 
@@ -137,10 +127,12 @@ warden billing --top-up 20 --no-browser   # print the checkout link instead of o
 ```
 
 - The balance belongs to the organization the directory bills ([linked directories](#several-accounts-and-linked-directories)). `warden whoami` shows it too, and `billing --json` prints `{ billing, ledger }`.
-- Hosted devices are billed per second from the moment they start, and a [Warden Mac](#warden-macs) per minute while it runs. The rate, the free trial, top-ups and tax are on the [pricing page](/pricing).
+- Hosted devices are billed per second from the moment they start. A [Warden Mac](/docs/sims/warden-macs#cost) is billed per second while it runs, boot and idle time included.
+- Credit you top up never expires. Credit included in a plan resets each month.
+- Rates, plans, a worked example, the free trial, top-ups and tax are on the [pricing page](/pricing).
 - Trial states: `active`, `held` (unlocks on your first claim from a machine you ran `warden login` on), `revoked` (this machine already had a trial) and `none`.
 - Credit lands once the checkout is paid. `billing --top-up` needs an organization owner or admin and, with `--json`, prints `{ amountUsd, checkoutUrl, opened }`. With no terminal the amount is required.
-- When the balance runs out warden cloud stops the device. Before that, heartbeats warn and the viewer shows a low-balance banner with a Top up button.
+- When the balance runs out warden cloud stops your hosted devices and Warden Macs. Before that, heartbeats warn and the viewer shows a low-balance banner with a Top up button.
 
 ## Watch and drive
 
@@ -153,10 +145,10 @@ warden view rd_… --detach       # leave the window open and return
 warden claim android --remote --view
 ```
 
-- With no argument and one hosted lease of yours it opens that one; with several it lists them. With none of yours it falls back to your local and host leases (see [Hosts](/docs/sims/hosts)). A lease id or a hosted device id names one explicitly.
+- With no argument and one hosted lease of yours it opens that one. With several it lists them. With none of yours it falls back to your local and host leases (see [Hosts](/docs/sims/hosts)). A lease id or a hosted device id names one explicitly.
 - The first run downloads the app into `~/.warden/viewer/<version>/` and checks it against the release's `SHA256SUMS`. It is available on macOS and Windows (x64 under WSL), not on Linux yet. `WARDEN_VIEWER_URL` points the download at a mirror, and `WARDEN_VIEWER_PATH` runs a viewer you built yourself.
 - The window holds a short-lived token that works for that one device only, and `--watch` gives it no input rights. The token is handed over on stdin, never in the command line or environment, and the command refreshes it (and heartbeats the device and lease) every minute while the window is open.
-- `--browser`, `--ice` and `--ice-servers` are for local and host devices; a hosted device streams from warden cloud, so they are refused.
+- `--browser`, `--ice` and `--ice-servers` are for local and host devices. A hosted device streams from warden cloud, so they are refused.
 - Closing the window asks **Keep running** or **Shut down device**. Keep running leaves the device and lease as they are (the lease TTL applies; reopen with `warden view`). Shut down stops the device and releases the lease. Ctrl+C in the terminal also shuts down and releases. `--json` then adds `released: true` and `remoteStopped`.
 - `--detach` uses one 30 minute token and stops heartbeating, so the lease TTL applies. `--json` prints `{ leaseId, remoteId, scope, detached, exitCode }` (`scope` is `drive`, or `view` with `--watch`), plus `pid` when detached. A detached window's Shut down stops the device itself, and its lease stays until `warden release` (it shows `stop_reason: user`). A detached `--watch` window can't stop the device, so it just closes.
 - `warden claim android --remote --view` claims, prints the claim document on one line, then stays in the window until it closes.
@@ -170,7 +162,7 @@ warden desktop             # open the dashboard
 warden desktop --install   # copy Warden.app into ~/Applications (Spotlight, Dock), then open it
 ```
 
-`warden desktop` is macOS only for now. It writes `~/.warden/desktop.json` so the app can find the CLI when it is opened from Finder or the Dock. `warden view` uses the installed copy while it matches the warden version. For a local lease, `warden view --release` also releases it on Ctrl-C (a lease on this Mac is otherwise kept); closing the window asks instead.
+`warden desktop` is macOS only for now. It writes `~/.warden/desktop.json` so the app can find the CLI when it is opened from Finder or the Dock. `warden view` uses the installed copy while it matches the warden version. For a local lease, `warden view --release` also releases it on Ctrl-C (a lease on this Mac is otherwise kept). Closing the window asks instead.
 
 ## What does not work on a hosted device (yet)
 
@@ -178,6 +170,12 @@ warden desktop --install   # copy Warden.app into ~/Applications (Spotlight, Doc
 
 - `warden ui --udid <remote id>`, with `--claim` or not, answers `<remote id> is not a device on this Mac: it is the hosted device of lease <leaseId>, which warden ui can't drive yet` (another owner's lease: `device_foreign`).
 - `warden app install --lease <leaseId>` answers `lease <leaseId> is a hosted device: app install does not reach hosted devices yet`.
-- `warden e2e` and `warden dev` have no hosted option.
+- `warden e2e` and `warden dev` cannot use a hosted device. `e2e` does run on a Warden Mac, with `--host cloud`.
 
-Until then a hosted device is for people: look at it and drive it by hand with `warden view`. To drive a device from a script or an agent on a machine with no simulators, claim on an organization runner or a Warden Mac with `--host auto` instead ([Self-hosted runners](/docs/sims/runners)).
+Until then a hosted device is for people: look at it and drive it by hand with `warden view`. To drive a device from a script or an agent on a machine with no simulators, claim on an organization runner or a Warden Mac with `--host auto` instead ([Which remote option](/docs/sims/remote-options)).
+
+## Next
+
+- [Warden Macs](/docs/sims/warden-macs)
+- [Which remote option](/docs/sims/remote-options)
+- [Runners](/docs/sims/runners)

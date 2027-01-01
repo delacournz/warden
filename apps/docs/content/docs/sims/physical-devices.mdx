@@ -6,6 +6,8 @@ icon: Smartphone
 
 warden leases real phones the same way it leases simulators, but only when you ask: `--physical`, or naming the device with `--serial` / `--udid`. A plain `warden claim` never takes a phone.
 
+**Result:** a phone leased to you, driven by `warden ui` or tested by `warden e2e`, and released when you are done.
+
 ```bash
 warden devices --physical                       # what warden sees, and why a device is skipped
 warden claim android --physical --json          # a connected, authorized phone
@@ -16,6 +18,14 @@ warden ui close --release
 ```
 
 A physical device is never booted, created, shut down, erased or slimmed. It costs nothing in host capacity, and `warden release --shutdown` and `warden gc` leave it running.
+
+## Before you start
+
+| Requirement | What it is for |
+|---|---|
+| An Android phone with USB debugging allowed for this computer | any use of that phone ([Android notes](#android-notes)) |
+| A paired iPhone or iPad with Developer Mode on, and Xcode | any use of that device ([iPhone notes](#iphone-notes)) |
+| An Apple developer team | signing the runner warden installs on an iPhone ([signing](#iphone-signing-team)) |
 
 ## Claim
 
@@ -30,15 +40,9 @@ A physical device is never booted, created, shut down, erased or slimmed. It cos
 
 ### Only reachable devices are picked
 
-`devicectl` lists every device an Apple ID has ever paired, including ones in a drawer, as available. warden counts an iPhone or iPad as ready only when it answers: its tunnel is connected, it is on a cable, or a bounded `devicectl device info lockState` call returns within 5 seconds. Anything else is listed with a reason and never picked automatically:
+`devicectl` lists every device an Apple ID has ever paired, including ones in a drawer, as available. warden counts an iPhone or iPad as ready only when it answers: its tunnel is connected, it is on a cable, or a bounded `devicectl device info lockState` call returns within 5 seconds. Anything else is listed with a reason and never picked automatically. `warden devices --physical` shows `offline` in its `STATE` column and prints `<name> (<id>): offline: <reason>` under the table.
 
-```text
-PLATFORM  KIND      NAME       ID                         STATE
-ios       physical  Test iPad  00008132-000A0B0C0D0E0F11  offline
-Test iPad (00008132-000A0B0C0D0E0F11): offline: The device is not connected
-```
-
-Naming an unreachable device with `--udid` waits up to `--wait` (default 30m, with `waiting for …` lines about every 30 s) and then fails with `device_offline` and the reason; `--no-wait` fails at once. A locked iPhone is waited for up to 2 minutes (`<name> is locked: unlock it to continue`), then fails `device_locked` (exit 2). An Android phone in adb state `unauthorized` or `offline` is likewise listed with a hint (accept the USB debugging prompt, reconnect the cable) and never picked.
+Naming an unreachable device with `--udid` waits up to `--wait` (default 30m, with `waiting for …` lines about every 30 s) and then fails with `device_offline` and the reason. `--no-wait` fails at once. A locked iPhone is waited for up to 2 minutes (`<name> is locked: unlock it to continue`), then fails `device_locked` (exit 2). An Android phone in adb state `unauthorized` or `offline` is likewise listed with a hint (accept the USB debugging prompt, reconnect the cable) and never picked.
 
 ### Restrict which devices warden may take
 
@@ -70,7 +74,7 @@ warden ui snapshot -i
 warden ui close --release
 ```
 
-A locked phone exits 2 with `device_locked`; warden never unlocks one. Rotation, dark mode and animation scales on Android are saved before the first change and restored on close. `uninstall` and clearing data only touch your own app's bundle id and apps warden installed.
+A locked phone exits 2 with `device_locked`. warden never unlocks one. Rotation, dark mode and animation scales on Android are saved before the first change and restored on close. `uninstall` and clearing data only touch your own app's bundle id and apps warden installed.
 
 ## Run the dev client on a phone
 
@@ -89,7 +93,7 @@ warden e2e smoke --physical --platform android
 warden e2e smoke --udid 00008140-000A0B0C0D0E0F10
 ```
 
-`physical: true` or `physical: { ids: […] }` on a suite or a `devices` leg does the same; the flags win. A physical run never reboots, hides windows, arranges, slims or shuts down a device, and installs the `release` build kind by default. Mark a spec that needs two fingers with `test(title, { requires: ["pinch"] }, body)` and warden skips it on an iPhone.
+`physical: true` or `physical: { ids: […] }` on a suite or a `devices` leg does the same. The flags win. A leg is one entry of a suite's `devices` list, and it claims its own devices ([glossary](/docs/getting-started/glossary#leg)). A physical run never reboots, hides windows, arranges, slims or shuts down a device, and installs the `release` build kind by default. Mark a spec that needs two fingers with `test(title, { requires: ["pinch"] }, body)` and warden skips it on an iPhone.
 
 On an iPhone `--app` (or a suite `app`) installs a build signed for the phone (`release`, or `--kind dev`; see [iPhone signing](#iphone-signing-team)). `--kind simulator` and `--variant` builds are simulator builds and are refused.
 
@@ -105,9 +109,9 @@ The iPhone has no simulator driver: warden builds its own XCUITest runner and in
 ## Android notes
 
 - Enable Developer options, then USB debugging, plug in the phone and accept the "Allow USB debugging?" prompt for this computer. Until you do, adb says `unauthorized`.
-- Keep the screen unlocked or the lock set to Swipe/None. warden wakes a sleeping phone and dismisses a keyguard with no credential; a PIN, pattern or password fails `E_DEVICE_LOCKED`.
-- Two adb servers (for example one from Android Studio and one from the SDK) make phones flicker between `offline` and `device`; `warden doctor` warns, `adb kill-server` and keep one.
-- After a sign-in Google may show **Save password to Google Password Manager?**. warden closes that sheet with Back for both `accept` and `dismiss`; it never presses Never or Continue, because those write to the Google account. Use a test account on the phone.
+- Keep the screen unlocked or the lock set to Swipe/None. warden wakes a sleeping phone and dismisses a keyguard with no credential. A PIN, pattern or password fails `E_DEVICE_LOCKED`.
+- Two adb servers (for example one from Android Studio and one from the SDK) make phones flicker between `offline` and `device`. `warden doctor` warns, `adb kill-server` and keep one.
+- After a sign-in Google may show **Save password to Google Password Manager?**. warden closes that sheet with Back for both `accept` and `dismiss`. It never presses Never or Continue, because those write to the Google account. Use a test account on the phone.
 - `abi_mismatch` on install means the `simulator` kind (host CPU) reached an arm phone: use the `dev` or `release` kind.
 
 ## iPhone notes
@@ -138,3 +142,9 @@ warden devices --physical
 | `ios-devices` | per device: transport, pairing, Developer Mode, DDI, reachable or offline, locked |
 | `ios-runner` | the cached runner build, profile expiry and the last recorded failure |
 | `android-devices` | phones, how many are unauthorized or offline, and a second adb server |
+
+## Next
+
+- [warden ui](/docs/sims/ui): every verb, and which ones a phone refuses.
+- [Run e2e suites](/docs/e2e/suites): device legs and suite settings.
+- [warden dev](/docs/sims/dev): the dev client loop.

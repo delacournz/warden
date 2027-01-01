@@ -1,0 +1,37 @@
+---
+title: Driving a device
+description: Fix warden ui messages and common tap and typing problems.
+---
+
+Use this page when `warden ui` refuses a call, or the app does not react the way you expect.
+
+## Messages
+
+| Message or code | Cause | Fix |
+|---|---|---|
+| `leased by <owner>` (`device_foreign`) | Another owner holds the device. | Claim your own. Add `--force` only for a device you hold from another shell. |
+| `add --claim, or run warden claim <platform> --json` | You hold no lease on the device. | Claim first, or add `--claim`. |
+| `is no longer on screen` (`stale_ref`, exit 4) | The screen changed after your snapshot. | Run `warden ui snapshot -i` again, or target `id=`. |
+| `now matches <n> elements (<n> before)` (`stale_ref`) | The ref is no longer one element. | Take a new snapshot. |
+| `is under the keyboard` (`stale_ref`) | The keyboard covers the target. | Run `warden ui scroll down` or `warden ui keyboard hardware`. |
+| `is served by <dir>, not this worktree` | Another checkout's Metro holds the port. | Stop that Metro, or let warden pick another port. |
+| `another UiAutomation client holds <serial>` | Maestro or a test run owns the emulator's single UiAutomation connection. | Stop the process the message names, or release the device. |
+| `device_unauthorized` or `device_offline` (exit 2) | The phone has not accepted this computer, or is not reachable. | Unlock it, accept the prompt, check the cable, then retry. |
+| `device_locked` (exit 2) | The phone is behind a passcode. | Unlock it by hand. warden never does. |
+
+## Symptoms
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| The first tap after launch does nothing | The view is listed before it takes touches. | Add `--settle`, then tap again. |
+| testIDs vanish after sign-in | The iOS Save Password sheet is up. | Turn off autofill on the field in your e2e build. In a spec use `device.alert("dismiss")`. |
+| Characters go missing while typing | Focus was still moving to the field. | Use `fill`, which checks what landed. |
+| `open` did not restart the app | `open` attaches to a running app. | Use `warden ui open <bundleId> --relaunch`. |
+| A scroll goes the wrong way | `scroll` names the content direction. `gesture swipe` names the finger direction. | Use the other command. |
+| A view is not found | The view is not accessible. | Add `accessible` and a `testID` to the component. |
+| `logs` or `network` show old output | No collector is running. | Run `warden ui logs start`, then act. |
+
+## Next
+
+- [warden ui](/docs/sims/ui)
+- [Debugging](/docs/sims/debug)
