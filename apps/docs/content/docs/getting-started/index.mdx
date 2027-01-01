@@ -30,12 +30,12 @@ Underneath, every device, port and app build on the Mac is leased machine-wide. 
 ## What it does
 
 - Leases iOS simulators, Android emulators and TCP ports to one owner at a time.
-- Leases hosted simulators and emulators from warden cloud (`warden login`, then `warden claim --remote`), billed per minute from prepaid credit, and devices on another Mac or your organization's runner (`--host`). See [Remote devices](/docs/sims/remote), [Hosts](/docs/sims/hosts) and [Self-hosted runners](/docs/sims/runners).
+- Leases hosted simulators and emulators from warden cloud (`warden login`, then `warden claim --remote`), billed from prepaid credit, and devices on another Mac or your organization's runner (`--host`). See [Remote devices](/docs/sims/remote), [Hosts](/docs/sims/hosts) and [Self-hosted runners](/docs/sims/runners).
 - Drives a leased device from the command line with `warden ui`.
 - Runs `*.e2e.ts` specs on the same driver, in parallel, with failure artifacts.
 - Picks the specs a git diff needs with `warden affected`.
 - Reuses native builds across worktrees by Expo fingerprint (installed, cache, EAS, local build).
-- Queues device boots by host RAM and CPU.
+- Queues a claim when no device is free for it.
 - Never shuts down, erases or installs on a device it did not create or lease.
 
 ## Who it is for

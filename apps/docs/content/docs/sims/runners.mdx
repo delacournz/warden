@@ -15,7 +15,7 @@ A **runner** is a machine you own, enrolled in your organization. It keeps one o
 | Who can use it | members of your organization | the laptops you grant a key | members of your organization |
 | Set up with | `warden host enroll` on the machine | `warden host add` + `host setup` | nothing |
 | Needs on the machine | outbound network, and [Tailscale](#keep-a-runner-on-your-tailnet) without a Pro or Team plan | inbound ssh | nothing |
-| Reached with | `claim --host <name>` or `--host auto` | `claim --host <name>` | `claim --host auto` when no runner is free, or `--host cloud` |
+| Reached with | `claim --host <name>` or `--host auto` | `claim --host <name>` | `claim --host auto` when no runner can take it, or `--host cloud` |
 | Account | required | none | required |
 | Cost | free | free | per minute while it runs, from credit |
 | Guide | this page | [Hosts](/docs/sims/hosts) | [Warden Macs](/docs/sims/remote#warden-macs) |
@@ -92,7 +92,6 @@ warden host service status   # running (pid …), or not; exits 1 unless running
 warden host service stop     # stopped until the next login (Linux: boot) or service start
 warden host service start    # rewrites the service from the enrollment and starts it
 warden host service restart  # the same command: start restarts a running service
-warden host doctor           # no name: this runner
 ```
 
 The service stops for good when the relay refuses or revokes its credential, when another uplink for the same runner takes over, or when the machine is not enrolled (so it is not restarted every few seconds), until you run `warden host service start`, log in again (Mac) or restart (Linux). A network drop is not like that: the service reconnects by itself, waiting from 1 up to 30 seconds between tries.
@@ -196,7 +195,7 @@ On Linux and in WSL2, `warden claim ios` does this without `--host`, because iOS
 
 With `--json` or without a terminal it never asks: it exits 15 (not signed in) or 7 (no runner), and the hint says what to do. `warden ui open --claim` with nothing leased claims the same way, and never asks. `run`, `batch`, `e2e` and `dev` still need `--host`.
 
-`--view` claims one device and opens it straight away, the same as [`warden view`](/docs/sims/hosts#drive-and-view-the-device). Closing the window asks whether to keep the device running or shut it down; Ctrl-C releases the lease, here and on the runner. It takes one device only and no `--json`; for an agent, claim with `--json` and run `warden view <leaseId>` when a person wants to watch.
+`--view` claims one device and opens it straight away, the same as [`warden view`](/docs/sims/hosts#drive-and-view-the-device). Closing the window asks whether to keep the device running or shut it down; Ctrl-C releases the lease, here and on the runner, and shuts the device down there. It takes one device only and no `--json`; for an agent, claim with `--json` and run `warden view <leaseId>` when a person wants to watch.
 
 `warden host ls` lists your local hosts, then a second table of your organization's runners with the columns `RUNNER`, `VIA` (`relayed`, or `tailscale` for a runner set to Tailscale only), `STATUS`, `WARDEN` (its version) and `HERE AS`. A status is `pending` (enrolled, never connected), `online`, `offline` or `paused`. `HERE AS` is the local name this laptop recorded it under. `--json` gives `{ hosts, runners: [{ id, name, status, relayed, version, local? }] }`, never a relay address or a token. Logged out or with the API down, it lists local hosts only and still exits 0.
 
@@ -213,7 +212,7 @@ warden e2e mobile --host mini --count 2       # or: --host auto
 warden release <lease id>                     # also shuts the device down there (--no-shutdown keeps it)
 ```
 
-These behave as on any host: see [Drive and view the device](/docs/sims/hosts#drive-and-view-the-device), [Run a suite on a host](/docs/sims/hosts#run-a-suite-on-a-host) and [Run a script on a host](/docs/sims/hosts#run-a-script-on-a-host). Through the relay, `e2e`, `run` and `batch` take at most 6 devices (the relay allows 8 open channels per person per runner, and each device holds one). `warden claim --host` itself takes `--count` / `--max` up to 8.
+These behave as on any host: see [Drive and view the device](/docs/sims/hosts#drive-and-view-the-device), [Run a suite on a host](/docs/sims/hosts#run-a-suite-on-a-host) and [Run a script on a host](/docs/sims/hosts#run-a-script-on-a-host). On a runner, Tailscale only or not, `e2e`, `run` and `batch` take at most 6 devices (a runner allows 8 open channels per person, and each device holds one). `warden claim --host` itself takes `--count` / `--max` up to 8.
 
 Leases on a runner are short and kept alive by your laptop. If the laptop sleeps or loses the network, the runner frees the device within the lease's TTL ([details](/docs/sims/hosts#claim-a-device-on-a-host)).
 
@@ -235,7 +234,7 @@ The runner's [capacity budget](/docs/sims/capacity) holds no claims in this vers
 
 ## Updates
 
-A runner keeps its own warden up to date. It looks for a new release a minute after it connects, about every six hours, and when a member claims a device (at most once an hour). It installs one when nobody is using the Mac: no device held, no claim waiting, no command running. Then the service restarts, which takes the runner offline for a few seconds.
+A runner keeps its own warden up to date. It looks for a new release a minute after it connects, about every six hours, and when a member claims a device (at most once an hour). It installs one when nobody is using the machine: no device held, no claim waiting, no command running. Then the service restarts, which takes the runner offline for a few seconds.
 
 It never ends a running command or takes a device from someone. If the runner has been in use for 24 hours since the new version was found, members' new claims wait, with `this runner is about to update warden`, until the devices already held are released. A claim still waiting when the service restarts ends with an offline error: run it again.
 
@@ -351,19 +350,19 @@ The runners page shows each runner's status, booted devices against its cap, RAM
 
 ## Security
 
-- **The Mac dials out.** The runner opens one outbound connection to the relay. No inbound port, no Remote Login, no ssh key exchange; `warden host doctor` suggests turning Remote Login off.
+- **The runner dials out.** It opens one outbound connection to the relay. No inbound port, no Remote Login, no ssh key exchange; `warden host doctor` suggests turning Remote Login off.
 - **Tailscale only is the one exception.** A runner an admin sets to Tailscale only also listens on its own tailnet address, port 47600 (`WARDEN_DIRECT_PORT`), and nowhere else. Your tailnet's access rules must [let laptops in](#keep-a-runner-on-your-tailnet). Each connection carries a short-lived ticket that the runner checks with the relay before it runs anything. Commands and video then go over your tailnet, not through warden's relay. `warden host doctor` on the Mac says when it cannot be reached. Your laptop needs Tailscale connected too; `--host` works as before and never falls back to the relay. `warden host doctor <name>` says whether the path is direct or goes through one of Tailscale's own DERP relays, which is still encrypted but slower.
 - **The relay checks who you are.** A member's command reaches the runner only with a valid `warden login` session, in the runner's organization, with access to that runner. The runner checks again that the organization matches the one it enrolled in.
 - **Commands are limited to an allow-list.** A member can claim, heartbeat, release and list their own leases, drive and stream the devices they hold, send an app build, and run the `warden host run` commands below. Each command takes only the flags on its list; anything else exits 2 with `refused: …`. Nothing is run through a shell. The list covers warden's commands, not the app a member installs: that app runs as the runner's macOS user ([what access to a host is worth](/docs/sims/hosts#what-access-to-a-host-is-worth)).
 - **Each member's leases are theirs.** On the runner, an owner is the member, on their laptop, in their organization. No warden command lets a member release, drive or read another member's device or perf session, and messages show other people as a short hash, never by name.
 - **warden's servers cannot choose what is installed.** They can only say whether to update, and when. The runner itself picks the version from the npm registry, never an older one, and `warden host auto-update off` on the Mac overrules them.
 - **Uploads are checked and capped.** An app build is accepted only as a plain archive of files and directories (no links), up to 4 GiB and 100,000 entries, and kept only if its contents match the hash the laptop sent.
-- **The credential is the Mac's only secret.** It lives in a 0600 file, is never printed, and an owner or admin can revoke it from the web app at any time, which stops the runner.
+- **The credential is the runner's only secret.** It lives in a 0600 file, is never printed, and an owner or admin can revoke it from the web app at any time, which stops the runner.
 - **Activity is recorded.** An owner or admin sees the runner's activity in the web app: enrollments, limit and access changes, pauses, and each command a member ran (its name, how long it took and the bytes each way; not its arguments).
 
 ## Cost and license
 
-The runner itself is free: warden does not charge for enrolling or using your own Mac (up to 3 runners without a Pro or Team plan). Its live video is free too, including when warden relays it because two machines find no direct path. You are responsible for the Apple license terms that cover the Mac and the software on it; the **Exclusive** limit is there if you need the runner used by one person at a time.
+The runner itself is free: warden does not charge for enrolling or using your own machine (up to 3 runners without a Pro or Team plan). Commands and app builds that go through the relay count toward the traffic your plan includes each month, then bill from credit ([pricing](/pricing)); a Tailscale only runner uses none. Its live video is free, including when warden relays it because two machines find no direct path. You are responsible for the Apple license terms that cover the Mac and the software on it; the **Exclusive** limit is there if you need the runner used by one person at a time.
 
 ## Troubleshooting
 

@@ -104,7 +104,7 @@ function lease(state: FlowState, i: number, id: string, host: boolean): FlowStat
 }
 
 /**
- * Three claims, one at a time through `BEGIN IMMEDIATE`, on a Mac with two boot slots. On one Mac the last queues,
+ * Three claims, one at a time through `BEGIN IMMEDIATE`, each with `--max 2`. On one Mac the last queues,
  * Codex releases with `warden ui close --release`, and the queued claim takes the freed simulator. With a host, the
  * last claims there over ssh with `--host`.
  */
@@ -130,7 +130,7 @@ export function flowScript(hosted: boolean): Beat<FlowState>[] {
 			beats.push({
 				wait: 0,
 				apply: (s) => ({
-					...setChip(s, i, { state: "queued", result: "queued · first in line" }),
+					...setChip(s, i, { state: "queued", result: "queued · both are leased" }),
 					rows: [{ id: "—", agent: agent.agent, worktree: agent.worktree, state: "queued", host: false }, ...s.rows],
 				}),
 			});
@@ -151,7 +151,7 @@ export function flowScript(hosted: boolean): Beat<FlowState>[] {
 			}),
 		});
 		const next = LEASE_FLOW.agents[last]?.agent ?? "";
-		beats.push({ wait: 900, apply: (s) => ({ ...s, tx: { text: `queue → ${next}`, hot: true } }) });
+		beats.push({ wait: 900, apply: (s) => ({ ...s, tx: { text: `BEGIN IMMEDIATE · ${next}`, hot: true } }) });
 		beats.push({ wait: 0, apply: (s) => setDevice(s, "d1", { state: "booting" }) });
 		beats.push({ wait: 500, apply: (s) => lease(s, last, "d1", false), pulse: `out-${last}` });
 		beats.push({ wait: 300, apply: (s) => ({ ...s, tx: { text: "COMMIT", hot: false } }) });

@@ -34,8 +34,8 @@ warden whoami
 # you@example.com (You)
 # account       default  via default
 # organization  Acme acme
-# remote        connected  1/5 devices
-# balance       $12.40  ~62 min left at $0.20/min
+# remote        connected  1/3 devices
+# balance       $12.40  ~82 min left at $0.15/min
 # trial         active ($2.00)
 # api           https://api.warden.co.nz
 ```
@@ -110,7 +110,7 @@ warden release <leaseId>    # also stops the hosted device
 ```
 
 - `--profile` picks the device model and `--runtime` picks the OS version. Leave them out to get warden cloud's default for the platform.
-- `--remote` claims one device per call (`--count` is refused) and can't be combined with `--physical`, `--serial`, `--udid` or `--host`. Local allocation and capacity flags don't apply.
+- A hosted claim takes one device per call (`--count` is refused). `--remote` can't be combined with `--physical`, `--serial`, `--udid` or `--host`. Local allocation and capacity flags don't apply.
 - The lease TTL is also the hosted device's idle timeout (at least 60 s), so a forgotten lease stops on its own and stops costing credit. The TTL defaults to 30 minutes, and to 5 minutes for a bare `claim` by an agent (the claim warns). `warden heartbeat` or an attached `warden view` keeps it alive. Once the lease has expired here, the next claim or `warden gc` stops the device without waiting for that.
 - `--wait` caps how long the claim waits for the device to boot (default `30m`; `--no-wait` uses 5 minutes). A device that never comes up is stopped and not leased.
 - `--idempotency-key` doesn't apply to hosted claims.
@@ -169,7 +169,7 @@ warden desktop             # open the dashboard
 warden desktop --install   # copy Warden.app into ~/Applications (Spotlight, Dock), then open it
 ```
 
-`warden desktop` is macOS only for now. It writes `~/.warden/desktop.json` so the app can find the CLI when it is opened from Finder or the Dock. `warden view` uses the installed copy while it matches the warden version. For a local lease, `warden view --release` also releases it when the window closes (a lease on this Mac is otherwise kept).
+`warden desktop` is macOS only for now. It writes `~/.warden/desktop.json` so the app can find the CLI when it is opened from Finder or the Dock. `warden view` uses the installed copy while it matches the warden version. For a local lease, `warden view --release` also releases it on Ctrl-C (a lease on this Mac is otherwise kept); closing the window asks instead.
 
 ## What does not work on a hosted device (yet)
 

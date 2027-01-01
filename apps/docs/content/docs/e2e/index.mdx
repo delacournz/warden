@@ -78,7 +78,7 @@ warden init --platform android --bundle-id com.example.app
 `init` installs nothing: it prints one install line per missing package, in your project's package manager (from the lockfile; bun without one). Run the `@delacour/warden-e2e` line as printed, e.g.:
 
 ```bash
-npm install -D @delacour/warden-e2e@0.16.0
+npm install -D @delacour/warden-e2e@0.21.0
 ```
 
 It is pinned to the version `warden --version` prints: the spec runner refuses any other. `init` also names `expo-dev-client` when it is missing; that one is for `warden dev`, not for `warden e2e`.

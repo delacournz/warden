@@ -334,6 +334,16 @@ describe("the privacy policy's warden cloud billing claims", () => {
 		expect(rows.some((row) => row.includes("low balance") && row.includes("Resend"))).toBe(true);
 	});
 
+	test("discloses the billing provider, the Mac host and a runner's Tailscale address", () => {
+		const processors = PRIVACY_SECTIONS.find((section) => section.id === "who-else")?.body.join(" ") ?? "";
+
+		expect(processors).toContain("Autumn");
+		expect(DISCLOSURES.some((row) => row.to.startsWith("Autumn") && row.what.includes("owner's email"))).toBe(true);
+		expect(EVERYTHING).toContain("Warden Macs, the hosted Macs, run with Revyl");
+		expect(readFileSync(join(REPO, "apps/cli/src/hosts/relay-protocol.ts"), "utf8")).toContain('t: "direct-ready"');
+		expect(EVERYTHING).toContain("Tailscale address and port");
+	});
+
 	test("lists Stripe, GitHub and Resend among the processors, with legitimate interest as the basis for the machine hash", () => {
 		const processors = PRIVACY_SECTIONS.find((section) => section.id === "who-else")?.body.join(" ") ?? "";
 

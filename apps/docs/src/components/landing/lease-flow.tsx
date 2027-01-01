@@ -24,7 +24,7 @@ const TAPS = [
 ] as const;
 
 /**
- * M1, the hero's lease flow: two Claude Code sessions and Codex type `warden claim` on a Mac with two boot slots; each
+ * M1, the hero's lease flow: two Claude Code sessions and Codex type `warden claim --max 2` on one Mac; each
  * claim is a transaction in `warden.db`, a row lands, and a simulator boots and is leased. The third queues until Codex
  * releases, or, in "Plus a host" mode, claims on another Mac with `--host`. Rendered in HTML: the wires are SVG
  * paths measured from the laid-out boxes and re-measured on resize, and a dot runs along each new one. A wire to a host

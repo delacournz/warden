@@ -168,10 +168,11 @@ Two things to know:
 | Exit | Meaning | Error codes |
 |---|---|---|
 | 0 | ok | |
-| 1 | failed or bad usage | `failed`, `usage`, `target_not_found`, `no_alert`, `wait_target_absent`, `wait_target_hidden`, `wait_target_present`, `wait_text_absent`, `wait_not_stable` |
-| 2 | lease problem | `device_foreign`, `device_busy`, `device_not_leased`, `no_device_leased`, `ambiguous_device`, `lease_not_found` |
+| 1 | failed or bad usage | `failed`, `usage`, `target_not_found`, `no_alert`, `unsupported`, `wait_target_absent`, `wait_target_hidden`, `wait_target_present`, `wait_text_absent`, `wait_not_stable` |
+| 2 | lease problem | `device_foreign`, `device_busy`, `device_not_leased`, `no_device_leased`, `ambiguous_device`, `lease_not_found`, `device_unknown`, `device_unauthorized`, `device_offline`, `device_locked` |
 | 3 | engine unavailable | `engine_unavailable` (the iOS helper or `adb` cannot be reached), `devtools_unavailable` (no dev client or Metro) |
 | 4 | stale ref | `stale_ref`: take a new snapshot |
+| 5-15 | a `--claim` or host failure | `NO_DEVICE`, `QUEUE_TIMEOUT`, `NO_CAPACITY` (7), `REQUESTER_LIMIT`, `RUNTIME_MISSING`, `HEALTH_FAILED`, `LEASE_LOST`, `HOST_UNREACHABLE` (12), `HOST_AUTH`, `HOST_VERSION_SKEW`, `HOST_UNKNOWN` (15) |
 | 130 | interrupted | `interrupted` |
 
 `--json` prints exactly one JSON document on stdout, success or failure:

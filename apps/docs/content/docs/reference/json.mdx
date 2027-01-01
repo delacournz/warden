@@ -57,7 +57,9 @@ A failed `--json` run that printed nothing of its own prints the failure envelop
 | `HOST_VERSION_SKEW` | 14 | the host runs another warden version |
 | `HOST_UNKNOWN` | 15 | no host by that name (a runner: you have no access to it) |
 
-Each claim error also carries a `hint`. Failures of warden cloud calls (`claim --remote`, `billing`) add `credits_exhausted` (with `billingUrl` when the API gave one), `machine_required_for_trial` and `billing_role` under the same envelope; the published `warden.failure` schema does not list these three yet. Other exit codes: 2 a device someone else holds, 3 a missing tool or an unavailable engine, 4 a stale ref (`warden ui`), 124 a timed-out job, 130 interrupted.
+Capacity limits are turned off in this version, so a claim on this machine does not raise `QUEUE_TIMEOUT` or `ram-budget`; `NO_CAPACITY` comes from a runner's own limits, an overloaded host or `no-runner`.
+
+Each claim error also carries a `hint`. Failures of warden cloud calls (`claim --remote`, `billing`) add `credits_exhausted` (with `billingUrl` when the API gave one), `machine_required_for_trial` and `billing_role` under the same envelope. Other exit codes: 2 a device someone else holds, 3 a missing tool or an unavailable engine, 4 a stale ref (`warden ui`), 124 a timed-out job, 130 interrupted.
 
 ## Published schemas
 
@@ -81,6 +83,7 @@ Each claim error also carries a `hint`. Failures of warden cloud calls (`claim -
 | `warden app ensure` | [`warden.app.ensure`](https://warden.co.nz/schemas/warden.app.ensure/1.json) | stdout |
 | `warden app install`, `warden app ensure --artifact` | [`warden.app.install`](https://warden.co.nz/schemas/warden.app.install/1.json) | stdout |
 | `warden pods install` | [`warden.pods.install`](https://warden.co.nz/schemas/warden.pods.install/1.json) | stdout |
+| `warden host bootstrap` | [`warden.host.bootstrap`](https://warden.co.nz/schemas/warden.host.bootstrap/1.json) | stdout |
 | `warden dev --json` | [`warden.dev`](https://warden.co.nz/schemas/warden.dev/1.json) | first stdout line |
 
 The URL pattern is `https://warden.co.nz/schemas/<schema>/<version>.json`. [`index.json`](https://warden.co.nz/schemas/index.json) lists every contract with its command and output. The other commands' `--json` output is not versioned yet; its shape can change in a minor release.

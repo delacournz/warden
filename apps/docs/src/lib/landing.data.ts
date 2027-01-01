@@ -92,20 +92,20 @@ export const HERO = {
 
 /**
  * The hero's lease flow (illustrative): three agents, two Claude Code sessions and Codex, claim at once on a Mac with
- * two boot slots, each claim a transaction in `warden.db`. The third queues until Codex releases, or, with a host
- * added, claims on that Mac over ssh with `--host`.
+ * `--max 2`, each claim a transaction in `warden.db`. The third queues until Codex releases, or, with a host added,
+ * claims on that Mac over ssh with `--host`.
  */
 export const LEASE_FLOW = {
 	label:
-		"Three agents, two Claude Code sessions and Codex, claim simulators at once on a Mac with two boot slots. Each claim becomes a row in one sqlite file, warden.db, and a simulator boots and is leased to that agent. The third claim queues until Codex releases its simulator, or, with a second Mac added over ssh, claims there with --host instead.",
+		"Three agents, two Claude Code sessions and Codex, claim simulators at once on one Mac, each with --max 2. Each claim becomes a row in one sqlite file, warden.db, and a simulator boots and is leased to that agent. The third claim queues until Codex releases its simulator, or, with a second Mac added over ssh, claims there with --host instead.",
 	agents: [
-		{ via: "CLI", agent: "claude code", worktree: "feature/checkout", command: "warden claim ios --json" },
-		{ via: "SKILL", agent: "codex", worktree: "fix/login-crash", command: "warden claim ios --json" },
-		{ via: "CLI", agent: "claude code", worktree: "spike/maps", command: "warden claim ios --json" },
+		{ via: "CLI", agent: "claude code", worktree: "feature/checkout", command: "warden claim ios --max 2 --json" },
+		{ via: "SKILL", agent: "codex", worktree: "fix/login-crash", command: "warden claim ios --max 2 --json" },
+		{ via: "CLI", agent: "claude code", worktree: "spike/maps", command: "warden claim ios --max 2 --json" },
 	],
 	local: {
 		name: "this Mac",
-		note: "2 boot slots",
+		note: "--max 2",
 		devices: ["iPhone 17 #1", "iPhone 17 #2"],
 	},
 	host: { name: "studio", note: "over ssh · --host studio", devices: ["iPhone 17 #1", "iPhone 17 #2"] },
@@ -114,7 +114,7 @@ export const LEASE_FLOW = {
 	db: "~/.warden/warden.db",
 	modes: { one: "One Mac", host: "Plus a host · --host" },
 	caption:
-		"Illustrative. Each claim is a transaction in one sqlite file. The third waits for a free simulator, or claims one on another Mac with `--host`.",
+		"Illustrative. Each claim is a transaction in one sqlite file. At `--max 2` the third waits for a free simulator, or claims one on another Mac with `--host`.",
 } as const;
 
 export const ANYWHERE = {
@@ -141,25 +141,25 @@ export const ANYWHERE = {
 	points: [
 		"Watch and drive it live in `warden view`.",
 		"Run a dev client there with `warden dev ios --host studio`; Metro stays on your laptop.",
-		"Run a suite on it with `warden e2e <suite> --host studio`, simulator builds only.",
+		"Run a suite on it with `warden e2e <suite> --host studio`, on a simulator or release build.",
 		"A CI runner joins as a host with `warden host attach`.",
 	],
-	limits: "Not on a host yet: device conditions (network, location, clock) and devtools.",
+	limits: "`warden ui` doesn't reach these on a host yet: device conditions (network, location, clock) and devtools.",
 	remote: [
 		{
-			text: "`warden claim ios --host auto` takes the least busy of your organization's runner Macs, after `warden login`.",
+			text: "`warden claim ios --host auto` takes your organization's least busy runner, after `warden login`. When none can take it, it claims on a Warden Mac, a hosted Mac billed by the minute.",
 			command: "warden claim ios --host auto",
 			href: "sims/runners",
 			proof: live("apps/cli/src/hosts/cloud.ts"),
 		},
 		{
-			text: "`warden claim ios --remote` leases a hosted simulator from warden cloud after `warden login`, billed from prepaid credit. `warden view` drives it; `warden ui` doesn't yet.",
-			command: "warden claim ios --remote",
+			text: "`warden claim android --remote` leases a hosted emulator from warden cloud after `warden login`, billed from prepaid credit. `warden view` drives it; `warden ui` doesn't yet.",
+			command: "warden claim android --remote",
 			href: "sims/remote",
 			proof: live("apps/cli/src/remote/claim.ts"),
 		},
 		{
-			text: "`warden host enroll` makes a Mac an organization runner with a one-time code from the web app: no ssh keys, no inbound port.",
+			text: "`warden host enroll` makes a Mac, or a Linux machine for Android, an organization runner with a one-time code from the web app: no ssh keys, no port open to the internet.",
 			command: "warden host enroll",
 			href: "sims/runners",
 			proof: live("apps/cli/src/hosts/enroll.ts"),
@@ -269,7 +269,7 @@ export const CLAIM = {
 			command: "--wait 30m",
 			body: "At your `--max`, or a shared runner's device cap, a claim waits for a device to free up instead of failing. `--no-wait` fails at once.",
 			href: "sims/capacity",
-			proof: live("packages/core/src/queue.ts"),
+			proof: live("packages/core/src/claim.ts"),
 		},
 		{
 			title: "Cloned in seconds",
@@ -580,10 +580,10 @@ export const COMPARE = {
 				e2e: NS,
 			},
 			warden: {
-				mark: "has",
-				text: "`--wait`, `--priority`, `warden queue`",
+				mark: "partial",
+				text: "`--wait` at your `--max`, unordered",
 				href: "sims/capacity",
-				proof: live("packages/core/src/queue.ts"),
+				proof: live("packages/core/src/claim.ts"),
 			},
 		},
 		{
@@ -729,7 +729,7 @@ export const COMPARE = {
 			},
 			warden: {
 				mark: "partial",
-				text: "`claim ios --remote`; `warden ui` not yet",
+				text: "`claim android --remote`, no `warden ui` yet; iOS on a Warden Mac",
 				href: "sims/remote",
 				proof: live("apps/cli/src/remote/claim.ts"),
 			},
@@ -780,8 +780,11 @@ export const COMPARE = {
 	] satisfies readonly MatrixRow[],
 	gaps: [
 		{ id: "api", text: "No HTTP API or Node lease client." },
-		{ id: "remote-ui", text: "`warden ui`, `warden e2e` and `warden dev` don't drive a hosted cloud device yet." },
-		{ id: "host-conditions", text: "Device conditions and devtools don't reach a host's device." },
+		{
+			id: "remote-ui",
+			text: "`warden ui`, `warden e2e` and `warden dev` don't drive a hosted device yet. On a Warden Mac, `ui` and `e2e` do.",
+		},
+		{ id: "host-conditions", text: "`warden ui` conditions and devtools don't reach a host's device." },
 		{ id: "agentic", text: "No natural-language test steps or goal-driven exploration." },
 		{ id: "visual", text: "No visual regression." },
 		{ id: "ci", text: "No JUnit flag or pull request comment." },
@@ -793,7 +796,7 @@ export const COMPARE = {
 		{ id: "mcp", text: "MCP drives, debugs and claims a device; suites, ports and hosts are CLI only." },
 		{
 			id: "iphone",
-			text: "`warden e2e` installs no app on a physical iPhone: put a signed build there with `warden app install`.",
+			text: "A physical iPhone needs your Apple team: `warden e2e --physical` signs the app and the test runner with it.",
 		},
 		{ id: "perf", text: "Performance numbers on simulators are relative." },
 	],
@@ -902,7 +905,7 @@ export const FAQ = {
 		},
 		{
 			q: "Can my agent use a simulator on another Mac?",
-			a: "Yes. Add a Mac you own with `warden host add` and claim on it with `warden claim ios --host <name>`. `warden ui`, `warden dev`, `warden e2e <suite> --host <name>` and `warden view` then work on that device over ssh, with no warden account. Device conditions and devtools are still local. Your organization's runner Macs (`warden host enroll`) and `--host auto` need `warden login`.",
+			a: "Yes. Add a Mac you own with `warden host add` and claim on it with `warden claim ios --host <name>`. `warden ui`, `warden dev`, `warden e2e <suite> --host <name>` and `warden view` then work on that device over ssh, with no warden account. `warden ui` conditions and devtools are still local. Your organization's runners (`warden host enroll`) and Warden Macs, hosted ones billed by the minute, are claimed with `--host auto` after `warden login`.",
 			proof: live("apps/cli/src/commands/host.ts"),
 		},
 		{
@@ -918,7 +921,7 @@ export const FAQ = {
 		{
 			q: "What if every device is busy?",
 			a: "warden boots or creates another. With a `--max` set, or on a shared runner at its device cap, the claim waits for one to free up instead, up to `--wait` (30 min by default); `--no-wait` fails at once. You can also claim on another Mac you own with `--host <name>`.",
-			proof: live("packages/core/src/queue.ts"),
+			proof: live("packages/core/src/claim.ts"),
 		},
 		{
 			q: "Does it work on Android and real phones?",
@@ -940,7 +943,7 @@ export const FAQ = {
 		},
 		{
 			q: "How much does it cost?",
-			a: "Nothing for the CLI: warden is MIT-licensed and runs on Macs and CI runners you own, with no account. Hosted devices from warden cloud are the exception: `warden login`, then they bill from prepaid credit.",
+			a: "Nothing for the CLI: warden is MIT-licensed and runs on Macs and CI runners you own, with no account. Hosted devices and Warden Macs from warden cloud are the exception: `warden login`, then they bill from prepaid credit. [Pricing](/pricing) has the rates and plans.",
 		},
 	] satisfies readonly Faq[],
 } as const;

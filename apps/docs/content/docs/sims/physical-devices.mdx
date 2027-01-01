@@ -26,7 +26,7 @@ A physical device is never booted, created, shut down, erased or slimmed. It cos
 | `warden claim android --serial <serial…>` | exactly these phones (adb serial, or `ip:port` for wireless debugging) |
 | `warden claim ios --udid <udid…>` | exactly these devices (CoreDevice UDID) |
 
-`--physical` is refused together with `--count`, `--max`, `--slim`, `--headless`, `--runtime` and `--adopt`.
+`--physical` is refused together with `--count`, `--max`, `--slim`, `--headless`, `--runtime`, `--adopt`, `--biometrics` and `--camera`.
 
 ### Only reachable devices are picked
 
@@ -91,7 +91,7 @@ warden e2e smoke --udid 00008140-000A0B0C0D0E0F10
 
 `physical: true` or `physical: { ids: […] }` on a suite or a `devices` leg does the same; the flags win. A physical run never reboots, hides windows, arranges, slims or shuts down a device, and installs the `release` build kind by default. Mark a spec that needs two fingers with `test(title, { requires: ["pinch"] }, body)` and warden skips it on an iPhone.
 
-On an iPhone `--app` (or a suite `app`) fails before anything is leased until device builds ship: install the app on the phone yourself.
+On an iPhone `--app` (or a suite `app`) installs a build signed for the phone (`release`, or `--kind dev`; see [iPhone signing](#iphone-signing-team)). `--kind simulator` and `--variant` builds are simulator builds and are refused.
 
 ## iPhone signing (team)
 

@@ -132,7 +132,7 @@ The preset's cwd is its project's root, or the config file's directory when ther
 <TypeTable
   type={{
     platform: { type: '"ios" | "android"', description: "Required." },
-    cmd: { type: "string[]", description: "Required. Per-job argv; `{job}` `{udid}` `{worker}` `{seq}` are substituted." },
+    cmd: { type: "string[]", description: "Required. Per-job argv; `{job}` `{udid}` `{worker}` `{seq}` `{port}` (the first leased port) are substituted." },
     project: { type: "string", description: "A `projects[].name`: its root is the preset's cwd, and `app` installs its build." },
     count: { type: "number", description: "Devices to claim.", default: "1" },
     max: { type: "number", description: "Max warden devices of this profile." },
@@ -252,7 +252,7 @@ export default defineConfig({
   }}
 />
 
-Metro runs `bunx expo start --dev-client --port <p>` in the project root with `CI=1`, logging to `<batch dir>/metro.log`. It counts as ready only once `/status` on that port is proven to serve this checkout (the `X-React-Native-Project-Root` header, else the listening process's cwd); another worktree's Metro on the port fails the run with `port <p> is served by <dir>, not this worktree`. Spec processes get `WARDEN_METRO_URL`; `serve` gets `{metroUrl}`.
+Metro runs `bunx expo start --dev-client --port <p> --localhost` (loopback only; `react-native start --host 127.0.0.1` for a bare app) in the project root with `CI=1`, logging to `<batch dir>/metro.log`. It counts as ready only once `/status` on that port is proven to serve this checkout (the `X-React-Native-Project-Root` header, else the listening process's cwd); another worktree's Metro on the port fails the run with `port <p> is served by <dir>, not this worktree`. Spec processes get `WARDEN_METRO_URL`; `serve` gets `{metroUrl}`.
 
 `specs.<id|glob>`:
 

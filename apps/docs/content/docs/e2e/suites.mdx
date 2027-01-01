@@ -125,7 +125,7 @@ With one suite the name is optional. `warden e2e` is [`warden batch`](/docs/sims
 | `--platform ios\|android` | default the suite's `platform`; without either, `warden e2e` needs it |
 | `--count <n>`, `--profile <slug>`, `--runtime <rt>`, `--max <n>` | devices to claim, profile, runtime, cap on warden devices of the profile |
 | `--devices <legs>` | which `devices` legs run: `default`, `all` or `<profile,…>` |
-| `--wait <duration>`, `--no-wait`, `--priority`, `--ttl`, `--label` | queue up to 30m for a device (default) or fail at once; boot-queue priority; lease TTL (default 30m); label in `warden ls` |
+| `--wait <duration>`, `--no-wait`, `--priority`, `--ttl`, `--label` | queue up to 30m for a device (default) or fail at once; priority (used only while [capacity limits](/docs/sims/capacity) are on); lease TTL (default 30m); label in `warden ls` |
 | `--app`, `--install-mode`, `--reset-keychain`, `--variant`, `--project`, `--bundle-id`, `--no-eas`, `--no-build` | the app install, as in the config's `app` |
 | `--retry <n>`, `--passes <n>`, `--job-timeout <duration>` | override the suite's values |
 | `--serve`, `--serve-ready`, `--serve-timeout`, `--port <from:span>` | a local service and leased ports for the run |
@@ -138,13 +138,13 @@ With one suite the name is optional. `warden e2e` is [`warden batch`](/docs/sims
 | `--perf [captures]`, `--a11y`, `--keychain-acl` / `--no-keychain-acl` | profile every attempt; launch iOS apps with the accessibility library; the Keychain ACL shim ([Perf](/docs/sims/perf), [Accessibility](/docs/e2e/accessibility), [Keychain access control](/docs/e2e/conditions/keychain-acl)) |
 | `--biometrics`, `--camera`, `--no-slim` | claim devices with Face ID / a fingerprint enrolled; Android: an emulator with a file-fed camera; leave the iOS simulator daemons running |
 | `--physical`, `--serial <serial...>`, `--udid <udid...>` | run on connected physical phones ([Physical devices](/docs/sims/physical-devices)) |
-| `--host <name\|auto>` | run on another Mac's devices: [below](#run-on-another-mac) |
+| `--host <name\|auto\|cloud>` | run on another Mac's devices: [below](#run-on-another-mac) |
 
 Exit 0: every required spec passed (or nothing was selected, in which case no device is claimed). Exit 1: a required spec failed, or setup failed. Exit 130: interrupted. `required: false` specs are reported but never fail the gate.
 
 With no `e2e` suites configured and none named, `warden e2e` runs every `e2e/*.e2e.ts` spec of the Expo app around the current directory on the dev client with warden's Metro (2 sims). `warden init` scaffolds it.
 
-After a pass, devices warden created are shut down and their windows closed locally. Under `CI` (or `GITHUB_ACTIONS=true`) they are left booted, since the runner is thrown away; `shutdown: "always"` on the suite shuts them down there too. A failed run always leaves them booted. `shutdown: "idle"` on the suite keeps them booted after a local pass instead (the next run skips the 10-30 s boot; `warden gc` shuts them down after 20 min idle).
+After a pass, devices warden created are shut down and their windows closed locally. Under `CI` (or `GITHUB_ACTIONS=true`) they are left booted, since the runner is thrown away; `shutdown: "always"` on the suite shuts them down there too. A failed run always leaves them booted. An iOS simulator that is shut down is also deleted ([ephemeral simulators](/docs/sims/leases#ephemeral-ios-simulators)). `shutdown: "idle"` on the suite keeps them booted after a local pass instead (the next run skips the 10-30 s boot; `warden gc` shuts them down after 20 min idle).
 
 ## Run on another Mac
 
@@ -153,14 +153,14 @@ warden e2e mobile --all --host mini     # a Mac you added with `warden host add`
 warden e2e mobile --all --host auto     # the least busy online runner of your organization
 ```
 
-`--host <name|auto>` runs the suite on another Mac's simulators or emulators. The specs still run on this machine, under this machine's bun and warden; each device's driver is served by the host's warden. In order, warden:
+`--host <name|auto|cloud>` runs the suite on another Mac's simulators or emulators. The specs still run on this machine, under this machine's bun and warden; each device's driver is served by the host's warden. In order, warden:
 
 1. Selects the specs and refuses what a host run cannot do (below), before anything is claimed or built.
-2. Resolves the host: a host you added (`warden host add`), else an organization runner of exactly that name (recorded on first use), else with `auto` the best online runner for the platform. A name nothing matches exits 15 (`HOST_UNKNOWN`); `auto` with no runner that can take the device exits 7 (`NO_CAPACITY`). See [Hosts](/docs/sims/hosts) and [Self-hosted runners](/docs/sims/runners).
-3. Claims `--count` devices there (`--profile`, `--runtime`, `--max`, `--wait` and `--priority` pass on; the queue priority is the same as a local run, `low` for `e2e` unless you set it). A relayed runner takes at most 6 devices per run.
+2. Resolves the host: a host you added (`warden host add`), else an organization runner of exactly that name (recorded on first use), else with `auto` the best online runner for the platform. With no runner free, `auto` takes a Warden Mac (iOS only, a hosted Mac billed per minute), and `cloud` always does. A name nothing matches exits 15 (`HOST_UNKNOWN`); `auto` with no runner or Warden Mac that can take the device exits 7 (`NO_CAPACITY`). See [Hosts](/docs/sims/hosts) and [Self-hosted runners](/docs/sims/runners).
+3. Claims `--count` devices there (`--profile`, `--runtime`, `--max`, `--wait` and `--priority` pass on; the priority is the same as a local run, `low` for `e2e` unless you set it, and is used only while capacity limits are on). A relayed runner takes at most 6 devices per run.
 4. Builds or finds the app on this machine (the cache, EAS or a local build, as for a local run), sends it to the host and installs it on each device. The suite needs `app` (or pass `--app`) for this.
 5. Runs one `bun test` per device on this machine. Each spec process gets `WARDEN_HOST` and `WARDEN_HOST_DRIVER` (the argv that serves that device's driver) beside the usual `WARDEN_UDID`, and `WARDEN_APP_PATH` is the app's path on the host.
-6. Writes the report here and releases the leases there and here, also on Ctrl-C. Devices are held with a heartbeat while the run goes.
+6. Writes the report here and releases the leases there and here, also on Ctrl-C. Devices are held with a heartbeat while the run goes. After a pass, devices warden created are shut down on the host as for a local run (not under `CI`, and not with `--no-shutdown`).
 
 Evidence is the same as a local run and is written on this machine under the batch dir ([Debugging](/docs/e2e/debugging#the-evidence-files)): `results.jsonl`, `e2e-report.json`, `failure.png`, `screen-at-failure.txt` and `trace.jsonl` come through the driver. A failing spec also leaves `native.log` and, on iOS, the `.ips` crash reports: the host reads them from its own leased device and sends at most 4 MB of text per failure (cut, with a line saying so, past that). It sends nothing from before your lease began. A host with an older warden leaves a one-line `native.log` saying it is too old to send it; the spec result is the same.
 
@@ -175,7 +175,7 @@ Inside a spec, `device.perf` and `device.camera.set` fail with a clear error on 
 
 `warden run --host` and `warden batch --host` do the same for any command: they claim devices on a host, run your command here with `WARDEN_HOST`, `WARDEN_HOST_DRIVER` and `WARDEN_UDID` set, and release on exit. See [Scripts & batches](/docs/sims/scripts).
 
-Hosted devices from warden cloud (`warden claim --remote`) are not supported by `warden e2e`: that claim takes one device at a time and has no `e2e` flag. To use a Mac in your organization's fleet, use `--host`.
+Hosted devices rented from warden cloud (what `warden claim --remote` leases for Android, or for iOS when no runner or Warden Mac is to be had) are not supported by `warden e2e`: they are claimed one at a time and `e2e` has no flag for them. To use a Mac in your organization's fleet, use `--host`.
 
 ## What a run prints
 

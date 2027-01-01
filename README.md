@@ -83,9 +83,9 @@ Never edit `version` by hand. `bun run release <version>` is a break-glass for w
 warden claim ios --json                          # lease 1 sim (reuse → boot → create), booted + ready
 warden claim android --profile pixel-10 --count 2
 warden claim ios --count 2 --wait 10m --ttl 1h --label e2e
-warden claim ios --priority high --no-wait       # no free device at --max → waits (default --wait 30m); --no-wait fails fast
+warden claim ios --max 2 --no-wait               # no free device at --max → waits (default --wait 30m); --no-wait fails fast
 warden capacity [--json]                         # host budget (RAM + perf cores), usage, what binds, says limits are not enforced (turned off in this version)
-warden queue [--json]                            # claims waiting for a device: position, priority, age
+warden queue [--json]                            # claims waiting on a shared runner's limits: position, priority, age
 warden release --mine [--label x] [--shutdown]   # or <leaseId…> | --udid X | --session S; --label = only --mine leases with that label; --shutdown = warden-created or self-booted sims
 warden release --all [--shutdown] [--json]        # every lease on the machine, whoever holds it: only for a machine with no other users (a runner at boot)
 warden release <leaseId> --bad [reason]          # release + quarantine the device (claims skip it); clear: warden sim unquarantine <udid>
@@ -105,8 +105,8 @@ warden check --udid <udid>                       # exit 2 if another owner holds
 warden heartbeat --mine
 warden gc [--idle 20m]                           # reclaim stale leases, shut down idle warden devices, delete shut-down ephemeral iOS sims
 
-warden claim ios --host mac --json               # a device on another Mac (warden host add mac …) or an org runner; --host auto picks one
-warden login && warden claim ios --remote --json # a hosted device from warden cloud; watch it with warden view
+warden claim ios --host mac --json               # a device on another Mac (warden host add mac …) or an org runner; --host auto picks one, else a Warden Mac (paid)
+warden login && warden claim android --remote --json # a hosted device from warden cloud (paid); watch it with warden view
 # hosts, runners, hosted devices: https://warden.co.nz/docs/sims/hosts, https://warden.co.nz/docs/sims/runners
 warden port claim --from 8091 --span 20 --json
 warden port release --mine

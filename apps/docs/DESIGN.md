@@ -229,7 +229,7 @@ An HTML stage on a Sheet that shows how a mechanism works, played from a script 
 One Sheet table, the capability column pinned on the left (9.5em on a phone, 13em from `sm`), one column per tool with its name linked to its site, and warden's column last on Fill. Each cell is a drawn 14px mark (1.5 stroke: tick stated, half-filled ring stated with a limit, dot not found on its site, dash missing in warden) plus what the tool's own page says, linked to that page; every mark carries hidden text, so meaning never rests on a glyph or colour. A legend and the check date sit under a hairline. It scrolls sideways inside its sheet on mobile and takes keyboard focus to do so. Under it: the bench bars (warden Orange, others Ink, scaled by `transform`), the losses sentence in Ink, and the gaps as hairline rows.
 
 ### Remote claims
-The remote claims (`--host auto`, `--remote`, `host enroll`) are shipped like any other: three plain rows under the points, each naming its full command, a tick (or half tick) in the compare sheet linked to its docs page, no tag. A row says which path needs `warden login`, and what the path can't do yet (`warden ui` on a hosted device).
+The remote claims (`claim ios --host auto`, `claim android --remote`, `host enroll`) are shipped like any other: three plain rows under the points, each naming its full command, a tick (or half tick) in the compare sheet linked to its docs page, no tag. A row says which path needs `warden login`, and what the path can't do yet (`warden ui` on a hosted device).
 
 ### Section heading accent
 A section H2 may end in its accent tail: the claim's last words ("around the app.") on its own balanced line in the Accent voice, Foundry Orange. One per section, never mid-sentence.

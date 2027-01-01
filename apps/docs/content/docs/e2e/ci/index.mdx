@@ -61,4 +61,4 @@ A CI job does not have to own the simulators. `warden e2e --host` runs the suite
 
 ## Headless and cleanup
 
-Simulators boot without a window, and under `CI` a passed run shuts down the simulators warden created while a failed run leaves them booted. See [Headless and cleanup](/docs/e2e/ci/github-actions#headless-and-cleanup).
+Simulators boot without a window. Under `CI` the simulators warden created are left booted after a run, passed or failed, since the runner is thrown away; `shutdown: "always"` on the suite shuts them down after a pass. See [Headless and cleanup](/docs/e2e/ci/github-actions#headless-and-cleanup).

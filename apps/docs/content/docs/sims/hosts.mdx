@@ -56,7 +56,7 @@ warden host attach --grant "ssh-ed25519 AAAA… warden:…" --advertise 100.64.0
 warden claim ios --host mac --json
 ```
 
-The host's warden does the claim: its own boot queue, capacity and golden images. The laptop records one lease per device it got, and `warden ls` shows them with a `HOST` column (`warden ls --hosts` for just those). `warden heartbeat` and `warden release` are passed on to the host. Releasing also shuts the device down there if warden created it or your claim booted it. An iOS simulator warden created is then deleted, along with the apps and logins on it, and the next claim starts from a fresh one. `--no-shutdown` leaves the device running with its state for a quick re-claim. `warden ui close --release` does the same and takes the same flag.
+The host's warden does the claim: its own boot queue and golden images. The laptop records one lease per device it got, and `warden ls` shows them with a `HOST` column (`warden ls --hosts` for just those). `warden heartbeat` and `warden release` are passed on to the host. Releasing also shuts the device down there if warden created it or your claim booted it. An iOS simulator warden created is then deleted, along with the apps and logins on it, and the next claim starts from a fresh one. `--no-shutdown` leaves the device running with its state for a quick re-claim. `warden ui close --release` does the same and takes the same flag.
 
 The host's lease is short (90 s by default; set `WARDEN_REMOTE_TTL` on the laptop to change it, and the host keeps it between 60 s and its own `WARDEN_REMOTE_TTL_MAX`, 10 minutes by default) and a background keepalive renews it every 30 s while your local lease lives. If the laptop sleeps, crashes or loses the network, the host frees the device within that TTL.
 
@@ -96,7 +96,7 @@ The host streams the device over WebRTC at about 60 fps, straight to the viewer 
 
 Closing the window asks what to do with the device, the same for one on your Mac, on a runner or hosted. **Keep running** leaves the device and its lease in the background: `warden view` opens it again, and the lease ends on its own when nothing keeps it alive. **Shut down device** stops the device and releases the lease, even one another session holds. A simulator warden created is deleted once it is shut down, with its installed apps and logins, and the window warns you first. A device warden may not stop (one that was already running when it was leased) stays on: the window says why before you choose and offers **Release device** instead, which only releases the lease.
 
-Ctrl-C doesn't ask, and neither does the screenshot page. It stops viewing and releases your host lease, on the Mac and on the laptop, and shuts the device down on the Mac, just as `warden release --shutdown` does: only a device warden created or that your claim booted, never one someone else booted. Pass `--no-shutdown` to release the lease but leave the device running, warm for the next claim. If the shutdown fails, the view says so, and the lease is still released. Pass `--keep` to keep both the lease and the device, for example when an agent opens the view for you and will keep using the device afterwards. If the Mac can't be reached at that moment, the lease is released on the laptop and ends on the Mac within its remote TTL (90 s without a heartbeat). A viewer that crashes keeps the lease, and so does a view closed because another `warden view` opened the same device. Another terminal's lease viewed by id is kept. A lease on your own Mac is kept too, unless you pass `--release`: then Ctrl-C releases it and leaves the device running (what the [Warden dashboard](/docs/reference/cli#warden-desktop) does for sessions it starts).
+Ctrl-C doesn't ask, and neither does the screenshot page. It stops viewing and releases your host lease, on the host and on the laptop, and shuts the device down on the host, just as `warden release` does for a host's device: only a device warden created or that your claim booted, never one someone else booted. Pass `--no-shutdown` to release the lease but leave the device running, warm for the next claim. If the shutdown fails, the view says so, and the lease is still released. Pass `--keep` to keep both the lease and the device, for example when an agent opens the view for you and will keep using the device afterwards. If the host can't be reached at that moment, the lease is released on the laptop and ends on the host within its remote TTL (90 s without a heartbeat). A viewer that crashes keeps the lease, and so does a view closed because another `warden view` opened the same device. Another terminal's lease viewed by id is kept. A lease on your own Mac is kept too, unless you pass `--release`: then Ctrl-C releases it and leaves the device running (what the [Warden dashboard](/docs/reference/cli#warden-desktop) does for sessions it starts).
 
 `--ice auto` (the default) also asks Cloudflare's public STUN server for your public address, so two machines on different networks can find each other, and while you are signed in it adds warden cloud's TURN servers as a fallback path; `--ice lan` makes no outside request. A runner set to Tailscale only always streams over your tailnet, with no outside request, and refuses `--ice turn`. You can also bring your own TURN server with `WARDEN_STREAM_ICE_SERVERS`.
 
@@ -113,7 +113,7 @@ warden e2e mobile --host auto    # a runner, else a Warden Mac
 
 `warden e2e` claims the devices with the host's warden, builds the app on your machine, sends and installs it on each device, runs the specs on your machine against the host's drivers, and releases the devices on both sides, also after a failure or Ctrl-C. The report and evidence are written on your machine, including `native.log` and iOS crash reports, which the host reads from its device and sends back (4 MB of text per failure at most, and nothing from before your lease on that device began). A host with an older warden leaves a one-line `native.log` saying so. `%{private}` values in a host's log read `<private>`.
 
-It runs simulator and release builds, not the dev client, and takes at most 6 devices on a runner reached through the relay. It needs an app to install (the suite's `app`, or `--app`), and refuses before claiming anything what would run on your machine or be silently dropped: Metro, `--perf`, `--record`, ports, `serve`, a suite `setup`, physical devices, biometrics, camera, conditions, accessibility injection, the Keychain ACL shim, install modes and `devices` legs.
+It runs simulator and release builds, not the dev client, and takes at most 6 devices on an organization runner or a Warden Mac, Tailscale only or not. It needs an app to install (the suite's `app`, or `--app`), and refuses before claiming anything what would run on your machine or be silently dropped: Metro, `--perf`, `--record`, ports, `serve`, a suite `setup`, physical devices, biometrics, camera, conditions, accessibility injection, the Keychain ACL shim, install modes and `devices` legs.
 
 `device.perf` works in a spec there: the host records the session, and `stop` copies the report and traces to your machine, where `warden perf report <session id>` reads them.
 
@@ -135,7 +135,7 @@ warden ui snapshot -i
 
 A job may only drive a device its own `warden` owns. An agent session or CI is the same owner in every job. From a plain terminal, give the run a session id (`WARDEN_SESSION_ID=my-run warden batch …`), or the job gets `device_foreign`.
 
-`--app` sends and installs the project's build first. Unless you pass `--kind release` or a `--variant`, it is the `simulator` build, as for `e2e --host`. A dev build is refused (`--kind dev`, `--variant dev`): it needs Metro, which a host run does not have. What would need your machine is refused before anything is claimed: ports, `serve`, `--record`, physical devices, biometrics, camera, headless and slim flags, the Keychain ACL shim and install modes. A runner reached through the relay takes at most 6 devices.
+`--app` sends and installs the project's build first. Unless you pass `--kind release` or a `--variant`, it is the `simulator` build, as for `e2e --host`. A dev build is refused (`--kind dev`, `--variant dev`): it needs Metro, which a host run does not have. What would need your machine is refused before anything is claimed: ports, `serve`, `--record`, physical devices, biometrics, camera, headless and slim flags, the Keychain ACL shim and install modes. An organization runner or a Warden Mac takes at most 6 devices, Tailscale only or not.
 
 ## Run a dev client on a host
 
@@ -202,6 +202,10 @@ Manage grants on the host itself: `warden host grants`, `warden host revoke --ke
 | `HOST_UNKNOWN` | 15 | `warden host ls` |
 
 For an organization runner's errors, see [Troubleshooting](/docs/sims/runners#troubleshooting).
+
+## A Linux machine
+
+A Linux machine can be a runner for Android emulators. The setup is in [Runners](/docs/sims/runners#a-linux-machine).
 
 ## A Windows machine
 

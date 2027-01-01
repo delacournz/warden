@@ -195,8 +195,8 @@ describe("the hero's stack strip", () => {
 describe("the remote claims", () => {
 	test("there are three, each naming its full command", () => {
 		expect(REMOTE.map((claim) => claim.command).sort()).toEqual([
+			"warden claim android --remote",
 			"warden claim ios --host auto",
-			"warden claim ios --remote",
 			"warden host enroll",
 		]);
 		const unnamed = REMOTE.filter((claim) => !plainText(claim.text).includes(claim.command));
@@ -213,7 +213,10 @@ describe("the remote claims", () => {
 
 	test("each says which path needs warden login, and the ssh host path says it needs none", () => {
 		const login = REMOTE.filter((claim) => /warden login/.test(plainText(claim.text)));
-		expect(login.map((claim) => claim.command)).toEqual(["warden claim ios --host auto", "warden claim ios --remote"]);
+		expect(login.map((claim) => claim.command)).toEqual([
+			"warden claim ios --host auto",
+			"warden claim android --remote",
+		]);
 		expect(ANYWHERE.caption).toMatch(/ssh host needs no warden account/);
 	});
 
@@ -235,12 +238,13 @@ describe("the remote claims", () => {
 });
 
 describe("the explainers", () => {
-	test("the lease flow is three agents: two Claude Code sessions and one Codex, on a Mac with two boot slots", () => {
+	test("the lease flow is three agents: two Claude Code sessions and one Codex, each with --max 2", () => {
 		expect(LEASE_FLOW.agents.map((agent) => agent.agent)).toEqual(["claude code", "codex", "claude code"]);
 		expect(LEASE_FLOW.local.devices).toHaveLength(2);
+		for (const agent of LEASE_FLOW.agents) expect(agent.command).toContain("--max 2");
 	});
 
-	test("on one Mac, both slots are leased and the third claim takes Codex's simulator after it releases", () => {
+	test("on one Mac, both simulators are leased and the third claim takes Codex's simulator after it releases", () => {
 		const still = flowFinal(false);
 		const last = LEASE_FLOW.agents.length - 1;
 		expect(still.devices.filter((device) => device.machine === "local" && device.state !== "free")).toHaveLength(2);
@@ -381,7 +385,7 @@ describe("the comparison", () => {
 		const cells = WARDEN_CELLS.filter((cell) => /host auto|remote/.test(cell.text));
 		expect(cells.map((cell) => cell.text)).toEqual([
 			"`claim ios --host auto`",
-			"`claim ios --remote`; `warden ui` not yet",
+			"`claim android --remote`, no `warden ui` yet; iOS on a Warden Mac",
 		]);
 		expect(cells.every((cell) => cell.mark !== "missing" && cell.href.length > 0)).toBe(true);
 		expect(read("apps/docs/src/components/landing/compare.tsx")).not.toMatch(/kind="coming"|"coming"/);
@@ -504,11 +508,12 @@ describe("what it never says", () => {
 		expect(copy).toMatch(/ui_press/);
 	});
 
-	test("never says warden installs no app on an iPhone: `app install` and `dev --physical` do; only `warden e2e` doesn't", () => {
+	test("never says warden installs no app on an iPhone: `app install`, `dev --physical` and `e2e --physical` do, signed", () => {
 		expect(read("apps/cli/src/commands/app-install.ts")).toContain("physical");
 		const copy = plainText(JSON.stringify(LANDING));
-		expect(copy).not.toMatch(/warden installs no app/);
-		expect(copy).toMatch(/`?warden e2e`? installs no app on a physical iPhone/);
+		expect(copy).not.toMatch(/installs no app/);
+		expect(read("apps/cli/src/commands/app.ts")).toContain('PHYSICAL_APP_KIND: BuildKind = "release"');
+		expect(copy).toMatch(/warden e2e --physical signs the app/);
 	});
 
 	test("never says warden listens on the network, sandboxes agents or keeps a pool", () => {
