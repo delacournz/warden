@@ -13,13 +13,14 @@ import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/r
 import type { CommandContext } from "../context";
 import { removeDevSession, writeDevSession } from "../dev-session";
 import { openSessionLog } from "../dev-tui/session-log";
+import type { ReplaceHost } from "../hosts/acquire-host";
 import type { HostEnsureDeps } from "../hosts/app";
 import type { HostLease } from "../hosts/claim";
 import type { HostDevDeps, HostDevEnd, HostDevReady } from "../hosts/dev";
+import { reportHostFailure } from "../hosts/remote";
 import { splitCommand } from "../lease-session";
 import { metroUrl, startMetro } from "../metro";
 import { heading, note, reportError, success, warn } from "../output";
-import { reportClaimFailure } from "../physical-lock";
 import type { EnsureOptions } from "./app";
 import type { DevDeps, DevSpawnOutput } from "./dev";
 
@@ -182,7 +183,7 @@ function hostDevRecord(ctx: CommandContext, req: HostDevRequest, pid: number) {
 				pid,
 				platform: req.platform,
 				deviceId: lease.resource.id,
-				host: req.host,
+				host: lease.resource.host,
 				port: localPort,
 				metroUrl: metroUrl(localPort),
 				logDir,
@@ -197,18 +198,28 @@ function hostDevRecord(ctx: CommandContext, req: HostDevRequest, pid: number) {
 	};
 }
 
+/** `--ttl` and `--port`, read before a Mac is started for the run. */
+function parseHostFlags(flags: HostDevFlags): Result<{ ttlMs: number; range: PortRange }> {
+	const ttl = flags.ttl === undefined ? ok(undefined) : parseDuration(flags.ttl);
+	if (!ttl.success) return err(`--ttl: ${ttl.error}`);
+	const range = parsePortSpec(flags.port);
+	if (!range.success) return err(`--port: ${range.error}`);
+	return ok({ ttlMs: ttl.data ?? 30 * 60_000, range: range.data });
+}
+
+type PortRange = { from: number; span: number };
+
 /** The orchestrator's effects for this run: real leases, Metro, ssh and the host's driver. */
 export function hostDevDeps(
 	ctx: CommandContext,
 	deps: DevDeps,
 	req: HostDevRequest,
-	bundleId: string
+	bundleId: string,
+	replace?: ReplaceHost
 ): Result<HostDevDeps> {
-	const ttl = req.flags.ttl === undefined ? ok(undefined) : parseDuration(req.flags.ttl);
-	if (!ttl.success) return err(`--ttl: ${ttl.error}`);
-	const range = parsePortSpec(req.flags.port);
-	if (!range.success) return err(`--port: ${range.error}`);
-	const ttlMs = ttl.data ?? 30 * 60_000;
+	const parsed = parseHostFlags(req.flags);
+	if (!parsed.success) return parsed;
+	const { ttlMs, range } = parsed.data;
 	const json = req.flags.json === true;
 	const store = ctx.store();
 	const pid = deps.pid ?? process.pid;
@@ -225,21 +236,22 @@ export function hostDevDeps(
 				ttlMs,
 				pid,
 				remoteArgs: hostClaimArgs(req.flags),
-				onWait: (line) => ctx.err(ctx.ui.color.dim(`${req.host}: ${line}`)),
+				onWait: (line, name) => ctx.err(ctx.ui.color.dim(`${name}: ${line}`)),
 				signal,
+				...(replace !== undefined ? { replace } : {}),
 				...(req.flags.label !== undefined ? { label: req.flags.label } : {}),
 			});
 			if (!r.success) return r;
 			const lease = r.data.claimed[0]?.lease;
 			if (lease === undefined) return err(`${req.host}: the claim returned no device`);
-			(await import("../hosts/keepalive")).ensureKeepalive(ctx, req.host);
+			(await import("../hosts/keepalive")).ensureKeepalive(ctx, lease.resource.host);
 			held = [lease.id];
 			return ok(lease);
 		},
 		leasePort: async () => {
 			const r = await claimPorts(
 				store,
-				{ owner: req.owner, from: range.data.from, span: range.data.span, count: 1, ttlMs, pid },
+				{ owner: req.owner, from: range.from, span: range.span, count: 1, ttlMs, pid },
 				{ now: ctx.now, pidAlive: processAlive, isPortFree: deps.isPortFree }
 			);
 			const lease = r.success ? r.data[0] : undefined;
@@ -272,20 +284,20 @@ export function hostDevDeps(
 			return r.success ? ok({ url: r.data.url, exited: r.data.proc.exited, stop: r.data.stop }) : r;
 		},
 		ensureApp: (lease) => ensureDevAppOnHost(ctx, req, lease),
-		openTunnel: async (port) => {
+		openTunnel: async (port, host) => {
 			const [{ openTunnel }, { BARE_ANDROID_PORT }] = await Promise.all([
 				import("../hosts/tunnel"),
 				import("../hosts/dev"),
 			]);
 			const bareAndroid = req.platform === "android" && req.project.project.framework === "react-native";
-			return openTunnel(ctx, req.host, port, bareAndroid ? { remotePort: BARE_ANDROID_PORT } : {});
+			return openTunnel(ctx, host, port, bareAndroid ? { remotePort: BARE_ANDROID_PORT } : {});
 		},
 		launch: (lease, url) => launchOnHost(ctx, lease, req, bundleId, url),
 		ready: (info) => {
 			const { lease } = info;
 			record.ready(info);
 			const doc = {
-				host: req.host,
+				host: lease.resource.host,
 				udid: lease.resource.id,
 				leaseId: lease.id,
 				port: info.localPort,
@@ -296,7 +308,7 @@ export function hostDevDeps(
 			else
 				success(
 					ctx,
-					`${lease.resource.name} on ${req.host} ← Metro :${info.localPort} (host :${info.remotePort}); Ctrl-C to stop`
+					`${lease.resource.name} on ${lease.resource.host} ← Metro :${info.localPort} (host :${info.remotePort}); Ctrl-C to stop`
 				);
 		},
 		hold: async (metro, tunnel, lease) => {
@@ -323,40 +335,82 @@ export function hostDevDeps(
 	});
 }
 
+type DevHost = { ok: true; name: string; replace?: ReplaceHost } | { ok: false; code: number };
+
+/**
+ * The host the session runs on: a recorded one, a runner of the organization, or (`auto`, `cloud`) one picked or
+ * started now. What a runner could not do is said here, before a device is claimed there and a build sent.
+ */
+async function devHostFor(ctx: CommandContext, req: HostDevRequest): Promise<DevHost> {
+	const refuse = (message: string): DevHost => {
+		reportError(ctx, "dev", message);
+		return { ok: false, code: 1 };
+	};
+	const [{ hostForCommand, startWaitMs }, { getHost }, { isPickedHost }] = await Promise.all([
+		import("../hosts/acquire-host"),
+		import("@delacour/warden-core/hosts/registry"),
+		import("../hosts/cloud"),
+	]);
+	const waitMs = startWaitMs(req.flags.wait);
+	if (!waitMs.success) return refuse(`--wait: ${waitMs.error}`);
+	const bareAndroid = req.platform === "android" && req.project.project.framework === "react-native";
+	const noBareAndroid = async (name: string) =>
+		refuse(`${name} ${(await import("../hosts/tunnel")).RELAY_NO_BARE_ANDROID}`);
+	if (bareAndroid && isPickedHost(req.host)) return noBareAndroid("a runner of your organization");
+	const found = await hostForCommand(ctx, "dev", req.host, req.platform, { waitMs: waitMs.data });
+	if (!found.ok) return found;
+	const host = getHost(ctx.store(), found.name);
+	if (host?.relay === undefined) return found;
+	if (bareAndroid) return noBareAndroid(host.name);
+	const able = await (await import("../hosts/forward")).checkForward(ctx, host);
+	if (able.success) return found;
+	return { ok: false, code: reportHostFailure(ctx, "dev", able.error) };
+}
+
 /** `warden dev --host <name>`: plain output only (no dashboard), one device; a dev client or a bare app. */
 export async function devOnHost(
 	ctx: CommandContext,
 	deps: DevDeps,
-	req: HostDevRequest,
+	asked: HostDevRequest,
 	/** test seam: the host's side of the run */
 	overrides: Partial<HostDevDeps> = {}
 ): Promise<number> {
-	const { project } = req.project;
-	const [{ getHost }, { RELAY_NO_TUNNEL }] = await Promise.all([
-		import("@delacour/warden-core/hosts/registry"),
-		import("../hosts/tunnel"),
-	]);
-	if (getHost(ctx.store(), req.host)?.relay !== undefined) {
-		reportError(ctx, "dev", `${req.host} ${RELAY_NO_TUNNEL}`);
-		return 1;
-	}
-	const bundle = bundleIdFor(project, req.platform);
+	const { project } = asked.project;
+	const bundle = bundleIdFor(project, asked.platform);
 	if (!bundle.success) {
 		reportError(ctx, "dev", bundle.error);
 		return 1;
 	}
-	const effects = hostDevDeps(ctx, deps, req, bundle.data);
+	const flags = parseHostFlags(asked.flags);
+	if (!flags.success) {
+		reportError(ctx, "dev", flags.error);
+		return 1;
+	}
+	const found = await devHostFor(ctx, asked);
+	if (!found.ok) return found.code;
+	const req = { ...asked, host: found.name };
+	const effects = hostDevDeps(ctx, deps, req, bundle.data, found.replace);
 	if (!effects.success) {
 		reportError(ctx, "dev", effects.error);
 		return 1;
 	}
 	if (req.flags.json !== true) heading(ctx, "dev", `${req.platform} · host ${req.host}`);
 	const { runHostDev } = await import("../hosts/dev");
-	const ran = await runHostDev(req.platform, { ...effects.data, ...overrides });
-	if (!ran.success) return reportClaimFailure(ctx, "dev", ran.error);
+	const run = { ...effects.data, ...overrides };
+	// a claim may move to another Warden Mac: what is said at the end names the one the session ran on
+	let ranOn = req.host;
+	const ran = await runHostDev(req.platform, {
+		...run,
+		claim: async (signal) => {
+			const lease = await run.claim(signal);
+			if (lease.success) ranOn = lease.data.resource.host;
+			return lease;
+		},
+	});
+	if (!ran.success) return reportHostFailure(ctx, "dev", ran.error);
 	const end = ran.data;
 	const code = endCode(end);
-	if (code === 0) note(ctx, `dev on ${req.host}: ${END_TEXT[end.kind]}`);
-	else warn(ctx, `dev on ${req.host}: ${END_TEXT[end.kind]}`);
+	if (code === 0) note(ctx, `dev on ${ranOn}: ${END_TEXT[end.kind]}`);
+	else warn(ctx, `dev on ${ranOn}: ${END_TEXT[end.kind]}`);
 	return code;
 }

@@ -419,7 +419,7 @@ describe("warden e2e --host", () => {
 		expect(releases(fake)).toEqual([["release", "R1", "--json", "--shutdown"]]);
 	});
 
-	test("--dev on a relayed host is refused with the tunnel text", async () => {
+	test("--dev on a relayed host is refused as on any host", async () => {
 		const fake = setupHost(["--host", "runner", "--app", "--dev"]);
 		putHost(ctx.db, {
 			name: "runner",
@@ -428,8 +428,7 @@ describe("warden e2e --host", () => {
 			relay: { apiUrl: "https://api.example.test", hostId: "h1" },
 		});
 		expect(await run(hostHarness())).toBe(1);
-		expect(ctx.stderr.join("\n")).toContain("is relayed (host add --cloud)");
-		expect(ctx.stderr.join("\n")).toContain("only ssh carries");
+		expect(ctx.stderr.join("\n")).toContain("the dev client and Metro are not supported there yet");
 		expect(fake.remote).toEqual([]);
 	});
 
@@ -462,7 +461,7 @@ describe("warden e2e --host", () => {
 
 	test("what no Mac could do is refused before one is asked for", async () => {
 		for (const [flags, why] of [
-			[["--app", "--dev"], "is relayed"],
+			[["--app", "--dev"], "not supported there yet"],
 			[[], "--host installs the app"],
 			[["--app", "--wait", "soon"], "soon"],
 		] as const) {

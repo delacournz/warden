@@ -5,11 +5,13 @@ import type { Platform } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { remoteTtl } from "./claim";
+import type { ForwardDeps } from "./forward";
 import { lookupHost, parseJsonOutput, remoteFailure, wardenArgv, wardenJson } from "./remote";
 import { classifySshFailure, sshArgv } from "./ssh";
 
 /**
- * Laptop side of `warden dev --host`: Metro stays here, and one `ssh -R` makes it answer on the host's loopback.
+ * Laptop side of `warden dev --host`: Metro stays here, and one `ssh -R` makes it answer on the host's loopback
+ * (`forward.ts` on a runner, which has no ssh).
  * The host leases the far port (`port claim`) and holds it in `__host-tunnel` while the ssh lives.
  */
 
@@ -82,7 +84,7 @@ export const spawnTunnel: TunnelSpawn = (argv) => {
 
 export type Tunnel = {
 	remotePort: number;
-	/** resolves with ssh's exit code when the tunnel drops */
+	/** resolves with the exit code of what carries it when the tunnel drops */
 	exited: Promise<number>;
 	/** hang up (the host releases its port), SIGTERM after a grace period */
 	close: () => Promise<void>;
@@ -137,13 +139,18 @@ export type OpenTunnelDeps = {
 	spawn?: TunnelSpawn;
 	/** the host port the forward has to be on (default: any from {@link HOST_METRO_FROM}) */
 	remotePort?: number;
+	/** test seam: the forward to a runner */
+	forward?: ForwardDeps;
 };
 
-/** Lease a port on `hostName`, forward it to `localPort` here, and wait until the host sees Metro through it. */
-/** why a relayed host can't take `dev --host` yet: the relay carries commands, not port forwards */
-export const RELAY_NO_TUNNEL =
-	"is relayed (host add --cloud): dev --host needs a port forward to Metro, which only ssh carries for now";
+/** why `dev --host` there is refused for a bare app on an emulator: a runner opens no port outside `FORWARD_PORTS` */
+export const RELAY_NO_BARE_ANDROID =
+	"is reached without ssh, and a bare React Native app on an Android emulator only dials port 8081, which warden forwards over ssh only: use a dev client, or add the host over ssh (warden host add)";
 
+/**
+ * Lease a port on `hostName`, forward it to `localPort` here, and wait until the host sees Metro through it: one
+ * `ssh -R`, or `__host-forward` (`forward.ts`) on a runner, which no ssh reaches.
+ */
 export async function openTunnel(
 	ctx: CommandContext,
 	hostName: string,
@@ -152,7 +159,8 @@ export async function openTunnel(
 ): Promise<Result<Tunnel>> {
 	const host = lookupHost(ctx, hostName);
 	if (!host.success) return host;
-	if (host.data.relay !== undefined) return err(`${hostName} ${RELAY_NO_TUNNEL}`);
+	const relayed = host.data.relay !== undefined;
+	if (relayed && deps.remotePort !== undefined) return err(`${hostName} ${RELAY_NO_BARE_ANDROID}`);
 	const claimed = await claimHostPort(ctx, host.data, deps.remotePort ?? HOST_METRO_FROM);
 	if (!claimed.success) return claimed;
 	const release = (leaseId: string) => wardenJson(ctx, host.data, ["port", "release", "--lease", leaseId, "--json"]);
@@ -164,6 +172,13 @@ export async function openTunnel(
 	}
 	const home = wardenHome(ctx.env);
 	const target = { remotePort: claimed.data.port, localPort, leaseId: claimed.data.leaseId };
+	if (relayed) {
+		const { openForward } = await import("./forward");
+		const forward = await openForward(ctx, host.data, target, deps.forward);
+		if (forward.success) return ok({ remotePort: target.remotePort, ...forward.data });
+		await release(target.leaseId);
+		return forward;
+	}
 	const proc = (deps.spawn ?? spawnTunnel)(tunnelArgv(host.data, home, target));
 	const answer = await firstAnswer(proc);
 	if (!answer.ready) {

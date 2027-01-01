@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { RELAY_NO_TUNNEL } from "../../apps/cli/src/hosts/tunnel";
 import type { CellId, CellResult } from "./matrix";
 import { type Child, type Deps, type MatrixConfig, parseArgs, parseJson, type RunResult, runMatrix } from "./run";
 
 const UDID = "SIM-UDID-1";
+/** the device `dev --host` claims for itself */
+const DEV_UDID = "SIM-UDID-2";
 
 type Target =
 	| { route: "ssh" }
@@ -39,7 +40,6 @@ function answer(words: string): RunResult {
 	}
 	if (words.startsWith("ui snapshot")) return ok({ data: { lines: ["welcome-title", "welcome-next"] } });
 	if (words.startsWith("app ensure") && words.includes("--kind dev")) return ok({ hash: "fp1:dev", source: "cache" });
-	if (words.startsWith("dev ios")) return bad(`loop ${RELAY_NO_TUNNEL}`);
 	if (words.startsWith("release")) return ok({ released: ["L1"], hostReleased: ["R1"] });
 	if (words.includes("list devices booted")) return ok({ devices: {} });
 	return ok({});
@@ -93,6 +93,9 @@ function fake(
 				return child("attach", JSON.stringify({ name: "loop", port: 4022, hostKey: "ssh-ed25519 HOST" }, null, 2));
 			}
 			if (words.startsWith("host uplink")) return child("uplink", "");
+			if (words.startsWith("dev ios")) {
+				return child("dev", JSON.stringify({ host: "loop", udid: DEV_UDID, leaseId: "L2", remotePort: 8091 }));
+			}
 			return child("view", JSON.stringify({ url: "http://127.0.0.1:5000/tok/" }));
 		},
 		async fetchBytes(url) {
@@ -330,17 +333,17 @@ describe("runMatrix", () => {
 describe("runMatrix over the relay", () => {
 	const relayed = (override?: (words: string) => RunResult | undefined) => fake(override, { route: "relay" });
 
-	test("runs every ssh cell plus the refused dev --host, and stops the uplink before the relay", async () => {
+	test("runs every ssh cell plus dev --host, and stops the uplink before the relay", async () => {
 		const ssh = fake();
 		const over = relayed();
 		const plain = await runMatrix(ssh.deps, ssh.config);
 		const { cells, exitCode } = await runMatrix(over.deps, over.config);
 		expect(failed(cells)).toEqual([]);
 		expect(exitCode).toBe(0);
-		expect(cells.map((c): string => c.id).filter((id) => id !== "dev-refused" && id !== "relay-bytes")).toEqual(
+		expect(cells.map((c): string => c.id).filter((id) => id !== "dev-metro" && id !== "relay-bytes")).toEqual(
 			plain.cells.map((c): string => c.id)
 		);
-		expect(plain.cells.map((c) => c.id)).not.toContain("dev-refused");
+		expect(plain.cells.map((c) => c.id)).not.toContain("dev-metro");
 		expect(over.events.indexOf("kill uplink")).toBeGreaterThan(over.events.indexOf("release L1"));
 		expect(over.events.indexOf("relay stop")).toBeGreaterThan(over.events.indexOf("kill uplink"));
 	});
@@ -385,12 +388,38 @@ describe("runMatrix over the relay", () => {
 		expect(driver.join(" ")).toContain("__driver-serve --lease R1");
 	});
 
-	test("dev --host that is not refused fails its cell", async () => {
-		for (const answered of [ok({}), bad("metro did not start")]) {
-			const f = relayed((w) => (w.startsWith("dev ios") ? answered : undefined));
-			const { cells } = await runMatrix(f.deps, f.config);
-			expect(failed(cells)).toEqual(["dev-refused"]);
-		}
+	test("dev --host passes once the app there shows what Metro here serves, then stops and shuts its device down", async () => {
+		const f = relayed();
+		const { cells } = await runMatrix(f.deps, f.config);
+		expect(statuses(cells)["dev-metro"]).toBe("pass");
+		// the cached dev client only, as app-dev
+		expect(find(f, "dev ios").words).toBe("dev ios --host loop --no-build --no-eas --json");
+		expect(find(f, "dev ios").cwd).toBe("/repo/apps/example");
+		expect(find(f, "ui wait id=welcome-next --timeout 120000 --lease L2").env.WARDEN_HOME).toBe("/work/laptop");
+		const shut = f.calls.find((c) => c.argv.includes("shutdown") && c.argv.includes(DEV_UDID));
+		expect(shut?.env.WARDEN_HOME).toBe("/work/host");
+		expect(f.events.indexOf("release L1")).toBeGreaterThan(f.events.indexOf("kill dev"));
+	});
+
+	test("an app that never shows its first screen fails dev-metro, and the session is still stopped", async () => {
+		const f = relayed((w) => (w.includes("--lease L2") ? bad("no match") : undefined));
+		const { cells } = await runMatrix(f.deps, f.config);
+		expect(failed(cells)).toEqual(["dev-metro"]);
+		expect(f.events).toContain("kill dev");
+		expect(f.calls.some((c) => c.argv.includes("shutdown") && c.argv.includes(DEV_UDID))).toBe(true);
+	});
+
+	test("dev --host that exits before the app is pointed fails dev-metro with what it said", async () => {
+		const f = relayed();
+		const spawn = f.deps.spawn;
+		f.deps.spawn = (argv, opts) => {
+			const child = spawn(argv, opts);
+			if (!argv.includes("dev")) return child;
+			return { ...child, stdout: () => "", stderr: () => "metro did not start", exitCode: () => 1 };
+		};
+		const { cells } = await runMatrix(f.deps, f.config);
+		expect(failed(cells)).toEqual(["dev-metro"]);
+		expect(cells.find((c) => c.id === "dev-metro")?.detail).toContain("metro did not start");
 	});
 
 	test("an uplink that exits before connecting fails attach and still stops the relay", async () => {

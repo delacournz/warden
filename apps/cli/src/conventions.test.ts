@@ -217,6 +217,11 @@ describe("conventions", () => {
 				reason: "dev-host release: host leases, after releaseHostLeases ends them on the remote",
 			},
 			{
+				file: "src/hosts/forward-serve.ts",
+				count: 1,
+				reason: "forward-serve drops its own port lease when the laptop hangs up",
+			},
+			{
 				file: "src/hosts/tunnel-serve.ts",
 				count: 1,
 				reason: "tunnel-serve drops its own port lease when the tunnel closes",

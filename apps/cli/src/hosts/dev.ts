@@ -31,7 +31,8 @@ export type HostDevDeps = {
 	startMetro: (port: number) => Promise<Result<HostDevMetro>>;
 	/** the dev build resolved here, then sent to and installed on the host's device */
 	ensureApp: (lease: HostLease) => Promise<Result<{ source: string; hash: string }>>;
-	openTunnel: (localPort: number) => Promise<Result<Tunnel>>;
+	/** on `host`, where the lease is: a claim may have moved to another Warden Mac */
+	openTunnel: (localPort: number, host: string) => Promise<Result<Tunnel>>;
 	/** point the app on the host's device at `url` */
 	launch: (lease: HostLease, url: string) => Promise<Result<void>>;
 	ready: (info: HostDevReady) => void;
@@ -99,7 +100,7 @@ async function bringUp(
 	if (signal.aborted) return err(STOPPED);
 	if (!metro.success) return metro;
 	if (!app.success) return app;
-	const tunnel = await deps.openTunnel(port.data.port);
+	const tunnel = await deps.openTunnel(port.data.port, lease.data.resource.host);
 	if (!tunnel.success) return tunnel;
 	taken.tunnel = tunnel.data;
 	if (signal.aborted) return err(STOPPED);
