@@ -290,6 +290,10 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 		reportError(ctx, "view", ice.error.message);
 		return 1;
 	}
+	const refreshIce = async () => {
+		const again = await streamIce(ctx, deps, opts, tailnetOnly);
+		return again.success ? again.data : ice.data;
+	};
 	const stop = new AbortController();
 	const onSignal = () => stop.abort();
 	process.once("SIGINT", onSignal);
@@ -310,7 +314,7 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 		const live = await viewLive(
 			ctx,
 			lease,
-			{ watch, json, ice: ice.data, signal: stop.signal, releaseOnClose, shutdownOnClose },
+			{ watch, json, ice: ice.data, refreshIce, signal: stop.signal, releaseOnClose, shutdownOnClose },
 			deps.live
 		);
 		if (live.kind === "done") {

@@ -102,6 +102,22 @@ export function isRetryableHostFailure(error: string): boolean {
 	return relayed === undefined || relayed.kind === "unreachable" || relayed.kind === "ticket";
 }
 
+/** Relay failures a relay deploy or a network blip causes, gone once the relay and the runner are back. */
+const PASSING_RELAY_FAILURES: ReadonlySet<RelayFailureKind> = new Set(["closed", "offline", "ticket", "unreachable"]);
+
+/** Whether a relay failure of this kind is worth waiting out for something that was already running on the runner. */
+export function isPassingRelayFailure(kind: RelayFailureKind | undefined): boolean {
+	return kind !== undefined && PASSING_RELAY_FAILURES.has(kind);
+}
+
+/**
+ * `isPassingRelayFailure` for a host command's error. Wider than `isRetryableHostFailure`: `offline` and `closed` are
+ * final for a new command, but a runner that was just live is most likely redialling.
+ */
+export function passesByWaiting(error: string): boolean {
+	return isPassingRelayFailure(relayFailureOf(error)?.kind);
+}
+
 /**
  * Print a host command's failure and return its exit code. A relay failure gets its own fixed copy (not the ssh
  * hints of its claim code), a runner's own refusal is printed as the runner wrote it with exit 2, and anything else

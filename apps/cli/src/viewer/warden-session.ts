@@ -5,6 +5,7 @@
  * the screenshot page, so this module only reports why.
  */
 import type { CommandContext } from "../context";
+import { parseRelayFailureLine, type RelayFailureKind } from "../hosts/relay-dial";
 import { type CloseChoice, closeChoice, launchViewer, type ViewerEvent } from "./launch";
 
 /** `__device-stream` as a child process (`Bun.spawn` with piped stdio fits). */
@@ -13,7 +14,7 @@ export type StreamProc = {
 	closeStdin: () => void;
 	/** every stdout line, in order */
 	onLine: (listener: (line: string) => void) => void;
-	/** the last few stderr lines, for a failure's reason */
+	/** the last few stderr lines, one per line, for a failure's reason */
 	stderrTail: () => string;
 	exited: Promise<number>;
 	kill: () => void;
@@ -35,8 +36,11 @@ export type WardenSessionResult =
 	| { kind: "lease_gone"; phases: Phases }
 	/** the device already has every viewer it takes: say `reason`, and no screenshot page either */
 	| { kind: "refused"; reason: string; phases: Phases }
-	/** the stream never connected, or died: show the screenshot page instead, saying `reason` */
-	| { kind: "fallback"; reason: string; phases: Phases };
+	/**
+	 * the stream never connected, or died (`phases.connected` tells which): show the screenshot page instead, saying
+	 * `reason`. `relay` = the relay failure that ended it, which `view-live.ts` may wait out.
+	 */
+	| { kind: "fallback"; reason: string; relay?: RelayFailureKind; phases: Phases };
 
 export type WardenSessionInput = {
 	/** the viewer executable */
@@ -70,8 +74,8 @@ export const FIRST_CONNECT_TIMEOUT_MS = 15_000;
 export const START_TIMEOUT_MS = 60_000;
 /** A closed stream gets this long to exit before it is killed. */
 const STREAM_GRACE_MS = 3_000;
-/** An exited stream's stdout gets this long to be read to the end, in case something else holds the pipe open. */
-const STDOUT_DRAIN_MS = 1_000;
+/** An exited stream's output gets this long to be read to the end, in case something else holds the pipe open. */
+const DRAIN_MS = 1_000;
 
 /**
  * What the viewer's exit means. Only `closed: window` is the user closing it: exit 0 also covers a view taken over by
@@ -126,10 +130,10 @@ export const bunSpawnStream: SpawnStream = (argv, env) => {
 		}
 		if (rest) each(rest);
 	};
-	const drained = read(proc.stdout, (line) => {
+	const stdoutRead = read(proc.stdout, (line) => {
 		for (const listener of listeners) listener(line);
 	}).catch(() => undefined);
-	void read(proc.stderr, (line) => {
+	const stderrRead = read(proc.stderr, (line) => {
 		tail.push(line);
 		if (tail.length > 5) tail.shift();
 	}).catch(() => undefined);
@@ -150,10 +154,10 @@ export const bunSpawnStream: SpawnStream = (argv, env) => {
 			}
 		},
 		onLine: (listener) => void listeners.push(listener),
-		stderrTail: () => tail.join(" | "),
-		// the stream prints why it ends (`LEASE`) and exits at once: read that line before the exit is reported
+		stderrTail: () => tail.join("\n"),
+		// the stream prints why it ends (`LEASE`, a relay failure on stderr) and exits at once: read it before the exit is reported
 		exited: proc.exited.then(async (code) => {
-			await Promise.race([drained, Bun.sleep(STDOUT_DRAIN_MS)]);
+			await Promise.race([Promise.all([stdoutRead, stderrRead]), Bun.sleep(DRAIN_MS)]);
 			return code;
 		}),
 		kill: () => proc.kill(),
@@ -240,11 +244,14 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 	void stream.exited.then((code) => {
 		// another viewer released the device: the stream dies with it, and a page would have nothing to show
 		if (connected && !input.leaseAlive()) return settle({ kind: "lease_gone", phases });
-		const why = stream.stderrTail();
+		const stderr = stream.stderrTail();
+		const why = stderr.replaceAll("\n", " | ");
+		const relay = parseRelayFailureLine(stderr)?.kind;
 		const when = connected ? "ended" : "ended before it connected";
 		settle({
 			kind: "fallback",
 			reason: `the stream on ${input.where} ${when} (exit ${code}${why ? `: ${why}` : ""})`,
+			...(relay !== undefined ? { relay } : {}),
 			phases,
 		});
 	});

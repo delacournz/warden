@@ -8,7 +8,8 @@ import { FAKE_RTC_ICE, FAKE_TURN_CREDENTIAL, fakeServer } from "../remote/api.te
 import { fakeSimctl } from "../simctl.testing";
 import { type TestContext, testContext } from "../testing";
 import { fakeViewer } from "../viewer/launch.testing";
-import type { WardenSessionInput } from "../viewer/warden-session";
+import type { RunnerWait } from "../viewer/reconnect";
+import type { WardenSessionInput, WardenSessionResult } from "../viewer/warden-session";
 import { createViewCommand, viewCommand } from "./view";
 
 const ctxs: TestContext[] = [];
@@ -427,6 +428,112 @@ describe("warden view: warden cloud TURN", () => {
 		const h = loggedIn(["--ice", "lan"]);
 		expect(await h.cmd.run(h.ctx)).toBe(0);
 		expect(h.server.calls.filter((c) => c.path === "/v1/rtc/ice")).toEqual([]);
+	});
+});
+
+describe("warden view: reconnect after the relay drops", () => {
+	const DROPPED: WardenSessionResult = {
+		kind: "fallback",
+		reason: "the stream on mac ended (exit 255: relay[closed]: the relay is restarting (1012))",
+		relay: "closed",
+		phases: { connected: 900 },
+	};
+	const CLOSED: WardenSessionResult = { kind: "closed", choice: "keep", phases: { connected: 900 } };
+
+	/** One session result per run, in order; `wait` = what waiting for the runner comes to. */
+	function dropping(argv: string[], results: WardenSessionResult[], wait: RunnerWait = "back") {
+		const ctx = context(argv);
+		putHost(ctx.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
+		const lease = ctx.db.insertLease(
+			{ resource: HOST_DEVICE, owner: { kind: "agent", sessionId: "me", cwd: ctx.cwd }, ttlMs: 60_000 },
+			ctx.now()
+		);
+		const runs: WardenSessionInput[] = [];
+		const pages: string[] = [];
+		const released: string[] = [];
+		let waits = 0;
+		const cmd = createViewCommand({
+			config: async () => undefined,
+			release: async (_c, l) => {
+				released.push(l.id);
+				return `released ${l.id}`;
+			},
+			page: async (_c, l) => {
+				pages.push(l.id);
+				return 0;
+			},
+			live: {
+				ensure: async () => ({ success: true, data: { path: "/viewer", fresh: false } }),
+				waitForRunner: async () => {
+					waits++;
+					return wait;
+				},
+				run: async (_c, input) => {
+					const result = results[Math.min(runs.length, results.length - 1)] ?? CLOSED;
+					runs.push(input);
+					if (result.phases.connected !== undefined) input.onConnected?.(result.phases);
+					return result;
+				},
+			},
+		});
+		return { ctx, lease, runs, pages, released, cmd, waits: () => waits };
+	}
+
+	test("a live view reopens once the runner is back: no page, one JSON document, the lease kept", async () => {
+		const h = dropping(["--json"], [DROPPED, CLOSED]);
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.runs).toHaveLength(2);
+		expect(h.pages).toEqual([]);
+		expect(h.released).toEqual([]);
+		expect(h.ctx.stdout.join("\n").trim().split("\n")).toHaveLength(1);
+		expect(h.ctx.stderr.join("\n")).toContain("reconnecting");
+	});
+
+	test("a runner that stays away falls back to the page", async () => {
+		const h = dropping([], [DROPPED], "gave_up");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.runs).toHaveLength(1);
+		expect(h.pages).toEqual([h.lease.id]);
+	});
+
+	test("Ctrl-C while waiting ends the view as it does while live; a lease that ends is exit 11", async () => {
+		const stopped = dropping([], [DROPPED], "stopped");
+		expect(await stopped.cmd.run(stopped.ctx)).toBe(0);
+		expect(stopped.pages).toEqual([]);
+		expect(stopped.released).toEqual([stopped.lease.id]);
+		const gone = dropping([], [DROPPED], "lease_gone");
+		expect(await gone.cmd.run(gone.ctx)).toBe(11);
+		expect(gone.pages).toEqual([]);
+	});
+
+	test("a stream that never connected, or died for another reason, is not retried", async () => {
+		for (const result of [
+			{ ...DROPPED, phases: {} },
+			{ kind: "fallback", reason: "the stream on mac ended (exit 1)", phases: { connected: 900 } },
+			{ ...DROPPED, relay: "session" },
+		] satisfies WardenSessionResult[]) {
+			const h = dropping([], [result]);
+			expect(await h.cmd.run(h.ctx)).toBe(0);
+			expect(h.waits()).toBe(0);
+			expect(h.pages).toEqual([h.lease.id]);
+		}
+	});
+
+	test("a reopened stream that keeps failing to connect gives up after a few tries", async () => {
+		const h = dropping([], [DROPPED, { ...DROPPED, phases: {} }]);
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.runs).toHaveLength(4);
+		expect(h.pages).toEqual([h.lease.id]);
+	});
+
+	test("the reopened stream gets fresh TURN servers: the first ones last 10 minutes", async () => {
+		const h = dropping([], [DROPPED, CLOSED]);
+		const server = fakeServer();
+		h.ctx.fetch = server.fetch;
+		h.ctx.env = { ...h.ctx.env, WARDEN_API_URL: "https://api.test", WARDEN_TOKEN: server.token };
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(server.calls.filter((c) => c.path === "/v1/rtc/ice")).toHaveLength(2);
+		expect(h.runs[1]?.configLine).toContain("turn:turn.cloudflare.com");
 	});
 });
 
