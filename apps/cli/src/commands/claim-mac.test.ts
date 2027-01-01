@@ -324,7 +324,7 @@ describe("the free trial", () => {
 describe("while the Mac starts", () => {
 	test("each state once, the notice once, then the claim: one JSON document", async () => {
 		const s = setup(["ios", "--host", "cloud", "--json"]);
-		s.server.billing = { ...s.server.billing, macRatePerMinuteUsd: 0.1 };
+		s.server.billing = { ...s.server.billing, macRatePerMinuteUsd: 0.1, macStorageRatePerGbMonthUsd: 0.08 };
 		s.server.acquire = [macAcquired(202, "requested")];
 		const states = ["requested", "creating", "creating", "booting", "online"];
 		s.server.hostGet = (_id, nth) => macRow(states[nth - 1] ?? "online");
@@ -339,6 +339,7 @@ describe("while the Mac starts", () => {
 			).toHaveLength(1);
 		}
 		expect(s.err()).toContain("billed per minute while it runs ($0.10/min)");
+		expect(s.err()).toContain("its saved disk is billed at $0.08 per GB a month");
 		expect(s.lease().host).toBe("warden-mac-1");
 		expect(getHost(s.ctx.db, "warden-mac-1")?.managed).toBe(true);
 	});
