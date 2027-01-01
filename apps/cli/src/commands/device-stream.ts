@@ -5,7 +5,6 @@ import { isPhysicalIosId } from "@delacour/warden-core/types";
 import type { Driver, DriverError, DriverResult } from "@delacour/warden-e2e/driver/driver.types";
 import { driverError } from "@delacour/warden-e2e/driver/errors";
 import { locateHelper } from "@delacour/warden-e2e/driver/ios/locate-helper";
-import type { StreamService } from "@delacour/warden-e2e/driver/remote/remote-server";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { ConditionsDeps } from "../agent-ui/conditions-types";
 import type { UiDevice } from "../agent-ui/device";
@@ -14,6 +13,7 @@ import type { CommandContext } from "../context";
 import { deletedOnShutdown, keepRunningReason } from "../device-shutdown";
 import { isTailnetIp, STREAM_TAILNET_ENV } from "../hosts/tailscale";
 import { type IceMode, type ResolvedIce, resolveIce, type StreamIceMode } from "../stream/ice";
+import { type OpenedStream, openLeasedDriver, openStreamService } from "../stream/open-device";
 import {
 	locateStreamPublisher,
 	type PublisherError,
@@ -26,9 +26,6 @@ import { joinViewers, MAX_VIEWERS, type ViewerProcess, viewersDir } from "../str
 import { currentBuild } from "../update/build-info";
 import { importDirFor } from "./doctor-helper";
 import { LEASE_CHECK_MS, type LeaseWatch, leasedDevice, leaseWatch, viewPicked } from "./driver-serve";
-
-/** The device's `stream.*` and whatever must be closed after it (the iOS helper client). */
-export type OpenedStream = { service: StreamService; close(): Promise<void> };
 
 /** What `__device-stream` reaches the outside world through; tests inject every one. */
 export type DeviceStreamDeps = {
@@ -112,31 +109,6 @@ function stdoutWrite(): (bytes: Uint8Array) => void {
 	};
 }
 
-async function defaultOpenDriver(ctx: CommandContext, device: UiDevice): Promise<Result<Driver, string>> {
-	const { uiDriver } = await import("../agent-ui/ui-driver");
-	const opened = await uiDriver(ctx, device);
-	return opened.success ? ok(opened.data) : { success: false, error: opened.error.message };
-}
-
-/**
- * iOS: a second client on the device's resident `warden-simd` (the driver open started it), whose `stream.*` belongs
- * to that client alone: other viewers have their own. Android: the in-process stream service `__android-host` also serves.
- */
-async function defaultOpenStream(ctx: CommandContext, device: UiDevice): Promise<Result<OpenedStream, DriverError>> {
-	if (device.platform === "android") {
-		const { defaultOpenStream: androidStream } = await import("./android-host");
-		return ok({ service: androidStream(ctx, device.udid), close: async () => undefined });
-	}
-	const { readState } = await import("../agent-ui/state");
-	const { socketPathFor } = await import("../agent-ui/helper");
-	const { connectSimd } = await import("@delacour/warden-e2e/driver/ios/simd-client");
-	const { iosStreamService } = await import("@delacour/warden-e2e/driver/ios/stream/ios-stream");
-	const socketPath = readState(ctx, device.udid).helper?.socket ?? socketPathFor(ctx, device.udid);
-	const client = await connectSimd({ socketPath });
-	if (!client.success) return client;
-	return ok({ service: iosStreamService(client.data), close: () => client.data.close() });
-}
-
 function defaultLocatePublisher(ctx: CommandContext): Result<PublisherLocation, PublisherError> {
 	return locateStreamPublisher({
 		env: ctx.env,
@@ -179,18 +151,18 @@ function parseFps(raw: string | undefined): number | undefined {
 	return Number.isInteger(fps) && fps >= 1 && fps <= 60 ? fps : undefined;
 }
 
-type RelayRun = Omit<Parameters<typeof relay>[2], "service">;
+type RelayRun = Omit<Parameters<typeof relay>[2], "opened">;
 
 /** Open the device's stream service, relay, and close the service's client whatever happens. */
 async function withStream(ctx: CommandContext, deps: DeviceStreamDeps, run: RelayRun): Promise<number> {
-	const opened = await (deps.openStream ?? defaultOpenStream)(ctx, run.device);
+	const opened = await (deps.openStream ?? openStreamService)(ctx, run.device);
 	if (!opened.success) {
 		return opened.error.code === "E_UNSUPPORTED"
 			? run.fail("UNSUPPORTED", opened.error.message, EXIT_REFUSED)
 			: run.fail("SOURCE", opened.error.message, EXIT_FAILED);
 	}
 	try {
-		return await relay(ctx, deps, { ...run, service: opened.data.service });
+		return await relay(ctx, deps, { ...run, opened: opened.data });
 	} finally {
 		await opened.data.close().catch(() => undefined);
 	}
@@ -340,7 +312,7 @@ async function deviceStream(ctx: CommandContext, deps: DeviceStreamDeps, opts: O
 		return fail("VIEWERS", message, EXIT_REFUSED);
 	}
 	try {
-		const driver = await (deps.openDriver ?? defaultOpenDriver)(ctx, device.data);
+		const driver = await (deps.openDriver ?? openLeasedDriver)(ctx, device.data);
 		if (!driver.success) return fail("SOURCE", `cannot open ${device.data.udid}: ${driver.error}`, EXIT_ENGINE);
 		return await withStopSignals(driver.data, (signal) =>
 			withStream(ctx, deps, {
@@ -445,7 +417,7 @@ async function relay(
 		leaseId: string;
 		device: UiDevice;
 		driver: Driver;
-		service: StreamService;
+		opened: OpenedStream;
 		publisher: string;
 		mode: StreamIceMode;
 		servers: Parameters<typeof publisherEnv>[1];
@@ -465,7 +437,7 @@ async function relay(
 	const line = (message: object) => run.write(new TextEncoder().encode(`${JSON.stringify(message)}\n`));
 	const log = (line: string) => ctx.err(`warden ${SCOPE}: ${line}`);
 	const { openDeviceStream } = await import("@delacour/warden-e2e/driver/device-stream");
-	const stream = await openDeviceStream(run.device.platform, run.service, { fps: run.fps });
+	const stream = await openDeviceStream(run.device.platform, run.opened.service, { fps: run.fps });
 	if (!stream.success) {
 		return stream.error.code === "E_UNSUPPORTED"
 			? run.fail("UNSUPPORTED", stream.error.message, EXIT_REFUSED)
@@ -531,6 +503,7 @@ async function relay(
 			...(tailnet !== undefined ? { filter: tailnetOnly } : {}),
 			publisher,
 			stream: stream.data,
+			...(run.opened.encoder === undefined ? {} : { encoder: run.opened.encoder }),
 			onInput: async (data) => {
 				if (guard.stillHeld()) await input.apply(data);
 			},

@@ -1,10 +1,26 @@
 import { describe, expect, test } from "bun:test";
-import { createActions, type DeviceAction } from "./device-actions.ts";
-import { classifyRelease, createMultiTouchSession, createTouchSession } from "./touch-session.ts";
+import {
+	classifyRelease,
+	createMultiTouchSession,
+	createTouchSession,
+	type MultiTouchActions,
+	type TouchActions,
+} from "./touch-session";
+
+type Actions = TouchActions & MultiTouchActions;
+type Logged = { [K in keyof Actions]: { kind: K } & Parameters<Actions[K]>[0] }[keyof Actions];
 
 function recorder() {
-	const log: DeviceAction[] = [];
-	return { log, actions: createActions((a) => log.push(a)) };
+	const log: Logged[] = [];
+	const actions: Actions = {
+		touchDown: (p) => log.push({ kind: "touchDown", ...p }),
+		touchMove: (p) => log.push({ kind: "touchMove", ...p }),
+		touchUp: (p) => log.push({ kind: "touchUp", ...p }),
+		multiTouchDown: (p) => log.push({ kind: "multiTouchDown", ...p }),
+		multiTouchMove: (p) => log.push({ kind: "multiTouchMove", ...p }),
+		multiTouchUp: (p) => log.push({ kind: "multiTouchUp", ...p }),
+	};
+	return { log, actions };
 }
 
 describe("classifyRelease", () => {

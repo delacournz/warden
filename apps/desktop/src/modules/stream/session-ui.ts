@@ -1,8 +1,8 @@
+import type { Size } from "@delacour/warden-embed/geometry";
 import type { ReactNode } from "react";
 import type { DeviceConditions } from "../../core/api/conditions.types.ts";
 import type { ViewerInfo } from "../../core/api/device.api.ts";
 import type { DeviceApi, LiveInput } from "../interaction/device-actions.ts";
-import type { Size } from "../interaction/geometry.ts";
 import type { Answers } from "../tools/answers.ts";
 import type { DeviceStream } from "./use-device-stream.ts";
 

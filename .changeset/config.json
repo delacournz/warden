@@ -25,6 +25,7 @@
 		"@delacour/warden-remote-sims-test",
 		"@delacour/warden-perf",
 		"@delacour/warden-api",
-		"@delacour/warden-desktop"
+		"@delacour/warden-desktop",
+		"@delacour/warden-embed"
 	]
 }

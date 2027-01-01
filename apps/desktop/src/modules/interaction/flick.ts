@@ -1,5 +1,5 @@
+import type { Point } from "@delacour/warden-embed/geometry";
 import type { SwipeDirection } from "./device-actions.ts";
-import type { Point } from "./geometry.ts";
 
 export const FLICK_MAX_MS = 250;
 export const FLICK_MIN_POINTS = 40;

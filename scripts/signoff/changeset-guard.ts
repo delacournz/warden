@@ -34,6 +34,7 @@ export const SHIPPING_GLOBS = [
 	"packages/warden-api/src/**",
 	"packages/warden-api/package.json",
 	"packages/types/**",
+	"packages/embed/**",
 	"skills/warden/**",
 ] as const;
 

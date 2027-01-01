@@ -214,6 +214,32 @@ Opens the dashboard of the **Warden** desktop app (the same app `warden view` op
 
 The app finds the CLI through `~/.warden/desktop.json` (always under `$HOME/.warden`, whatever `WARDEN_HOME` is), which `warden desktop` writes (and `warden view` too, when the file is missing or names a warden that is gone): how to run warden, its `WARDEN_HOME` and the `PATH` / Android SDK variables it needs. Without that file the app looks for `warden` on your login shell's `PATH`.
 
+### `warden stream <leaseId>`
+
+Streams a leased simulator or emulator to another program: an editor panel, a desktop app, anything that wants to draw the device itself. It prints H.264 access units as JSON lines on stdout and takes touches, text and buttons as JSON lines on stdin. There is no window and no WebRTC. To watch a device yourself, use `warden view`.
+
+- `--watch`: read-only; every input frame comes back as an `input-error` line.
+- `--fps <n>`: frame rate cap, 1 to 60 (default 60). Frames only follow what the screen draws.
+- `--max-edge <px>`: longest side of the picture, 160 to 8192, or 0 for the device's own size (default 1280).
+- `--max-bitrate <bps>`: encoder bit rate, 100000 to 20000000 (default 4000000).
+
+```jsonc
+// stdout
+{ "t": "hello", "v": 1, "platform": "ios", "name": "warden-iphone-17-1", "width": 402, "height": 874, "watch": false }
+{ "t": "au", "seq": 1, "key": true, "ptsUs": 0, "codec": "avc1.42c020", "data": "AAAAAWdC…" } // Annex-B, base64
+{ "t": "end", "reason": "closed" }
+// stdin
+{ "t": "input", "frame": { "type": "touch", "phase": "down", "x": 200, "y": 319 } } // device points: hello.width x hello.height
+{ "t": "keyframe" }
+{ "t": "close" }
+```
+
+The first unit is always a keyframe, and a jump in `seq` always lands on one. Closing stdin ends the stream and lifts any finger still down. A refusal is a single `{"t":"error","code","message"}` line: `NO_LEASE`, `LEASE_GONE`, `NOT_OWNER`, `UNSUPPORTED`, `SOURCE` or `USAGE`. The last line of a stream is `end` with `closed`, `lease-released`, `lease-expired`, `source-failed` or `superseded`.
+
+It opens only leases of the session that runs it, on this machine: a device on another Mac, a hosted device and a physical iPhone are refused. That keeps the agents of one user out of each other's way; it is not a security boundary. A lease has one stream: a newer `warden stream` ends the older one with `superseded`, and the older one should not start again by itself. `warden view` of the same device runs beside it. While it runs it keeps the lease alive, and it ends within 2 seconds of the lease.
+
+Exit codes: 0 closed or superseded, 1 the device or its stream failed, 2 refused, 11 the lease ended.
+
 ### `warden devices [platform]` (alias `list`)
 
 Every simulator / emulator, booted or not, plus Android AVDs — with warden ownership and leases. `--mem` adds each booted iOS sim's real memory in MB (summed `phys_footprint` of its process tree, see [`warden sim measure`](#warden-sim-measure-udid)); `--physical` lists only real phones and tablets. Rows carry a `KIND` (`virtual` or `physical`); a physical device warden cannot use now (Android `unauthorized` / `offline`, an iPhone or iPad that is offline, unpaired or has Developer Mode off) shows that in `STATE` with a hint underneath, and `--json` adds `kind`, `transport` and `hint`. `--json` is machine-readable. See [Physical devices](/docs/sims/physical-devices).

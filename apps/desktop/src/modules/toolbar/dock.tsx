@@ -1,3 +1,4 @@
+import type { Orientation } from "@delacour/warden-embed/input-frame";
 import {
 	Camera,
 	DeviceRotate,
@@ -11,7 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import type { Scope } from "../../core/api/device.api.ts";
-import type { DeviceActions, Orientation } from "../interaction/device-actions.ts";
+import type { DeviceActions } from "../interaction/device-actions.ts";
 import type { Availability } from "./availability.ts";
 import { HintSideContext, IconButton, IconToggle } from "./icon-button.tsx";
 import { ACTIONBAR_HEIGHT, CAPSULE_HEIGHT, DOCK_PADDING } from "./layout.ts";

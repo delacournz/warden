@@ -382,6 +382,12 @@ export const COMMANDS: readonly CommandEntry[] = [
 		load: async () => (await import("./view")).viewCommand,
 	},
 	{
+		name: "stream",
+		group: "Devices",
+		summary: "stream your leased device to another app as H.264 NDJSON on stdout, input on stdin (for host apps)",
+		load: async () => (await import("./stream")).streamCommand,
+	},
+	{
 		name: "login",
 		group: "Account",
 		summary: "log in to warden cloud (remote simulators, your organization's runners) in the browser",
