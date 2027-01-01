@@ -154,6 +154,7 @@ function parseBilling(value: unknown): Billing | undefined {
 	const amountUsd = num(value.trial.amountUsd);
 	const billingUrl = str(value.billingUrl);
 	const macRatePerMinuteUsd = num(value.macRatePerMinuteUsd);
+	const macStorageRatePerGbMonthUsd = num(value.macStorageRatePerGbMonthUsd);
 	if (
 		balanceUsd === undefined ||
 		ratePerMinuteUsd === undefined ||
@@ -173,6 +174,7 @@ function parseBilling(value: unknown): Billing | undefined {
 		trial: { state, amountUsd },
 		billingUrl,
 		...(macRatePerMinuteUsd !== undefined ? { macRatePerMinuteUsd } : {}),
+		...(macStorageRatePerGbMonthUsd !== undefined ? { macStorageRatePerGbMonthUsd } : {}),
 	};
 }
 

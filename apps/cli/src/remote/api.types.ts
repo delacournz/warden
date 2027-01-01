@@ -31,6 +31,8 @@ export type Billing = {
 	billingUrl: string;
 	/** what a minute of a Warden Mac costs; left out by an older API */
 	macRatePerMinuteUsd?: number;
+	/** what a GB of a stopped Warden Mac's saved disk costs for a month; left out by an older API */
+	macStorageRatePerGbMonthUsd?: number;
 };
 
 /** The kinds this CLI names. `hosted_usage` = hosted devices used other than through warden; an older API calls it by its provider. */

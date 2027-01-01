@@ -108,9 +108,11 @@ async function announce(ctx: CommandContext, authed: Authed, instance: MacInstan
 	const billing = await authed.api.getBilling();
 	const rate = billing.success ? billing.data.macRatePerMinuteUsd : undefined;
 	const price = rate === undefined ? "" : ` (${dollars(rate)}/min)`;
+	const storageRate = billing.success ? billing.data.macStorageRatePerGbMonthUsd : undefined;
+	const storage = storageRate ? `; its saved disk is billed at ${dollars(storageRate)} per GB a month` : "";
 	note(
 		ctx,
-		`a Warden Mac is starting for your organization: it is billed per minute while it runs${price} and stops when idle`
+		`a Warden Mac is starting for your organization: it is billed per minute while it runs${price} and stops when idle${storage}`
 	);
 }
 
