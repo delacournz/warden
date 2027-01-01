@@ -199,7 +199,7 @@ With `--json` or without a terminal it never asks: it exits 15 (not signed in) o
 
 `warden host ls` lists your local hosts, then a second table of your organization's runners with the columns `RUNNER`, `VIA` (`relayed`, or `tailscale` for a runner set to Tailscale only), `STATUS`, `WARDEN` (its version) and `HERE AS`. A status is `pending` (enrolled, never connected), `online`, `offline` or `paused`. `HERE AS` is the local name this laptop recorded it under. `--json` gives `{ hosts, runners: [{ id, name, status, relayed, version, local? }] }`, never a relay address or a token. Logged out or with the API down, it lists local hosts only and still exits 0.
 
-`warden dev --host` does not work through a runner yet: Metro needs a port forward, which only ssh carries. For a dev client, [add the Mac over ssh](/docs/sims/hosts#add-a-host-over-ssh).
+`warden dev ios --host <name>` (or `auto`, `cloud`) runs a [dev client](/docs/sims/hosts#run-a-dev-client-on-a-host) on a runner with Metro on your machine. Only a bare React Native app on an Android emulator still needs [a host over ssh](/docs/sims/hosts#add-a-host-over-ssh).
 
 ### Drive it, run a suite, release
 

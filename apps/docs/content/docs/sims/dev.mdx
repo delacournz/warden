@@ -134,7 +134,7 @@ Guard rails:
 
 ## On a host
 
-`warden dev ios --host mac` claims a device on another Mac you added over ssh, keeps Metro and the project here, sends the dev build there and forwards Metro to the host's loopback with one `ssh -R`. Expo and bare React Native apps both work. A bare Android app uses the host's port 8081, so one bare Android session fits on a host, and an earlier session whose connection dropped can hold the port until the host's ssh drops it. It does not work through an organization runner. Setup, the forward and `dev logs` for a host session are in [Hosts](/docs/sims/hosts); runners are in [Runners](/docs/sims/runners).
+`warden dev ios --host <name>` claims a device on another Mac, keeps Metro and the project here, sends the dev build there and makes Metro answer on that Mac's loopback. It works on a Mac you added over ssh and on your organization's [runners](/docs/sims/runners); `--host auto` picks a runner, or a [Warden Mac](/docs/sims/remote#warden-macs) when none is free, and `--host cloud` always takes a Warden Mac. Expo and bare React Native apps both work, except a bare app on an Android emulator of a runner, which needs ssh. Over ssh a bare Android app uses the host's port 8081, so one bare Android session fits on a host, and an earlier session whose connection dropped can hold the port until the host's ssh drops it. Setup, the forward and `dev logs` for a host session are in [Hosts](/docs/sims/hosts); runners are in [Runners](/docs/sims/runners).
 
 ## From another shell
 
@@ -224,7 +224,7 @@ A terminal under 60 columns or 16 rows shows `terminal too small` until it is re
 | `--slim` · `--no-slim` | iOS: slim the simulator daemons (the default) or leave them running |
 | `--biometrics` · `--camera` | claim a device with a fingerprint / Face ID enrolled; Android: an emulator with a file-fed camera. As for `warden claim` |
 | `--keychain-acl` · `--no-keychain-acl` | iOS simulator: Keychain items with access control prompt for Face ID / passcode, like a phone (kept for the device); turn the shim off |
-| `--host <name>` | run on a device of a [warden host](/docs/sims/hosts): Metro stays on this machine and the host reaches it over `ssh -R` (see [On a host](#on-a-host)) |
+| `--host <name\|auto\|cloud>` | run on a device of a [warden host](/docs/sims/hosts) or [runner](/docs/sims/runners), with Metro on this machine (see [On a host](#on-a-host)) |
 | `--max <n>` · `--ttl <duration>` · `--label <label>` · `--adopt` | as for `warden claim` |
 | `--json` | one JSON line once Metro is ready; plain output |
 

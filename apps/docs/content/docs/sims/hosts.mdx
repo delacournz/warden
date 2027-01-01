@@ -139,13 +139,12 @@ A job may only drive a device its own `warden` owns. An agent session or CI is t
 
 ## Run a dev client on a host
 
-Over ssh only:
-
 ```bash
-warden dev ios --host mac
+warden dev ios --host mac    # an ssh host, or your organization's runner of that name
+warden dev ios --host auto   # a free runner, else a Warden Mac
 ```
 
-Metro and the project stay on your laptop. `warden dev --host` claims a device on the host, starts Metro here, sends and installs the dev build there, and opens one `ssh -R` so Metro answers on the host's loopback. The app is pointed at it, and fast refresh and devtools ride the same port. The host leases its end of the forward and frees it as soon as the ssh closes.
+Metro and the project stay on your laptop. `warden dev --host` claims a device on the host, starts Metro here, sends and installs the dev build there, and on an ssh host opens one `ssh -R` so Metro answers on the host's loopback. The app is pointed at it, and fast refresh and devtools ride the same port. The host leases its end of the forward and frees it as soon as the ssh closes.
 
 A runner has no ssh, so its own warden carries Metro's connections through the relay (or straight over your tailnet), the way it carries commands. Nothing is opened to the internet: the port answers on the runner's loopback only, and the runner can reach nothing on your machine but that Metro. The runner needs a warden that can do this; an older one is refused before a device is claimed, with how to update it. If the relay restarts or your network drops, the session ends and releases the device: run the command again.
 

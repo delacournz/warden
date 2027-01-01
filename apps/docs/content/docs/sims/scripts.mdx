@@ -45,6 +45,8 @@ warden run ios --count 2 --app --project apps/mobile -- bun run e2e
 | `WARDEN_UDID` | the device (`run`: the first one; `batch`: this job's, also `{udid}`) |
 | `WARDEN_HOST_DRIVER` | the argv that serves that device's driver over ssh or the relay (`run`: the first device's) |
 | `WARDEN_HOST_DRIVER_<i>` | `run` only: the driver of the i-th device, beside `WARDEN_UDID_<i>` |
+| `WARDEN_HOST_LEASE` | the device's lease id on the host, which `device.perf` needs (`batch`, and `run` with one device) |
+| `WARDEN_HOST_LEASE_<i>` | `run` with several devices: the host lease id of the i-th device |
 
 With `--app`, the project's `simulator` build (or `--kind release`, or a `--variant`) is sent and installed on each host device first. A dev build needs Metro, which a host run has none of, and is refused (`--kind dev`, `--variant dev`). Anything that would run on this machine, or be dropped without a word, is refused before anything is claimed, as is the same setting in a batch preset: `--port` (a host's device cannot reach a port here; only `warden dev --host` forwards one, for Metro), `--serve` / `--serve-ready`, `--record`, `--physical` / `--serial` / `--udid`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--keychain-acl` on iOS, `--install-mode`, `--reset-keychain`, `--clean` and a preset's `reclaim`. A preset's `slim` and `headless` are the exception: they are not applied, a note says so and the run goes on. The claim waits on the host for a free device; its priority (`batch`: `low`) matters only while [capacity limits](/docs/sims/capacity) are on.
 

@@ -92,7 +92,7 @@ warden's environment is the one its caller passes: the shell's, the CI job's or 
 |---|---|
 | `WARDEN_UDIDS` | every claimed udid / serial |
 | `WARDEN_UDID_<i>` | the i-th device |
-| `WARDEN_HOST`, `WARDEN_HOST_DRIVER`, `WARDEN_HOST_DRIVER_<i>` | `run --host` / `batch --host`: the host the devices are on, and the JSON argv whose stdio serves the driver of the first device (`WARDEN_HOST_DRIVER_<i>` beside each `WARDEN_UDID_<i>`); `WARDEN_UDID` is the first device |
+| `WARDEN_HOST`, `WARDEN_HOST_DRIVER`, `WARDEN_HOST_DRIVER_<i>`, `WARDEN_HOST_LEASE`, `WARDEN_HOST_LEASE_<i>` | `run --host` / `batch --host`: the host the devices are on, and the JSON argv whose stdio serves the driver of the first device (`WARDEN_HOST_DRIVER_<i>` beside each `WARDEN_UDID_<i>`); `WARDEN_UDID` is the first device. `WARDEN_HOST_LEASE` is the device's lease id on the host, which `device.perf` needs; a `run` with several devices sets only `WARDEN_HOST_LEASE_<i>` |
 | `WARDEN_LEASE_IDS` | every lease id |
 | `WARDEN_PORTS` | every leased port |
 | `WARDEN_PORT_<i>` | the i-th `--port` lease |
@@ -158,7 +158,7 @@ export default { name: worktree ? `My App · ${worktree}` : "My App" /* … */ }
 | `WARDEN_SIMD_STREAM_IDLE_S` | read by the helper process: close the quiescence stream after this many seconds without a `settle`. Unset or `0` keeps it open for the helper's life ([iOS driver helper](/docs/reference/e2e-driver)) |
 | `WARDEN_SIMD_TRACE` | `1`: the helper logs one debug event per quiescence sample (same as `warden-simd --trace`). Set it yourself |
 | `WARDEN_HEADLESS` | `1` on a headless run |
-| `WARDEN_HOST`, `WARDEN_HOST_DRIVER` | `e2e --host`: the host the device is on (named in errors), and the JSON argv whose stdio serves the device's driver (`ssh … warden __driver-serve --lease <id>`) |
+| `WARDEN_HOST`, `WARDEN_HOST_DRIVER`, `WARDEN_HOST_LEASE` | `e2e --host`: the host the device is on (named in errors), the JSON argv whose stdio serves the device's driver (`ssh … warden __driver-serve --lease <id>`), and the device's lease id on the host, which `device.perf` uses |
 | `WARDEN_DEVICE_KIND` | `physical` when the job's device is a real phone or tablet; absent for a simulator or emulator |
 | `WARDEN_LEASE_ID` | the id of the lease holding `WARDEN_UDID`: conditions a spec sets are recorded on it |
 | `WARDEN_BIOMETRICS` | `1` when the suite's devices are biometrics devices: the session enrolls an iOS simulator again before the app is installed |
