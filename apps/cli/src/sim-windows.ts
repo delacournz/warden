@@ -5,6 +5,7 @@ import { parseAllSims } from "@delacour/warden-core/sims/list";
 import type { Store } from "@delacour/warden-core/store";
 import { isPhysicalIosId } from "@delacour/warden-core/types";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
+import { runsAsService } from "./hosts/service-label";
 
 /** A Simulator.app device window: title `<device name> – <runtime>`, size in points. */
 export type SimWindow = { title: string; width: number; height: number };
@@ -250,9 +251,13 @@ const SETTLE_MS = 500;
 /** a deep link Device Hub dropped (seen once, right after it was relaunched) is asked for again at this attempt */
 const REOPEN_AT = 3;
 
-/** Window arranging is macOS only and off with `WARDEN_ARRANGE=0`. */
+/**
+ * Window arranging is macOS only and off with `WARDEN_ARRANGE=0`. Never in the runner's background service: moving and
+ * closing windows needs Automation and Accessibility, and nobody there can answer the prompt. None is opened there
+ * either: Device Hub keeps a window whose simulator was deleted, so they would pile up.
+ */
 function arrangeDisabled(deps: Pick<AutoArrangeDeps, "env" | "os">): boolean {
-	return (deps.os ?? process.platform) !== "darwin" || deps.env.WARDEN_ARRANGE === "0";
+	return (deps.os ?? process.platform) !== "darwin" || deps.env.WARDEN_ARRANGE === "0" || runsAsService(deps.env);
 }
 
 /** Hand the opened windows still absent from `arranged` to `reopen`, once. */

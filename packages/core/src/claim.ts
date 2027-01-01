@@ -108,7 +108,7 @@ export type AdmissionView = {
 	leases: readonly Lease[];
 	/** the boot queue, this claim's own row included (when it has one) */
 	queue: readonly QueueEntry[];
-	/** this claim's queue row id; rows are only written when the claim has a capacity gate */
+	/** this claim's queue row id; the row is written once the claim waits */
 	queueId?: string;
 	/** when this claim started waiting (its place against other queue rows) */
 	enqueuedAt: number;
@@ -137,14 +137,21 @@ export type CapacityDeps = {
 	shutdownIdle?: (device: InventoryDevice) => AsyncResult<void>;
 };
 
-/** Per-round capacity facts, read outside the store lock. */
-type CapacityRound = {
-	deps: CapacityDeps;
-	hostInventory: InventoryDevice[];
-	pressure: MemoryPressure;
+/**
+ * This claim's place among the waiting claims: its queue row while it waits. Only a claim with a capacity gate or an
+ * admission rule has one; an admission rule reads other claims' rows, so its claims keep rows without the gate too.
+ */
+type WaitTicket = {
 	queueId: string;
 	/** when this `claimDevices` call began: queue age and place survive health-probe retry rounds */
 	enqueuedAt: number;
+};
+
+/** Per-round capacity facts, read outside the store lock. */
+type CapacityRound = WaitTicket & {
+	deps: CapacityDeps;
+	hostInventory: InventoryDevice[];
+	pressure: MemoryPressure;
 	/** devices whose idle shutdown failed this claim: not tried again */
 	noEvict: ReadonlySet<string>;
 };
@@ -240,7 +247,8 @@ function reserve(
 	rawInventory: InventoryDevice[],
 	reclaimed: string[],
 	skip: ReadonlySet<string>,
-	cap?: CapacityRound
+	ticket: WaitTicket | undefined,
+	cap: CapacityRound | undefined
 ): Reservation {
 	const { store, request } = input;
 	const now = input.now();
@@ -254,21 +262,21 @@ function reserve(
 	);
 	const keyed = idempotentReservation(input, leases, rawInventory, now);
 	if (keyed) return keyed;
-	if (cap || input.ownerLimit !== undefined) store.reclaimStaleQueue(now, input.pidAlive);
-	const limited = ownerLimitHit(input, leases, cap, now);
+	if (ticket || input.ownerLimit !== undefined) store.reclaimStaleQueue(now, input.pidAlive);
+	const limited = ownerLimitHit(input, leases, ticket, now);
 	if (limited) return limited;
 	const plan = allocate({ inventory, leases, request, now, pidAlive: input.pidAlive, skip });
-	const gate = gatePlan(input, plan, leases, cap, now);
+	const gate = gatePlan(input, plan, leases, ticket, cap, now);
 	if (gate) return gate;
 	if (plan.kind === "wait") {
 		const blocked: DeviceWaitReason = request.physical ? "waiting-for-device" : "device-limit";
-		if (cap) holdWaitRow(input, cap, blocked, now);
+		if (ticket) holdWaitRow(input, ticket, blocked, now);
 		const poolSize = inventory.filter(
 			(d) => d.platform === request.platform && d.wardenCreated && d.profile === request.profile
 		).length;
 		return { kind: "wait", poolSize, notReady: notReadyPhysical(inventory, request), blocked };
 	}
-	if (cap) store.dequeue(cap.queueId);
+	if (ticket) store.dequeue(ticket.queueId);
 	const items = plan.steps.map((step) => insertReserved(input, step, now));
 	recordClaimKey(input, now);
 	return { kind: "assign", items };
@@ -279,10 +287,11 @@ function gatePlan(
 	input: ClaimInput,
 	plan: ReturnType<typeof allocate>,
 	leases: Lease[],
+	ticket: WaitTicket | undefined,
 	cap: CapacityRound | undefined,
 	now: number
 ): Reservation | undefined {
-	const verdict = admissionVerdict(input, plan, leases, cap, now);
+	const verdict = admissionVerdict(input, plan, leases, ticket, now);
 	if (verdict) return verdict;
 	return cap && plan.kind === "assign" ? admit(input, cap, plan.steps, leases, now) : undefined;
 }
@@ -292,7 +301,7 @@ function admissionVerdict(
 	input: ClaimInput,
 	plan: ReturnType<typeof allocate>,
 	leases: Lease[],
-	cap: CapacityRound | undefined,
+	ticket: WaitTicket | undefined,
 	now: number
 ): Extract<Reservation, { kind: "held" | "refused" }> | undefined {
 	if (!input.admission) return undefined;
@@ -300,15 +309,15 @@ function admissionVerdict(
 	const verdict = input.admission({
 		leases,
 		queue: input.store.listQueue(),
-		...(cap ? { queueId: cap.queueId } : {}),
-		enqueuedAt: cap?.enqueuedAt ?? now,
+		...(ticket ? { queueId: ticket.queueId } : {}),
+		enqueuedAt: ticket?.enqueuedAt ?? now,
 		devices: assigned ? plan.steps.length : input.request.count,
 		boots: assigned ? plan.steps.filter((s) => s.action !== "reuse").length : input.request.count,
 		now,
 	});
 	if (verdict === undefined) return undefined;
 	if (verdict.kind === "refuse") return { kind: "refused", message: verdict.message };
-	if (cap) holdWaitRow(input, cap, "device-limit", now);
+	if (ticket) holdWaitRow(input, ticket, "device-limit", now);
 	return { kind: "held", reason: verdict.reason, message: verdict.message };
 }
 
@@ -419,7 +428,7 @@ const claimField = (input: ClaimInput): { claimId?: string } =>
 function ownerLimitHit(
 	input: ClaimInput,
 	leases: Lease[],
-	cap: CapacityRound | undefined,
+	ticket: WaitTicket | undefined,
 	now: number
 ): Extract<Reservation, { kind: "limited" }> | undefined {
 	const limit = input.ownerLimit;
@@ -431,10 +440,10 @@ function ownerLimitHit(
 		owner: input.owner,
 		platform,
 		claimId: input.claimId ?? "",
-		queueId: cap?.queueId ?? "",
+		queueId: ticket?.queueId ?? "",
 	});
 	if (others.count < limit) return undefined;
-	if (cap) holdWaitRow(input, cap, "requester-limit", now);
+	if (ticket) holdWaitRow(input, ticket, "requester-limit", now);
 	const holding = `this owner already holds ${others.count} separate ${platform} claim(s) (limit ${limit}, WARDEN_MAX_PER_OWNER)`;
 	const fix = others.oldest
 		? `release the oldest, ${others.oldest.id}${others.oldest.label ? ` (${others.oldest.label})` : ""}, with: warden release ${others.oldest.id}`
@@ -446,15 +455,15 @@ function ownerLimitHit(
  * A claim polling for a device keeps a queue row carrying why (`warden queue` shows it). It needs no boot
  * slot, so `admissionQueue` leaves it out of positions and heads: it never delays a claim that does.
  */
-function holdWaitRow(input: ClaimInput, cap: CapacityRound, reason: DeviceWaitReason, now: number): void {
-	noteQueued(input, cap, reason, now);
+function holdWaitRow(input: ClaimInput, ticket: WaitTicket, reason: DeviceWaitReason, now: number): void {
+	noteQueued(input, ticket, reason, now);
 	input.store.enqueue({
-		id: cap.queueId,
+		id: ticket.queueId,
 		platform: input.request.platform,
 		profile: input.request.profile,
 		units: 0,
 		priority: input.priority ?? PRIORITY.normal,
-		enqueuedAt: cap.enqueuedAt,
+		enqueuedAt: ticket.enqueuedAt,
 		heartbeatAt: now,
 		owner: input.owner,
 		...(input.label !== undefined ? { label: input.label } : {}),
@@ -468,12 +477,12 @@ function holdWaitRow(input: ClaimInput, cap: CapacityRound, reason: DeviceWaitRe
  * Log that this claim started waiting (once per claim call, with the first reason). A claim with no wait
  * time left (`--no-wait`, or past its deadline) fails instead of waiting, so it logs nothing.
  */
-function noteQueued(input: ClaimInput, cap: CapacityRound, reason: WaitReason, now: number): void {
-	if (now >= cap.enqueuedAt + input.waitMs) return;
+function noteQueued(input: ClaimInput, ticket: WaitTicket, reason: WaitReason, now: number): void {
+	if (now >= ticket.enqueuedAt + input.waitMs) return;
 	input.store.recordQueuedOnce({
 		at: now,
 		type: "queued",
-		data: { platform: input.request.platform, profile: input.request.profile, queueId: cap.queueId, reason },
+		data: { platform: input.request.platform, profile: input.request.profile, queueId: ticket.queueId, reason },
 		ownerKey: ownerKey(input.owner),
 		...claimField(input),
 		...(input.label !== undefined ? { label: input.label } : {}),
@@ -966,7 +975,7 @@ export async function claimDevices(input: ClaimInput): AsyncResult<ClaimOutcome>
 		const keyed = input.idempotencyKey !== undefined;
 		return await claimRounds({ ...input, claimId, requestedAt }, queueId, keyed ? recordRequested : undefined);
 	} finally {
-		if (input.capacity) input.store.dequeue(queueId);
+		if (input.capacity || input.admission) input.store.dequeue(queueId);
 	}
 }
 
@@ -1011,7 +1020,8 @@ async function reserveRound(input: ClaimInput, queueId: string, startedAt: numbe
 	const cap = await readCapacity(input, queueId, startedAt, round.noEvict);
 	if (cap && !cap.success) return cap;
 	const skip = new Set([...round.health.skip, ...round.health.skipOnce]);
-	return ok(tryReserve(input, inventory.data, round.reclaimed, skip, cap?.data));
+	const ticket = input.capacity || input.admission ? { queueId, enqueuedAt: startedAt } : undefined;
+	return ok(tryReserve(input, inventory.data, round.reclaimed, skip, ticket, cap?.data));
 }
 
 async function readCapacity(
@@ -1232,10 +1242,11 @@ function tryReserve(
 	inventory: InventoryDevice[],
 	reclaimed: string[],
 	skip: ReadonlySet<string>,
-	cap?: CapacityRound
+	ticket: WaitTicket | undefined,
+	cap: CapacityRound | undefined
 ): Attempt {
 	try {
-		return input.store.transaction(() => reserve(input, inventory, reclaimed, skip, cap));
+		return input.store.transaction(() => reserve(input, inventory, reclaimed, skip, ticket, cap));
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		return { kind: isUniqueConflict(error) ? "conflict" : "error", error: message };

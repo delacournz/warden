@@ -43,7 +43,7 @@ async function effectiveConfig(ctx: CommandContext): Promise<string | undefined>
 export async function sshdChecks(ctx: CommandContext): Promise<DoctorCheck[]> {
 	if (!hasGrant(ctx)) return [];
 	const row = (status: DoctorCheck["status"], detail: string): DoctorCheck[] => [
-		{ name: SSHD_STREAM_FORWARD, level: "optional", status, detail },
+		{ name: SSHD_STREAM_FORWARD, level: "optional", status, detail, ...(status === "warn" ? { hint: FIX } : {}) },
 	];
 	const config = await effectiveConfig(ctx);
 	if (config === undefined) {

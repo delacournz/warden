@@ -4,10 +4,11 @@ import { ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
-import type { ViewLease } from "../hosts/view-run";
+import type { LocalLease, ViewLease } from "../hosts/view-run";
 import { emitLine, note, reportError, warn } from "../output";
 import type { ViewerScope } from "../remote/api.types";
 import type { IceError, IceMode, ResolvedIce } from "../stream/ice";
+import type { CloseChoice } from "../viewer/launch";
 import type { ViewLiveDeps } from "../viewer/view-live";
 
 type ViewOpts = {
@@ -212,7 +213,33 @@ function triedFor(ice: ResolvedIce, triedPaths: (ice: ResolvedIce) => string): s
 	return ice.cloudTurn ? "LAN, tailnet, STUN and warden cloud TURN" : triedPaths(ice);
 }
 
-/** The user closed the view of a lease it releases: a host lease here and on the host, a local one here only. */
+/**
+ * Shut down, chosen when closing the window of a device on this Mac: what `warden release --shutdown` does. The device
+ * goes down while its lease is still held, and an ephemeral sim is then deleted; one warden may not stop (already running when leased, a phone) is left
+ * running and the note says why.
+ */
+async function shutDownLocal(ctx: CommandContext, lease: LocalLease): Promise<string> {
+	const [{ shutdownReleasedDevices }, { releaseDevices }, { releaseAfter }, { DELETED_NOTE }] = await Promise.all([
+		import("../device-shutdown"),
+		import("../device-lease"),
+		import("../perf/release-after"),
+		import("../hosts/view-run"),
+	]);
+	const outcome = await shutdownReleasedDevices(ctx, [lease], resolveOwner(ctx));
+	await releaseDevices(ctx, [lease.id], { after: releaseAfter(ctx, { helper: true }) });
+	const deleted = outcome.deleted.length > 0 ? DELETED_NOTE : "";
+	const down = outcome.shutdown.length > 0 ? [`shut down ${lease.resource.name}${deleted}`] : [];
+	return [`released ${lease.id}`, ...down, ...outcome.notes].join("; ");
+}
+
+/** Shut down, chosen when closing the window: stop the device where it runs and end the lease. */
+async function shutDownClosed(ctx: CommandContext, deps: ViewDeps, lease: ViewLease): Promise<string> {
+	const { isHostLease, releaseViewedLease } = await import("../hosts/view-run");
+	if (!isHostLease(lease)) return shutDownLocal(ctx, lease);
+	return (deps.release ?? releaseViewedLease)(ctx, lease, { shutdown: true });
+}
+
+/** The view of a lease it releases ended with no answer: a host lease here and on the host, a local one here only. */
 async function releaseClosed(
 	ctx: CommandContext,
 	deps: ViewDeps,
@@ -238,8 +265,10 @@ async function releaseClosed(
  * A leased device in the desktop viewer. Local and host leases stream live over WebRTC (`viewer/view-live.ts`); no
  * viewer for this OS, or no direct path within 5 s, falls back to the screenshot page in a browser tab
  * (`hosts/view-run.ts`), as does `--browser`. Holds until the window closes, Ctrl-C, or the lease ends (exit 11).
- * Closing it releases the caller's own host lease, here and on the host, unless `--keep`; a lease on this Mac is kept
- * unless `--release` (what the Warden dashboard's "New session" passes: the window owns the session).
+ * Closing the window asks, as it does for a hosted device: Keep running leaves the device and its lease, Shut down stops
+ * the device and releases the lease. The flags decide only when nobody was asked (Ctrl-C, the screenshot page, a viewer
+ * without the prompt): that releases the caller's own host lease, here and on the host, unless `--keep`; a lease on this
+ * Mac is kept unless `--release` (what the Warden dashboard's "New session" passes).
  * A hosted device (`claim --remote`) opens the viewer's provider session instead (`attachViewer`).
  */
 async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined, opts: ViewOpts): Promise<number> {
@@ -272,8 +301,8 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 	// `--no-shutdown` keeps the host's device running for a quick re-claim; the host decides which it may shut down.
 	// A lease on this Mac (`--release`) is released as `warden release` would: running, unless WARDEN_RECLAIM says otherwise.
 	const shutdownOnClose = releaseOnClose && isHostLease(lease) && opts.shutdown !== false;
-	// set when the view ended without the user closing it (another view took the device): nothing to release
-	let kept = false;
+	// the close prompt's answer, or `keep` when another view took the device; it wins over the flags
+	let choice: CloseChoice | undefined;
 	const shown = async (): Promise<number> => {
 		if (opts.browser)
 			return await page(ctx, lease, { watch, json, releaseOnClose, shutdownOnClose }, { signal: stop.signal });
@@ -285,7 +314,7 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 			deps.live
 		);
 		if (live.kind === "done") {
-			kept = live.kept === true;
+			choice = live.choice;
 			return live.code;
 		}
 		if (stop.signal.aborted) return 0;
@@ -301,9 +330,9 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 	try {
 		const code = await shown();
 		// 0 = the window closed or Ctrl-C (11 = the lease already ended; anything else is a failure to show it)
-		if (code === 0 && !kept && releaseOnClose) {
-			note(ctx, await releaseClosed(ctx, deps, lease, shutdownOnClose));
-		}
+		if (code !== 0 || choice === "keep") return code;
+		if (choice === "shutdown") note(ctx, await shutDownClosed(ctx, deps, lease));
+		else if (releaseOnClose) note(ctx, await releaseClosed(ctx, deps, lease, shutdownOnClose));
 		return code;
 	} finally {
 		process.off("SIGINT", onSignal);
@@ -329,11 +358,14 @@ export function createViewCommand(deps: ViewDeps = {}) {
 				)
 				.option("--watch", "read-only: no taps, swipes or typing")
 				.option("--browser", "the screenshot page in a browser tab instead of the live viewer")
-				.option("--keep", "keep a host lease when the view closes (default: release it, here and on the host)")
-				.option("--release", "also release a lease on this Mac when the window closes (default: kept)")
+				.option(
+					"--keep",
+					"on Ctrl-C, keep a host lease (default: release it, here and on the host); closing the window asks"
+				)
+				.option("--release", "on Ctrl-C, also release a lease on this Mac (default: kept); closing the window asks")
 				.option(
 					"--no-shutdown",
-					"on close, release the host lease but leave its device running (default: shut down one warden created or the claim booted)"
+					"on Ctrl-C, release the host lease but leave its device running (default: shut down one warden created or the claim booted)"
 				)
 				.option(
 					"--ice <mode>",

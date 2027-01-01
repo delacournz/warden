@@ -69,8 +69,9 @@ warden doctor
 ```
 
 ```text
-✓ sim-helper         /Users/me/.warden/simd/0.3.0/warden-simd (warden-home) — warden-simd 0.1.0, idb 1.1.8, xcode 26.6 (17F113)
-✓ sim-helper-health  4A1B…: hid.transport=indigo ax.bridge=available
+iOS
+  ✓ sim-helper         ~/.warden/simd/0.3.0/warden-simd (warden-home) — warden-simd 0.1.0, idb 1.1.8, xcode 26.6 (17F113)
+  ✓ sim-helper-health  4A1B…: hid.transport=indigo ax.bridge=available
 ```
 
 `sim-helper` is the path the lookup found, which step found it, and the build info from `manifest.json`. When nothing is found it warns, lists every path it tried, and names the fix. These rows only ever warn; `doctor` still exits 0.

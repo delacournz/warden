@@ -1,7 +1,9 @@
+import { leaseEnding } from "@delacour/warden-core/lease-ending";
 import { type DeviceResource, type Lease, sameOwner } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
+import { RETRY_NOTE } from "../far-release";
 import { emitLine, note, reportError } from "../output";
 import { openBrowser } from "../remote/browser";
 import { type HostLease, hostLeases } from "./claim";
@@ -37,18 +39,18 @@ export function pickViewLease(ctx: CommandContext, arg: string | undefined): Vie
 }
 
 /**
- * False once `lease` is gone; beats it while it lives only when it is the caller's. A lease viewed by id from another
+ * False once `lease` is gone or its device is being shut down for its release; beats it while it lives only when it is the caller's. A lease viewed by id from another
  * terminal (any owner on this Mac may be viewed) lives on its owner's terms, never kept alive by a view.
  */
 export function leaseAliveBeat(ctx: CommandContext, lease: ViewLease): boolean {
 	const row = ctx.store().getLease(lease.id);
-	if (row === undefined) return false;
+	if (row === undefined || row.endedByReboot || leaseEnding(ctx.store(), lease.id, ctx.now())) return false;
 	if (sameOwner(row.owner, resolveOwner(ctx))) ctx.store().heartbeat([lease.id], ctx.now());
 	return true;
 }
 
 /**
- * Whether closing the view (window, Ctrl-C) releases `lease`: only the caller's own lease, and not with `--keep`. A
+ * Whether a view that ends with no answer from the close prompt (Ctrl-C, the screenshot page) releases `lease`: only the caller's own lease, and not with `--keep`. A
  * host lease is released by default; a lease on this Mac only with `release` (`--release`). Another terminal's lease
  * viewed by id is always kept.
  */
@@ -59,7 +61,7 @@ export function releasesOnClose(ctx: CommandContext, lease: ViewLease, keep: boo
 	return row !== undefined && sameOwner(row.owner, resolveOwner(ctx));
 }
 
-/** What a view says it does with the lease (and its device on the host) when it is closed. */
+/** What a view says it does with the lease (and its device on the host) when it ends with no close prompt (Ctrl-C). */
 export function closeHint(releaseOnClose: boolean, shutdownOnClose = false): string {
 	if (!releaseOnClose) return "the lease is kept";
 	return shutdownOnClose
@@ -70,11 +72,14 @@ export function closeHint(releaseOnClose: boolean, shutdownOnClose = false): str
 const REMOTE_TTL_NOTE =
 	"it ends there within its remote TTL (WARDEN_REMOTE_TTL, default 90 s) without this laptop's heartbeat";
 
+/** Added to "shut down <device>" when the shutdown also deleted the sim. */
+export const DELETED_NOTE = " and deleted it (ephemeral)";
+
 /**
  * Release a viewed host lease the way `warden release` does, here first and then on the host (`release <remote id>`
  * over ssh, up to 60 s): a second Ctrl-C during the ssh call (it reaches ssh too) leaves only the host's copy, which
- * ends there within its remote TTL (`WARDEN_REMOTE_TTL`, 90 s) without this laptop's heartbeat. So does an
- * unreachable host.
+ * ends there within its remote TTL (`WARDEN_REMOTE_TTL`, 90 s) without this laptop's heartbeat. Its release stays
+ * recorded then, and for an unreachable host, and a later pass sends it (`far-release.ts`).
  */
 export async function releaseViewedLease(
 	ctx: CommandContext,
@@ -94,12 +99,13 @@ export async function releaseViewedLease(
 		const released = `released ${lease.id} here and ${remoteLeaseId} on ${host}`;
 		if (opts.shutdown !== true) return released;
 		// the host's own `release --shutdown` decides (only a device warden created or this lease booted), and says why not
-		if (remote.shutdown.length > 0) return `${released}; shut down ${lease.resource.name}`;
+		if (remote.shutdown.length > 0)
+			return `${released}; shut down ${lease.resource.name}${remote.deleted.length > 0 ? DELETED_NOTE : ""}`;
 		const why = remote.hostNotes.length > 0 ? remote.hostNotes.join("; ") : "nothing to shut down";
 		return `${released}; ${lease.resource.name} left running (${why})`;
 	}
 	const why = remote.failed[0]?.error ?? `${host} did not release ${remoteLeaseId}`;
-	return `released ${lease.id} here; not on ${host} (${why}): ${REMOTE_TTL_NOTE}`;
+	return `released ${lease.id} here; not on ${host} (${why}): ${RETRY_NOTE}`;
 }
 
 const SCOPE = "view";

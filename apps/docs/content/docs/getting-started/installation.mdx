@@ -80,7 +80,7 @@ While working on warden itself, `bun run cli:link` points `~/.local/bin/warden` 
 
 ## Windows via WSL2 and a remote Mac
 
-warden has no native Windows build. From a Windows PC, you run the Linux build inside WSL2 and lease iOS simulators on a Mac somewhere else, and `warden view` opens the Windows desktop viewer.
+warden has no native Windows build. From a Windows PC, you run the Linux build inside WSL2 and lease iOS simulators on a Mac somewhere else, and `warden view` opens the Windows desktop viewer. The PC can also be a runner that shares its Android emulators with your organization: see [A Windows machine](/docs/sims/hosts#a-windows-machine).
 
 If your organization has a [runner](/docs/sims/hosts), signing in is the only setup:
 
@@ -109,7 +109,7 @@ warden view                                 # the Windows viewer, live over WebR
 - The first launch after a download gets 15 s to find a direct path to the Mac, because Windows may scan the new `.exe` or ask about the firewall. After that the limit is 5 s. With no path, you get the screenshot page.
 - WSL on arm64 has no viewer build yet. `warden view --browser` shows the screenshot page.
 
-See [Hosts and runners](/docs/sims/hosts) for the host commands, and for using your organization's runner Mac instead of ssh.
+See [Hosts and runners](/docs/sims/hosts) for the host commands, and for using your organization's runners instead of ssh.
 
 ## Agent skill only
 

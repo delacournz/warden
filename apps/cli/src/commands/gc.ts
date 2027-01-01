@@ -22,6 +22,7 @@ import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { releaseDevices } from "../device-lease";
 import { shutdownReleasedDevices } from "../device-shutdown";
+import { sendFarReleases } from "../far-release";
 import { androidSnapshotPass } from "../golden-deps";
 import { goldenPrunePass } from "../golden-prune";
 import { simMarkerBlock } from "../marker-guard";
@@ -309,7 +310,7 @@ function removeIfIdle(dir: string, now: number): boolean {
 	}
 }
 
-type GcOpts = { idle?: string; maxCacheSize?: string; quiet?: true; json?: true };
+type GcOpts = { idle?: string; maxCacheSize?: string; boot?: boolean; quiet?: true; json?: true };
 
 /** Everything a pass reports. `deleted`: ephemeral sims `simctl delete`d (stale-lease shutdowns + the sweep); `warmed`: warm-pool boots. */
 type GcOutcome = PlatformOutcome & {
@@ -346,6 +347,7 @@ async function sweepEphemeral(ctx: CommandContext, owner: Owner): Promise<{ dele
 }
 
 /**
+ * What an expired lease held on another host or a hosted device is released there too (`far-release.ts`).
  * Stale leases (owner died without releasing, e.g. a Claude session killed before SessionEnd) are
  * reclaimed, and their devices shut down when the shutdown policy allows (warden-created, or booted
  * by that owner) — unless the lease went stale under 10 min ago or an app is running on the device,
@@ -355,7 +357,7 @@ async function sweepEphemeral(ctx: CommandContext, owner: Owner): Promise<{ dele
  * (`sweepEphemeral`); otherwise no device is ever deleted. Android records whose emulator has exited (and is unleased) are forgotten — an
  * emulator can't be rebooted in place. A platform whose provider fails is skipped with a note. Then one
  * AVD a claim cold-booted for want of a quick-boot snapshot gets it built, if no emulator of it runs
- * (never under `CI`). Once a day, stale goldens (iOS sims, Android snapshots) are pruned (`goldenPrunePass`).
+ * (never under `CI`). `--no-boot` skips that build and the warm-pool boots: the pass then starts no device. Once a day, stale goldens (iOS sims, Android snapshots) are pruned (`goldenPrunePass`).
  */
 async function gc(ctx: CommandContext, opts: GcOpts): Promise<number> {
 	const { color } = ctx.ui;
@@ -371,6 +373,7 @@ async function gc(ctx: CommandContext, opts: GcOpts): Promise<number> {
 		reportError(ctx, "gc", `--max-cache-size: ${cap.bytes.error}`);
 		return 1;
 	}
+	const noBoot = opts.boot === false;
 	const store = ctx.store();
 	const now = ctx.now();
 	const owner = resolveOwner(ctx);
@@ -418,12 +421,14 @@ async function gc(ctx: CommandContext, opts: GcOpts): Promise<number> {
 		const plan: GcPlan = { now, idleMs: idle.data, leased, warm: new Set(warmPlan?.warm ?? []) };
 		const platforms = await Promise.all(PLATFORMS.map((platform) => gcPlatform(sctx, platform, owner, plan)));
 		// after the idle shutdowns, which may have freed the AVD: one pending Android snapshot build
-		const snapshotNotes = await androidSnapshotPass(sctx, owner);
+		const snapshotNotes = noBoot ? [] : await androidSnapshotPass(sctx, owner);
 		const swept = await sweepEphemeral(sctx, owner);
 		// after the snapshot build, so a just-replaced snapshot is pruned this pass
 		const pruned = await goldenPrunePass(sctx, owner);
 		// last: after the sweep, so a sim booted warm is never deleted the same pass
-		const warmed = warmPlan === undefined ? { booted: [], notes: [] } : await bootWarm(sctx, owner, warmPlan);
+		const warmed = noBoot || warmPlan === undefined ? { booted: [], notes: [] } : await bootWarm(sctx, owner, warmPlan);
+		// after everything local: a host that is away takes its whole timeout
+		const farNotes = await sendFarReleases(sctx);
 		return {
 			reclaimed,
 			goldens: pruned.goldens,
@@ -447,6 +452,7 @@ async function gc(ctx: CommandContext, opts: GcOpts): Promise<number> {
 			],
 			notes: [
 				...orphaned.notes,
+				...farNotes,
 				...orphanNotes,
 				...reclaimNotes,
 				...platforms.flatMap((p) => p.notes),
@@ -509,6 +515,7 @@ export const gcCommand = defineCommand({
 				"--max-cache-size <size>",
 				`prune least-recently-used cached builds down to this size, e.g. 20G (default: $WARDEN_MAX_CACHE_SIZE or ${DEFAULT_MAX_CACHE_SIZE}; builds used in the last 30 min stay)`
 			)
+			.option("--no-boot", "start no device: skip warm-pool boots and pending Android snapshot builds")
 			.option("--quiet", "print nothing (background auto-gc)")
 			.option("--json", "machine-readable output")
 			.action(async (opts) => done(await gc(ctx, opts)));

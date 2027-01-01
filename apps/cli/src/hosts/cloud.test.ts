@@ -68,9 +68,10 @@ function stat(over: {
 	maxUnits?: number | null;
 	mem?: number | null;
 	blockedIos?: "ram-budget" | null;
+	enforced?: boolean;
 }): RelayHostCapacity {
 	return {
-		enforced: true,
+		enforced: over.enforced ?? true,
 		host: { totalMemGb: 32, perfCores: 8, effCores: 4 },
 		budget: { memMb: 20_000, cpu: over.cpu ?? 4.8, maxUnits: over.maxUnits ?? null },
 		usage: { memMb: 1000, units: over.units ?? 0, ios: { booted: over.booted ?? 0 }, android: { booted: 0 } },
@@ -113,6 +114,16 @@ describe("--host auto", () => {
 		expect(runnerFreeSlots(runner("a"))).toBeUndefined();
 	});
 
+	test("an iOS claim skips a runner that is not a Mac; one whose API names no OS counts as a Mac", () => {
+		const linux = runner("linux", { os: "linux", capacity: stat({}) });
+		const mac = runner("mac", { os: "darwin", capacity: stat({ units: 4 }) });
+		expect(unusableWhy(linux, "ios")).toBe("runs Android emulators only");
+		expect(unusableWhy(linux, "android")).toBeUndefined();
+		expect(unusableWhy(runner("older"), "ios")).toBeUndefined();
+		expect(pickAutoRunner([linux, mac], "ios")).toMatchObject({ kind: "picked", host: { name: "mac" } });
+		expect(pickAutoRunner([linux, mac], "android")).toMatchObject({ kind: "picked", host: { name: "linux" } });
+	});
+
 	test("online over offline; paused and blocked for the platform are skipped", () => {
 		const list = [
 			runner("off", { status: "offline", capacity: stat({}) }),
@@ -124,6 +135,12 @@ describe("--host auto", () => {
 		expect(picked.kind === "picked" && picked.host.name).toBe("ok");
 		const android = pickAutoRunner(list, "android");
 		expect(android.kind === "picked" && android.host.name).toBe("full");
+	});
+
+	test("a runner that does not enforce its budget is usable whatever it reports as blocked", () => {
+		const full = runner("full", { capacity: stat({ blockedIos: "ram-budget", enforced: false }) });
+		expect(unusableWhy(full, "ios")).toBeUndefined();
+		expect(pickAutoRunner([full], "ios")).toMatchObject({ kind: "picked", host: { name: "full" } });
 	});
 
 	test("a Tailscale only runner that cannot be reached is skipped, and says why", () => {
@@ -141,6 +158,18 @@ describe("--host auto", () => {
 				{ name: "off-tailnet", why: "has reported no Tailscale address (warden host doctor on it says why)" },
 				{ name: "silent", why: "has not reported Tailscale yet (if this lasts, update warden on it)" },
 			],
+		});
+	});
+
+	test("a runner past its organization's limit is skipped, however free it is, and says why", () => {
+		const list = [
+			runner("extra", { overLimit: true, capacity: stat({}) }),
+			runner("busy", { capacity: stat({ units: 4 }) }),
+		];
+		expect(pickAutoRunner(list, "ios")).toMatchObject({ kind: "picked", host: { name: "busy" } });
+		expect(pickAutoRunner(list.slice(0, 1), "android")).toEqual({
+			kind: "none",
+			reasons: [{ name: "extra", why: "over the runner limit without a Pro or Team plan" }],
 		});
 	});
 

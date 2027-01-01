@@ -28,6 +28,38 @@ function withStaleLease(clock: () => number): TestContext {
 }
 
 describe("maybeAutoGc", () => {
+	test("noBoot: `gc --no-boot`, run as this Mac and not as the relay caller, on a throttle of its own", () => {
+		let clock = 5 * AUTO_GC_INTERVAL_MS;
+		ctx = withStaleLease(() => clock);
+		ctx.env = { ...ctx.env, WARDEN_HOST_OWNER: "someone" };
+		const spawned: { cmd: string[]; env: Record<string, string | undefined> }[] = [];
+		const run = (cmd: string[], env: Record<string, string | undefined>) => spawned.push({ cmd, env });
+		maybeAutoGc(ctx, ["warden"], run, { nice: NICE, noBoot: true });
+		maybeAutoGc(ctx, ["warden"], run, { nice: NICE, noBoot: true });
+		expect(spawned.map((s) => s.cmd)).toEqual([[...NICE, "warden", "gc", "--quiet", "--no-boot"]]);
+		expect(spawned[0]?.env).not.toHaveProperty("WARDEN_HOST_OWNER");
+		// the full pass is not put off by it
+		maybeAutoGc(ctx, ["warden"], run, { nice: NICE });
+		expect(spawned[1]?.cmd).toEqual([...NICE, "warden", "gc", "--quiet"]);
+		clock += AUTO_GC_INTERVAL_MS;
+		maybeAutoGc(ctx, ["warden"], run, { nice: NICE, noBoot: true });
+		expect(spawned).toHaveLength(3);
+	});
+
+	test("noBoot: a warm pool or a pending Android snapshot alone is no work", () => {
+		const clock = 5 * AUTO_GC_INTERVAL_MS;
+		ctx = testContext([], { now: () => clock });
+		ctx.env = { ...ctx.env, WARDEN_BACKGROUND: "1", WARDEN_WARM: "1", CI: "" };
+		ctx.db.setMeta(EPHEMERAL_SWEPT_META_KEY, "0");
+		ctx.db.setMeta(GOLDEN_PRUNED_META_KEY, String(Number.MAX_SAFE_INTEGER));
+		markAndroidSnapshotPending(ctx.db, "Pixel_10");
+		const spawned: string[][] = [];
+		maybeAutoGc(ctx, ["warden"], (cmd) => spawned.push(cmd), { nice: NICE, noBoot: true });
+		expect(spawned).toEqual([]);
+		maybeAutoGc(ctx, ["warden"], (cmd) => spawned.push(cmd), { nice: NICE });
+		expect(spawned).toHaveLength(1);
+	});
+
 	test("stale goldens: due 24 h after gc last pruned them; not with WARDEN_GOLDEN_PRUNE=0", () => {
 		let clock = 5 * AUTO_GC_INTERVAL_MS;
 		ctx = testContext([], { now: () => clock });

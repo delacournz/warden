@@ -170,6 +170,14 @@
 			"summary": "the one ready line once device, app and Metro are up"
 		},
 		{
+			"command": "host bootstrap",
+			"schema": "warden.host.bootstrap",
+			"version": 1,
+			"url": "https://warden.co.nz/schemas/warden.host.bootstrap/1.json",
+			"output": "json",
+			"summary": "a provisioned Mac enrolled and serving, or why not (each `status` has its own exit code)"
+		},
+		{
 			"command": "pods install",
 			"schema": "warden.pods.install",
 			"version": 1,

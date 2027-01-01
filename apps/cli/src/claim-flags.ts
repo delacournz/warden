@@ -45,12 +45,12 @@ export function withClaimOptions<Args extends unknown[], Opts extends OptionValu
 		.option("--profile <slug>", "device profile, e.g. iphone-17 / pixel-10 (android default: first AVD)")
 		.option("--runtime <runtime>", "runtime: latest, iOS-26-5, 26.5 …")
 		.option("--count <n>", "how many devices", "1")
-		.option("--max <n>", "max warden devices of this profile (default: what the machine's capacity allows)")
-		.option("--wait <duration>", `queue up to this long for a free device or host capacity (default ${DEFAULT_WAIT})`)
+		.option("--max <n>", "max warden devices of this profile (default: no limit)")
+		.option("--wait <duration>", `queue up to this long for a free device (default ${DEFAULT_WAIT})`)
 		.option("--no-wait", "fail at once instead of queueing when no device is free")
 		.option(
 			"--priority <priority>",
-			"boot-queue priority: interactive|high|normal|low or a number (env WARDEN_PRIORITY; default by command)"
+			"boot-queue priority, used only while capacity limits are on: interactive|high|normal|low or a number (env WARDEN_PRIORITY; default by command)"
 		)
 		.option("--ttl <duration>", "lease TTL without heartbeat (default 30m; bare `claim` by an agent: 5m)")
 		.option("--label <label>", "label shown in `warden ls`")

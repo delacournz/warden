@@ -16,10 +16,12 @@ export type EventsDeps = {
 type EventsOpts = { since?: string; lease?: string; owner?: string; follow?: true; json?: true };
 
 /** Time of day plus date when it is not today, local time. */
-function formatAt(at: number, now: number): string {
+export function formatAt(at: number, now: number): string {
 	const d = new Date(at);
 	const time = d.toTimeString().slice(0, 8);
-	return Math.abs(now - at) < 86_400_000 ? time : `${d.toISOString().slice(5, 10)} ${time}`;
+	return Math.abs(now - at) < 86_400_000
+		? time
+		: `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${time}`;
 }
 
 /** The type-specific part of an event, one short string. */
@@ -115,7 +117,7 @@ export async function runEvents(ctx: CommandContext, opts: EventsOpts, deps: Eve
 }
 
 /** Ctrl-C ends a `--follow`. */
-function sigintDeps(): EventsDeps & { stop: () => void } {
+export function sigintDeps(): EventsDeps & { stop: () => void } {
 	let aborted = false;
 	const onSigint = () => {
 		aborted = true;

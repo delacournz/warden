@@ -14,7 +14,9 @@ import {
 import { queueSummary } from "../commands/queue";
 import type { CommandContext } from "../context";
 import { clampPct, type Measured } from "./measure";
+import { relayDeviceCount } from "./policy";
 import { type RelayStat, STAT_INTERVAL_MS, STAT_JITTER } from "./relay-protocol";
+import { statDevices } from "./stat-devices";
 
 /** What the host measured, 0–100, null = no reading: `createMeasurer().sample().latest` (`measure.ts`). */
 export type MeasuredUsage = Measured;
@@ -73,7 +75,7 @@ function withFiniteBudget(capacity: CapacityInputs): CapacityInputs {
 	return { ...capacity, basis: { ...capacity.basis, budget: hostBudget(host, config) } };
 }
 
-/** The `stat` frame: the `warden capacity --json` and `warden queue --json` figures as counts and enums only. */
+/** The `stat` frame: the `warden capacity --json` and `warden queue --json` figures as counts, enums and hardware models only. */
 export function buildStat(input: StatInput): RelayStat {
 	const capacity = withFiniteBudget(input.capacity);
 	const figures = capacityFigures(capacity);
@@ -97,6 +99,8 @@ export function buildStat(input: StatInput): RelayStat {
 		queue: { depth: queue.depth, byReason: { ...queue.byReason } },
 		measured: { memUsedPct: clampPct(input.measured.memUsedPct), cpuUsedPct: clampPct(input.measured.cpuUsedPct) },
 		activeOwners: activeOwners(input.leases, input.now, input.pidAlive),
+		memberDevices: relayDeviceCount(input.leases, input.now, input.pidAlive),
+		devices: statDevices(input.capacity.devices, input.leases, input.now, input.pidAlive),
 	};
 }
 
@@ -154,6 +158,9 @@ export type SteadyStatOptions = {
 	maxAgeMs?: number;
 };
 
+/** What one beat sends. `fresh` is false for the last figures sent again. */
+export type StatReading = { stat: RelayStat; fresh: boolean };
+
 /**
  * A `stat` source that answers in time whatever its read does. The relay takes a runner offline after
  * `STAT_MISSED_OFFLINE` beats without a `stat`, which ends every channel on it, and the read lists devices: slow for
@@ -162,7 +169,7 @@ export type SteadyStatOptions = {
  * A read that fails (a listing with no answer, see {@link readStat}) repeats them too.
  * No figures yet, or only ones older than `maxAgeMs`: the beat waits for the read, and a failed read rejects.
  */
-export function steadyStat(read: () => Promise<RelayStat>, o: SteadyStatOptions): () => Promise<RelayStat> {
+export function steadyStat(read: () => Promise<RelayStat>, o: SteadyStatOptions): () => Promise<StatReading> {
 	const waitMs = o.waitMs ?? STAT_READ_WAIT_MS;
 	const maxAgeMs = o.maxAgeMs ?? STAT_REPEAT_MAX_AGE_MS;
 	const schedule =
@@ -190,14 +197,14 @@ export function steadyStat(read: () => Promise<RelayStat>, o: SteadyStatOptions)
 		running ??= start();
 		const current = running;
 		const kept = last;
-		if (kept === undefined || o.now() - kept.at > maxAgeMs) return current;
-		return new Promise<RelayStat>((resolve) => {
+		if (kept === undefined || o.now() - kept.at > maxAgeMs) return current.then((stat) => ({ stat, fresh: true }));
+		return new Promise<StatReading>((resolve) => {
 			let answered = false;
 			const repeat = (why: string) => {
 				if (answered) return;
 				answered = true;
 				o.log?.(`stat: ${why}; sent the last figures again`);
-				resolve(kept.stat);
+				resolve({ stat: kept.stat, fresh: false });
 			};
 			const cancel = schedule(() => repeat(`the figures took over ${Math.round(waitMs / 1000)}s to read`), waitMs);
 			current.then(
@@ -205,7 +212,7 @@ export function steadyStat(read: () => Promise<RelayStat>, o: SteadyStatOptions)
 					cancel();
 					if (answered) return;
 					answered = true;
-					resolve(stat);
+					resolve({ stat, fresh: true });
 				},
 				(e: unknown) => {
 					cancel();

@@ -1,0 +1,5 @@
+{
+	"schemaVersion": 1,
+	"status": "relay-unavailable",
+	"message": "cannot reach the relay: the relay connection closed (1012)"
+}

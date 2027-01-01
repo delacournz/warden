@@ -224,7 +224,7 @@ export type AppFlagValues = {
 };
 
 export const HOST_OPTION_HELP =
-	"claim the devices on a warden host (warden host add), a runner of your organization, or auto; the command runs here";
+	"claim the devices on a warden host (warden host add), a runner of your organization, auto, or cloud (a Warden Mac); the command runs here";
 
 export const HOST_NO_SHUTDOWN_HELP =
 	"with --host: leave the devices running there after a success (default: shut down the ones warden created, kept under CI)";

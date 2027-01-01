@@ -147,8 +147,8 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 	const isHolder = (session: Session) => holds(ctx.env, session.leaseId, session.id);
 
 	/**
-	 * Only the holder stops the device's shared stream, and only while it is still the one running: after a newer
-	 * viewer took over, a stop would end that viewer's stream. An encoder of this process's own always stops.
+	 * Whether to ask for a stop: a helper's stream that ended by itself or was taken over goes with its client, closed
+	 * right after. An encoder of this process's own always stops.
 	 */
 	const mayStop = (session: Session) => session.parts.opened?.encoder === "own" || (!session.eof && isHolder(session));
 
@@ -205,7 +205,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 		if (idle) void remove(session);
 	};
 
-	/** The device ended the stream: a newer viewer, the lease's end (its helper went first), or something else took it. */
+	/** The device ended the stream: the lease's end (its helper went first), or the helper or encoder stopped. */
 	const onEof = async (session: Session): Promise<void> => {
 		session.eof = true;
 		const until = clock() + (deps.eofGraceMs ?? 1_000);
@@ -216,7 +216,7 @@ export function createEmbedSessions(ctx: CommandContext, deps: EmbedDeps = {}): 
 		}
 		finish(session, {
 			state: "failed",
-			message: "the device ended this stream: another viewer such as warden view took it, or its helper stopped",
+			message: "the device ended this stream: its helper or encoder stopped",
 		});
 	};
 

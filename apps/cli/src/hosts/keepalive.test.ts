@@ -64,8 +64,18 @@ describe("keepaliveTick", () => {
 		const { ctx, world } = await setup();
 		world.now += 31 * 60_000;
 		expect((await keepaliveTick(ctx, "mac", 0)).done).toBe(true);
-		expect(world.remotes.at(-1)).toEqual(["release", "R1", "--json"]);
+		expect(world.remotes.filter((r) => r[0] === "release")).toEqual([["release", "R1", "--json", "--shutdown"]]);
 		expect(hostLeases(ctx.db.listLeases())).toHaveLength(0);
+		expect(ctx.db.farReleasesDue(Number.MAX_SAFE_INTEGER)).toBe(0);
+	});
+
+	test("one it could not release there is dropped here and kept for a later pass", async () => {
+		const { ctx, world } = await setup();
+		world.now += 31 * 60_000;
+		world.down = true;
+		expect((await keepaliveTick(ctx, "mac", 0)).done).toBe(true);
+		expect(hostLeases(ctx.db.listLeases())).toHaveLength(0);
+		expect(ctx.db.farReleasesDue(Number.MAX_SAFE_INTEGER)).toBe(1);
 	});
 
 	test("three unreachable beats in a row lose the lease (unreachable); one success resets the count", async () => {
@@ -79,6 +89,8 @@ describe("keepaliveTick", () => {
 		for (let i = 0; i < 3; i++) failures = (await keepaliveTick(ctx, "mac", failures)).failures;
 		expect(hostLeases(ctx.db.listLeases())).toHaveLength(0);
 		expect(lost(ctx)).toEqual(["unreachable"]);
+		// the host may still hold it: a later pass releases it there
+		expect(ctx.db.takeFarReleases(world.now).due.map((d) => [d.resource.id, d.shutdown])).toEqual([["U1", true]]);
 	});
 
 	test("a lease the host no longer holds is lost (remote_gone)", async () => {

@@ -1,0 +1,93 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"oneOf": [
+		{
+			"type": "object",
+			"properties": {
+				"schemaVersion": {
+					"type": "number",
+					"const": 1
+				},
+				"status": {
+					"type": "string",
+					"const": "serving"
+				},
+				"alreadyEnrolled": {
+					"type": "boolean"
+				},
+				"hostId": {
+					"type": "string"
+				},
+				"organizationId": {
+					"type": "string"
+				},
+				"service": {
+					"type": "object",
+					"properties": {
+						"label": {
+							"type": "string"
+						},
+						"pid": {
+							"type": "number"
+						},
+						"environment": {
+							"type": "object",
+							"propertyNames": {
+								"type": "string"
+							},
+							"additionalProperties": {
+								"type": "string"
+							}
+						}
+					},
+					"required": [
+						"label",
+						"pid",
+						"environment"
+					],
+					"additionalProperties": false
+				}
+			},
+			"required": [
+				"schemaVersion",
+				"status",
+				"alreadyEnrolled",
+				"hostId",
+				"organizationId",
+				"service"
+			],
+			"additionalProperties": false
+		},
+		{
+			"type": "object",
+			"properties": {
+				"schemaVersion": {
+					"type": "number",
+					"const": 1
+				},
+				"status": {
+					"type": "string",
+					"enum": [
+						"code-refused",
+						"api-unavailable",
+						"relay-unavailable",
+						"relay-refused",
+						"service-failed",
+						"failed"
+					]
+				},
+				"message": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"schemaVersion",
+				"status",
+				"message"
+			],
+			"additionalProperties": false
+		}
+	],
+	"$id": "https://warden.co.nz/schemas/warden.host.bootstrap/1.json",
+	"title": "warden.host.bootstrap"
+}

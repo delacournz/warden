@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { CAPACITY_ADMISSION_ENABLED } from "../capacity-switch";
 import { fakeSimctl, wardenSim } from "../simctl.testing";
 import { type TestContext, testContext } from "../testing";
 import { capacityCommand } from "./capacity";
@@ -14,7 +15,6 @@ describe("warden capacity", () => {
 		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "on", WARDEN_CAPACITY_HEADROOM_GB: "8", WARDEN_CAPACITY_MAX: "4" };
 		expect(await capacityCommand.run(ctx)).toBe(0);
 		const out = JSON.parse(ctx.stdout.join("\n"));
-		expect(out.enforced).toBe(true);
 		expect(out.budget.maxUnits).toBe(4);
 		expect(out.slimCost).toEqual({ ios: { memMb: 1792, cpu: 1 } });
 		expect(out.cost).toEqual({ ios: { memMb: 4096, cpu: 1 }, android: { memMb: 4096, cpu: 2 } });
@@ -64,7 +64,21 @@ describe("warden capacity", () => {
 		expect(out.budget.memMb).toBeGreaterThan(0);
 	});
 
-	test("opted in: the text says limits are enforced", async () => {
+	test("WARDEN_CAPACITY=on while admission is switched off: still not enforced, and the text says it is ignored", async () => {
+		expect(CAPACITY_ADMISSION_ENABLED).toBe(false);
+		ctx = testContext([]);
+		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "on" };
+		expect(await capacityCommand.run(ctx)).toBe(0);
+		expect(ctx.stdout.join("\n")).toContain("limits not enforced");
+		expect(ctx.stdout.join("\n")).toContain("WARDEN_CAPACITY=on is ignored");
+		ctx.cleanup();
+		ctx = testContext(["--json"]);
+		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "on" };
+		expect(await capacityCommand.run(ctx)).toBe(0);
+		expect(JSON.parse(ctx.stdout.join("\n")).enforced).toBe(false);
+	});
+
+	test.skipIf(!CAPACITY_ADMISSION_ENABLED)("opted in: the text says limits are enforced", async () => {
 		ctx = testContext([]);
 		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "on" };
 		expect(await capacityCommand.run(ctx)).toBe(0);
@@ -153,15 +167,15 @@ describe("warden capacity: output pinned (the stat refactor keeps it byte-identi
 		c.db.setSlimmed("ios", "U2", 2);
 	}
 
-	test("--json, enforced with a unit cap", async () => {
+	test("--json, with a unit cap", async () => {
 		ctx = testContext(["--json"], { exec: sims() });
 		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "on", WARDEN_CAPACITY_HEADROOM_GB: "8", WARDEN_CAPACITY_MAX: "3" };
 		seedSlim(ctx);
 		expect(await capacityCommand.run(ctx)).toBe(0);
 		expect(ctx.stdout.join("\n")).toMatchInlineSnapshot(`
 		  "{
-		    "enforced": true,
-		    "enabled": true,
+		    "enforced": false,
+		    "enabled": false,
 		    "warm": {
 		      "enabled": false,
 		      "rows": []
@@ -237,7 +251,7 @@ describe("warden capacity: output pinned (the stat refactor keeps it byte-identi
 		expect(await capacityCommand.run(ctx)).toBe(0);
 		expect(ctx.stdout.join("\n")).toMatchInlineSnapshot(`
 		  "host      darwin · 64 GB · 20 perf + 4 eff cores
-		  budget    48 GB · 12.0 cpu units  (limits not enforced: claims boot at once; WARDEN_CAPACITY=on enforces them)
+		  budget    48 GB · 12.0 cpu units  (limits not enforced: claims boot at once; turned off in this version of warden, WARDEN_CAPACITY=on is ignored)
 		  usage     3.0 units · 9984 MB booted
 		  pressure  unknown
 

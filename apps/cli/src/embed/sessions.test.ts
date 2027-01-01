@@ -261,7 +261,7 @@ describe("embed sessions: endings", () => {
 		expect(await frames(sessions, sessionId, 0, 120)).toMatchObject({ state: "live" });
 	});
 
-	test("the reader closing while this is still the holder is failed (warden view took the stream), not stopped", async () => {
+	test("the reader closing while this is still the holder is failed (its helper stopped), not stopped", async () => {
 		const ctx = context();
 		const device = fakeDevice();
 		const sessions = sessionsOf(ctx, device.deps);
@@ -269,7 +269,7 @@ describe("embed sessions: endings", () => {
 		device.endReader();
 		expect(await ending(sessions, sessionId)).toMatchObject({
 			state: "failed",
-			message: expect.stringContaining("warden view"),
+			message: expect.stringContaining("its helper or encoder stopped"),
 		});
 		expect(device.count("stop")).toBe(0);
 	});

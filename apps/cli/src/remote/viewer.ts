@@ -3,7 +3,7 @@ import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/r
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
 import { warn } from "../output";
-import { launchViewer, releaseRequested, type ViewerEvent } from "../viewer/launch";
+import { closeChoice, launchViewer, type ViewerEvent } from "../viewer/launch";
 import type { ViewerScope } from "./api.types";
 import { heartbeatRemoteLeases, leasePin } from "./claim";
 import { authedApi } from "./session";
@@ -150,6 +150,6 @@ export async function openViewer(ctx: CommandContext, input: OpenViewerInput): A
 		events: launched.events,
 		pid: launched.pid,
 		detached: false,
-		release: releaseRequested(launched.events),
+		release: closeChoice(launched.events) === "shutdown",
 	});
 }

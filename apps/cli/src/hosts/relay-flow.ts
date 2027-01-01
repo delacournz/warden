@@ -3,11 +3,20 @@
  * and the sender waits; a sender also keeps its own unsent bytes low, so little is in flight when that frame arrives.
  */
 
-/** a sender waits while its own socket has more than this unsent: one frame is at most this big */
-export const SEND_BACKLOG_MAX_BYTES = 1024 * 1024;
+/**
+ * The most a socket is ever given to write at once: a data frame is at most this big, and waits while it and what the
+ * socket still has unsent would be more. macOS takes a `send()` in 64 KiB pieces, and one that runs out of network
+ * memory after the first piece fails with `ENOBUFS` as if it had taken nothing. Bun then sends the whole of it again,
+ * and the bytes that went twice break the WebSocket's framing (1002). A write this small is one piece, unless only part
+ * of it fits and room for the rest comes free during the call: that can still fail so, but seldom. Under 64 KiB because
+ * the WebSocket header, TLS and a TLS record left over from the last write are added to it.
+ */
+export const SEND_MAX_BYTES = 40 * 1024;
 
 /** neither the relay's release nor Bun's client socket has a callback to wait on */
 const POLL_MS = 10;
+/** the socket's own backlog is at most one write, which goes quickly: a slower look would leave the line idle */
+const DRAIN_POLL_MS = 1;
 
 export type Sleep = (ms: number) => Promise<unknown>;
 
@@ -20,12 +29,17 @@ export type SendState = {
 	backlog: () => number;
 };
 
-/** whether a data frame must wait now */
-export function isBlocked(state: SendState): boolean {
-	return state.alive() && (state.held() || state.backlog() > SEND_BACKLOG_MAX_BYTES);
+/** whether `bytes` more must wait for what a socket has `unsent`; a socket with nothing unsent takes any frame */
+export function overOneWrite(unsent: number, bytes: number): boolean {
+	return unsent > 0 && unsent + bytes > SEND_MAX_BYTES;
 }
 
-/** a sender whose source never waits takes a turn after this much: one full frame */
+/** whether a data frame of `bytes` must wait now */
+export function isBlocked(state: SendState, bytes = SEND_MAX_BYTES): boolean {
+	return state.alive() && (state.held() || overOneWrite(state.backlog(), bytes));
+}
+
+/** a sender whose source never waits takes a turn after this much */
 const TURN_EVERY_BYTES = 1024 * 1024;
 
 /**
@@ -53,8 +67,18 @@ export function pacer(turn: () => Promise<void> = takeTurn): Pace {
 	};
 }
 
-/** Wait until a data frame may be sent; false = never (the socket or channel ended). */
-export async function clearToSend(state: SendState, sleep: Sleep): Promise<boolean> {
-	while (isBlocked(state)) await sleep(POLL_MS);
-	return state.alive();
+/**
+ * Send `frame` once it may go; false = never (the socket or channel ended). The last look and the send are one step:
+ * the channels of a runner share its socket, and those let go together would else each add a frame to it.
+ */
+export async function sendWhenClear(
+	state: SendState,
+	frame: Uint8Array,
+	send: (frame: Uint8Array) => void,
+	sleep: Sleep
+): Promise<boolean> {
+	while (isBlocked(state, frame.byteLength)) await sleep(state.held() ? POLL_MS : DRAIN_POLL_MS);
+	if (!state.alive()) return false;
+	send(frame);
+	return true;
 }

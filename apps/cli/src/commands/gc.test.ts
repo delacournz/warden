@@ -165,6 +165,12 @@ describe("warden gc", () => {
 		expect(shutdowns.sort()).toEqual(["U1", "U3"]);
 	});
 
+	test("--no-boot shuts down idle devices like a full pass", async () => {
+		const c = setup(["--json", "--no-boot"], []);
+		expect(await gcCommand.run(c)).toBe(0);
+		expect(JSON.parse(c.stdout.join("\n")).shutdown.map((d: { id: string }) => d.id)).toEqual(["U1"]);
+	});
+
 	test("bad --idle / unknown option → exit 1", async () => {
 		const c = setup(["--idle", "soon"], []);
 		expect(await gcCommand.run(c)).toBe(1);
@@ -708,6 +714,21 @@ describe("warden gc: warm pool", () => {
 		expect(labelsDuringBoot).toContain("warm-boot");
 		expect(c.db.listLeases().some((l) => l.label === "warm-boot")).toBe(false);
 		expect(c.db.getMeta("warm_set")).toContain("ios:U4");
+	});
+
+	test("--no-boot: idle devices go down, nothing is warm-booted, and the warm set is kept", async () => {
+		const calls: string[][] = [];
+		const c = setup(["--json", "--no-boot"], calls);
+		c.env.WARDEN_WARM = "1";
+		slimAll(c);
+		grant(c, "l4", 4);
+		grant(c, "l5", 4);
+		grant(c, "l6", 4);
+		grant(c, "l7", 4);
+		expect(await gcCommand.run(c)).toBe(0);
+		expect(JSON.parse(c.stdout.join("\n")).warmed).toEqual([]);
+		expect(bootCalls(calls)).toEqual([]);
+		expect(c.db.getMeta("warm_set")).toBeDefined();
 	});
 
 	test("the idle reaper spares the warm set", async () => {

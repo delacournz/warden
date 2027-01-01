@@ -48,7 +48,7 @@ function fail(ctx: CommandContext, message: string): number {
 /** Which check refuses `leaseId` for this caller and port, if any. */
 function refusal(ctx: CommandContext, leaseId: string, port: number): string | undefined {
 	const lease = ctx.store().getLease(leaseId);
-	if (lease === undefined) return `no lease ${leaseId} on this host`;
+	if (lease === undefined || lease.endedByReboot) return `no lease ${leaseId} on this host`;
 	if (!sameOwner(lease.owner, resolveOwner(ctx))) return `${leaseId} is not your port lease`;
 	if (lease.resource.kind !== "port" || lease.resource.port !== port) return `${leaseId} does not hold port ${port}`;
 	return undefined;

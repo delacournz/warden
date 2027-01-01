@@ -4,9 +4,15 @@ description: How warden sizes the host, queues boots by priority and frees idle 
 icon: Gauge
 ---
 
-By default warden puts no limit on how many sims and emulators boot: a claim boots what it asks for, even on a host with little RAM or CPU, and nothing queues on host specs. Set `WARDEN_CAPACITY=on` to opt in to capacity limits: warden then decides how many may run at once from the host's RAM and CPU, and a claim that needs a new boot while the host is full joins a priority queue and boots when a slot frees. Everything below describes that opt-in mode. `warden capacity` and `warden queue` always print the numbers and say whether limits are enforced.
+<Callout type="warn">
+Capacity limits are turned off in this version of warden, for every claim: local, over ssh and on an organization runner. `WARDEN_CAPACITY=on` is ignored. They stay off until the capacity model is fixed and improved.
+</Callout>
 
-A `--max` you pass (or set in config) caps a profile's pool in both modes. Without it the pool is uncapped by default; with limits on it defaults to cores / 4 and grows to what the budget has room for.
+warden puts no limit on how many sims and emulators boot: a claim boots what it asks for, even on a host with little RAM or CPU, and nothing queues on host specs. A runner's own [device cap and other limits](/docs/sims/hosts#limits-the-owner-sets) still apply. `warden capacity` and `warden queue` keep printing the numbers and say that limits are not enforced.
+
+The rest of this page describes how the limits work when they are on: warden decides how many devices may run at once from the host's RAM and CPU, and a claim that needs a new boot while the host is full joins a priority queue and boots when a slot frees.
+
+A `--max` you pass (or set in config) caps a profile's pool whether limits are on or off. Without it the pool is uncapped; with limits on it defaults to cores / 4 and grows to what the budget has room for.
 
 ## Cost model
 
@@ -77,8 +83,8 @@ warden queue [--json]      # waiting claims: position, effective priority, age, 
 | `--priority <interactive\|high\|normal\|low\|N>` | priority of this claim; `WARDEN_PRIORITY` sets it for the shell |
 | `--wait <duration>` | queue timeout, default `30m` |
 | `--no-wait` | fail fast instead of queueing |
-| `WARDEN_CAPACITY=on` | enforce the capacity budget and boot queue (default: off, `1` / `true` / `yes` also work) |
+| `WARDEN_CAPACITY=on` | ignored in this version; enforces the capacity budget and boot queue when limits are available (`1` / `true` / `yes` also work) |
 | `WARDEN_CAPACITY_MAX=<n>` | hard cap on weighted cpu units |
 | `WARDEN_CAPACITY_HEADROOM_GB=<n>` | RAM held back instead of `max(8 GB, 25%)` (`0` in CI) |
 
-`--max` caps how many devices of one profile warden creates; with limits on it does not raise the capacity budget, so passing it never jumps the queue. `WARDEN_CAPACITY_MAX`, `WARDEN_CAPACITY_HEADROOM_GB` and `--wait` / `--priority` only matter with `WARDEN_CAPACITY=on`.
+`--max` caps how many devices of one profile warden creates; with limits on it does not raise the capacity budget, so passing it never jumps the queue. `WARDEN_CAPACITY_MAX`, `WARDEN_CAPACITY_HEADROOM_GB` and `--priority` only matter with limits on. `--wait` also covers waiting for a leased-out device or a runner's cap.
