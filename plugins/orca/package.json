@@ -1,0 +1,24 @@
+{
+	"name": "@delacour/warden-orca-plugin",
+	"version": "0.1.0",
+	"description": "Orca plugin: this workspace's leased devices, started and opened in Orca's Mobile Emulator tab",
+	"type": "module",
+	"private": true,
+	"scripts": {
+		"build": "bun scripts/build.ts",
+		"fmt": "biome format --write .",
+		"lint": "biome lint --write .",
+		"check": "biome check .",
+		"typecheck": "tsc --noEmit",
+		"test": "bun test"
+	},
+	"dependencies": {
+		"@delacour/warden-types": "workspace:*",
+		"zod": "^4.4.3"
+	},
+	"devDependencies": {
+		"@delacour/warden-tsconfig": "workspace:*",
+		"happy-dom": "^21.0.4",
+		"typescript": "^5.9.3"
+	}
+}
