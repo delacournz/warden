@@ -11,6 +11,7 @@ import {
 	PROVE_MS,
 	TICK_MS,
 } from "./auto-update";
+import { createGoldenBuilder } from "./golden-builder";
 import type { RelayPolicy, UpdateStateFrame } from "./relay-protocol";
 import { NO_RECORD, type UpdateRecord } from "./update-record";
 
@@ -35,6 +36,7 @@ function rig(o: { record?: Partial<UpdateRecord>; install?: SelfInstall; current
 		duringApply: (): void | Promise<void> => {},
 		anyone: false,
 		members: false,
+		building: () => false,
 		commands: { claims: 0, others: 0 },
 		off: false,
 		record: { ...NO_RECORD, ...o.record } as UpdateRecord,
@@ -67,7 +69,7 @@ function rig(o: { record?: Partial<UpdateRecord>; install?: SelfInstall; current
 			await world.duringApply();
 			return world.applyAnswer;
 		},
-		inUse: (who) => (who === "anyone" ? world.anyone || world.members : world.members),
+		inUse: (who) => world.building() || world.members || (who === "anyone" && world.anyone),
 		offHere: () => world.off,
 		read: () => world.record,
 		save: (record) => {
@@ -279,6 +281,88 @@ describe("Update now", () => {
 		await r.settle();
 		expect(r.world.sent.at(-1)).toMatchObject({ state: "failed", reason: "registry-unreachable" });
 		expect(r.world.record.asked).toBe(false);
+	});
+});
+
+describe("a queue of golden builds", () => {
+	const PROFILES = ["iphone-17", "iphone-air", "ipad-pro"];
+
+	/** The updater and the builder, each asking the other as the uplink wires them, with every model queued. */
+	async function queued(auto: boolean) {
+		const r = rig();
+		const started: string[] = [];
+		const ends: Array<() => void> = [];
+		const naps: Array<() => void> = [];
+		const builder = createGoldenBuilder({
+			inventory: async () =>
+				ok({ models: PROFILES.map((profile) => ({ profile, name: "iPhone 17", os: "26.5" })), created: [] }),
+			build: (profile) => {
+				started.push(profile);
+				return new Promise((resolve) => ends.push(() => resolve(ok(undefined))));
+			},
+			abandon: async () => {},
+			paused: r.updater.draining,
+			sleep: () => new Promise((resolve) => naps.push(resolve)),
+			log: () => {},
+		});
+		r.world.building = builder.busy;
+		await r.up(auto);
+		for (const profile of PROFILES) builder.build(profile);
+		await r.settle();
+		const finish = async () => {
+			ends.shift()?.();
+			await r.settle();
+		};
+		const wake = async () => {
+			naps.shift()?.();
+			await r.settle();
+		};
+		return { ...r, started, finish, wake };
+	}
+
+	test("Update now waits for the build going on, not for the ones behind it", async () => {
+		const r = await queued(true);
+		r.updater.updateNow();
+		await r.settle();
+		expect(r.held()).toBe(true);
+		expect(r.world.applied).toEqual([]);
+		await r.finish();
+		await r.pass(FIRST_CHECK_MS);
+		expect(r.world.applied).toEqual(["1.1.0"]);
+		expect(r.started).toEqual(["iphone-17"]);
+	});
+
+	test("so does an update that has waited a day", async () => {
+		const r = await queued(true);
+		await r.pass(HOLD_AFTER_MS + HOUR);
+		expect(r.held()).toBe(true);
+		await r.finish();
+		await r.pass(TICK_MS);
+		expect(r.world.applied).toEqual(["1.1.0"]);
+		expect(r.started).toEqual(["iphone-17"]);
+	});
+
+	test("goes on while an update holds no claims: one that only waits, or is turned off", async () => {
+		for (const auto of [true, false]) {
+			const r = await queued(auto);
+			await r.pass(HOUR);
+			expect(r.world.sent.at(-1)).toMatchObject({ state: "waiting" });
+			await r.finish();
+			expect(r.started).toEqual(["iphone-17", "iphone-air"]);
+		}
+	});
+
+	test("goes on after an update that failed", async () => {
+		const r = await queued(true);
+		r.world.applyAnswer = { success: false, error: { reason: "preflight", message: "x" } };
+		r.updater.updateNow();
+		await r.settle();
+		await r.finish();
+		await r.pass(FIRST_CHECK_MS);
+		expect(r.world.applied).toHaveLength(1);
+		expect(r.held()).toBe(false);
+		await r.wake();
+		expect(r.started).toEqual(["iphone-17", "iphone-air"]);
 	});
 });
 

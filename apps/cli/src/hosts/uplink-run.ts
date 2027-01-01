@@ -187,7 +187,7 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	if (port === undefined) {
 		say(ctx, `${DIRECT_PORT_ENV} is not a port from 1024 to 65535: using ${DIRECT_PORT}`);
 	}
-	goldens = uplinkGoldens(ctx, updater.installing);
+	goldens = uplinkGoldens(ctx, updater.draining);
 	const options: UplinkOptions = {
 		...target.data,
 		env,
