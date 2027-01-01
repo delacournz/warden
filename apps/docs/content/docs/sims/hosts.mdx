@@ -436,7 +436,7 @@ Ctrl-C doesn't ask, and neither does the screenshot page. It stops viewing and r
 
 If no direct path connects within 5 seconds (15 seconds on a viewer's first launch after its download), there is no viewer for your OS, or the host is a Linux or Windows machine, `warden view` says why and opens the screenshot page instead: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
 
-If warden's relay drops a live view, for example while it restarts, `warden view` keeps the lease, waits about 35 seconds for the runner to come back and opens the stream again in a new window. If the runner stays away, you get the screenshot page.
+If warden's relay drops a live view, for example while it restarts, `warden view` keeps the lease, waits about 35 seconds (up to two minutes if the network gives no answer at all) for the runner to come back and opens the stream again in a new window. If the runner stays away, you get the screenshot page.
 
 ### Run a suite on a host
 

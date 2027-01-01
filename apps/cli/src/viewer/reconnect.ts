@@ -3,7 +3,7 @@ import type { CommandContext } from "../context";
 import { passesByWaiting } from "../hosts/remote";
 
 /**
- * The waits before each probe of a runner that dropped a live view, about 35 s in all: a relay deploy drops every
+ * The waits before each probe of a runner that dropped a live view, about 35 s in all, plus up to 10 s for each probe that hangs: a relay deploy drops every
  * runner, and one redials within a few seconds of the relay being back.
  */
 export const RECONNECT_DELAYS_MS: readonly number[] = [2_000, 3_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000];
