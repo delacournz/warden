@@ -67,7 +67,7 @@ const AGENTS: readonly { name: string; mark: string; hook: boolean }[] = [
 
 /**
  * Illustrative: five agents on one Mac, each row what warden leases to it. Three worktrees share a
- * native fingerprint, so one cached build serves them; the fifth claim waits for a boot slot.
+ * native fingerprint, so one cached build serves them; the fifth claim waits for a free device.
  */
 const BOARD: readonly {
 	agent: string;
@@ -109,7 +109,14 @@ const BOARD: readonly {
 		build: "3f9a1c · installed",
 		state: "leased",
 	},
-	{ agent: "Gemini CLI", worktree: "feature/search", device: "next boot slot", port: "—", build: "—", state: "queued" },
+	{
+		agent: "Gemini CLI",
+		worktree: "feature/search",
+		device: "next free device",
+		port: "—",
+		build: "—",
+		state: "queued",
+	},
 ];
 
 /** Measured on Salient's 37 offline specs, iPhone 17 simulators, Oct 2026: job phase after the serve step is ready. */

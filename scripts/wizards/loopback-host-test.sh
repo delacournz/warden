@@ -300,7 +300,7 @@ run "host doctor (reachable, key, version, leases)" lw host doctor "$HOST_NAME"
 if [[ "${SKIPPED[*]:-}" == *"host doctor (reachable, key, version, leases): failed"* ]]; then
   note "HOST_UNREACHABLE: is the second terminal still running? HOST_AUTH: wrong key pasted."
 fi
-note "A 'warn leases' line = stale rows in the host's own ~/.warden, not the link (warden doctor --leases --fix)."
+note "A '! leases' line = stale rows in the host's own ~/.warden, not the link (warden doctor --leases --fix)."
 pause
 
 # ── 5 ─────────────────────────────────────────────────────────────────────

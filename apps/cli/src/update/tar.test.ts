@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { gunzipSync } from "node:zlib";
 import { checkPlainTarball, extractFile } from "./tar";
 import { makeTgz, paxPath } from "./tar.testing";
 
@@ -188,6 +189,63 @@ describe("checkPlainTarball", () => {
 		expect(fail(makeTgz([{ name: "file", content: "x", sizeField: long }]))).toBe(
 			"tarball entry file is longer than the archive"
 		);
+	});
+
+	describe("what another tar would read differently is refused", () => {
+		const evil = { name: "App.app/evil", content: "", type: "2" as const, link: "/etc" };
+		const hidden = gunzipSync(makeTgz([evil], { end: false }));
+
+		test("a file whose name ends in a slash: a tar that takes it for a directory reads its data as headers", () => {
+			const tgz = makeTgz([
+				{ name: "App.app/", content: "", type: "5" },
+				{ name: "App.app/d/", content: hidden },
+			]);
+			expect(fail(tgz)).toBe("tarball entry App.app/d/ is a file whose name ends in a slash");
+			const pax = makeTgz([
+				{ name: "PaxHeader", content: paxPath("App.app/d/"), type: "x" },
+				{ name: "x", content: hidden },
+			]);
+			expect(fail(pax)).toBe("tarball entry App.app/d/ is a file whose name ends in a slash");
+		});
+
+		test("a directory or a link that carries data", () => {
+			expect(fail(makeTgz([{ name: "App.app/d/", content: hidden, type: "5" }]))).toBe(
+				"tarball entry App.app/d/ is a directory that carries data"
+			);
+			expect(fail(makeTgz([{ name: "App.app/l", content: hidden, type: "2", link: "x" }]))).toBe(
+				"tarball entry App.app/l is a link that carries data"
+			);
+		});
+
+		test("a pax global header that sets anything for the entries after it", () => {
+			const tgz = makeTgz([
+				{ name: "pax_global_header", content: paxPath("../evil"), type: "g" },
+				{ name: "innocent", content: "x" },
+			]);
+			expect(fail(tgz)).toBe("tarball entry pax_global_header is a pax global header that sets path");
+		});
+
+		test("a magic that is neither ustar nor GNU, whose prefix tars disagree on", () => {
+			const tgz = makeTgz([{ name: "evil", content: "x", magic: "ustarX", prefix: "../.." }]);
+			expect(fail(tgz)).toBe("tarball entry evil has a magic that is neither ustar nor GNU tar");
+		});
+
+		test("a ustar prefix is part of the name; a GNU header's prefix bytes are not", () => {
+			expect(fail(makeTgz([{ name: "evil", content: "x", prefix: "../.." }]))).toBe(
+				"tarball entry ../../evil is outside the archive root"
+			);
+			expect(checkPlainTarball(makeTgz([{ name: "ok", content: "x", magic: "ustar  \0", prefix: ".." }])).success).toBe(
+				true
+			);
+		});
+
+		test("an entry below a link in another case or Unicode form (one name on a case-insensitive volume)", () => {
+			const tgz = makeTgz([
+				{ name: "a/Link\u00e9", content: "", type: "2", link: "." },
+				{ name: "A/linke\u0301/file", content: "x" },
+			]);
+			expect(fail(tgz)).toContain("is below the link a/Link\u00e9");
+		});
 	});
 
 	test("not gzip → error", () => {

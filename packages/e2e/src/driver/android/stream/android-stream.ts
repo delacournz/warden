@@ -133,7 +133,8 @@ type Running =
  * `stream.*` for one Android device, the same ops and replies as the iOS helper, so the stream publisher drives both
  * alike. The emulator's gRPC frames (hardware VideoToolbox encode on the Mac) when the device has the bridge and
  * `startGrpc` is wired, else `screenrecord` at half size (the guest's own encoder), re-framed onto the same socket.
- * A new `start` replaces a running stream. `start` and `stop` run one at a time (the remote server runs `stream.*`
+ * A new `start` replaces this service's running stream; another process's service on the same device keeps its own
+ * (each default socket is named by pid). `start` and `stop` run one at a time (the remote server runs `stream.*`
  * beside the driver chain): two starts never both spawn an encoder, and a `stop` sent mid-start ends that stream.
  */
 export function androidStreamService(deps: AndroidStreamDeps) {
@@ -215,7 +216,10 @@ export function androidStreamService(deps: AndroidStreamDeps) {
 		const path =
 			params.data.path ??
 			deps.defaultSocketPath ??
-			join((deps.socketScope?.tmp ?? privateTmpDir)(), `wand-${deps.serial.replace(/[^\w.-]/g, "_")}.sock`);
+			join(
+				(deps.socketScope?.tmp ?? privateTmpDir)(),
+				`wand-${deps.serial.replace(/[^\w.-]/g, "_")}-${process.pid}.sock`
+			);
 		const socketDir = ensureSocketDir(path, deps.socketScope);
 		if (!socketDir.success) return fail(driverError("E_IO", `${deps.serial}: ${socketDir.error}`));
 		const endpoint = params.data.source === "screenrecord" ? undefined : deps.grpcEndpoint();

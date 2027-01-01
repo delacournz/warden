@@ -69,6 +69,14 @@ describe("say", () => {
 		expect(err).toEqual(["warden ls  2 leases", "warden gc", "✗ warden claim: nope", "! careful", "✓ done", "· fyi"]);
 	});
 
+	test("a message is printed without control characters; its lines and colours stay", () => {
+		const { err } = lines(false, (ctx) => {
+			reportError(ctx, "host run", "mac: failed\u001b]52;c;aGVsbG8=\u0007\u009b2J\u202e\nsee \u001b[1mhosts\u001b[22m");
+			note(ctx, "title\u001b]0;t\u0007 gone");
+		});
+		expect(err).toEqual(["warden host run: mac: failed2J\nsee \u001b[1mhosts\u001b[22m", "title gone"]);
+	});
+
 	test("plural", () => {
 		expect(plural(1, "lease")).toBe("1 lease");
 		expect(plural(0, "lease")).toBe("0 leases");

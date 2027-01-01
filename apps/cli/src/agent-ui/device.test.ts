@@ -4,7 +4,10 @@ import { recordCondition } from "@delacour/warden-core/conditions/conditions";
 import type { Exec } from "@delacour/warden-core/exec";
 import { PHONE_PROBE_SCRIPT } from "@delacour/warden-core/providers/android";
 import { ADB_DEVICES_STATES, EMULATOR_PROPS, PHONE_PROPS } from "@delacour/warden-core/providers/android.fixtures";
+import { Store } from "@delacour/warden-core/store";
 import type { HostDeviceResource, Owner, RemoteDeviceResource } from "@delacour/warden-core/types";
+import { pickDevice } from "../commands/app";
+import { leaseAliveBeat } from "../hosts/view-run";
 import { OWNER_ENV } from "../simctl.testing";
 import { fakeExec, type TestContext, testContext } from "../testing";
 import { claimError, resolveUiDevice } from "./device";
@@ -45,6 +48,47 @@ describe("resolveUiDevice platform from the id", () => {
 		const result = await resolveUiDevice(c, { serial: "R5CT" });
 		expect(result.success && result.data.lease.id).toBe(lease.id);
 		expect(result.success && result.data.platform).toBe("android");
+	});
+});
+
+describe("a lease from before the machine restarted is not a held device", () => {
+	const owner: Owner = { kind: "agent", sessionId: "me", cwd: "/" };
+	const device = (id: string) => ({
+		resource: { kind: "device", platform: "ios", id, name: id } as const,
+		owner,
+		ttlMs: 60_000,
+	});
+
+	function withOld(): TestContext {
+		const c = setup();
+		new Store(c.db.db, () => "bootsession:before").insertLease(device("OLD"), c.now());
+		return c;
+	}
+
+	test("warden ui: nothing leased, or the one leased since", async () => {
+		const c = withOld();
+		const none = await resolveUiDevice(c, {});
+		expect(!none.success && none.error.code).toBe("no_device_leased");
+		const lease = c.db.insertLease(device("0A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D"), c.now());
+		const found = await resolveUiDevice(c, {});
+		expect(found.success && found.data.lease.id).toBe(lease.id);
+	});
+
+	test("warden app: not picked, and refused by id", () => {
+		const c = withOld();
+		const flags = { noInstall: false };
+		const none = pickDevice(c, owner, "ios", flags);
+		expect(none.success ? "" : none.error).toContain("you hold no ios device lease");
+		const id = c.db.listLeases()[0]?.id ?? "";
+		const byId = pickDevice(c, owner, "ios", { ...flags, lease: id });
+		expect(byId.success ? "" : byId.error).toBe(`lease ${id} ended when this machine restarted: claim again`);
+	});
+
+	test("warden view: ends", () => {
+		const c = withOld();
+		const lease = c.db.listLeases()[0];
+		if (lease?.resource.kind !== "device") throw new Error("no lease");
+		expect(leaseAliveBeat(c, { ...lease, resource: lease.resource })).toBe(false);
 	});
 });
 

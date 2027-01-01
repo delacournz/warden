@@ -86,7 +86,7 @@ describe("another owner, as a remote caller sees it", () => {
 		c.db.insertLease({ resource: { kind: "port", port: 9400 }, owner: bob, ttlMs: 60_000 }, c.now());
 		c.db.insertLease({ resource: { kind: "port", port: 9400 + 1 }, owner: agent, ttlMs: 60_000 }, c.now());
 		expect(await portCommand.run(c)).toBe(1);
-		expect(c.stderr.join("\n")).toContain(`other ${ownerTag(bob)}`);
+		expect(c.stderr.join("\n")).toContain(`other ${ownerTag(bob, c.db.ownerTagSalt())}`);
 		expectNoRaw(c);
 		const ls = served(["ls", "--json"]);
 		ls.db.insertLease({ resource: { kind: "port", port: 9402 }, owner: agent, ttlMs: 60_000 }, ls.now());
@@ -113,7 +113,7 @@ describe("another owner, as a remote caller sees it", () => {
 		entry("q_alice", alice);
 		expect(await queueCommand.run(c)).toBe(0);
 		const text = c.stdout.join("\n");
-		expect(text).toContain(`other ${ownerTag(bob)}`);
+		expect(text).toContain(`other ${ownerTag(bob, c.db.ownerTagSalt())}`);
 		expect(text).toContain("user-alice-1");
 		expectNoRaw(c);
 	});
@@ -141,7 +141,7 @@ describe("another owner, as a remote caller sees it", () => {
 		const remote = served(["--leases", "--json"]);
 		seed(remote);
 		await doctor().run(remote);
-		expect(remote.stdout.join("\n")).toContain(`other ${ownerTag(bob)}`);
+		expect(remote.stdout.join("\n")).toContain(`other ${ownerTag(bob, remote.db.ownerTagSalt())}`);
 		expectNoRaw(remote);
 		const local = testContext(["--leases", "--json"]);
 		ctxs.push(local);

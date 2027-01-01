@@ -110,9 +110,14 @@ export function parseViewerEvent(line: string): ViewerEvent | undefined {
 	return undefined;
 }
 
-/** The user chose Shut down when closing the window. */
-export function releaseRequested(events: readonly ViewerEvent[]): boolean {
-	return events.some((e) => e.event === "close" && e.release);
+/** The close prompt's answer: `shutdown` = stop the device and end the lease, `keep` = leave both. */
+export type CloseChoice = "shutdown" | "keep";
+
+/** What the user answered when closing the window; undefined when it closed without the prompt. */
+export function closeChoice(events: readonly ViewerEvent[]): CloseChoice | undefined {
+	const close = events.find((e) => e.event === "close");
+	if (close?.event !== "close") return undefined;
+	return close.release ? "shutdown" : "keep";
 }
 
 export type LaunchViewerInput = {

@@ -6,7 +6,7 @@ import { activeConditions, recordCondition } from "@delacour/warden-core/conditi
 import { injectStatePath } from "@delacour/warden-core/conditions/inject-state";
 import { DEFAULT_TTL_MS } from "@delacour/warden-core/config.defaults";
 import { handlePath, writeHandleFile } from "@delacour/warden-core/netproxy/handle-file";
-import { openStore, ownerTag, type Store } from "@delacour/warden-core/store";
+import { openStore, ownerTag, Store } from "@delacour/warden-core/store";
 import type { DeviceResource, Owner } from "@delacour/warden-core/types";
 import { blockMessage, busyMessage, ensureCallerLease, releaseDevices } from "./device-lease";
 
@@ -22,7 +22,7 @@ let alive: boolean;
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "warden-devlease-"));
-	store = openStore(join(dir, "warden.db"));
+	store = new Store(openStore(join(dir, "warden.db")).db, () => "bootsession:now");
 	now = 1_000_000;
 	alive = false;
 });
@@ -58,7 +58,7 @@ describe("ensureCallerLease", () => {
 		const res = ensureCallerLease(store, alice, "ios", UDID, opts(true));
 		expect(!res.success && res.error.code).toBe("device_foreign");
 		const message = res.success ? "" : res.error.message;
-		expect(message).toContain(`other ${ownerTag(other)}`);
+		expect(message).toContain(`other ${ownerTag(other, store.ownerTagSalt())}`);
 		for (const raw of ["agent other", "r/wt"]) expect(message).not.toContain(raw);
 	});
 
@@ -82,6 +82,22 @@ describe("ensureCallerLease", () => {
 		const res = ensureCallerLease(store, me, "ios", UDID, opts(true));
 		expect(res.success && res.data.action).toBe("reclaimed");
 		expect(store.findLeaseByResource(resource)?.owner).toEqual(me);
+	});
+
+	test("own lease from before a reboot is not held any more: refused without claim, a new lease with it", () => {
+		const old = new Store(store.db, () => "bootsession:before").insertLease(
+			{ resource, owner: me, ttlMs: DEFAULT_TTL_MS, bootedByOwner: true },
+			now
+		);
+		const denied = ensureCallerLease(store, me, "ios", UDID, opts(false));
+		expect(!denied.success && denied.error).toEqual({
+			code: "device_not_leased",
+			message: `your lease on device ${UDID} ended when this machine restarted`,
+		});
+		const res = ensureCallerLease(store, me, "ios", UDID, opts(true));
+		expect(res.success && res.data.action).toBe("reclaimed");
+		expect(res.success && res.data.lease.id).not.toBe(old.id);
+		expect(store.findLeaseByResource(resource)?.bootedByOwner).toBeUndefined();
 	});
 
 	describe("the Keychain ACL shim a previous holder left on", () => {
@@ -138,8 +154,8 @@ describe("ensureCallerLease", () => {
 			now += 5000;
 			alive = true;
 			const res = ensureCallerLease(store, me, "ios", UDID, { ...opts(true), exclusive: true });
-			expect(res).toEqual({ success: false, error: { code: "device_busy", message: busyMessage(lease) } });
-			expect(busyMessage(lease)).toBe(
+			expect(res).toEqual({ success: false, error: { code: "device_busy", message: busyMessage(lease, store) } });
+			expect(busyMessage(lease, store)).toBe(
 				`device sim (${UDID}) is in use by agent me (pid 4242, warden e2e); re-run with --force to drive it anyway`
 			);
 			expect(store.getLease(lease.id)?.heartbeatAt).toBe(lease.heartbeatAt);
@@ -207,7 +223,7 @@ describe("ensureCallerLease", () => {
 
 		test("no label: the message leaves it out", () => {
 			const lease = store.insertLease({ resource, owner: me, ttlMs: DEFAULT_TTL_MS, pid: 4242 }, now);
-			expect(busyMessage(lease)).toContain("(pid 4242);");
+			expect(busyMessage(lease, store)).toContain("(pid 4242);");
 		});
 	});
 
@@ -260,7 +276,7 @@ describe("ensureCallerLease", () => {
 			const res = ensureCallerLease(store, remote, "ios", UDID, { ...opts(false), borrow: true });
 			expect(!res.success && res.error).toEqual({
 				code: "device_foreign",
-				message: blockMessage(UDID, "ios", shell, { kind: "remote", caller: remote }),
+				message: blockMessage(UDID, "ios", shell, { kind: "remote", caller: remote, salts: store }),
 			});
 			expect(store.listLeases()).toHaveLength(1);
 		});

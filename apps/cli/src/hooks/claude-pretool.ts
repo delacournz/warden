@@ -1,6 +1,6 @@
 import type { PidAlive } from "@delacour/warden-core/liveness";
 import type { Store } from "@delacour/warden-core/store";
-import type { AgentOwner, Lease, Owner, Platform } from "@delacour/warden-core/types";
+import { type AgentOwner, isElsewhere, type Lease, type Owner, type Platform } from "@delacour/warden-core/types";
 import { releaseDevices } from "../device-lease";
 import { errorMessage, isRecord, stringField } from "./json";
 
@@ -18,6 +18,8 @@ export type HookDeps = {
 	 * SessionEnd hooks are time-capped (Codex: ~3 s) and a sim shutdown can take longer.
 	 */
 	endInBackground: (sessionId: string) => boolean;
+	/** start a detached sender for the releases owed to other machines (best effort, never waited for) */
+	sendOwed: () => void;
 	/** stop a released device's `warden ui` helper (best effort; absent = nothing to stop) */
 	stopHelper?: (udid: string) => Promise<void>;
 };
@@ -47,7 +49,8 @@ function startWorker(deps: HookDeps, sessionId: string): boolean {
  * `warden e2e` / `batch` / `run` / `dev` the agent started in a background shell does.
  */
 function heldByLiveProcess(lease: Lease, now: number, pidAlive: PidAlive): boolean {
-	return lease.pid !== undefined && now - lease.heartbeatAt <= lease.ttlMs && pidAlive(lease.pid);
+	if (lease.endedByReboot || lease.pidFromEarlierBoot || lease.pid === undefined) return false;
+	return now - lease.heartbeatAt <= lease.ttlMs && pidAlive(lease.pid);
 }
 
 /** The session's leases to release now, and (on `/clear`) the ones a live process keeps. */
@@ -56,6 +59,16 @@ function splitHeld(owned: Lease[], keepRunning: boolean, deps: HookDeps): { leas
 	const now = deps.now();
 	const kept = owned.filter((l) => heldByLiveProcess(l, now, deps.pidAlive));
 	return { leases: owned.filter((l) => !kept.includes(l)), kept };
+}
+
+/** Release here without waiting on another machine: what one is owed is recorded, then sent in the background. */
+async function releaseInline(deps: HookDeps, leases: Lease[], opts: { keepRunning: boolean }): Promise<void> {
+	await releaseDevices(
+		deps,
+		leases.map((l) => l.id),
+		{ after: deps.stopHelper, owe: { shutdown: !opts.keepRunning } }
+	);
+	if (leases.some((l) => isElsewhere(l.resource))) deps.sendOwed();
 }
 
 /** `warden: released …` first, `warden: kept …` last (each only when there is one). */
@@ -72,9 +85,12 @@ function outcomeLines(released: Lease[], kept: Lease[], lines: string[]): string
  * `/clear` (reason `clear`) devices stay up — the conversation restarts but the work usually goes on
  * with the same sim, which the new session re-claims with its next `warden claim` — and leases a
  * live process holds (a background `warden e2e` / `batch`, see `heldByLiveProcess`) are kept: that
- * run releases them itself when it ends. When there are devices to shut down the work goes to a
+ * run releases them itself when it ends. When there are devices, here or elsewhere, the work goes to a
  * detached worker (`warden release --session S --shutdown`, which shuts down before releasing) so
- * the hook returns inside the agent's time cap; inline otherwise.
+ * the hook returns inside the agent's time cap; inline otherwise. Inline, nothing waits for a host or
+ * the hosted API: a lease on a device there is recorded as owed a release and `sendOwed` sends it. On
+ * `/clear` a host's device is left up there (as local ones are here); a hosted one, which is billed,
+ * always stops.
  */
 export async function handleSessionEnd(raw: unknown, deps: HookDeps): Promise<HookResult> {
 	try {
@@ -86,7 +102,7 @@ export async function handleSessionEnd(raw: unknown, deps: HookDeps): Promise<Ho
 		const lines: string[] = [];
 		const keepRunning = stringField(raw, "reason") === "clear";
 		const { leases, kept } = splitHeld(owned, keepRunning, deps);
-		const hasDevices = leases.some((l) => l.resource.kind === "device");
+		const hasDevices = leases.some((l) => l.resource.kind === "device" || isElsewhere(l.resource));
 		if (!keepRunning && hasDevices && startWorker(deps, sessionId)) {
 			return {
 				exitCode: 0,
@@ -103,11 +119,7 @@ export async function handleSessionEnd(raw: unknown, deps: HookDeps): Promise<Ho
 				lines.push(`warden: shutdown failed (${errorMessage(error)}) — releasing anyway`);
 			}
 		}
-		await releaseDevices(
-			deps,
-			leases.map((l) => l.id),
-			{ after: deps.stopHelper }
-		);
+		await releaseInline(deps, leases, { keepRunning });
 		const out = outcomeLines(leases, kept, lines);
 		return out.length > 0 ? { exitCode: 0, stdout: out.join("\n") } : { exitCode: 0 };
 	} catch (error) {

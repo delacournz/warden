@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { relayFailureOfFrame } from "./relay-dial";
 import golden from "./relay-frames.golden.json";
 import {
+	CHECK_CAP,
 	DIRECT_CAP,
 	decodeControl,
 	decodeData,
@@ -19,6 +20,7 @@ import {
 	STAT_MISSED_OFFLINE,
 	STREAM,
 	type Stream,
+	UPDATE_CAP,
 } from "./relay-protocol";
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
@@ -143,10 +145,19 @@ describe("golden frames (copied verbatim by the server)", () => {
 		expect(RELAY_PROTO).toBe(2);
 	});
 
+	test("a direct-deny stands without its message when that is empty or not text", () => {
+		const bare = { t: "direct-deny", id: 7, code: "RELAY" } as const;
+		for (const message of ["", 5, null]) {
+			expect(decodeControl(JSON.stringify({ ...bare, message }))).toEqual(bare);
+		}
+	});
+
 	test("is proto 2 and covers every control frame type", () => {
 		expect(golden.proto).toBe(RELAY_PROTO);
 		const types = new Set(golden.control.map((c) => c.json.t));
 		expect([...types].sort()).toEqual([
+			"check-now",
+			"checked",
 			"direct-check",
 			"direct-closed",
 			"direct-deny",
@@ -157,10 +168,15 @@ describe("golden frames (copied verbatim by the server)", () => {
 			"error",
 			"exit",
 			"flow",
+			"golden-build",
+			"golden-list",
+			"golden-state",
 			"hello",
 			"open",
 			"policy",
 			"stat",
+			"update-now",
+			"update-state",
 		]);
 		expect(golden.data.length).toBeGreaterThanOrEqual(3);
 		expect(golden.invalid.length).toBeGreaterThanOrEqual(10);
@@ -216,6 +232,43 @@ describe("tailnet-only runners", () => {
 	test("extra keys on a direct frame never reach the wire", () => {
 		const wide = { t: "direct-ready" as const, addr: null, hostname: "a-mac" };
 		expect(encodeControl(wide)).toBe('{"t":"direct-ready","addr":null}');
+	});
+});
+
+describe("runners that update themselves", () => {
+	test("a policy from a relay that does not manage updates leaves autoUpdate out", () => {
+		const policy: RelayControl = { t: "policy", maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false };
+		expect(encodeControl(policy)).toBe(
+			'{"t":"policy","maxDevices":null,"maxMemPct":null,"maxCpuPct":null,"exclusive":false}'
+		);
+	});
+
+	test("update-now can carry no version, URL or command: extra keys are dropped", () => {
+		const text = '{"t":"update-now","version":"9.9.9","registry":"https://example.com"}';
+		expect(decodeControl(text)).toStrictEqual({ t: "update-now" });
+		const wide = { t: "update-now" as const, version: "9.9.9" };
+		expect(encodeControl(wide)).toBe('{"t":"update-now"}');
+	});
+
+	test("extra keys on an update-state never reach the wire", () => {
+		const wide = { t: "update-state" as const, state: "failed" as const, latest: null, reason: null, path: "/x" };
+		expect(encodeControl(wide)).toBe('{"t":"update-state","state":"failed","latest":null,"reason":null}');
+	});
+
+	test("the cap is its own word", () => {
+		expect(UPDATE_CAP).toBe("update");
+	});
+});
+
+describe("runners that answer a check", () => {
+	test("a check can carry nothing but its number: extra keys are dropped", () => {
+		expect(decodeControl('{"t":"check-now","id":3,"cmd":["ls"]}')).toStrictEqual({ t: "check-now", id: 3 });
+		const wide = { t: "checked" as const, id: 3, fresh: true, addr: "100.64.0.1:1" };
+		expect(encodeControl(wide)).toBe('{"t":"checked","id":3,"fresh":true}');
+	});
+
+	test("the cap is its own word", () => {
+		expect(CHECK_CAP).toBe("check");
 	});
 });
 

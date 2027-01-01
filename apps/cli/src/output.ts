@@ -1,5 +1,6 @@
 import type { ChalkInstance } from "chalk";
 import type { CommandContext, FailureExtra } from "./context";
+import { sanitizeLines } from "./dev-tui/ansi";
 import { SYMBOLS } from "./ui";
 
 /** What `heading` prints: `warden <scope>` + a dim detail. */
@@ -31,9 +32,14 @@ export function heading(ctx: CommandContext, scope: string, detail?: string): vo
 	ctx.err(`${color.bold(`warden ${scope}`)}${detail ? color.dim(`  ${detail}`) : ""}`);
 }
 
-/** Status lines go to stderr; at a terminal each leads with its glyph. */
+/**
+ * Status lines go to stderr; at a terminal each leads with its glyph. A message may quote another machine or an app
+ * (a host's error, a runner's refusal), so it is printed through {@link sanitizeLines}: its lines and colours stay,
+ * every other escape sequence and control character is dropped. The `--json` envelope keeps the message as it was.
+ */
 function say(ctx: CommandContext, paint: (text: string) => string, glyph: string, message: string): void {
-	ctx.err(paint(ctx.ui.rich ? `${glyph} ${message}` : message));
+	const text = sanitizeLines(message);
+	ctx.err(paint(ctx.ui.rich ? `${glyph} ${text}` : text));
 }
 
 /** A command's error: red `warden <scope>: <message>`; `extra` gives the `--json` envelope its code and hint. */

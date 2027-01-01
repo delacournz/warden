@@ -76,6 +76,16 @@ describe("ensureGolden", () => {
 		expect(logs).toContain("golden: iOS-26-5 accepted the simulator after 6s");
 	});
 
+	test("onWip names the simulator a build made, and is silent when the golden is there", async () => {
+		const host = fakeHost();
+		const made: string[] = [];
+		const onWip = (udid: string) => made.push(`${udid} ${host.sims.find((s) => s.udid === udid)?.name}`);
+		const built = await ensureGolden({ ...deps(host), onWip }, "iphone-17");
+		expect(made).toEqual([`${built.success && built.data.udid} ${wipName("iphone-17", KEY)}`]);
+		await ensureGolden({ ...deps(host), onWip }, "iphone-17");
+		expect(made).toHaveLength(1);
+	});
+
 	test("finished golden → reused, stale goldens of this profile deleted", async () => {
 		const host = fakeHost({
 			sims: [
@@ -112,6 +122,36 @@ describe("ensureGolden", () => {
 		const result = await ensureGolden(deps(host, logs), "iphone-17");
 		expect(result.success && result.data).toMatchObject({ built: true, unsettled: true });
 		expect(logs.join("\n")).toContain("not settled");
+	});
+
+	test("the settle wait ends at 90 s on a small CI runner only: a bigger one, or any Mac off CI, gets the 300 s", async () => {
+		const waited = async (env: Record<string, string>, cores: number, timing?: GoldenDeps["timing"]) => {
+			const logs: string[] = [];
+			const host = fakeHost({ migrationPolls: 0, cpu: [300] });
+			await ensureGolden({ ...deps(host, logs), env: { HOME: "/Users/me", ...env }, cores, timing }, "iphone-17");
+			return /not settled after (\d+)s/.exec(logs.join("\n"))?.[1];
+		};
+		expect(await waited({ CI: "true" }, 3)).toBe("90");
+		// only 3 cores were measured: a runner of 4 may settle after the 90 s
+		expect(await waited({ CI: "true" }, 4)).toBe("300");
+		expect(await waited({ CI: "true" }, 8)).toBe("300");
+		expect(await waited({}, 3)).toBe("300");
+		expect(await waited({ CI: "true" }, 3, { settleMaxMs: 30_000 })).toBe("30");
+	});
+
+	test("a busy simulator that takes minutes to shut down still becomes the golden", async () => {
+		const host = fakeHost({ migrationPolls: 0, cpu: [300] });
+		// answers only after every limit under 5 min has run out
+		const exec: Exec = async (cmd, opts) => {
+			if (cmd[2] === "shutdown") await Bun.sleep(20);
+			return host.exec(cmd, opts);
+		};
+		const timer = (ms: number) => ({
+			promise: ms < 5 * 60_000 ? Bun.sleep(5) : new Promise<void>(() => {}),
+			cancel: () => {},
+		});
+		const result = await ensureGolden({ ...deps(host), exec, timer }, "iphone-17");
+		expect(result.success && result.data).toMatchObject({ name: GOLDEN, built: true });
 	});
 
 	test("a settled build carries no unsettled mark", async () => {
@@ -439,7 +479,7 @@ describe("golden simctl timeouts (16-11)", () => {
 			"simctl create": 120_000,
 			"simctl boot": 120_000,
 			"simctl bootstatus": 15 * 60_000,
-			"simctl shutdown": 60_000,
+			"simctl shutdown": 5 * 60_000,
 			"simctl rename": 60_000,
 			"simctl clone": 120_000,
 		});

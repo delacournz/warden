@@ -17,6 +17,12 @@ describe("parseInbound", () => {
 			width: 402,
 			height: 874,
 		});
+		expect(parseInbound({ t: "stays-running", reason: "it was already running when leased" })).toEqual({
+			t: "stays-running",
+			reason: "it was already running when leased",
+		});
+		expect(parseInbound({ t: "stays-running" })).toBeUndefined();
+		expect(parseInbound({ t: "shutdown-deletes" })).toEqual({ t: "shutdown-deletes" });
 		expect(parseInbound({ t: "input-error", type: "shake", message: "no" })).toEqual({
 			t: "input-error",
 			type: "shake",

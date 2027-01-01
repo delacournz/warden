@@ -8,7 +8,7 @@ use crate::registry::{Registry, Viewer};
 use crate::session::{self, ViewerInfo};
 use serde::Serialize;
 use std::sync::Arc;
-use tauri::State;
+use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 /// One list of `module::command` paths gives both the invoke handler and the names it answers, so
@@ -121,7 +121,8 @@ pub fn viewer_streaming(
 /// Resize the window so the video area has the device's aspect ratio. `chrome_height` is the
 /// logical height of everything around the video (bar and insets) and `pad_x` the horizontal
 /// insets. The video area keeps its long edge, so a rotation swaps the screen around the window's
-/// centre, shrunk to 90% of the monitor when larger. Later user resizes hold this ratio.
+/// centre, shrunk to 90% of the monitor when larger. Later user resizes hold this ratio. The first
+/// fit, when a tablet turns out wider than the room it was given, also moves it off its neighbours.
 #[tauri::command]
 pub fn fit_window(
     aspect: f64,
@@ -147,6 +148,7 @@ pub fn fit_window(
     });
     let (width, height) = crate::aspect::fit(&lock, (inner.width, inner.height), bound);
     let (min_w, min_h) = crate::aspect::min_size(aspect);
+    let first = !crate::aspect::is_locked(window.label());
     lock_aspect(&window, lock);
     window
         .set_min_size(Some(tauri::LogicalSize::new(min_w, min_h)))
@@ -165,6 +167,17 @@ pub fn fit_window(
         let size = m.size().to_logical::<f64>(scale);
         x = x.clamp(origin.x, (origin.x + size.width - width).max(origin.x));
         y = y.clamp(origin.y, (origin.y + size.height - height).max(origin.y));
+    }
+    if first {
+        let spot = crate::dock::Rect {
+            x,
+            y,
+            w: width,
+            h: height,
+        };
+        if let Some(clear) = crate::tools::clear_spot(window.app_handle(), window.label(), spot) {
+            (x, y) = (clear.x, clear.y);
+        }
     }
     window
         .set_position(tauri::LogicalPosition::new(x, y))

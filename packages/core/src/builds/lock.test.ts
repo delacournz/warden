@@ -167,7 +167,7 @@ describe("build-lock race (two processes)", () => {
 		});
 		const res = await withBuildLock(d, "k|ios|h", async () => ok(1));
 		const text = [...lines, res.success ? "" : res.error].join("\n");
-		expect(text).toContain(`other ${ownerTag(bob)}`);
+		expect(text).toContain(`other ${ownerTag(bob, store.ownerTagSalt())}`);
 		for (const raw of ["mach-b", "user-b", "org-b"]) expect(text).not.toContain(raw);
 	});
 });

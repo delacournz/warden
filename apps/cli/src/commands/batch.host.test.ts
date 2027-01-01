@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import { driverLease, type FakeHost, fakeHost } from "../hosts/fake-host.testing";
+import { acquires, macAcquired, signedInTo } from "../hosts/warden-mac.testing";
+import { fakeServer } from "../remote/api.testing";
 import { OWNER_ENV } from "../simctl.testing";
 import { type ScriptedUi, type TestContext, testContext } from "../testing";
 import { createBatchCommand } from "./batch";
@@ -270,5 +272,52 @@ describe("warden batch --host", () => {
 		const host = setup(["ios", "--host", "nope", "--jobs", "a", ...CMD]);
 		expect(await run(hostHarness())).toBe(15);
 		expect(host.remote).toEqual([]);
+	});
+});
+
+describe("warden batch --host cloud", () => {
+	const jobs = (n: number) => Array.from({ length: n }, (_, i) => `j${i}`);
+	function onMac(argv: string[]) {
+		const host = setup(argv);
+		const server = fakeServer();
+		server.acquire = [macAcquired(200, "online")];
+		Object.assign(ctx, { fetch: server.fetch, env: { ...ctx.env, ...signedInTo(server) } });
+		return { host, server };
+	}
+	const presetOf = (count: number, names: string[]) =>
+		writeFileSync(
+			join(ctx.cwd, "warden.config.ts"),
+			`export default { batches: { many: { platform: "ios", count: ${count}, jobs: ${JSON.stringify(names)}, cmd: ["true"] } } };\n`
+		);
+
+	test("more devices than a runner takes, by flag or preset, is refused before a Mac is asked for", async () => {
+		const flag = onMac(["ios", "--host", "cloud", "--count", "7", "--jobs", jobs(7).join(","), "--", "true"]);
+		expect(await run(hostHarness())).toBe(1);
+		expect(said()).toContain("--count 6 at most");
+		expect(flag.server.calls).toEqual([]);
+		ctx.cleanup();
+		const { server } = onMac(["many", "--host", "cloud"]);
+		presetOf(7, jobs(7));
+		expect(await run(hostHarness())).toBe(1);
+		expect(said()).toContain("--count 6 at most");
+		expect(server.calls).toEqual([]);
+	});
+
+	test("a preset's count is what its jobs need of it", async () => {
+		const { host, server } = onMac(["many", "--host", "cloud"]);
+		presetOf(7, jobs(2));
+		expect(await run(hostHarness())).toBe(0);
+		expect(acquires(server)).toHaveLength(1);
+		expect(claims(host)[0]?.join(" ")).toContain("--count 2");
+	});
+
+	test("jobs that cannot be loaded start no Mac", async () => {
+		const { server } = onMac(["ios", "--host", "cloud", "--jobs-from", "/none", "--", "true"]);
+		const h = hostHarness();
+		h.deps.readFile = async () => {
+			throw new Error("no such file");
+		};
+		expect(await run(h)).toBe(1);
+		expect(server.calls).toEqual([]);
 	});
 });

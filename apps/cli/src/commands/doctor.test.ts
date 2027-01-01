@@ -13,7 +13,7 @@ import { packHelper } from "../npm/helper-asset";
 import { RULE_MD, SKILL_FILES, SKILL_PATHS } from "../skill";
 import { fakeExec, scriptedUi, type TestContext, testContext } from "../testing";
 import { makeTgz } from "../update/tar.testing";
-import { createDoctorCommand, type DoctorCheck, doctorCommand, installProbe } from "./doctor";
+import { createDoctorCommand, type DoctorCheck, doctorCommand, groupChecks, installProbe } from "./doctor";
 import type { HelperDeps } from "./doctor-helper";
 
 let ctx: TestContext | undefined;
@@ -245,11 +245,101 @@ describe("warden doctor", () => {
 		expect(d.stdout.join("\n")).not.toContain("\u001b[");
 	});
 
+	test("at a terminal: every check has a group, the fix is on its own line, --json gains `hint` beside `detail`", async () => {
+		const c = setup([]);
+		c.ui = scriptedUi({ rich: true, columns: 120 });
+		expect(await doctorCommand.run(c)).toBe(0);
+		const out = c.stdout.join("\n");
+		expect(out).toMatch(/^Warden\n {2}✓ home/);
+		expect(out).toMatch(/\n\nAgents\n/);
+		expect(out).not.toContain("\nOther\n");
+		expect(out).toMatch(/! rule +→ run `warden install --claude`/);
+		expect(c.stderr.at(-1)).toMatch(/^! \d+ warnings · \d+ ok$/);
+		c.cleanup();
+		const d = setup(["--json"]);
+		await doctorCommand.run(d);
+		const hook = byName(d)["claude-hook"];
+		expect(hook?.hint).toBe("run `warden install --claude`");
+		expect(hook?.detail).toEndWith(` — ${hook?.hint}`);
+	});
+
+	test("groupChecks: a check no group names is shown last; phones get a line each", () => {
+		const row = (name: string, detail = "") => ({ name, level: "optional", status: "ok", detail }) as const;
+		const groups = groupChecks([row("brand-new"), row("ios-devices", "A | B")]).filter((g) => g.rows.length > 0);
+		expect(groups.map((g) => g.title)).toEqual(["iOS", "Other"]);
+		expect(groups[0]?.rows[0]?.detail).toBe("A\nB");
+	});
+
 	test("unknown option → commander usage error, exit 1", async () => {
 		const c = setup(["--bogus"]);
 		expect(await doctorCommand.run(c)).toBe(1);
 		expect(c.stderr.join("\n")).toContain("unknown option '--bogus'");
 		expect(c.stdout).toEqual([]);
+	});
+});
+
+describe("warden doctor on an ssh host: sshd's remote Unix-socket forwards", () => {
+	const GRANT =
+		'command="/w/warden __host-serve --key SHA256:fp",restrict,port-forwarding ssh-ed25519 AAAAkey warden:m1:me\n';
+
+	function host(sshd: Array<[string, { stdout?: string; exitCode?: number }]>, authorized: string | null = GRANT) {
+		const calls: string[][] = [];
+		const c = setup(["--json"], fakeExec([...sshd, ["", {}]], calls));
+		if (authorized !== null) {
+			mkdirSync(join(c.cwd, ".ssh"), { recursive: true });
+			writeFileSync(join(c.cwd, ".ssh", "authorized_keys"), authorized);
+		}
+		return { c, calls };
+	}
+	const config = (value: string) =>
+		`port 22\nallowtcpforwarding yes\nallowstreamlocalforwarding ${value}\nx11forwarding no\n`;
+
+	test("no warden grant in ~/.ssh/authorized_keys: no row, and sshd is not asked", async () => {
+		for (const authorized of [null, "ssh-ed25519 AAAAother me@laptop\n"]) {
+			const { c, calls } = host([], authorized);
+			await doctorCommand.run(c);
+			expect(byName(c)["sshd-stream-forward"]).toBeUndefined();
+			expect(calls.some((argv) => argv[0]?.endsWith("sshd"))).toBe(false);
+		}
+	});
+
+	test("yes (sshd's default), all or remote is a warning that names the setting; doctor still exits 0", async () => {
+		for (const value of ["yes", "all", "remote"]) {
+			const { c } = host([["/usr/sbin/sshd -G", { stdout: config(value) }]]);
+			expect(await doctorCommand.run(c)).toBe(0);
+			const row = byName(c)["sshd-stream-forward"];
+			expect(row).toMatchObject({ status: "warn", level: "optional" });
+			expect(row?.detail).toContain(`AllowStreamLocalForwarding is ${value}`);
+			expect(row?.detail).toContain("AllowStreamLocalForwarding no");
+		}
+	});
+
+	test("no or local is ok", async () => {
+		for (const value of ["no", "local"]) {
+			const { c } = host([["/usr/sbin/sshd -G", { stdout: config(value) }]]);
+			await doctorCommand.run(c);
+			expect(byName(c)["sshd-stream-forward"]).toMatchObject({
+				status: "ok",
+				detail: `AllowStreamLocalForwarding ${value}`,
+			});
+		}
+	});
+
+	test("an sshd without -G is asked with -T; one that answers neither is a warning to check by hand", async () => {
+		const older = host([
+			["/usr/sbin/sshd -G", { exitCode: 1 }],
+			["/usr/sbin/sshd -T", { stdout: config("no") }],
+		]);
+		await doctorCommand.run(older.c);
+		expect(byName(older.c)["sshd-stream-forward"]?.status).toBe("ok");
+		const unreadable = host([
+			["/usr/sbin/sshd -G", { exitCode: 1 }],
+			["/usr/sbin/sshd -T", { exitCode: 1 }],
+		]);
+		expect(await doctorCommand.run(unreadable.c)).toBe(0);
+		const row = byName(unreadable.c)["sshd-stream-forward"];
+		expect(row?.status).toBe("warn");
+		expect(row?.detail).toContain("could not read sshd's configuration");
 	});
 });
 

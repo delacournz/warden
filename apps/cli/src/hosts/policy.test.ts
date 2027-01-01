@@ -156,6 +156,14 @@ describe("policyAdmission", () => {
 		expect(policyAdmission({ ...base, policy, view: view({ leases: [lease(local)] }) })?.kind).toBe("refuse");
 	});
 
+	test("exclusive: a device this Mac's own gc is shutting down is nobody's; the same label on a member's lease still counts", () => {
+		const policy = { ...DEFAULT_POLICY, exclusive: true };
+		const ask = (held: Lease) => policyAdmission({ ...base, policy, view: view({ leases: [held] }) });
+		expect(ask(lease(local, { label: "gc-shutdown" }))).toBeUndefined();
+		expect(ask(lease(bob, { label: "gc-shutdown" }))?.kind).toBe("refuse");
+		expect(ask(lease(local))?.kind).toBe("refuse");
+	});
+
 	test("exclusive: another user's claim queued before this one holds the host; one queued after does not", () => {
 		const policy = { ...DEFAULT_POLICY, exclusive: true };
 		const ahead = view({ queue: [row("q_bob", bob, 500), row("q_me", alice, 1_000)] });

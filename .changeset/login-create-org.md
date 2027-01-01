@@ -2,5 +2,5 @@
 "@delacour/warden": minor
 ---
 
-- `warden login` with no organization yet creates one in the terminal: it asks for a name, then a slug prefilled from it (the same slug the dashboard would suggest), checks the slug is free and makes the new organization the login's default. Esc skips it and you stay logged in.
-- New `warden org create [name] [--slug <slug>]` creates an organization from the CLI. A taken slug made from the name falls back to the name plus 6 hex characters; a taken or invalid `--slug` exits 1. An account with no organization yet takes the new one.
+- New `warden org create` opens the browser to create your organization, waits for it and uses it. You sign in there first if you need to; not logged in, it runs `warden login`. `--no-browser` prints the page. Without a terminal it prints the page and exits 1; run it again once the organization exists.
+- `warden login` with no organization yet offers to create one in the browser. Declining keeps you logged in.

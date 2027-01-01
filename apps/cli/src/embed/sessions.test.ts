@@ -261,7 +261,7 @@ describe("embed sessions: endings", () => {
 		expect(await frames(sessions, sessionId, 0, 120)).toMatchObject({ state: "live" });
 	});
 
-	test("the reader closing while this is still the holder is failed (warden view took the stream), not stopped", async () => {
+	test("the reader closing while this is still the holder is failed (its helper stopped), not stopped", async () => {
 		const ctx = context();
 		const device = fakeDevice();
 		const sessions = sessionsOf(ctx, device.deps);
@@ -269,7 +269,7 @@ describe("embed sessions: endings", () => {
 		device.endReader();
 		expect(await ending(sessions, sessionId)).toMatchObject({
 			state: "failed",
-			message: expect.stringContaining("warden view"),
+			message: expect.stringContaining("its helper or encoder stopped"),
 		});
 		expect(device.count("stop")).toBe(0);
 	});
@@ -291,6 +291,31 @@ describe("embed sessions: endings", () => {
 		const device = fakeDevice();
 		device.service.stop = () => new Promise(() => undefined);
 		const sessions = sessionsOf(ctx, { ...device.deps, closeWaitMs: 30 });
+		const { sessionId } = await openOk(sessions, leaseFor(ctx).id);
+		const started = performance.now();
+		expect((await sessions.close(sessionId)).success).toBe(true);
+		expect(performance.now() - started).toBeLessThan(500);
+	});
+
+	test("closeAll waits for a driver that takes longer than the rest: its close puts the device's settings back", async () => {
+		const ctx = context();
+		const device = fakeDevice();
+		let restored = false;
+		device.driver.close = async () => {
+			await Bun.sleep(100);
+			restored = true;
+		};
+		const sessions = sessionsOf(ctx, { ...device.deps, closeWaitMs: 20 });
+		await openOk(sessions, leaseFor(ctx).id);
+		await sessions.closeAll();
+		expect(restored).toBe(true);
+	});
+
+	test("a driver whose close hangs holds the teardown up for driverWaitMs at most", async () => {
+		const ctx = context();
+		const device = fakeDevice();
+		device.driver.close = () => new Promise(() => undefined);
+		const sessions = sessionsOf(ctx, { ...device.deps, driverWaitMs: 30 });
 		const { sessionId } = await openOk(sessions, leaseFor(ctx).id);
 		const started = performance.now();
 		expect((await sessions.close(sessionId)).success).toBe(true);

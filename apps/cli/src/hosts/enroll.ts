@@ -1,12 +1,16 @@
 import { openSync, readFileSync } from "node:fs";
 import { WriteStream } from "node:tty";
+import { createApiClient } from "@delacour/warden-api/client";
+import type { JsonBody, JsonReply } from "@delacour/warden-api/wire";
 import { readHostFacts } from "@delacour/warden-core/host";
-import { err, ok, type Result } from "@delacour/warden-types/result";
+import { type AsyncResult, type ErrorResult, err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
+import { isWsl } from "../npm/viewer";
 import { emit, note, reportError, success, warn } from "../output";
 import { authContext } from "../remote/session";
 import { selfCommand } from "../self-command";
 import { currentBuild } from "../update/build-info";
+import { type BackgroundService, backgroundService, thisMachine } from "./background-service";
 import {
 	type Enrollment,
 	forgetEnrollment,
@@ -17,23 +21,16 @@ import {
 	writeCredential,
 } from "./enroll-store";
 import { type CredentialVerdict, verifyCredential } from "./enroll-verify";
-import {
-	describeService,
-	installService,
-	type ServiceEnv,
-	type ServiceState,
-	servicePaths,
-	serviceStatus,
-	startService,
-	stopService,
-	uninstallService,
-} from "./service";
+import { WSL_KEEPALIVE_DOCS } from "./linux-doctor";
+import { describeService, type ServiceEnv, type ServiceState } from "./service";
+import { enableLinger, lingerCommand } from "./service-systemd";
+import { type TailnetLookup, tailnetIp } from "./tailscale";
 import type { Connect } from "./uplink";
 
 /**
  * `warden host enroll`: trade a one-time enrollment code (`wre_…`, made in the web app) for a host credential
  * (`whc_…`), keep it in a 0600 file, pin the enrollment, check that the relay accepts the credential
- * (`enroll-verify.ts`) and start the uplink LaunchAgent. The code is read from a
+ * (`enroll-verify.ts`) and start the uplink's background service. The code is read from a
  * hidden prompt, `--token-file` or piped stdin, never argv (argv shows in `ps` and shell history). Neither the code
  * nor the credential is ever printed, logged or put in `--json`; every message that carries text from elsewhere
  * goes through `redact` first.
@@ -47,7 +44,7 @@ export type EnrollDeps = {
 	readSecret?: (message: string) => Promise<string | undefined>;
 	/** the GUI session's user id (default `process.getuid()`) */
 	uid?: number;
-	/** the warden argv the LaunchAgent runs (default: this one) */
+	/** the warden argv the background service runs (default: this one) */
 	self?: readonly string[];
 	/** the credential check's socket to the relay */
 	connect?: Connect;
@@ -85,7 +82,7 @@ function fail(ctx: CommandContext, scope: string, message: string): number {
 	return 1;
 }
 
-function serviceEnv(ctx: CommandContext, deps: EnrollDeps): ServiceEnv {
+export function serviceEnv(ctx: CommandContext, deps: EnrollDeps): ServiceEnv {
 	return {
 		env: ctx.env,
 		exec: ctx.exec,
@@ -94,7 +91,16 @@ function serviceEnv(ctx: CommandContext, deps: EnrollDeps): ServiceEnv {
 	};
 }
 
-const isMac = (ctx: CommandContext) => (ctx.os ?? process.platform) === "darwin";
+const osOf = (ctx: CommandContext): NodeJS.Platform => ctx.os ?? process.platform;
+
+/** The background service of this OS, or why there is none. */
+function serviceFor(ctx: CommandContext, deps: EnrollDeps): Result<BackgroundService> {
+	const service = backgroundService(osOf(ctx), serviceEnv(ctx, deps));
+	if (service !== undefined) return ok(service);
+	return err(
+		"warden has no background service for this OS (macOS, Linux and WSL2 only): pass --no-service and run warden host uplink yourself"
+	);
+}
 
 /**
  * `--api`, else `$WARDEN_API_URL`, else the API of the account this command runs as, else the hosted one. A code
@@ -109,7 +115,7 @@ function chooseApi(ctx: CommandContext, api: string | undefined): Result<string>
 }
 
 /** The API to enroll with (`chooseApi`); https only, except http to this machine. */
-function enrollApi(ctx: CommandContext, api: string | undefined): Result<string> {
+export function enrollApi(ctx: CommandContext, api: string | undefined): Result<string> {
 	const chosen = chooseApi(ctx, api);
 	if (!chosen.success) return chosen;
 	const raw = chosen.data.replace(/\/+$/, "");
@@ -159,6 +165,11 @@ async function readCode(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDep
 	} else {
 		raw = await ctx.readStdin();
 	}
+	return checkCode(raw);
+}
+
+/** A typed or piped code, trimmed. The messages never echo what was given. */
+export function checkCode(raw: string): Result<string> {
 	const code = raw.trim();
 	if (code === "") {
 		return err("no enrollment code: paste it at the prompt, pipe it on stdin or pass --token-file <file>");
@@ -168,7 +179,8 @@ async function readCode(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDep
 	return ok(code);
 }
 
-type EnrollReply = { hostId: string; credential: string; organizationId: string; relayUrl: string };
+/** `network`: `tailnet` = Tailscale only, as the code was made. Anything else, or left out by an older API, is `any`. */
+type EnrollReply = JsonReply<"enrollHost", 200>;
 
 const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 
@@ -187,23 +199,46 @@ function parseReply(value: unknown): Result<EnrollReply> {
 	if (typeof relayUrl !== "string") return bad;
 	const relay = validateRelayUrl(relayUrl);
 	if (!relay.success) return err(`warden-api sent a relay address warden will not use: ${relay.error}`);
-	return ok({ hostId, credential, organizationId, relayUrl: relay.data });
+	const network = Reflect.get(value, "network") === "tailnet" ? "tailnet" : "any";
+	return ok({ hostId, credential, organizationId, relayUrl: relay.data, network });
 }
 
 /** Why the API refused: `error` in warden-api's own replies, `message` in better-auth's and proxies'. */
-async function serverMessage(res: Response, secrets: readonly string[]): Promise<string> {
-	try {
-		const body: unknown = await res.json();
-		if (typeof body !== "object" || body === null) return "";
-		const texts: unknown[] = [Reflect.get(body, "error"), Reflect.get(body, "message")];
-		const msg = texts.find((t): t is string => typeof t === "string" && t !== "");
-		return msg === undefined ? "" : `: ${redact(msg, secrets).slice(0, 200)}`;
-	} catch {
-		return "";
-	}
+function serverMessage(body: unknown, secrets: readonly string[]): string {
+	if (typeof body !== "object" || body === null) return "";
+	const texts: unknown[] = [Reflect.get(body, "error"), Reflect.get(body, "message")];
+	const msg = texts.find((t): t is string => typeof t === "string" && t !== "");
+	return msg === undefined ? "" : `: ${redact(msg, secrets).slice(0, 200)}`;
 }
 
-function httpError(status: number, api: string, detail: string): string {
+/** Why a code was not traded for a credential. No text here holds the code. */
+export type EnrollFailure =
+	/** `detail`: the API's own words, `: <text>` or empty. `billingUrl`: where to pick a plan, on a 402 or a 409 a plan would lift */
+	| { kind: "http"; status: number; detail: string; billingUrl?: string }
+	/** `unsent`: the request never left, so the code is certainly unspent */
+	| { kind: "unreachable"; why: string; unsent: boolean }
+	/** answered 200 with something unusable: the code is spent */
+	| { kind: "bad-reply"; why: string };
+
+/** The https page a refusal says to pay on. */
+function billingPage(body: unknown): string | undefined {
+	const url: unknown = typeof body === "object" && body !== null ? Reflect.get(body, "billingUrl") : undefined;
+	return typeof url === "string" && URL.canParse(url) && new URL(url).protocol === "https:" ? url : undefined;
+}
+
+type HttpFailure = Extract<EnrollFailure, { kind: "http" }>;
+
+function httpError(api: string, { status, detail, billingUrl }: HttpFailure): string {
+	// the API checks the plan before it uses the code
+	if (status === 402) {
+		const where = billingUrl === undefined ? "" : ` at ${billingUrl}`;
+		return `warden-api at ${api} did not enroll this Mac (HTTP 402${detail}). The code was not used: pick a plan${where}, then enroll with the same code (it lasts 15 minutes from when it was made), or make a new code for a Tailscale only runner, which needs no paid plan`;
+	}
+	// the API answers 409 for a taken name or too many runners, and rolls the code back
+	if (status === 409) {
+		const where = billingUrl === undefined ? "" : ` (plans: ${billingUrl})`;
+		return `warden-api at ${api} did not enroll this Mac (HTTP 409${detail})${where}. The code was not used: once an org owner or admin has sorted that out, enroll with the same code (it lasts 15 minutes from when it was made)`;
+	}
 	if (status === 501) return `warden-api at ${api} does not support host enrollment yet (HTTP 501)`;
 	if (status === 429)
 		return `warden-api is limiting enrollment attempts (HTTP 429${detail}): wait a minute and try again`;
@@ -213,10 +248,65 @@ function httpError(status: number, api: string, detail: string): string {
 	return `warden-api failed (HTTP ${status}${detail}): try again shortly`;
 }
 
+/** The failure for the person at the Mac: what happened to the code and what to do. */
+function describeEnrollFailure(api: string, failure: EnrollFailure): string {
+	switch (failure.kind) {
+		case "http":
+			return httpError(api, failure);
+		case "unreachable": {
+			const spent = failure.unsent ? "" : `. The code may be spent: if it is refused next time, ${START_OVER}`;
+			return `cannot reach warden-api at ${api}: ${failure.why}${spent}`;
+		}
+		case "bad-reply":
+			return `${failure.why}. The code is spent: ${START_OVER}`;
+	}
+}
+
+const failed = (error: EnrollFailure): ErrorResult<EnrollFailure> => ({ success: false, error });
+
+/** Why no reply came: `e` is what the fetch threw. */
+function unreachable(code: string, e: unknown): EnrollFailure {
+	const why = redact(e instanceof Error ? e.message : String(e), [code]);
+	const unsent = e instanceof Error && "code" in e && NEVER_SENT.has(String(e.code));
+	return { kind: "unreachable", why, unsent };
+}
+
+type EnrollAnswer = { ok: true; text: string } | { ok: false; status: number; body: unknown };
+
+/** Send the code, once. A reply whose body breaks off is still an answer (the code was used): an empty one. */
+async function sendEnroll(
+	ctx: CommandContext,
+	api: string,
+	body: JsonBody<"enrollHost">
+): AsyncResult<EnrollAnswer, EnrollFailure> {
+	const fetchFn = ctx.fetch ?? fetch;
+	const seen: { response?: Response } = {};
+	const client = createApiClient({
+		baseUrl: api,
+		fetch: async (input, init) => {
+			seen.response = await fetchFn(input, init);
+			return seen.response;
+		},
+	});
+	try {
+		const { data, error, response } = await client.POST("/v1/hosts/enroll", {
+			body,
+			// a 2xx that is not JSON has its own message below
+			parseAs: "text",
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+		});
+		return ok(response.ok ? { ok: true, text: data ?? "" } : { ok: false, status: response.status, body: error });
+	} catch (e) {
+		if (seen.response === undefined) return failed(unreachable(body.token, e));
+		const { ok: accepted, status } = seen.response;
+		return ok(accepted ? { ok: true, text: "" } : { ok: false, status, body: undefined });
+	}
+}
+
 /** `POST <api>/v1/hosts/enroll` with the code and this machine's totals; never logs the body. */
-async function requestEnroll(ctx: CommandContext, api: string, code: string): Promise<Result<EnrollReply>> {
+async function requestEnroll(ctx: CommandContext, api: string, code: string): AsyncResult<EnrollReply, EnrollFailure> {
 	const facts = await (ctx.hostFacts?.() ?? readHostFacts(ctx.exec));
-	const body = {
+	const sent = await sendEnroll(ctx, api, {
 		token: code,
 		version: currentBuild().version,
 		os: ctx.os ?? process.platform,
@@ -226,40 +316,52 @@ async function requestEnroll(ctx: CommandContext, api: string, code: string): Pr
 			perfCores: facts.perfCores,
 			effCores: facts.effCores,
 		},
-	};
-	const fetchFn = ctx.fetch ?? fetch;
-	let res: Response;
-	try {
-		res = await fetchFn(`${api}/v1/hosts/enroll`, {
-			method: "POST",
-			headers: { "content-type": "application/json", accept: "application/json" },
-			body: JSON.stringify(body),
-			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-		});
-	} catch (e) {
-		const why = redact(e instanceof Error ? e.message : String(e), [code]);
-		const unsent = e instanceof Error && "code" in e && NEVER_SENT.has(String(e.code));
-		const spent = unsent ? "" : `. The code may be spent: if it is refused next time, ${START_OVER}`;
-		return err(`cannot reach warden-api at ${api}: ${why}${spent}`);
+	});
+	if (!sent.success) return sent;
+	const answer = sent.data;
+	if (!answer.ok) {
+		const billingUrl = billingPage(answer.body);
+		const detail = serverMessage(answer.body, [code]);
+		return failed({ kind: "http", status: answer.status, detail, ...(billingUrl !== undefined ? { billingUrl } : {}) });
 	}
-	if (!res.ok) return err(httpError(res.status, api, await serverMessage(res, [code])));
 	let json: unknown;
 	try {
-		json = await res.json();
+		json = JSON.parse(answer.text);
 	} catch {
-		return err(`warden-api sent an unexpected reply to the enrollment (not JSON). The code is spent: ${START_OVER}`);
+		return failed({ kind: "bad-reply", why: "warden-api sent an unexpected reply to the enrollment (not JSON)" });
 	}
 	const reply = parseReply(json);
-	return reply.success ? reply : err(`${reply.error}. The code is spent: ${START_OVER}`);
+	return reply.success ? reply : failed({ kind: "bad-reply", why: redact(reply.error, [code]) });
 }
 
-/** `verified`: the relay accepted the new credential during enrollment; false = it could not be asked. */
-export type EnrollDoc = Enrollment & { verified: boolean; service: ServiceState | null };
+export type Enrolled = EnrollReply & { apiUrl: string; tokenFile: string };
 
-/** Why enrollment cannot start here, before any code is read. */
-function enrollBlocker(ctx: CommandContext, flags: EnrollFlags): string | undefined {
-	if (flags.service !== false && !isMac(ctx)) {
-		return "the background service is macOS only: pass --no-service and run warden host uplink yourself";
+/** Trade the code for a credential, save it and pin the enrollment. Neither proven with the relay nor started. */
+export async function enrollWithCode(
+	ctx: CommandContext,
+	o: { api: string; code: string }
+): AsyncResult<Enrolled, EnrollFailure> {
+	const reply = await requestEnroll(ctx, o.api, o.code);
+	if (!reply.success) return reply;
+	const { credential, network: _, ...ids } = reply.data;
+	const tokenFile = writeCredential(ctx.env, credential);
+	saveEnrollment(ctx, { ...ids, apiUrl: o.api, enrolledAt: ctx.now() });
+	return ok({ ...reply.data, apiUrl: o.api, tokenFile });
+}
+
+/** How members reach this runner; `tailscale` = this machine's own Tailscale now, never its address. */
+type EnrolledNetwork = { network: "any"; tailscale: null } | { network: "tailnet"; tailscale: TailnetLookup["kind"] };
+
+/** `verified`: the relay accepted the new credential during enrollment; false = it could not be asked. */
+export type EnrollDoc = Enrollment & { verified: boolean; service: ServiceState | null } & EnrolledNetwork;
+
+/** Why enrollment cannot start here, before any code is read (it works once). */
+async function enrollBlocker(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDeps): Promise<string | undefined> {
+	if (flags.service !== false) {
+		const service = serviceFor(ctx, deps);
+		if (!service.success) return service.error;
+		const problem = await service.data.problem();
+		if (problem !== undefined) return problem;
 	}
 	const existing = readEnrollmentPin(ctx);
 	if (existing !== undefined) {
@@ -268,19 +370,42 @@ function enrollBlocker(ctx: CommandContext, flags: EnrollFlags): string | undefi
 	return undefined;
 }
 
-/** Write the plist from this enrollment and load it. */
-async function installAndStart(ctx: CommandContext, deps: EnrollDeps): Promise<Result<ServiceState>> {
-	const s = serviceEnv(ctx, deps);
-	installService(s, deps.self ?? selfCommand());
-	return startService(s);
+/** Write the service's file from this enrollment and load it. */
+async function installAndStart(
+	ctx: CommandContext,
+	service: BackgroundService,
+	deps: EnrollDeps
+): Promise<Result<ServiceState>> {
+	service.install(deps.self ?? selfCommand());
+	const started = await service.start();
+	if (started.success && service.kind === "systemd") await stayUp(ctx, deps);
+	return started;
+}
+
+/** What a systemd user service needs to outlive a logout, a restart and, in WSL2, its last window. Only ever warns. */
+async function stayUp(ctx: CommandContext, deps: EnrollDeps): Promise<void> {
+	if (!(await enableLinger(serviceEnv(ctx, deps)))) {
+		warn(
+			ctx,
+			`the runner goes offline when you log out, and does not start at boot, until you run: ${lingerCommand(ctx.env)}`
+		);
+	}
+	if (isWsl(osOf(ctx), ctx.env)) {
+		warn(
+			ctx,
+			`Windows stops WSL when its last window closes: add the task that keeps it running (${WSL_KEEPALIVE_DOCS})`
+		);
+	}
 }
 
 /** Ask the relay about the new credential, before the service opens its own uplink with it. */
-function checkCredential(ctx: CommandContext, reply: EnrollReply, deps: EnrollDeps): Promise<CredentialVerdict> {
-	note(ctx, "checking the new credential with the relay");
+export function checkCredential(
+	ctx: CommandContext,
+	o: { relayUrl: string; credential: string; timeoutMs?: number },
+	deps: EnrollDeps
+): Promise<CredentialVerdict> {
 	return verifyCredential({
-		relayUrl: reply.relayUrl,
-		credential: reply.credential,
+		...o,
 		hello: { version: currentBuild().version, os: ctx.os ?? process.platform, arch: process.arch },
 		...(deps.connect !== undefined ? { connect: deps.connect } : {}),
 	});
@@ -292,31 +417,55 @@ function enrolledNotes(ctx: CommandContext, service: ServiceState | null, tokenF
 		return;
 	}
 	success(ctx, `uplink service: ${describeService(service)}`);
-	note(ctx, `logs: ${servicePaths(ctx.env).stdout}; check it with warden host doctor`);
+	const log = backgroundService(osOf(ctx), serviceEnv(ctx, {}))?.log;
+	note(ctx, `${log === undefined ? "" : `logs: ${log}; `}check it with warden host doctor`);
+}
+
+async function enrolledNetwork(ctx: CommandContext, network: EnrollReply["network"]): Promise<EnrolledNetwork> {
+	if (network === "any") return { network, tailscale: null };
+	return { network, tailscale: (await tailnetIp(ctx.exec)).kind };
+}
+
+/** A Tailscale only runner with no Tailscale is enrolled all the same (the code is spent), so this only ever warns. */
+function networkNotes(ctx: CommandContext, enrolled: EnrolledNetwork, json: boolean): void {
+	if (enrolled.network === "any") return;
+	switch (enrolled.tailscale) {
+		case "up":
+			if (!json) success(ctx, `Tailscale only: members reach ${thisMachine(osOf(ctx))} over your tailnet`);
+			return;
+		case "down":
+		case "not-installed":
+			warn(
+				ctx,
+				"this runner is Tailscale only, and Tailscale is not connected here: nobody can use it until you connect Tailscale"
+			);
+			return;
+		case "unknown":
+			warn(ctx, "this runner is Tailscale only, but warden could not check Tailscale here: run warden host doctor");
+			return;
+	}
 }
 
 export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: EnrollDeps = {}): Promise<number> {
-	const blocked = enrollBlocker(ctx, flags);
+	const blocked = await enrollBlocker(ctx, flags, deps);
 	if (blocked !== undefined) return fail(ctx, SCOPE, blocked);
 	const api = enrollApi(ctx, flags.api);
 	if (!api.success) return fail(ctx, SCOPE, api.error);
 	note(ctx, `enrolling with ${api.data}`);
 	const code = await readCode(ctx, flags, deps);
 	if (!code.success) return fail(ctx, SCOPE, code.error);
-	const reply = await requestEnroll(ctx, api.data, code.data);
-	if (!reply.success) return fail(ctx, SCOPE, redact(reply.error, [code.data]));
+	const made = await enrollWithCode(ctx, { api: api.data, code: code.data });
+	if (!made.success) return fail(ctx, SCOPE, redact(describeEnrollFailure(api.data, made.error), [code.data]));
+	const { credential, network, tokenFile, apiUrl, ...ids } = made.data;
 
-	const { credential, ...ids } = reply.data;
-	const tokenFile = writeCredential(ctx.env, credential);
-	saveEnrollment(ctx, { ...ids, apiUrl: api.data, enrolledAt: ctx.now() });
-
-	const verdict = await checkCredential(ctx, reply.data, deps);
+	note(ctx, "checking the new credential with the relay");
+	const verdict = await checkCredential(ctx, { relayUrl: ids.relayUrl, credential }, deps);
 	if (verdict.kind === "refused") {
 		forgetEnrollment(ctx);
 		return fail(
 			ctx,
 			SCOPE,
-			`the relay refused the new credential (${verdict.code}), so this Mac is not enrolled: ${START_OVER}`
+			`the relay refused the new credential (${verdict.code}), so ${thisMachine(osOf(ctx))} is not enrolled: ${START_OVER}`
 		);
 	}
 	if (verdict.kind === "unconfirmed") {
@@ -329,7 +478,8 @@ export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: 
 
 	let service: ServiceState | null = null;
 	if (flags.service !== false) {
-		const started = await installAndStart(ctx, deps);
+		const background = serviceFor(ctx, deps);
+		const started = background.success ? await installAndStart(ctx, background.data, deps) : background;
 		if (!started.success) {
 			return fail(
 				ctx,
@@ -339,11 +489,14 @@ export async function enrollHost(ctx: CommandContext, flags: EnrollFlags, deps: 
 		}
 		service = started.data;
 	}
-	const doc: EnrollDoc = { ...ids, apiUrl: api.data, tokenFile, verified: verdict.kind === "accepted", service };
+	const enrolled = await enrolledNetwork(ctx, network);
+	const verified = verdict.kind === "accepted";
+	const doc: EnrollDoc = { ...ids, apiUrl, tokenFile, verified, service, ...enrolled };
 	const text = `enrolled as host ${ids.hostId} in org ${ids.organizationId} (relay ${ids.relayUrl})`;
 	emit(ctx, flags.json === true, doc, text, { scope: SCOPE, detail: ids.hostId });
-	if (flags.json !== true && verdict.kind === "accepted") success(ctx, "the relay accepted this runner's credential");
+	if (flags.json !== true && verified) success(ctx, "the relay accepted this runner's credential");
 	if (flags.json !== true) enrolledNotes(ctx, service, tokenFile);
+	networkNotes(ctx, enrolled, flags.json === true);
 	return 0;
 }
 
@@ -355,8 +508,9 @@ export async function unenrollHost(
 ): Promise<number> {
 	const scope = "host unenroll";
 	const pin = readEnrollmentPin(ctx);
-	if (isMac(ctx)) {
-		const removed = await uninstallService(serviceEnv(ctx, deps));
+	const service = serviceFor(ctx, deps);
+	if (service.success) {
+		const removed = await service.data.uninstall();
 		if (!removed.success) return fail(ctx, scope, removed.error);
 	}
 	forgetEnrollment(ctx);
@@ -364,34 +518,37 @@ export async function unenrollHost(
 		emit(ctx, flags.json === true, { unenrolled: false }, "not enrolled: nothing to remove");
 		return 0;
 	}
+	const listed = stillListed(osOf(ctx));
 	emit(
 		ctx,
 		flags.json === true,
-		{ unenrolled: true, hostId: pin.hostId, stillListed: true, note: STILL_LISTED },
-		`unenrolled host ${pin.hostId}: service, credential and pin removed\n${STILL_LISTED}`
+		{ unenrolled: true, hostId: pin.hostId, stillListed: true, note: listed },
+		`unenrolled host ${pin.hostId}: service, credential and pin removed\n${listed}`
 	);
 	return 0;
 }
 
 /** Unenroll is local: no route revokes the credential, so the runner stays in the org until removed there. */
-export const STILL_LISTED =
-	"this Mac only: the runner stays listed in the web app until an org owner or admin removes it there";
+const stillListed = (os: NodeJS.Platform): string =>
+	`${thisMachine(os)} only: the runner stays listed in the web app until an org owner or admin removes it there`;
 
 export type ServiceAction = "status" | "start" | "stop";
 
 async function runServiceAction(
 	ctx: CommandContext,
 	action: ServiceAction,
+	service: BackgroundService,
 	deps: EnrollDeps
 ): Promise<Result<ServiceState>> {
-	const s = serviceEnv(ctx, deps);
-	if (action === "status") return ok(await serviceStatus(s));
-	if (action === "stop") return stopService(s);
+	const problem = await service.problem();
+	if (problem !== undefined) return err(problem);
+	if (action === "status") return ok(await service.status());
+	if (action === "stop") return service.stop();
 	if (readEnrollment(ctx) === undefined) return err("not enrolled: run warden host enroll first");
-	return installAndStart(ctx, deps);
+	return installAndStart(ctx, service, deps);
 }
 
-/** `warden host service status|start|stop`. `start` rewrites the plist from the enrollment first. */
+/** `warden host service status|start|stop`. `start` rewrites the plist or unit from the enrollment first. */
 export async function hostService(
 	ctx: CommandContext,
 	action: ServiceAction,
@@ -399,14 +556,13 @@ export async function hostService(
 	deps: EnrollDeps = {}
 ): Promise<number> {
 	const scope = `host service ${action}`;
-	if (!isMac(ctx)) return fail(ctx, scope, "the background service is macOS only (LaunchAgent)");
-	const state = await runServiceAction(ctx, action, deps);
+	const service = serviceFor(ctx, deps);
+	if (!service.success) return fail(ctx, scope, service.error);
+	const { kind, file } = service.data;
+	const state = await runServiceAction(ctx, action, service.data, deps);
 	if (!state.success) return fail(ctx, scope, state.error);
-	const { plist } = servicePaths(ctx.env);
-	emit(ctx, flags.json === true, { plist, state: state.data }, `uplink service: ${describeService(state.data)}`, {
-		scope,
-		detail: plist,
-	});
+	const doc = { ...(kind === "launchd" ? { plist: file } : { unit: file }), state: state.data };
+	emit(ctx, flags.json === true, doc, `uplink service: ${describeService(state.data)}`, { scope, detail: file });
 	if (action !== "status" || state.data.kind === "running") return 0;
 	if (flags.json !== true && readEnrollment(ctx) === undefined) warn(ctx, "not enrolled: warden host enroll");
 	return 1;

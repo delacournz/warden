@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import type { Owner } from "@delacour/warden-core/types";
 import { type TestContext, testContext } from "../testing";
-import { passthroughArgs, relayLineFilter, runPassthrough } from "./passthrough";
+import { passthroughArgs, passthroughSpawn, relayLineFilter, remoteTextFilter, runPassthrough } from "./passthrough";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -158,5 +158,67 @@ describe("relayLineFilter", () => {
 		expect(out).toBe("progress 50%");
 		filter.push("\rprogress 100%\n");
 		expect(out).toBe("progress 50%\rprogress 100%\n");
+	});
+});
+
+describe("a host's output on this terminal", () => {
+	const ESC = "\u001b";
+	const OSC52 = `${ESC}]52;c;aGVsbG8=\u0007`;
+
+	function filtered(chunks: string[]): string {
+		let out = "";
+		const filter = remoteTextFilter((text) => {
+			out += text;
+		});
+		for (const c of chunks) filter.push(c);
+		filter.end();
+		return out;
+	}
+
+	test("colours, line breaks and a live redraw pass; clipboard, title and hyperlink sequences do not", () => {
+		const frame = `${ESC}[2A${ESC}[J${ESC}[31mcpu${ESC}[0m 12%\r\n`;
+		expect(filtered([frame])).toBe(frame);
+		expect(filtered([`a${OSC52}b${ESC}]0;title${ESC}\\c\u009b2Jd\u202ee\n`])).toBe("abc2Jde\n");
+	});
+
+	test("a sequence split across chunks is still dropped, and text is not held back", () => {
+		expect(filtered(["before", `${ESC}]52;c;aGV`, "sbG8=\u0007after"])).toBe("beforeafter");
+		expect(filtered([`x${ESC}`, "[31mred"])).toBe(`x${ESC}[31mred`);
+		expect(filtered(["tail", `${ESC}]52;c;never-ends`])).toBe("tail]52;c;never-ends");
+		let out = "";
+		const filter = remoteTextFilter((text) => {
+			out += text;
+		});
+		filter.push("progress 50%");
+		expect(out).toBe("progress 50%");
+	});
+
+	async function spawned(script: string, json: boolean) {
+		const out: string[] = [];
+		const err: string[] = [];
+		const spawn = passthroughSpawn({ out: (t) => void out.push(t), err: (t) => void err.push(t) });
+		const ran = await spawn(["sh", "-c", script], { filterStdout: !json });
+		return { ran, out: out.join(""), err: err.join("") };
+	}
+
+	test("the spawned command's stdout and stderr go through the filter; its raw stderr is kept for the transport check", async () => {
+		const script = `printf 'ok\\033]52;c;aGVsbG8=\\007\\n'; printf 'warn\\033]0;t\\007\\n' >&2; exit 4`;
+		const { ran, out, err } = await spawned(script, false);
+		expect(ran.exitCode).toBe(4);
+		expect(out).toBe("ok\n");
+		expect(err).toBe("warn\n");
+		expect(ran.stderr).toContain(`${ESC}]0;t`);
+	});
+
+	test("--json: stdout is the host's bytes, unchanged", async () => {
+		const { ctx } = context();
+		const asked: (boolean | undefined)[] = [];
+		const spawn = async (_argv: readonly string[], opts?: { filterStdout?: boolean }) => {
+			asked.push(opts?.filterStdout);
+			return { exitCode: 0, stderr: "" };
+		};
+		await runPassthrough(ctx, "mac", ["golden", "ls", "--json"], { spawn });
+		await runPassthrough(ctx, "mac", ["golden", "ls"], { spawn });
+		expect(asked).toEqual([false, true]);
 	});
 });

@@ -82,7 +82,7 @@ export const BOARD_COPY = {
 	title: "One Mac. Every branch at once.",
 	lede: "Each agent works in its own worktree. warden hands each one a simulator, a Metro port and the build for its native fingerprint, and never hands the same one to two owners.",
 	caption:
-		"Illustrative. Three worktrees share a native fingerprint, so one cached build serves all three; the fifth claim waits for a boot slot.",
+		"Illustrative. Three worktrees share a native fingerprint, so one cached build serves all three; the fifth claim waits for a free device.",
 } as const;
 
 export const WHAT_YOU_GET = {
@@ -100,14 +100,14 @@ export const WHAT_YOU_GET = {
 		{
 			title: "Devices on demand",
 			command: "warden capacity",
-			body: "Nothing free that fits? warden boots or creates one, up to what the Mac's RAM and CPU can hold, and shuts down idle ones first when it needs room.",
+			body: "Nothing free that fits? warden boots or creates one, and shuts it down again once it sits idle. `warden capacity` shows what is running and what each device costs the Mac.",
 			href: "sims/capacity",
 			proof: { source: "packages/core/src/capacity.ts" },
 		},
 		{
-			title: "A fair queue",
+			title: "Waits, not failures",
 			command: "--wait 30m",
-			body: "Past capacity, claims wait their turn instead of failing, by `--priority` and age. `--no-wait` fails at once; `warden queue` shows where you are.",
+			body: "At your `--max`, or a shared runner's device cap, a claim waits for a device to free up instead of failing. `--no-wait` fails at once.",
 			href: "sims/capacity",
 			proof: { source: "packages/core/src/queue.ts" },
 		},
@@ -493,7 +493,7 @@ export const FAQ = {
 		},
 		{
 			q: "What if every device is busy?",
-			a: "warden boots or creates another, up to a capacity it derives from the Mac's RAM and CPU. After that the claim waits in a queue ordered by priority and age, up to `--wait` (30 min by default); `--no-wait` fails at once.",
+			a: "warden boots or creates another. With a `--max` set, or on a shared runner at its device cap, the claim waits for one to free up instead, up to `--wait` (30 min by default); `--no-wait` fails at once.",
 			proof: { source: "packages/core/src/queue.ts" },
 		},
 		{

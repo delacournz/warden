@@ -65,6 +65,27 @@ describe("perf logs one-shot", () => {
 		expect(calls.find((a) => a.includes("logcat"))).toContain("10000");
 	});
 
+	test("text output drops the app's escape sequences; --json keeps the message", async () => {
+		const line = "10-24 10:00:03.000  4321  4321 E ReactNativeJS: a\u001b]0;owned\u0007b\u001b[2J\u009b1Ac";
+		const handlers = (): Handlers => [
+			[`adb -s ${EMU} shell pidof com.acme.shop`, { stdout: "4321\n" }],
+			[`adb -s ${EMU} shell date`, { stdout: "2026-10-24 10:00:05\n" }],
+			[`adb -s ${EMU} logcat -d`, { stdout: `${line}\n` }],
+		];
+		const text = setup("android", handlers());
+		expect(await perfLogs(text.c, text.deps, { app: "com.acme.shop" })).toBe(0);
+		expect(text.c.stdout.join("\n")).toBe("10-24 10:00:03.000  4321 E ReactNativeJS: ab1Ac");
+		text.c.cleanup();
+		const json = setup("android", handlers());
+		expect(await perfLogs(json.c, json.deps, { json: true, app: "com.acme.shop" })).toBe(0);
+		expect(JSON.parse(json.c.stdout.join("\n")).result.entries[0].msg).toBe("a\u001b]0;owned\u0007b\u001b[2J\u009b1Ac");
+		json.c.cleanup();
+		const follow = setup("android", handlers());
+		const { deps: logDeps } = fakeLogDeps([line]);
+		expect(await perfLogs(follow.c, follow.deps, { follow: true, app: "com.acme.shop" }, logDeps)).toBe(130);
+		expect(follow.c.stdout).toEqual(["10-24 10:00:03.000  4321 E ReactNativeJS: ab1Ac"]);
+	});
+
 	test("android: --since is relative to the device clock", async () => {
 		const { c, deps } = setup("android", androidHandlers());
 		await perfLogs(c, deps, { json: true, app: "com.acme.shop", since: "2s" });
@@ -182,6 +203,69 @@ describe("perf logs --follow", () => {
 		const logDeps: LogDeps = { ...fakeLogDeps([]).deps, spawn: () => ({ kill: () => {}, exited: Promise.resolve(3) }) };
 		expect(await perfLogs(c, deps, { json: true, follow: true, app: "com.acme.shop" }, logDeps)).toBe(1);
 		expect(JSON.parse(c.stdout.join("\n")).error.message).toContain("ended");
+	});
+});
+
+describe("perf logs --follow served to a host caller", () => {
+	const HOST = { kind: "host", machineId: "m1", user: "me" } as const;
+
+	function served() {
+		const { c, deps } = setup("ios", iosHandlers());
+		c.env.WARDEN_HOST_OWNER = JSON.stringify({ machineId: "m1", user: "me" });
+		let now = 1_000_000;
+		c.now = () => now;
+		const resource = { kind: "device", platform: "ios", id: "U1", name: "dev" } as const;
+		const lease = c.db.insertLease({ resource, owner: HOST, ttlMs: 600_000 }, now);
+		const [first = "", ...rest] = IOS.split("\n").filter((l) => l.includes("ShopApp") || l.includes("react"));
+		const logDeps: LogDeps = {
+			...fakeLogDeps([]).deps,
+			leaseCheckMs: 5,
+			sleep: async () => undefined,
+			interrupt: () => ({ signal: new AbortController().signal, dispose: () => {} }),
+		};
+		const advance = (ms: number) => {
+			now += ms;
+		};
+		return { c, deps, lease, logDeps, first, rest, advance, resource };
+	}
+
+	test("a line after the lease is released is not printed; the stream ends LEASE_LOST, exit 11", async () => {
+		const s = served();
+		s.logDeps.spawn = (_argv, onLine) => {
+			onLine(s.first);
+			s.c.db.deleteLeases([s.lease.id]);
+			s.c.db.insertLease(
+				{ resource: s.resource, owner: { kind: "host", machineId: "m2", user: "bob" }, ttlMs: 9e5 },
+				0
+			);
+			s.advance(1000);
+			const printed = s.c.stdout.length;
+			for (const line of s.rest) onLine(line);
+			expect(s.c.stdout.length).toBe(printed);
+			return { kill: () => {}, exited: new Promise<number>(() => undefined) };
+		};
+		const opts = { json: true, follow: true, app: "com.acme.shop", lease: s.lease.id } as const;
+		expect(await perfLogs(s.c, s.deps, opts, s.logDeps)).toBe(11);
+		expect(JSON.parse(s.c.stdout.at(-1) ?? "null")).toMatchObject({ ok: false, error: { code: "LEASE_LOST" } });
+	});
+
+	test("a silent stream ends within a check of the lease expiring", async () => {
+		const s = served();
+		s.logDeps.spawn = () => {
+			s.advance(600_001);
+			return { kill: () => {}, exited: new Promise<number>(() => undefined) };
+		};
+		const opts = { json: true, follow: true, app: "com.acme.shop", lease: s.lease.id } as const;
+		const code = await Promise.race([perfLogs(s.c, s.deps, opts, s.logDeps), Bun.sleep(1000).then(() => "open")]);
+		expect(code).toBe(11);
+	});
+
+	test("a local follow needs no lease and is not ended by one", async () => {
+		const s = served();
+		delete s.c.env.WARDEN_HOST_OWNER;
+		const { deps: logDeps } = fakeLogDeps(IOS.split("\n"), { abortOnSpawn: true });
+		s.c.db.deleteLeases([s.lease.id]);
+		expect(await perfLogs(s.c, s.deps, { follow: true, app: "com.acme.shop" }, logDeps)).toBe(130);
 	});
 });
 

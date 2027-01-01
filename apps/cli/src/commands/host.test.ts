@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Exec } from "@delacour/warden-core/exec";
 import { getGrant, getHost, listHosts, putHost } from "@delacour/warden-core/hosts/registry";
 import { readHostEnv } from "../hosts/host-env";
-import { fakeExec, type TestContext, testContext } from "../testing";
+import { fakeExec, scriptedUi, type TestContext, testContext } from "../testing";
 import { currentBuild } from "../update/build-info";
 import { createHostCommand } from "./host";
 
@@ -164,7 +164,7 @@ describe("warden host doctor", () => {
 		const ctx = context(["doctor", "mac"], hostExec({ exitCode: 1, stdout: JSON.stringify({ ok: false, findings }) }));
 		putHost(ctx.db, { name: "mac", ssh: { hostname: "mac" }, addedAt: 1 });
 		expect(await run(ctx)).toBe(0);
-		expect(ctx.stdout.join("\n")).toContain("warn leases: 1 finding(s) on the host: 1 device_missing");
+		expect(ctx.stdout.join("\n")).toMatch(/^! leases +1 finding\(s\) on the host: 1 device_missing/m);
 	});
 
 	/** ssh answers version, no lease drift, and `__device-stream --check` with `stream`. */
@@ -250,6 +250,65 @@ describe("warden host doctor", () => {
 		return { ctx, code: await run(ctx) };
 	}
 
+	test("the host's sshd row becomes an ssh-forwarding check: a warning never fails the doctor, an older host has none", async () => {
+		const withRow = (status: ToolStatus, detail: string) => {
+			const report = JSON.parse(toolReport("ok", "ok", "ok").stdout);
+			report.checks.push({ name: "sshd-stream-forward", level: "optional", status, detail });
+			return { exitCode: 0, stdout: JSON.stringify(report) };
+		};
+		const open = await toolDoctor(
+			withRow("warn", "sshd's AllowStreamLocalForwarding is yes\u001b]0;t\u0007: set it to no")
+		);
+		expect(open.code).toBe(0);
+		expect(checkNamed(open.ctx, "ssh-forwarding")).toMatchObject({
+			ok: true,
+			warning: true,
+			detail: "sshd's AllowStreamLocalForwarding is yes: set it to no",
+		});
+		const closed = await toolDoctor(withRow("ok", "AllowStreamLocalForwarding no"));
+		expect(checkNamed(closed.ctx, "ssh-forwarding")).toMatchObject({
+			ok: true,
+			detail: "AllowStreamLocalForwarding no",
+		});
+		expect(checkNamed(closed.ctx, "ssh-forwarding")?.warning).toBeUndefined();
+		expect(checkNamed((await toolDoctor(toolReport("ok", "ok", "ok"))).ctx, "ssh-forwarding")).toBeUndefined();
+		const text = await toolDoctor(withRow("warn", "sshd's AllowStreamLocalForwarding is yes"), ["doctor", "mac"]);
+		expect(text.ctx.stdout.join("\n")).toMatch(/^! ssh-forwarding +sshd's AllowStreamLocalForwarding is yes/m);
+	});
+
+	test("at a terminal: the link, then the host, each fix on its own line, the count last", async () => {
+		const report = JSON.parse(toolReport("ok", "warn", "ok").stdout);
+		const hint = "turn it off";
+		report.checks.push({ name: "sshd-stream-forward", status: "warn", detail: `forwards are on; ${hint}`, hint });
+		const ctx = context(["doctor", "mac"], toolExec({ exitCode: 0, stdout: JSON.stringify(report) }));
+		ctx.ui = scriptedUi({ rich: true, columns: 120 });
+		putHost(ctx.db, { name: "mac", ssh: { hostname: "mac" }, addedAt: 1 });
+		expect(await run(ctx)).toBe(0);
+		const text = ctx.stdout.join("\n");
+		expect(text).toMatch(/^Connection\n {2}✓ warden/);
+		expect(text).toContain("\n\nOn the host\n");
+		expect(text).toMatch(/! android +adb not found on the host — Android claims will fail\n +→ set ANDROID_HOME/);
+		expect(text).toMatch(/! ssh-forwarding +forwards are on\n +→ turn it off/);
+		expect(ctx.stderr[0]).toBe("warden host doctor  mac");
+		expect(ctx.stderr.at(-1)).toMatch(/^! 2 warnings · \d ok$/);
+		expect(ctx.ui).toMatchObject({ events: ["spin: checking mac…", "stop"] });
+	});
+
+	test("at a terminal: an unreachable host names the failed check, then the error", async () => {
+		const ctx = context(["doctor", "mac"], async () => ({
+			exitCode: 255,
+			stdout: "",
+			stderr: "ssh: connect to host mac port 22: Connection refused",
+		}));
+		ctx.ui = scriptedUi({ rich: true, columns: 120 });
+		putHost(ctx.db, { name: "mac", ssh: { hostname: "mac" }, addedAt: 1 });
+		expect(await run(ctx)).toBe(12);
+		expect(ctx.stdout.join("\n")).toMatch(/^Connection\n {2}✗ warden .*Connection refused/);
+		expect(ctx.stdout.join("\n")).not.toContain("On the host");
+		expect(ctx.stderr).toContain("✗ 1 failed (warden)");
+		expect(ctx.stderr.at(-2)).toMatch(/^✗ warden host: .*Connection refused/);
+	});
+
 	test("a host with every tool has ok ios and android rows after leases", async () => {
 		const { ctx, code } = await toolDoctor(toolReport("ok", "ok", "ok"));
 		expect(code).toBe(0);
@@ -282,11 +341,22 @@ describe("warden host doctor", () => {
 		}
 	});
 
+	test("a host that is not a Mac has no simctl to warn about", async () => {
+		const { stdout } = toolReport("warn", "ok", "ok");
+		const linux = JSON.stringify({ os: "linux", ...JSON.parse(stdout) });
+		const { ctx, code } = await toolDoctor({ exitCode: 0, stdout: linux });
+		expect(code).toBe(0);
+		expect(checkNamed(ctx, "ios")).toMatchObject({ ok: true, detail: "not a Mac: Android emulators only" });
+		expect(checkNamed(ctx, "ios")?.warning).toBeUndefined();
+		const mac = await toolDoctor({ exitCode: 0, stdout: JSON.stringify({ os: "darwin", ...JSON.parse(stdout) }) });
+		expect(checkNamed(mac.ctx, "ios")?.warning).toBe(true);
+	});
+
 	test("missing tools print warn lines in text mode", async () => {
 		const { ctx, code } = await toolDoctor(toolReport("ok", "warn", "ok"), ["doctor", "mac"]);
 		expect(code).toBe(0);
-		expect(ctx.stdout.join("\n")).toContain("warn android: adb not found on the host");
-		expect(ctx.stdout.join("\n")).toContain("ok   ios: simctl available");
+		expect(ctx.stdout.join("\n")).toMatch(/^! android +adb not found on the host/m);
+		expect(ctx.stdout.join("\n")).toMatch(/^✓ ios +simctl available/m);
 	});
 
 	test("tools that cannot be read are warnings on both rows, never a silent ok", async () => {
@@ -380,6 +450,41 @@ describe("warden host grant / revoke (on the host)", () => {
 		const text = readFileSync(keys, "utf8");
 		expect(text).not.toContain(first.fingerprint);
 		expect(text).toContain(second.fingerprint);
+	});
+
+	test("--bare-android lets the key listen on 8081 too, and a later grant of the same key keeps that", async () => {
+		const ctx = context([]);
+		const keys = join(ctx.cwd, "authorized_keys");
+		const grant = ["grant", "--key", PUB, "--authorized-keys", keys];
+		ctx.argv = grant;
+		expect(await run(ctx)).toBe(0);
+		expect(readFileSync(keys, "utf8")).not.toContain(":8081");
+		expect(readFileSync(keys, "utf8")).not.toContain("127.0.0.1:*");
+		ctx.argv = [...grant, "--bare-android", "--json"];
+		ctx.stdout.length = 0;
+		expect(await run(ctx)).toBe(0);
+		expect(JSON.parse(ctx.stdout.join(""))).toMatchObject({ bareAndroid: true });
+		expect(readFileSync(keys, "utf8")).toContain('permitlisten="127.0.0.1:8081"');
+		ctx.argv = [...grant, "--replace"];
+		expect(await run(ctx)).toBe(0);
+		expect(readFileSync(keys, "utf8")).toContain('permitlisten="127.0.0.1:8081"');
+		expect(readFileSync(keys, "utf8").trim().split("\n")).toHaveLength(1);
+	});
+
+	test("a grant written before the ports were listed is re-written without its any-port rule", async () => {
+		const ctx = context([]);
+		const keys = join(ctx.cwd, "authorized_keys");
+		const [type, blob, comment] = PUB.split(" ");
+		writeFileSync(
+			keys,
+			`command="/w __host-serve --key SHA256:old",restrict,port-forwarding,permitopen="192.0.2.1:9",permitlisten="127.0.0.1:*" ${type} ${blob} ${comment}\n`
+		);
+		ctx.argv = ["grant", "--key", PUB, "--authorized-keys", keys];
+		expect(await run(ctx)).toBe(0);
+		const text = readFileSync(keys, "utf8");
+		expect(text).not.toContain("127.0.0.1:*");
+		expect(text).not.toContain(":8081");
+		expect(text).toContain('permitlisten="127.0.0.1:8091"');
 	});
 
 	test("re-granting the same key needs no --replace", async () => {

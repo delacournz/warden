@@ -11,6 +11,9 @@ export function subscribe(onLine: (line: unknown) => void): Promise<{ iceServers
 	return call<{ iceServers: RTCIceServer[] }>("warden_subscribe", { onSignal: channel });
 }
 
+/** Tell the CLI the close prompt's answer (`release` = shut the device down and end its lease), then close the window. */
+export const closeWindow = (release: boolean) => call<void>("warden_close", { release });
+
 export const signal = (data: Outbound) => call<void>("warden_signal", { data });
 
 function toDeviceError(e: unknown): DeviceError {

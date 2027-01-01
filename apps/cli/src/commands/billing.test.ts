@@ -36,6 +36,33 @@ describe("warden billing", () => {
 		expect(server.calls.find((x) => x.path === "/v1/billing/ledger")).toBeDefined();
 	});
 
+	test("names plan credit, top-up bonuses and other hosted usage, and never the provider", async () => {
+		const row = (id: string, kind: string) => ({ id, kind, amountUsd: 1, createdAt: "2026-12-01T00:00:00.000Z" });
+		const rows = [
+			row("l1", "subscription_grant"),
+			row("l2", "topup_bonus"),
+			row("l3", "hosted_usage"),
+			// what a server from before the rename sends
+			row("l4", "revyl_direct"),
+			row("l5", "from_a_newer_server"),
+		];
+		const server = fakeServer();
+		const real = server.fetch;
+		server.fetch = async (input, init) =>
+			new URL(input).pathname === "/v1/billing/ledger" ? Response.json({ entries: rows }) : real(input, init);
+		const c = setup(["--json"], server);
+		expect(await billingCommand.run(c)).toBe(0);
+		const out = c.stdout.join("\n");
+		expect(JSON.parse(out).ledger.map((e: { kind: string }) => e.kind)).toEqual([
+			"subscription_grant",
+			"topup_bonus",
+			"hosted_usage",
+			"hosted_usage",
+			"other",
+		]);
+		expect(out).not.toMatch(/revyl/i);
+	});
+
 	test("--top-up 20 creates a checkout and opens it", async () => {
 		const server = fakeServer();
 		const calls: string[][] = [];

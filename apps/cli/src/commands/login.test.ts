@@ -270,7 +270,7 @@ describe("warden whoami / org / logout", () => {
 		expect(JSON.parse(c.stdout.join("\n")).billing).toBeNull();
 	});
 
-	test("whoami shows the Revyl approval code while the workspace awaits approval", async () => {
+	test("whoami shows the approval code while the workspace awaits approval", async () => {
 		const server = fakeServer();
 		const c = await loggedIn(server);
 		const approval = {
@@ -291,7 +291,9 @@ describe("warden whoami / org / logout", () => {
 		c.argv = [];
 		expect(await whoamiCommand.run(c)).toBe(0);
 		const text = c.stdout.join("\n");
-		expect(text).toContain("approve in Revyl with code WDN-4821");
+		expect(text).toContain("approve hosted devices with code WDN-4821");
+		// only the link itself may name the provider: it is where the owner approves
+		expect(text.replaceAll("https://app.revyl.ai/connect?code=WDN-4821", "")).not.toMatch(/revyl/i);
 		expect(text).toContain(approval.uri);
 	});
 
@@ -342,23 +344,48 @@ describe("warden whoami / org / logout", () => {
 describe("warden login: no organization yet", () => {
 	const noOrg = { user: { id: "u1", email: "dev@acme.test" }, organization: null, remote: null };
 
-	test("interactive: creates one right there and saves the login with it", async () => {
+	test("interactive: creates one in the browser and saves the login with it", async () => {
 		const server = fakeServer({ me: noOrg, orgs: [] });
-		const c = setup(server);
-		const ui = scriptedUi({ interactive: true, text: ["Acme Mobile", "acme-mobile"] });
-		c.ui = ui;
-		c.argv = ["--no-browser"];
+		const calls: string[][] = [];
+		const opened = () => calls.filter(([bin]) => bin === "open");
+		const c = setup(server, calls);
+		c.os = "darwin";
+		c.ui = scriptedUi({ interactive: true, confirm: [true] });
+		let savedBeforeWaiting = false;
+		c.sleep = async () => {
+			if (opened().length < 2) return;
+			const saved = readAccounts(c.env);
+			savedBeforeWaiting = saved.success && saved.data?.accounts.default?.token === "sess_tok";
+			server.orgs.push({ id: "o1", name: "Acme Mobile", slug: "acme-mobile" });
+		};
 		expect(await loginCommand.run(c)).toBe(0);
-		expect(ui.events).toContain("text: Organization name?");
-		expect(ui.events).toContain("text: Slug? [acme-mobile]");
+		expect(opened().at(-1)).toEqual(["open", "https://app.test/welcome"]);
+		// Ctrl-C while it waits must not lose the login
+		expect(savedBeforeWaiting).toBe(true);
 		const saved = readAccounts(c.env);
 		expect(saved.success && saved.data?.accounts.default?.organizationId).toBe("o1");
 		expect(c.stderr.join("\n")).toContain("organization: Acme Mobile (acme-mobile)");
 	});
 
-	test("interactive, prompt cancelled: still logged in, told how to create one later", async () => {
+	test("interactive, nobody creates one: gives up after a while, still logged in", async () => {
+		const server = fakeServer({ me: noOrg, orgs: [] });
+		const c = setup(server);
+		let now = 1_000;
+		c.now = () => now;
+		c.sleep = async (ms) => {
+			now += ms;
+		};
+		c.ui = scriptedUi({ interactive: true, confirm: [true] });
+		c.argv = ["--no-browser"];
+		expect(await loginCommand.run(c)).toBe(0);
+		expect(readCredentials(c.env)).toMatchObject({ success: true, data: { token: "sess_tok" } });
+		expect(server.calls.some((x) => x.path === "/api/auth/sign-out")).toBe(false);
+		expect(c.stderr.join("\n")).toContain("no organization yet: warden org create");
+	});
+
+	test("interactive, declined: still logged in, told how to create one later", async () => {
 		const c = setup(fakeServer({ me: noOrg, orgs: [] }));
-		c.ui = scriptedUi({ interactive: true, text: [undefined] });
+		c.ui = scriptedUi({ interactive: true, confirm: [false] });
 		c.argv = ["--no-browser"];
 		expect(await loginCommand.run(c)).toBe(0);
 		expect(readCredentials(c.env)).toMatchObject({ success: true, data: { token: "sess_tok" } });
@@ -366,10 +393,8 @@ describe("warden login: no organization yet", () => {
 	});
 
 	test("non-interactive: no prompt, points at warden org create", async () => {
-		const server = fakeServer({ me: noOrg, orgs: [] });
-		const c = setup(server);
+		const c = setup(fakeServer({ me: noOrg, orgs: [] }));
 		expect(await loginCommand.run(c)).toBe(0);
-		expect(server.calls.some((x) => x.path === "/api/auth/organization/create")).toBe(false);
-		expect(c.stderr.join("\n")).toContain("warden org create <name>");
+		expect(c.stderr.join("\n")).toContain("no organization yet: warden org create");
 	});
 });

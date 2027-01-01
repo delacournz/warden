@@ -378,6 +378,41 @@ final class StreamSlotTests: XCTestCase {
     func leave() { inside -= 1 }
   }
 
+  private func client<T>(_ id: String, _ body: () async throws -> T) async rethrows -> T {
+    try await ServedConnection.$id.withValue(id, operation: body)
+  }
+
+  func testEachClientHasItsOwnStreamAndOnlyEndsItsOwn() async throws {
+    let streams = ClientStreams<FakeStream>(stop: { $0.stop() })
+    let first = FakeStream(id: 1)
+    let second = FakeStream(id: 2)
+    _ = try await client("a") { try await streams.start { first } }
+    _ = try await client("b") { try await streams.start { second } }
+    XCTAssertFalse(first.stopped, "a second viewer never ends the first")
+    let ofA = await client("a") { streams.current?.id }
+    let ofB = await client("b") { streams.current?.id }
+    XCTAssertEqual(ofA, 1)
+    XCTAssertEqual(ofB, 2)
+
+    let stopped = await client("a") { streams.stop() }
+    XCTAssertTrue(stopped)
+    XCTAssertTrue(first.stopped)
+    XCTAssertFalse(second.stopped, "the first viewer leaving never ends the second")
+    let again = await client("a") { streams.stop() }
+    XCTAssertFalse(again)
+
+    streams.disconnected("b")
+    XCTAssertTrue(second.stopped, "a client that vanished leaves no encoder running")
+  }
+
+  func testStopAllEndsEveryClientsStream() async throws {
+    let streams = ClientStreams<FakeStream>(stop: { $0.stop() })
+    let all = [FakeStream(id: 1), FakeStream(id: 2)]
+    for stream in all { _ = try await client("c\(stream.id)") { try await streams.start { stream } } }
+    streams.stopAll()
+    XCTAssertTrue(all.allSatisfy(\.stopped))
+  }
+
   func testStopMidStartEndsThatStream() async throws {
     let slot = StreamSlot<FakeStream>(stop: { $0.stop() })
     let gate = Gate()

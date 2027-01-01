@@ -202,6 +202,12 @@ describe("relay failures from a relayed host", () => {
 	const cases: Array<[Parameters<typeof relayFailureLine>[0], string, number, boolean]> = [
 		[{ kind: "session" }, "your session has expired: run warden login", 13, false],
 		[{ kind: "no-access" }, "no such runner, or you do not have access", 15, false],
+		[
+			{ kind: "stale-record", name: "mini", sameName: "one" },
+			"the runner this host record points to is gone (removed, or you no longer have access), and another runner is now called mini: to use that one, run warden host rm mini, then try again",
+			15,
+			false,
+		],
 		[{ kind: "offline" }, "the runner is offline", 12, false],
 		[{ kind: "paused" }, "the runner is paused by an organization admin", 12, false],
 		[
@@ -214,7 +220,12 @@ describe("relay failures from a relayed host", () => {
 		[{ kind: "closed", code: 1006 }, "the relay closed the connection before the command ended", 12, false],
 		[{ kind: "direct-only" }, "the runner now only accepts connections over Tailscale", 12, false],
 		[{ kind: "tailnet-down" }, "Tailscale is not connected on this computer", 12, false],
-		[{ kind: "tailnet-off" }, "the runner only accepts connections over Tailscale and is not connected", 12, false],
+		[
+			{ kind: "tailnet-off" },
+			"the runner only accepts connections over Tailscale and has reported no Tailscale address: check that Tailscale is connected on that Mac and that it runs the latest warden",
+			12,
+			false,
+		],
 		[{ kind: "tailnet-unreachable", port: 47_600 }, "cannot reach the runner over Tailscale", 12, false],
 		[{ kind: "bad-direct-url" }, "the runner's Tailscale address is not usable", 12, false],
 		[{ kind: "ticket", why: "rate limited" }, "warden's API gave no ticket for the runner (rate limited)", 12, true],

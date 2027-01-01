@@ -17,8 +17,8 @@ Lease:
                                 repo/worktree, age, heartbeat)
   capacity                      machine capacity: budget, booted devices
                                 (foreign too), per-device cost, memory pressure
-  queue                         claims waiting for host capacity or a free
-                                device, head first (position, priority, reason,
+  queue                         claims waiting for a free device or a runner's
+                                limits, head first (position, priority, reason,
                                 age, owner)
   events                        lease history: requested, queued, granted,
                                 released, expired, evicted, quarantined …
@@ -152,14 +152,14 @@ Options:
                            default: first AVD)
   --runtime <runtime>      runtime: latest, iOS-26-5, 26.5 …
   --count <n>              how many devices (default: "1")
-  --max <n>                max warden devices of this profile (default: what the
-                           machine's capacity allows)
-  --wait <duration>        queue up to this long for a free device or host
-                           capacity (default 30m)
+  --max <n>                max warden devices of this profile (default: no
+                           limit)
+  --wait <duration>        queue up to this long for a free device (default 30m)
   --no-wait                fail at once instead of queueing when no device is
                            free
-  --priority <priority>    boot-queue priority: interactive|high|normal|low or a
-                           number (env WARDEN_PRIORITY; default by command)
+  --priority <priority>    boot-queue priority, used only while capacity limits
+                           are on: interactive|high|normal|low or a number (env
+                           WARDEN_PRIORITY; default by command)
   --ttl <duration>         lease TTL without heartbeat (default 30m; bare
                            \`claim\` by an agent: 5m)
   --label <label>          label shown in \`warden ls\`
@@ -184,15 +184,17 @@ Options:
                            (implies --physical)
   --udid <udid...>         ios: claim these physical devices by CoreDevice UDID
                            (implies --physical)
-  --remote                 lease a hosted device from warden cloud (warden login
-                           first)
+  --remote                 lease a device that is not on this machine (warden
+                           login first): ios as --host auto, android a hosted
+                           device
   --view                   with --remote or --host (or ios off macOS): open the
                            device in the warden viewer and stay until it closes
-                           (closing releases it)
+                           (closing asks to keep it running or shut it down)
   --host <name>            claim on a warden host: one you added (warden host
-                           add), your organization's runner of that name, or
-                           auto (the least busy online runner; the default for
-                           ios off macOS)
+                           add), your organization's runner of that name, auto
+                           (the least busy online runner, else a Warden Mac; the
+                           default for ios off macOS) or cloud (ios: always a
+                           Warden Mac)
   --idempotency-key <key>  a repeat claim with this key (same owner, leases
                            alive) returns the same leases (env
                            WARDEN_IDEMPOTENCY_KEY)
@@ -213,6 +215,8 @@ Options:
   --mine            select every lease held by this owner
   --label <label>   with --mine: only leases whose label equals this
   --session <id>    select every lease held by this agent session
+  --all             release every lease on this machine, whoever holds it (only
+                    where nobody else is working, e.g. a runner at boot)
   --shutdown        also shut down devices warden created (or the lease owner
                     booted); the default for a host's device
   --no-shutdown     leave a host's device running for a quick re-claim
@@ -229,72 +233,76 @@ Usage: warden run [options] [platform] [cmd...]
 claim devices, run a command with WARDEN_UDIDS set, release on exit
 
 Arguments:
-  platform               ios | android (asked for when omitted in a terminal)
-  cmd                    the command to run, after --
+  platform                  ios | android (asked for when omitted in a terminal)
+  cmd                       the command to run, after --
 
 Options:
-  --profile <slug>       device profile, e.g. iphone-17 / pixel-10 (android
-                         default: first AVD)
-  --runtime <runtime>    runtime: latest, iOS-26-5, 26.5 …
-  --count <n>            how many devices (default: "1")
-  --max <n>              max warden devices of this profile (default: what the
-                         machine's capacity allows)
-  --wait <duration>      queue up to this long for a free device or host
-                         capacity (default 30m)
-  --no-wait              fail at once instead of queueing when no device is free
-  --priority <priority>  boot-queue priority: interactive|high|normal|low or a
-                         number (env WARDEN_PRIORITY; default by command)
-  --ttl <duration>       lease TTL without heartbeat (default 30m; bare \`claim\`
-                         by an agent: 5m)
-  --label <label>        label shown in \`warden ls\`
-  --adopt                allow allocating foreign (non-warden) devices
-  --headless             iOS: close the claimed sims' Simulator.app windows (no
-                         window, even with Simulator open)
-  --no-headless          show the windows even when config / WARDEN_HEADLESS say
-                         headless
-  --slim                 iOS: slim the simulator daemons (default; ignored on
-                         android)
-  --no-slim              iOS: leave the simulator daemons running (config slim /
-                         WARDEN_SLIM=0 also turn slimming off)
-  --biometrics           claim devices with a fingerprint / Face ID enrolled
-                         (own pool and golden; config biometrics)
-  --camera               Android: launch the emulator with a file-fed camera
-                         (\`+cam\` device); iOS: no effect, the simulated camera
-                         needs no special device
-  --json                 machine-readable output
-  --physical             claim a connected physical phone/tablet (never booted,
-                         shut down or created by warden)
-  --serial <serial...>   android: claim these physical devices by adb serial
-                         (implies --physical)
-  --udid <udid...>       ios: claim these physical devices by CoreDevice UDID
-                         (implies --physical)
-  --port <from:span>     lease a port from FROM..FROM+SPAN-1 (inclusive) for the
-                         child (WARDEN_PORT_<i>); repeatable (default: [])
-  --app                  install the project's app (fingerprint → cache → EAS →
-                         build) on each device first
-  --install-mode <mode>  --app: clean = fresh app data each run without
-                         reinstalling an unchanged build; reinstall = uninstall
-                         + install each run (default: install only when the
-                         build differs) (choices: "clean", "reinstall")
-  --reset-keychain       --install-mode: also reset the iOS simulator's keychain
-                         (not cleared by uninstall either)
-  --project <dir>        --app: project directory (default: cwd)
-  --bundle-id <id>       --app: override the bundle id / package
-  --variant <name>       --app: install this projects[].variants build (dev,
-                         e2e…)
-  --kind <kind>          --app: install this build kind: dev (Debug, Metro),
-                         simulator (Release + this worktree's JS repacked in
-                         seconds), release (JS embedded at build) (choices:
-                         "dev", "simulator", "release")
-  --no-eas               --app: don't download EAS builds
-  --no-build             --app: don't build locally on a cache miss
-  --host <name|auto>     claim the devices on a warden host (warden host add), a
-                         runner of your organization, or auto; the command runs
-                         here
-  --no-shutdown          with --host: leave the devices running there after a
-                         success (default: shut down the ones warden created,
-                         kept under CI)
-  -h, --help             display help for command
+  --profile <slug>          device profile, e.g. iphone-17 / pixel-10 (android
+                            default: first AVD)
+  --runtime <runtime>       runtime: latest, iOS-26-5, 26.5 …
+  --count <n>               how many devices (default: "1")
+  --max <n>                 max warden devices of this profile (default: no
+                            limit)
+  --wait <duration>         queue up to this long for a free device (default
+                            30m)
+  --no-wait                 fail at once instead of queueing when no device is
+                            free
+  --priority <priority>     boot-queue priority, used only while capacity limits
+                            are on: interactive|high|normal|low or a number (env
+                            WARDEN_PRIORITY; default by command)
+  --ttl <duration>          lease TTL without heartbeat (default 30m; bare
+                            \`claim\` by an agent: 5m)
+  --label <label>           label shown in \`warden ls\`
+  --adopt                   allow allocating foreign (non-warden) devices
+  --headless                iOS: close the claimed sims' Simulator.app windows
+                            (no window, even with Simulator open)
+  --no-headless             show the windows even when config / WARDEN_HEADLESS
+                            say headless
+  --slim                    iOS: slim the simulator daemons (default; ignored on
+                            android)
+  --no-slim                 iOS: leave the simulator daemons running (config
+                            slim / WARDEN_SLIM=0 also turn slimming off)
+  --biometrics              claim devices with a fingerprint / Face ID enrolled
+                            (own pool and golden; config biometrics)
+  --camera                  Android: launch the emulator with a file-fed camera
+                            (\`+cam\` device); iOS: no effect, the simulated
+                            camera needs no special device
+  --json                    machine-readable output
+  --physical                claim a connected physical phone/tablet (never
+                            booted, shut down or created by warden)
+  --serial <serial...>      android: claim these physical devices by adb serial
+                            (implies --physical)
+  --udid <udid...>          ios: claim these physical devices by CoreDevice UDID
+                            (implies --physical)
+  --port <from:span>        lease a port from FROM..FROM+SPAN-1 (inclusive) for
+                            the child (WARDEN_PORT_<i>); repeatable (default:
+                            [])
+  --app                     install the project's app (fingerprint → cache → EAS
+                            → build) on each device first
+  --install-mode <mode>     --app: clean = fresh app data each run without
+                            reinstalling an unchanged build; reinstall =
+                            uninstall + install each run (default: install only
+                            when the build differs) (choices: "clean",
+                            "reinstall")
+  --reset-keychain          --install-mode: also reset the iOS simulator's
+                            keychain (not cleared by uninstall either)
+  --project <dir>           --app: project directory (default: cwd)
+  --bundle-id <id>          --app: override the bundle id / package
+  --variant <name>          --app: install this projects[].variants build (dev,
+                            e2e…)
+  --kind <kind>             --app: install this build kind: dev (Debug, Metro),
+                            simulator (Release + this worktree's JS repacked in
+                            seconds), release (JS embedded at build) (choices:
+                            "dev", "simulator", "release")
+  --no-eas                  --app: don't download EAS builds
+  --no-build                --app: don't build locally on a cache miss
+  --host <name|auto|cloud>  claim the devices on a warden host (warden host
+                            add), a runner of your organization, auto, or cloud
+                            (a Warden Mac); the command runs here
+  --no-shutdown             with --host: leave the devices running there after a
+                            success (default: shut down the ones warden created,
+                            kept under CI)
+  -h, --help                display help for command
 
 Example:
   warden run ios --count 2 --port 8091:20 -- bun e2e"
@@ -315,15 +323,15 @@ Options:
   --profile <slug>            device profile, e.g. iphone-17 / pixel-10 (android
                               default: first AVD)
   --runtime <runtime>         runtime: latest, iOS-26-5, 26.5 …
-  --max <n>                   max warden devices of this profile (default: what
-                              the machine's capacity allows)
-  --wait <duration>           queue up to this long for a free device or host
-                              capacity (default 30m)
+  --max <n>                   max warden devices of this profile (default: no
+                              limit)
+  --wait <duration>           queue up to this long for a free device (default
+                              30m)
   --no-wait                   fail at once instead of queueing when no device is
                               free
-  --priority <priority>       boot-queue priority: interactive|high|normal|low
-                              or a number (env WARDEN_PRIORITY; default by
-                              command)
+  --priority <priority>       boot-queue priority, used only while capacity
+                              limits are on: interactive|high|normal|low or a
+                              number (env WARDEN_PRIORITY; default by command)
   --ttl <duration>            lease TTL without heartbeat (default 30m; bare
                               \`claim\` by an agent: 5m)
   --label <label>             label shown in \`warden ls\`
@@ -493,15 +501,15 @@ Options:
                               default: first AVD)
   --runtime <runtime>         runtime: latest, iOS-26-5, 26.5 …
   --count <n>                 how many devices (default: "1")
-  --max <n>                   max warden devices of this profile (default: what
-                              the machine's capacity allows)
-  --wait <duration>           queue up to this long for a free device or host
-                              capacity (default 30m)
+  --max <n>                   max warden devices of this profile (default: no
+                              limit)
+  --wait <duration>           queue up to this long for a free device (default
+                              30m)
   --no-wait                   fail at once instead of queueing when no device is
                               free
-  --priority <priority>       boot-queue priority: interactive|high|normal|low
-                              or a number (env WARDEN_PRIORITY; default by
-                              command)
+  --priority <priority>       boot-queue priority, used only while capacity
+                              limits are on: interactive|high|normal|low or a
+                              number (env WARDEN_PRIORITY; default by command)
   --ttl <duration>            lease TTL without heartbeat (default 30m; bare
                               \`claim\` by an agent: 5m)
   --label <label>             label shown in \`warden ls\`
@@ -573,9 +581,9 @@ Options:
                               every job (preset keychainAcl)
   --no-keychain-acl           WARDEN_KEYCHAIN_ACL=0 for every job, even when the
                               preset sets keychainAcl
-  --host <name|auto>          claim the devices on a warden host (warden host
-                              add), a runner of your organization, or auto; the
-                              command runs here
+  --host <name|auto|cloud>    claim the devices on a warden host (warden host
+                              add), a runner of your organization, auto, or
+                              cloud (a Warden Mac); the command runs here
   --no-shutdown               with --host: leave the devices running there after
                               a success (default: shut down the ones warden
                               created, kept under CI)
@@ -630,15 +638,15 @@ Options:
                               default: first AVD)
   --runtime <runtime>         runtime: latest, iOS-26-5, 26.5 …
   --count <n>                 how many devices (default: "1")
-  --max <n>                   max warden devices of this profile (default: what
-                              the machine's capacity allows)
-  --wait <duration>           queue up to this long for a free device or host
-                              capacity (default 30m)
+  --max <n>                   max warden devices of this profile (default: no
+                              limit)
+  --wait <duration>           queue up to this long for a free device (default
+                              30m)
   --no-wait                   fail at once instead of queueing when no device is
                               free
-  --priority <priority>       boot-queue priority: interactive|high|normal|low
-                              or a number (env WARDEN_PRIORITY; default by
-                              command)
+  --priority <priority>       boot-queue priority, used only while capacity
+                              limits are on: interactive|high|normal|low or a
+                              number (env WARDEN_PRIORITY; default by command)
   --ttl <duration>            lease TTL without heartbeat (default 30m; bare
                               \`claim\` by an agent: 5m)
   --label <label>             label shown in \`warden ls\`
@@ -741,9 +749,10 @@ Options:
                               phone (suite keychainAcl)
   --no-keychain-acl           leave the Keychain ACL shim off even when the
                               suite sets keychainAcl
-  --host <name|auto>          run on another Mac's devices (a host, your
-                              organization's runner, or \`auto\`): claim, install
-                              and drive there, specs run here
+  --host <name|auto|cloud>    run on another Mac's devices (a host, your
+                              organization's runner, \`auto\`, or \`cloud\`: a
+                              Warden Mac): claim, install and drive there, specs
+                              run here
   --no-warm                   skip pre-warming the iOS socket helper per device
                               (default: on; suite warmDrivers)
   -h, --help                  display help for command
@@ -1608,7 +1617,7 @@ exports[`help output warden queue --help (and nested subcommands) 1`] = `
 "$ warden queue --help
 Usage: warden queue [options]
 
-claims waiting for host capacity or a free device, head first (position,
+claims waiting for a free device or a runner's limits, head first (position,
 priority, reason, age, owner)
 
 Options:
@@ -1987,6 +1996,8 @@ Options:
   --max-cache-size <size>  prune least-recently-used cached builds down to this
                            size, e.g. 20G (default: $WARDEN_MAX_CACHE_SIZE or
                            20G; builds used in the last 30 min stay)
+  --no-boot                start no device: skip warm-pool boots and pending
+                           Android snapshot builds
   --quiet                  print nothing (background auto-gc)
   --json                   machine-readable output
   -h, --help               display help for command"
@@ -2169,14 +2180,23 @@ Commands:
                             to grant on a host or pass to host attach
   attach                    on a machine with no inbound ssh (a CI runner): a
                             user-level sshd that lets one laptop key in
-  uplink                    on an enrolled runner Mac: keep an outbound link to
-                            the relay so laptops reach it with no inbound at all
-  enroll                    on the runner Mac: join an org with a one-time code
-                            from the web app, then run the uplink as a
-                            LaunchAgent
-  unenroll                  on the runner Mac: stop and remove the uplink
-                            service, delete the credential and the pin
-  service                   on the runner Mac: the uplink LaunchAgent
+  uplink                    on an enrolled runner: keep an outbound link to the
+                            relay so laptops reach it with no inbound at all
+  enroll                    on the runner (a Mac, Linux or WSL2): join an org
+                            with a one-time code from the web app, then run the
+                            uplink in the background
+  bootstrap                 on a Mac a server started: enroll with the code
+                            piped on stdin, start the uplink service, report how
+                            it went
+  unenroll                  on the runner: stop and remove the uplink service,
+                            delete the credential and the pin
+  service                   on the runner: the uplink's background service (a
+                            LaunchAgent, or a systemd user service)
+  auto-update [action]      on the runner: whether it may update warden by
+                            itself; off here beats the web app's setting
+  logs                      on the host: commands other machines ran here, the
+                            uplink's status and lease events, by time (--follow
+                            to tail)
   setup <name>              install this warden on the host (no sudo), fetch its
                             helper, grant this laptop's key
   doctor [name]             check a host: reachable, key accepted, same warden
@@ -2253,14 +2273,16 @@ Options:
   --jump-port <port>      the bastion's loopback port that reaches this sshd
   --jump-identity <file>  ssh key for the bastion
   --for <duration>        stop after this long (default: until Ctrl-C / SIGTERM)
+  --bare-android          also let the key forward port 8081 (dev --host, bare
+                          Android)
   --json                  machine-readable output
   -h, --help              display help for command
 
 $ warden host uplink --help
 Usage: warden host uplink [options]
 
-on an enrolled runner Mac: keep an outbound link to the relay so laptops reach
-it with no inbound at all
+on an enrolled runner: keep an outbound link to the relay so laptops reach it
+with no inbound at all
 
 Options:
   --token-file <file>  the host credential (default: the one warden host enroll
@@ -2270,24 +2292,34 @@ Options:
 $ warden host enroll --help
 Usage: warden host enroll [options]
 
-on the runner Mac: join an org with a one-time code from the web app, then run
-the uplink as a LaunchAgent
+on the runner (a Mac, Linux or WSL2): join an org with a one-time code from the
+web app, then run the uplink in the background
 
 Options:
   --token-file <file>  read the enrollment code from this file (default: hidden
                        prompt, or stdin)
   --api <url>          the warden-api that made the code (default:
                        $WARDEN_API_URL, else your login's, else the hosted one)
-  --no-service         do not install or start the LaunchAgent (run warden host
-                       uplink yourself)
+  --no-service         do not install or start the background service (run
+                       warden host uplink yourself)
   --json               machine-readable output
   -h, --help           display help for command
+
+$ warden host bootstrap --help
+Usage: warden host bootstrap [options]
+
+on a Mac a server started: enroll with the code piped on stdin, start the uplink
+service, report how it went
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
 
 $ warden host unenroll --help
 Usage: warden host unenroll [options]
 
-on the runner Mac: stop and remove the uplink service, delete the credential and
-the pin
+on the runner: stop and remove the uplink service, delete the credential and the
+pin
 
 Options:
   --json      machine-readable output
@@ -2296,23 +2328,25 @@ Options:
 $ warden host service --help
 Usage: warden host service [options] [command]
 
-on the runner Mac: the uplink LaunchAgent
+on the runner: the uplink's background service (a LaunchAgent, or a systemd user
+service)
 
 Options:
   -h, --help      display help for command
 
 Commands:
-  status          show whether the uplink LaunchAgent is installed and running
-                  (exit 1 when not running)
-  start           install (from the enrollment) and start the uplink LaunchAgent
-  stop            stop the uplink LaunchAgent until the next login or service
+  status          show whether the uplink service is installed and running (exit
+                  1 when not running)
+  start|restart   install (from the enrollment) and start the uplink service;
+                  already running = restart it
+  stop            stop the uplink service until the next login, boot or service
                   start
   help [command]  display help for command
 
 $ warden host service status --help
 Usage: warden host service status [options]
 
-show whether the uplink LaunchAgent is installed and running (exit 1 when not
+show whether the uplink service is installed and running (exit 1 when not
 running)
 
 Options:
@@ -2320,9 +2354,10 @@ Options:
   -h, --help  display help for command
 
 $ warden host service start --help
-Usage: warden host service start [options]
+Usage: warden host service start|restart [options]
 
-install (from the enrollment) and start the uplink LaunchAgent
+install (from the enrollment) and start the uplink service; already running =
+restart it
 
 Options:
   --json      machine-readable output
@@ -2331,11 +2366,38 @@ Options:
 $ warden host service stop --help
 Usage: warden host service stop [options]
 
-stop the uplink LaunchAgent until the next login or service start
+stop the uplink service until the next login, boot or service start
 
 Options:
   --json      machine-readable output
   -h, --help  display help for command
+
+$ warden host auto-update --help
+Usage: warden host auto-update [options] [action]
+
+on the runner: whether it may update warden by itself; off here beats the web
+app's setting
+
+Arguments:
+  action      on | off | status (default: "status")
+
+Options:
+  --json      machine-readable output
+  -h, --help  display help for command
+
+$ warden host logs --help
+Usage: warden host logs [options]
+
+on the host: commands other machines ran here, the uplink's status and lease
+events, by time (--follow to tail)
+
+Options:
+  --since <duration>  start this long ago, e.g. 1h (default: 24h; with --follow:
+                      new only)
+  --follow            keep printing new entries (polls every 1 s) until Ctrl-C;
+                      with --json, NDJSON
+  --json              machine-readable output
+  -h, --help          display help for command
 
 $ warden host setup --help
 Usage: warden host setup [options] <name>
@@ -2369,7 +2431,7 @@ lease drift there; no name = this enrolled runner (service, sleep, auto-login,
 Remote Login)
 
 Arguments:
-  name        host name (omit on an enrolled runner Mac)
+  name        host name (omit on an enrolled runner)
 
 Options:
   --json      machine-readable output
@@ -2440,6 +2502,8 @@ Options:
                             one)
   --replace                 revoke another key already granted to this machine
                             id
+  --bare-android            also let the key forward port 8081 (dev --host, bare
+                            Android)
   --json                    machine-readable output
   -h, --help                display help for command
 
@@ -5099,6 +5163,17 @@ Options:
   -h, --help            display help for command"
 `;
 
+exports[`help output warden __far-release --help (and nested subcommands) 1`] = `
+"$ warden __far-release --help
+Usage: warden __far-release [options]
+
+release expired leases on hosts and hosted devices there, in the background
+after a claim (internal)
+
+Options:
+  -h, --help  display help for command"
+`;
+
 exports[`help output warden __host-keepalive --help (and nested subcommands) 1`] = `
 "$ warden __host-keepalive --help
 Usage: warden __host-keepalive [options]
@@ -5173,6 +5248,7 @@ run one command on a relayed host through the relay, like ssh would (internal)
 Options:
   --api <url>
   --host-id <id>
+  --name <host>
   --relay-url <url>
   --network <network>
   --account <name>
@@ -5704,11 +5780,11 @@ Options:
   --watch               read-only: no taps, swipes or typing
   --browser             the screenshot page in a browser tab instead of the live
                         viewer
-  --keep                keep a host lease when the view closes (default: release
-                        it, here and on the host)
-  --release             also release a lease on this Mac when the window closes
-                        (default: kept)
-  --no-shutdown         on close, release the host lease but leave its device
+  --keep                on Ctrl-C, keep a host lease (default: release it, here
+                        and on the host); closing the window asks
+  --release             on Ctrl-C, also release a lease on this Mac (default:
+                        kept); closing the window asks
+  --no-shutdown         on Ctrl-C, release the host lease but leave its device
                         running (default: shut down one warden created or the
                         claim booted)
   --ice <mode>          auto (LAN, tailnet + Cloudflare STUN, + warden cloud
@@ -5862,8 +5938,8 @@ Commands:
   list            list your organizations (the default)
   use <org>       switch the active organization (remote devices are billed to
                   it)
-  create [name]   create an organization (asks name and slug when omitted at a
-                  terminal)
+  create          create your organization in the browser, signing in first if
+                  needed, and use it
   link [org]      bill remote devices claimed in this directory (or repo remote)
                   to an organization
   unlink          remove the link for this directory (or repo remote)
@@ -5895,15 +5971,12 @@ Options:
   -h, --help        display help for command
 
 $ warden org create --help
-Usage: warden org create [options] [name]
+Usage: warden org create [options]
 
-create an organization (asks name and slug when omitted at a terminal)
-
-Arguments:
-  name              organization name; the slug is made from it
+create your organization in the browser, signing in first if needed, and use it
 
 Options:
-  --slug <slug>     slug instead of the one made from the name (must be free)
+  --no-browser      print the page instead of opening it
   --account <name>  saved account (default: the one for this directory)
   --json            machine-readable output
   -h, --help        display help for command

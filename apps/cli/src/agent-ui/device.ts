@@ -101,13 +101,14 @@ function claimHint(platform: string): string {
 	return `run warden claim ${platform} --json, or add --claim`;
 }
 
-/** The device leases the caller holds (all of them, alive or not — they are the caller's). */
+/** The device leases the caller holds: expired ones too (they are the caller's), not those a reboot ended. */
 function callerDeviceLeases(ctx: CommandContext, owner: Owner, platform: Platform | undefined): Lease[] {
 	return ctx
 		.store()
 		.listLeasesByOwner(owner)
 		.filter(
 			(l) =>
+				!l.endedByReboot &&
 				(l.resource.kind === "device" || l.resource.kind === "host-device") &&
 				(platform === undefined || l.resource.platform === platform)
 		);
@@ -151,6 +152,11 @@ export function claimError(error: string): UiError {
 		: uiError("failed", `claim failed: ${error}`);
 }
 
+/** An iOS simulator claim on a machine that has none goes where `warden claim ios` sends it. */
+function claimsOnRunner(ctx: CommandContext, platform: Platform, owner: Owner, physical: boolean): boolean {
+	return platform === "ios" && !physical && owner.kind !== "host" && (ctx.os ?? process.platform) !== "darwin";
+}
+
 /** `--claim` with no device at all: `warden claim <platform>` (profile / runtime from the flags). */
 async function claimFresh(ctx: CommandContext, owner: Owner, flags: UiDeviceFlags): Promise<Result<UiDevice, UiError>> {
 	const platform = parsePlatform(flags.platform ?? "ios");
@@ -168,6 +174,9 @@ async function claimFresh(ctx: CommandContext, owner: Owner, flags: UiDeviceFlag
 		PRIORITY.high
 	);
 	if (!parsed.success) return fail(uiError("usage", parsed.error));
+	if (claimsOnRunner(ctx, platform.data, owner, flags.physical === true)) {
+		return (await import("./claim-runner")).claimOnRunner(ctx, owner, flags, parsed.data.ttlMs);
+	}
 	// `warden ui` is for agents: never a prompt, several usable phones are the caller's to choose between
 	const picked = await pickPhysical(ctx, owner, [parsed.data], { prompt: false });
 	if (picked.kind === "ambiguous") {

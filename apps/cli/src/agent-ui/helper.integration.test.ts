@@ -90,6 +90,12 @@ async function startHelper(c: TestContext, body: object = {}) {
 	return { socketPath, deps, info: res.data };
 }
 
+/** Signalled is not gone: on a busy machine a process outlives its SIGTERM by more than the CLI waits. */
+async function exited(pid: number): Promise<boolean> {
+	for (let i = 0; i < 500 && defaultHelperDeps.pidAlive(pid); i++) await Bun.sleep(10);
+	return !defaultHelperDeps.pidAlive(pid);
+}
+
 describe("helper lifecycle (real fake-simd --socket)", () => {
 	test("concurrent ensureHelper from several processes spawn exactly one helper", async () => {
 		const marks = join(dir, "marks");
@@ -137,7 +143,8 @@ describe("helper lifecycle (real fake-simd --socket)", () => {
 		expect(await stopHelper(c, UDID)).toEqual({ stopped: false, how: "none" });
 	});
 
-	test("`warden ui close` finishes within 2.5 s even when the helper ignores shutdown (SIGTERM fallback)", async () => {
+	// how long that may take is held on a fake clock in helper.test.ts: here a busy machine adds seconds of its own
+	test("`warden ui close` stops a helper that ignores shutdown (SIGTERM fallback)", async () => {
 		const c = setup();
 		const { socketPath, info } = await startHelper(c, { ops: { shutdown: { ignore: true } } });
 		c.db.insertLease(
@@ -145,12 +152,11 @@ describe("helper lifecycle (real fake-simd --socket)", () => {
 			c.now()
 		);
 		c.argv = ["close", "--udid", UDID, "--json"];
-		const began = Date.now();
 		expect(await createUiCommand(defaultUiDeps).run(c)).toBe(0);
-		expect(Date.now() - began).toBeLessThan(2500);
 		expect(JSON.parse(c.stdout.join("\n")).result.helper).toEqual({ stopped: true, how: "sigterm" });
 		expect(existsSync(socketPath)).toBe(false);
-		expect(() => process.kill(info.pid ?? 0, 0)).toThrow();
+		if (info.pid === undefined) throw new Error("the helper has no pid");
+		expect(await exited(info.pid)).toBe(true);
 		expect(c.db.listLeases()).toHaveLength(1);
 	});
 
@@ -269,7 +275,8 @@ describe("helper lifecycle (real fake-simd --socket)", () => {
 		});
 		expect(second).toMatchObject({ success: true, data: { spawned: true } });
 		expect(second.success && second.data.pid).not.toBe(first.info.pid);
-		expect(() => process.kill(first.info.pid ?? 0, 0)).toThrow();
+		if (first.info.pid === undefined) throw new Error("the first helper has no pid");
+		expect(await exited(first.info.pid)).toBe(true);
 		expect(readState(c, UDID).helper?.env).toBe(simdEnvKey(c.env));
 	});
 

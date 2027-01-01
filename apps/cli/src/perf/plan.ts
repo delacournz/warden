@@ -27,6 +27,8 @@ export const planSchema = z.object({
 	metroUrl: z.string().optional(),
 	/** a lease `perf start` took for the session: `perf stop` gives it back */
 	leaseId: z.string().optional(),
+	/** the lease a host caller started the session on: the collector records only while that lease is held */
+	heldLeaseId: z.string().optional(),
 });
 
 export type PerfPlan = z.infer<typeof planSchema>;

@@ -108,7 +108,7 @@ function leaseChecks(input: LeaseDoctorInput): LeaseFinding[] {
 		if (r.id.startsWith(PENDING_PREFIX)) {
 			const age = now - lease.acquiredAt;
 			const holderGone = lease.pid === undefined || !pidAlive(lease.pid) || now - lease.heartbeatAt > lease.ttlMs;
-			if (age > readyMs && holderGone) {
+			if (lease.endedByReboot || (age > readyMs && holderGone)) {
 				findings.push({ kind: "stale_placeholder", leaseId: lease.id, name: r.name, ageMs: age });
 			}
 			continue;

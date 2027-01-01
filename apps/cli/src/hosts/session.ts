@@ -18,6 +18,7 @@ import {
 	type LeaseSession,
 } from "../lease-session";
 import { note } from "../output";
+import type { ReplaceHost } from "./acquire-host";
 import { ensureOnHost, type HostEnsureDeps } from "./app";
 import {
 	claimOnHost,
@@ -31,9 +32,11 @@ import {
 	loseHostLeases,
 	releaseHostLeases,
 } from "./claim";
+import { isPickedHost } from "./cloud";
 import { hostDriverArgv } from "./driver";
 import { ensureKeepalive } from "./keepalive";
 import { lookupHost, reportHostFailure } from "./remote";
+import { RELAY_NO_TUNNEL } from "./tunnel";
 
 /**
  * A run on a host's devices: claim them there, send and install the app through each lease, give every job the
@@ -49,6 +52,17 @@ export const RELAYED_MAX_DEVICES = 6;
 function relayedCountRefusal(host: string, relayed: boolean, count: number): string | undefined {
 	if (!relayed || count <= RELAYED_MAX_DEVICES) return undefined;
 	return `${host} is relayed: a run there takes --count ${RELAYED_MAX_DEVICES} at most (relay channels)`;
+}
+
+/**
+ * What no host `auto` or `cloud` picks could do for a run, asked before one is picked: it may be a Mac that has to
+ * start first, and that costs money. `forwards`: the run needs a port forward (Metro, `--port`). `devices`: how many
+ * it claims, once its jobs are known.
+ */
+export function pickedHostRefusal(host: string, run: { forwards: boolean; devices?: number }): string | undefined {
+	if (!isPickedHost(host)) return undefined;
+	const runner = "a runner of your organization";
+	return run.forwards ? `${runner} ${RELAY_NO_TUNNEL}` : relayedCountRefusal(runner, true, run.devices ?? 1);
 }
 
 /**
@@ -70,6 +84,8 @@ export type HostRunOptions = {
 	/** the command running it, for its notes: `e2e` */
 	name: string;
 	host: string;
+	/** nobody named the host: see `HostClaimInput` */
+	replace?: ReplaceHost | undefined;
 	owner: Owner;
 	platform: Platform;
 	/** claim flags passed on to the host; the device count and priority come from the run */
@@ -178,12 +194,14 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 	const leasesByDevice = new Map<string, HostLease>();
 	const driverArgvs = new Map<string, string[]>();
 	let shutdown = false;
+	/** where the devices are: the claim may have moved to another Warden Mac */
+	let hostName = o.host;
 
 	const release = async (ctx: CommandContext, leases: readonly HostLease[]): Promise<void> => {
 		const there = await releaseHostLeases(ctx, leases, { shutdown });
 		for (const line of there.notes) note(ctx, `warden ${o.name}: ${line}`);
-		for (const line of there.hostNotes) note(ctx, `warden ${o.name}: on ${o.host}: ${line}`);
-		if (there.shutdown.length > 0) note(ctx, `warden ${o.name}: shut down on ${o.host}: ${there.shutdown.join(" ")}`);
+		for (const line of there.hostNotes) note(ctx, `warden ${o.name}: on ${hostName}: ${line}`);
+		if (there.shutdown.length > 0) note(ctx, `warden ${o.name}: shut down on ${hostName}: ${there.shutdown.join(" ")}`);
 		await releaseDevices(
 			ctx,
 			leases.map((l) => l.id),
@@ -224,7 +242,7 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 			resolve,
 			...(deps.install ? { install: deps.install } : {}),
 		});
-		if (!ensured.success) return err(`app on ${lease.resource.name} (${o.host}): ${ensured.error}`);
+		if (!ensured.success) return err(`app on ${lease.resource.name} (${hostName}): ${ensured.error}`);
 		appPaths.set(lease.resource.id, ensured.data.hostPath);
 		return ok(ensured.data.hash);
 	};
@@ -272,16 +290,17 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 		signal: AbortSignal | undefined,
 		priority: string
 	): HostClaimInput => ({
-		host: o.host,
+		host: hostName,
 		platform: o.platform,
 		owner: o.owner,
 		ttlMs: args.flags.ttlMs,
 		pid: deps.pid,
 		remoteArgs: hostClaimArgs({ ...o.claim, count: String(args.flags.request.count), priority }),
-		onWait: (line) => ctx.err(ctx.ui.color.dim(`${o.host}: ${line}`)),
+		onWait: (line, name) => ctx.err(ctx.ui.color.dim(`${name}: ${line}`)),
 		...(signal ? { signal } : {}),
 		...(args.flags.label !== undefined ? { label: args.flags.label } : {}),
 		...(o.warm === false ? { warm: false } : {}),
+		...(o.replace !== undefined ? { replace: o.replace } : {}),
 	});
 
 	const claim = async (
@@ -289,15 +308,16 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 		args: LeaseArgs,
 		{ aborted, signal }: { aborted: () => boolean; signal?: AbortSignal }
 	): AsyncResult<LeaseSession> => {
-		const host = lookupHost(ctx, o.host);
+		const host = lookupHost(ctx, hostName);
 		if (!host.success) return host;
-		const refused = relayedCountRefusal(o.host, host.data.relay !== undefined, args.flags.request.count);
+		const refused = relayedCountRefusal(hostName, host.data.relay !== undefined, args.flags.request.count);
 		if (refused !== undefined) return err(refused);
 		const priority = hostPriority(args.flags, ctx.env);
 		if (!priority.success) return priority;
 		const input = claimInput(ctx, args, signal, priority.data);
 		const claimed = await claimOnHost(ctx, input, deps.ready ? { ready: deps.ready } : {});
 		if (!claimed.success) return claimed;
+		hostName = claimed.data.host.name;
 		const leases = claimed.data.claimed.map((c) => c.lease);
 		let stop = (): void => {};
 		const releaseAll = async (): Promise<void> => {
@@ -305,7 +325,7 @@ export function hostRun(o: HostRunOptions, deps: HostRunDeps): RemoteRun {
 			await release(ctx, leases);
 		};
 		try {
-			(deps.keepalive ?? ensureKeepalive)(ctx, o.host);
+			(deps.keepalive ?? ensureKeepalive)(ctx, hostName);
 			stop = beat(ctx, leases);
 			const prepared = await prepare(ctx, leases, aborted);
 			if (!prepared.success) {

@@ -71,6 +71,118 @@
 			}
 		},
 		{
+			"name": "stat.member-devices",
+			"direction": "host->relay",
+			"json": {
+				"t": "stat",
+				"enforced": true,
+				"host": {
+					"totalMemGb": 36,
+					"perfCores": 10,
+					"effCores": 4
+				},
+				"budget": {
+					"memMb": 27648,
+					"cpu": 6,
+					"maxUnits": null
+				},
+				"usage": {
+					"memMb": 5888,
+					"units": 3,
+					"ios": {
+						"booted": 1
+					},
+					"android": {
+						"booted": 1
+					}
+				},
+				"pressure": "normal",
+				"blocked": {
+					"ios": null,
+					"android": "cpu-budget"
+				},
+				"queue": {
+					"depth": 2,
+					"byReason": {
+						"cpu-budget": 1,
+						"behind-earlier": 1
+					}
+				},
+				"measured": {
+					"memUsedPct": 61.5,
+					"cpuUsedPct": 23
+				},
+				"activeOwners": 2,
+				"memberDevices": 1
+			}
+		},
+		{
+			"name": "stat.devices",
+			"direction": "host->relay",
+			"json": {
+				"t": "stat",
+				"enforced": true,
+				"host": {
+					"totalMemGb": 36,
+					"perfCores": 10,
+					"effCores": 4
+				},
+				"budget": {
+					"memMb": 27648,
+					"cpu": 6,
+					"maxUnits": null
+				},
+				"usage": {
+					"memMb": 5888,
+					"units": 3,
+					"ios": {
+						"booted": 1
+					},
+					"android": {
+						"booted": 1
+					}
+				},
+				"pressure": "normal",
+				"blocked": {
+					"ios": null,
+					"android": "cpu-budget"
+				},
+				"queue": {
+					"depth": 2,
+					"byReason": {
+						"cpu-budget": 1,
+						"behind-earlier": 1
+					}
+				},
+				"measured": {
+					"memUsedPct": 61.5,
+					"cpuUsedPct": 23
+				},
+				"activeOwners": 2,
+				"memberDevices": 1,
+				"devices": [
+					{
+						"platform": "ios",
+						"model": "iphone-17-pro",
+						"os": "26.5",
+						"state": "booted",
+						"held": {
+							"by": "member",
+							"since": 1798600000000,
+							"user": "0b8f7c1e-3d52-4c8a-9f10-2a6b7c8d9e0f"
+						}
+					},
+					{
+						"platform": "android",
+						"model": null,
+						"os": null,
+						"state": "booting",
+						"held": null
+					}
+				]
+			}
+		},
+		{
 			"name": "stat.cold",
 			"direction": "host->relay",
 			"json": {
@@ -335,6 +447,16 @@
 			}
 		},
 		{
+			"name": "direct-deny.message",
+			"direction": "relay->host",
+			"json": {
+				"t": "direct-deny",
+				"id": 7,
+				"code": "RELAY",
+				"message": "Self-hosted runners need a Pro or Team plan. Upgrade at https://app.warden.co.nz/billing, then try again."
+			}
+		},
+		{
 			"name": "direct-end",
 			"direction": "relay->host",
 			"json": {
@@ -374,6 +496,193 @@
 				"t": "error",
 				"code": "HOST_DIRECT_ONLY",
 				"message": "this runner only accepts connections over Tailscale: update warden and join its tailnet"
+			}
+		},
+		{
+			"name": "hello.update-cap",
+			"direction": "host->relay",
+			"json": {
+				"t": "hello",
+				"proto": 2,
+				"version": "0.0.0-example",
+				"os": "darwin",
+				"arch": "arm64",
+				"caps": ["stat", "policy", "direct", "update"]
+			}
+		},
+		{
+			"name": "policy.auto-update",
+			"direction": "relay->host",
+			"json": {
+				"t": "policy",
+				"maxDevices": null,
+				"maxMemPct": null,
+				"maxCpuPct": null,
+				"exclusive": false,
+				"autoUpdate": true
+			}
+		},
+		{
+			"name": "policy.tailnet.auto-update-off",
+			"direction": "relay->host",
+			"json": {
+				"t": "policy",
+				"maxDevices": null,
+				"maxMemPct": null,
+				"maxCpuPct": null,
+				"exclusive": false,
+				"network": "tailnet",
+				"autoUpdate": false
+			}
+		},
+		{
+			"name": "hello.check-cap",
+			"direction": "host->relay",
+			"json": {
+				"t": "hello",
+				"proto": 2,
+				"version": "0.0.0-example",
+				"os": "darwin",
+				"arch": "arm64",
+				"caps": ["stat", "policy", "check", "direct", "update"]
+			}
+		},
+		{
+			"name": "check-now",
+			"direction": "relay->host",
+			"json": {
+				"t": "check-now",
+				"id": 3
+			}
+		},
+		{
+			"name": "checked",
+			"direction": "host->relay",
+			"json": {
+				"t": "checked",
+				"id": 3,
+				"fresh": true
+			}
+		},
+		{
+			"name": "checked.not-fresh",
+			"direction": "host->relay",
+			"json": {
+				"t": "checked",
+				"id": 3,
+				"fresh": false
+			}
+		},
+		{
+			"name": "update-now",
+			"direction": "relay->host",
+			"json": {
+				"t": "update-now"
+			}
+		},
+		{
+			"name": "update-state.current",
+			"direction": "host->relay",
+			"json": {
+				"t": "update-state",
+				"state": "current",
+				"latest": "0.0.0",
+				"reason": null
+			}
+		},
+		{
+			"name": "update-state.waiting",
+			"direction": "host->relay",
+			"json": {
+				"t": "update-state",
+				"state": "waiting",
+				"latest": "0.1.0-alpha.20260101000000",
+				"reason": null
+			}
+		},
+		{
+			"name": "update-state.failed",
+			"direction": "host->relay",
+			"json": {
+				"t": "update-state",
+				"state": "failed",
+				"latest": "0.1.0",
+				"reason": "preflight"
+			}
+		},
+		{
+			"name": "update-state.unsupported",
+			"direction": "host->relay",
+			"json": {
+				"t": "update-state",
+				"state": "unsupported",
+				"latest": null,
+				"reason": "install-kind"
+			}
+		},
+		{
+			"name": "golden-list",
+			"direction": "relay->host",
+			"json": {
+				"t": "golden-list"
+			}
+		},
+		{
+			"name": "golden-build",
+			"direction": "relay->host",
+			"json": {
+				"t": "golden-build",
+				"profile": "ipad-pro-11-inch-m5"
+			}
+		},
+		{
+			"name": "golden-state.empty",
+			"direction": "host->relay",
+			"json": {
+				"t": "golden-state",
+				"goldens": [],
+				"models": []
+			}
+		},
+		{
+			"name": "golden-state",
+			"direction": "host->relay",
+			"json": {
+				"t": "golden-state",
+				"goldens": [
+					{
+						"profile": "iphone-17",
+						"state": "created",
+						"reason": null
+					},
+					{
+						"profile": "ipad-pro-11-inch-m5",
+						"state": "creating",
+						"reason": null
+					},
+					{
+						"profile": "iphone-air",
+						"state": "waiting",
+						"reason": null
+					},
+					{
+						"profile": "iphone-17-pro",
+						"state": "failed",
+						"reason": "disk-full"
+					}
+				],
+				"models": [
+					{
+						"profile": "iphone-17",
+						"name": "iPhone 17",
+						"os": "26.5"
+					},
+					{
+						"profile": "ipad-pro-11-inch-m5",
+						"name": "iPad Pro 11-inch (M5)",
+						"os": "26.5"
+					}
+				]
 			}
 		}
 	],
@@ -481,6 +790,38 @@
 		{
 			"name": "stat.negative-active-owners",
 			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":-1}"
+		},
+		{
+			"name": "stat.negative-member-devices",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2,\"memberDevices\":-1}"
+		},
+		{
+			"name": "stat.null-member-devices",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2,\"memberDevices\":null}"
+		},
+		{
+			"name": "stat.null-devices",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2,\"memberDevices\":1,\"devices\":null}"
+		},
+		{
+			"name": "stat.device-model-free-text",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2,\"memberDevices\":1,\"devices\":[{\"platform\":\"ios\",\"model\":\"Chris's iPhone\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}}]}"
+		},
+		{
+			"name": "stat.device-unknown-holder",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2,\"memberDevices\":1,\"devices\":[{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"user_example01\",\"since\":1798600000000}}]}"
+		},
+		{
+			"name": "stat.device-held-without-since",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2,\"memberDevices\":1,\"devices\":[{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\"}}]}"
+		},
+		{
+			"name": "stat.device-user-not-an-id",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2,\"memberDevices\":1,\"devices\":[{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000,\"user\":\"ana@example.com\"}}]}"
+		},
+		{
+			"name": "stat.too-many-devices",
+			"text": "{\"t\":\"stat\",\"enforced\":true,\"host\":{\"totalMemGb\":36,\"perfCores\":10,\"effCores\":4},\"budget\":{\"memMb\":27648,\"cpu\":6,\"maxUnits\":null},\"usage\":{\"memMb\":5888,\"units\":3,\"ios\":{\"booted\":1},\"android\":{\"booted\":1}},\"pressure\":\"normal\",\"blocked\":{\"ios\":null,\"android\":\"cpu-budget\"},\"queue\":{\"depth\":2,\"byReason\":{\"cpu-budget\":1,\"behind-earlier\":1}},\"measured\":{\"memUsedPct\":61.5,\"cpuUsedPct\":23},\"activeOwners\":2,\"memberDevices\":1,\"devices\":[{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}},{\"platform\":\"ios\",\"model\":\"iphone-17-pro\",\"os\":\"26.5\",\"state\":\"booted\",\"held\":{\"by\":\"member\",\"since\":1798600000000}}]}"
 		},
 		{
 			"name": "stat.owner-list",
@@ -657,6 +998,130 @@
 		{
 			"name": "direct-closed.missing-exit-code",
 			"text": "{\"t\":\"direct-closed\",\"id\":7,\"durationMs\":1200,\"bytesToHost\":10,\"bytesToLaptop\":2048}"
+		},
+		{
+			"name": "policy.auto-update-string",
+			"text": "{\"t\":\"policy\",\"maxDevices\":null,\"maxMemPct\":null,\"maxCpuPct\":null,\"exclusive\":false,\"autoUpdate\":\"true\"}"
+		},
+		{
+			"name": "policy.auto-update-null",
+			"text": "{\"t\":\"policy\",\"maxDevices\":null,\"maxMemPct\":null,\"maxCpuPct\":null,\"exclusive\":false,\"autoUpdate\":null}"
+		},
+		{
+			"name": "update-state.unknown-state",
+			"text": "{\"t\":\"update-state\",\"state\":\"nope\",\"latest\":null,\"reason\":null}"
+		},
+		{
+			"name": "update-state.unknown-reason",
+			"text": "{\"t\":\"update-state\",\"state\":\"failed\",\"latest\":null,\"reason\":\"/Users/example\"}"
+		},
+		{
+			"name": "update-state.missing-latest",
+			"text": "{\"t\":\"update-state\",\"state\":\"current\",\"reason\":null}"
+		},
+		{
+			"name": "update-state.missing-reason",
+			"text": "{\"t\":\"update-state\",\"state\":\"current\",\"latest\":null}"
+		},
+		{
+			"name": "update-state.latest-not-a-version",
+			"text": "{\"t\":\"update-state\",\"state\":\"waiting\",\"latest\":\"https://example.com/x.tgz\",\"reason\":null}"
+		},
+		{
+			"name": "update-state.latest-too-long",
+			"text": "{\"t\":\"update-state\",\"state\":\"waiting\",\"latest\":\"1.0.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"reason\":null}"
+		},
+		{
+			"name": "check-now.missing-id",
+			"text": "{\"t\":\"check-now\"}"
+		},
+		{
+			"name": "check-now.negative-id",
+			"text": "{\"t\":\"check-now\",\"id\":-1}"
+		},
+		{
+			"name": "checked.missing-id",
+			"text": "{\"t\":\"checked\",\"fresh\":true}"
+		},
+		{
+			"name": "checked.id-not-a-number",
+			"text": "{\"t\":\"checked\",\"id\":\"3\",\"fresh\":true}"
+		},
+		{
+			"name": "checked.missing-fresh",
+			"text": "{\"t\":\"checked\",\"id\":3}"
+		},
+		{
+			"name": "checked.fresh-not-a-boolean",
+			"text": "{\"t\":\"checked\",\"id\":3,\"fresh\":\"yes\"}"
+		},
+		{
+			"name": "golden-build.missing-profile",
+			"text": "{\"t\":\"golden-build\"}"
+		},
+		{
+			"name": "golden-build.profile-is-a-path",
+			"text": "{\"t\":\"golden-build\",\"profile\":\"../../etc\"}"
+		},
+		{
+			"name": "golden-build.profile-is-a-command",
+			"text": "{\"t\":\"golden-build\",\"profile\":\"iphone-17; rm -rf x\"}"
+		},
+		{
+			"name": "golden-build.profile-is-a-flag",
+			"text": "{\"t\":\"golden-build\",\"profile\":\"--all\"}"
+		},
+		{
+			"name": "golden-build.profile-too-long",
+			"text": "{\"t\":\"golden-build\",\"profile\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+		},
+		{
+			"name": "golden-state.unknown-state",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[{\"profile\":\"iphone-17\",\"state\":\"nope\",\"reason\":null}],\"models\":[]}"
+		},
+		{
+			"name": "golden-state.unknown-reason",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[{\"profile\":\"iphone-17\",\"state\":\"failed\",\"reason\":\"/Users/example\"}],\"models\":[]}"
+		},
+		{
+			"name": "golden-state.failed-without-reason",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[{\"profile\":\"iphone-17\",\"state\":\"failed\",\"reason\":null}],\"models\":[]}"
+		},
+		{
+			"name": "golden-state.reason-without-failure",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[{\"profile\":\"iphone-17\",\"state\":\"created\",\"reason\":\"build\"}],\"models\":[]}"
+		},
+		{
+			"name": "golden-state.name-is-not-a-model",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"Someone's phone\",\"os\":\"26.5\"}]}"
+		},
+		{
+			"name": "golden-state.name-is-a-url",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"iPhone https://example.com\",\"os\":\"26.5\"}]}"
+		},
+		{
+			"name": "golden-state.name-is-a-path",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"iPhone ../../etc\",\"os\":\"26.5\"}]}"
+		},
+		{
+			"name": "golden-state.name-is-a-command",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"iPhone; rm -rf x\",\"os\":\"26.5\"}]}"
+		},
+		{
+			"name": "golden-state.os-is-not-a-version",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"latest\"}]}"
+		},
+		{
+			"name": "golden-state.missing-models",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[]}"
+		},
+		{
+			"name": "golden-state.too-many-models",
+			"text": "{\"t\":\"golden-state\",\"goldens\":[],\"models\":[{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"},{\"profile\":\"iphone-17\",\"name\":\"iPhone 17\",\"os\":\"26.5\"}]}"
+		},
+		{
+			"name": "golden-unknown",
+			"text": "{\"t\":\"golden-delete\",\"profile\":\"iphone-17\"}"
 		}
 	]
 }

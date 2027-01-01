@@ -11,6 +11,7 @@ import {
 	relayFailureOfFrame,
 	relayKindOfCopy,
 } from "./relay-dial";
+import { SEND_MAX_BYTES } from "./relay-flow";
 import { RELAY_LIMITS } from "./relay-protocol";
 
 /** A WebSocket stand-in the test drives by hand: records what was sent, fires the handlers it is told to. */
@@ -167,11 +168,39 @@ describe("relay failures", () => {
 		expect(parseRelayFailureLine("ssh: connect to host x port 22: Connection refused")).toBeUndefined();
 	});
 
+	test("a record whose runner is gone: the cause, then the command that fixes it", () => {
+		const copy = (sameName: "one" | "none" | "several", name = "mini") =>
+			relayFailureCopy({ kind: "stale-record", name, sameName });
+		const gone = "the runner this host record points to is gone (removed, or you no longer have access)";
+		expect(copy("one")).toBe(
+			`${gone}, and another runner is now called mini: to use that one, run warden host rm mini, then try again`
+		);
+		expect(copy("none")).toBe(`${gone}: run warden host rm mini to forget it, then pick another with warden host ls`);
+		expect(copy("several")).toBe(
+			`${gone}, and several runners are now called mini: pick one with warden host add mini --cloud --host-id <id> (ids: warden host ls --json)`
+		);
+		const under = (sameName: "one" | "several") =>
+			relayFailureCopy({
+				kind: "stale-record",
+				name: "mini",
+				sameName,
+				under: { account: "work", organizationId: "o1" },
+			});
+		expect(under("one")).toEndWith(
+			"run warden host rm mini, then try again with WARDEN_ACCOUNT=work WARDEN_ORG=o1 set (this record's organization is not the one in use here)"
+		);
+		expect(under("several")).toEndWith(
+			"pick one with WARDEN_ACCOUNT=work WARDEN_ORG=o1 warden host add mini --cloud --host-id <id> (ids: WARDEN_ACCOUNT=work WARDEN_ORG=o1 warden host ls --json)"
+		);
+		expect(copy("none", "my mac")).toContain("warden host rm 'my mac' to");
+	});
+
 	test("every failure round-trips: its line and its bare copy both read back as its kind", () => {
 		const all: { [K in RelayFailure["kind"]]: Extract<RelayFailure, { kind: K }> } = {
 			offline: { kind: "offline" },
 			paused: { kind: "paused" },
 			"no-access": { kind: "no-access" },
+			"stale-record": { kind: "stale-record", name: "mini", sameName: "one" },
 			session: { kind: "session" },
 			expired: { kind: "expired" },
 			unreachable: { kind: "unreachable", where: "relay.test" },
@@ -189,7 +218,10 @@ describe("relay failures", () => {
 			runner: { kind: "runner", message: "this runner is busy" },
 			relay: { kind: "relay", message: "busy" },
 		};
-		for (const failure of Object.values(all)) {
+		const stale = (["one", "none", "several"] as const).map(
+			(sameName): RelayFailure => ({ kind: "stale-record", name: "mini", sameName })
+		);
+		for (const failure of [...Object.values(all), ...stale]) {
 			const message = relayFailureCopy(failure);
 			expect(message).not.toContain("\n");
 			expect(parseRelayFailureLine(relayFailureLine(failure))).toEqual({ kind: failure.kind, message });
@@ -230,7 +262,7 @@ describe("dialRelay", () => {
 		expect(second.err).toEqual([]);
 	});
 
-	test("a stdin chunk larger than a relay frame is split", async () => {
+	test("a stdin chunk larger than one write is split", async () => {
 		const socket = new FakeSocket();
 		const size = 2 * RELAY_LIMITS.maxFrameBytes + 10;
 		const stdin = new ReadableStream<Uint8Array>({
@@ -244,7 +276,7 @@ describe("dialRelay", () => {
 		for (let i = 0; i < 50 && !socket.sent.some((f) => f.includes('"eof"')); i++) await Bun.sleep(2);
 		socket.onmessage?.({ data: JSON.stringify({ t: "exit", code: 0 }) });
 		expect(await dial.done).toBe(0);
-		expect(Math.max(...socket.binarySizes)).toBeLessThanOrEqual(RELAY_LIMITS.maxFrameBytes);
+		expect(Math.max(...socket.binarySizes)).toBe(SEND_MAX_BYTES);
 		// each frame carries a 5-byte header
 		expect(socket.binarySizes.reduce((sum, bytes) => sum + bytes - 5, 0)).toBe(size);
 	});
@@ -429,15 +461,15 @@ describe("an upload and the relay's flow control", () => {
 		expect(await dial.done).toBe(0);
 	});
 
-	test("it waits while its own socket has more than 1 MiB unsent", async () => {
+	test("it waits while its own socket has a full write unsent", async () => {
 		const socket = new FakeSocket();
-		socket.bufferedAmount = MIB + 1;
+		socket.bufferedAmount = SEND_MAX_BYTES;
 		const clock = polls();
 		const dial = dialWith(socket, undefined, threeChunks(), clock.sleep);
 		socket.open();
 		await Bun.sleep(5);
 		expect(socket.binarySent).toBe(0);
-		socket.bufferedAmount = MIB;
+		socket.bufferedAmount = 0;
 		await clock.tick();
 		expect(socket.binarySent).toBe(3);
 		socket.onmessage?.(exit);
@@ -453,14 +485,15 @@ describe("an upload and the relay's flow control", () => {
 			send(data);
 			if (typeof data !== "string" && socket.binarySent === 1) setImmediate(() => socket.onmessage?.(flow(false)));
 		};
-		const dial = dialWith(socket, undefined, threeChunks(600 * 1024), clock.sleep);
+		const dial = dialWith(socket, undefined, threeChunks(MIB), clock.sleep);
 		socket.open();
 		await Bun.sleep(5);
-		expect(socket.binarySent).toBe(1);
+		const bytesSent = () => socket.binarySizes.reduce((sum, bytes) => sum + bytes, 0);
+		expect(bytesSent()).toBeLessThanOrEqual(MIB);
 		socket.onmessage?.(flow(true));
 		await clock.tick();
-		await Bun.sleep(5);
-		expect(socket.binarySent).toBe(3);
+		for (let i = 0; i < 50 && !eofSent(socket); i++) await Bun.sleep(2);
+		expect(bytesSent()).toBeGreaterThan(3 * MIB);
 		socket.onmessage?.(exit);
 		expect(await dial.done).toBe(0);
 	});

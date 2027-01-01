@@ -25,7 +25,7 @@ warden ui close --release --udid $UDID        # release
 
 ### Claim
 
-Your agent runs `warden claim ios --json` (or `android`) and keeps the returned `udid` (Android: the serial). It passes that id on every later call. It never picks a device from `simctl list` or `adb devices`. If the host is full the claim waits in the boot queue (default `--wait 30m`); it does not retry or raise `--max` to jump the queue.
+Your agent runs `warden claim ios --json` (or `android`) and keeps the returned `udid` (Android: the serial). It passes that id on every later call. It never picks a device from `simctl list` or `adb devices`. If no device is free the claim waits (default `--wait 30m`); it does not retry in a loop.
 
 </Step>
 <Step>

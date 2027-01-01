@@ -4,10 +4,10 @@ import { type TestContext, testContext } from "../testing";
 import {
 	bunSpawnViewer,
 	CLOSE_GRACE_MS,
+	closeChoice,
 	launchViewer,
 	parseViewerEvent,
 	parseViewerSignal,
-	releaseRequested,
 } from "./launch";
 import { fakeViewer } from "./launch.testing";
 
@@ -85,7 +85,7 @@ describe("launchViewer", () => {
 		expect(await launched.exited).toBe(0);
 		expect(launched.isOpen()).toBe(false);
 		expect(launched.events).toEqual([{ event: "ready" }, { event: "close", release: true }]);
-		expect(releaseRequested(launched.events)).toBe(true);
+		expect(closeChoice(launched.events)).toBe("shutdown");
 	});
 
 	test("a later line goes to the same stdin", async () => {
