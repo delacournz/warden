@@ -335,7 +335,7 @@ async function bootHeldDevice(
 	const lease = ctx
 		.store()
 		.listLeasesByOwner(owner)
-		.find((l) => l.resource.kind === "device" && l.resource.id === deviceId);
+		.find((l) => l.resource.kind === "device" && l.resource.id === deviceId && !l.endedByReboot);
 	if (lease === undefined)
 		return err(`${deviceId} is shut down and not leased by this session — boot it, or drop --udid to claim one`);
 	// the held path has no claim of its own: the boot is this session's "claim device" row
@@ -372,7 +372,9 @@ function heldDevice(ctx: CommandContext, owner: Owner, platform: Platform, opts:
 	const store = ctx.store();
 	const physical = opts.physical === true;
 	if (opts.lease !== undefined) {
-		const r = store.getLease(opts.lease)?.resource;
+		const lease = store.getLease(opts.lease);
+		if (lease?.endedByReboot) return err(`lease ${opts.lease} ended when this machine restarted: claim again`);
+		const r = lease?.resource;
 		if (r?.kind !== "device" || r.platform !== platform) return err(`no ${platform} device lease ${opts.lease}`);
 		return physical && r.physical === undefined
 			? err(`--physical: lease ${opts.lease} is not a physical device`)
@@ -381,7 +383,10 @@ function heldDevice(ctx: CommandContext, owner: Owner, platform: Platform, opts:
 	const mine = store
 		.listLeasesByOwner(owner)
 		.flatMap((l) =>
-			l.resource.kind === "device" && l.resource.platform === platform && (!physical || l.resource.physical)
+			!l.endedByReboot &&
+			l.resource.kind === "device" &&
+			l.resource.platform === platform &&
+			(!physical || l.resource.physical)
 				? [l.resource.id]
 				: []
 		);

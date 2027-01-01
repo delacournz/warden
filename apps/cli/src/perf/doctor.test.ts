@@ -177,6 +177,16 @@ describe("warden perf doctor: text mode", () => {
 	});
 });
 
+describe("warden perf doctor: no device", () => {
+	test("the reason is printed once, not on every skipped check", async () => {
+		const { c, deps } = setup(undefined, HOST_OK);
+		await perfDoctor(c, deps, {});
+		const text = c.stdout.join("\n");
+		expect(text.match(/no booted warden device/g)).toHaveLength(1);
+		expect(text).toMatch(/· app +needs a device/);
+	});
+});
+
 describe("warden perf doctor: xctrace instruments", () => {
 	test("Time Profiler, Hangs, Leaks and Allocations present: ok", async () => {
 		const { c, deps } = setup(sim, HOST_OK);

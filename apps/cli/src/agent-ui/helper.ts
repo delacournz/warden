@@ -27,6 +27,7 @@ import type { CommandContext } from "../context";
 import { readServedIdentity } from "../ios-runner/served-identity";
 import { runnerSourcesFor } from "../ios-runner/sim-sources";
 import { selfCommand } from "../self-command";
+import { otherViewers, viewersDir } from "../stream/viewers";
 import { currentBuild } from "../update/build-info";
 import { DEVICE_LOCKED_HINT, driverUiError } from "./driver";
 import { knownUdids } from "./helper-sweep";
@@ -624,7 +625,8 @@ function locateHelperBinary(
  * outlives the run that started it, so it is replaced when what it runs differs from what this caller would spawn:
  * the helper binary (realpath + mtime: rebuilt, upgraded, another install) or the `WARDEN_SIMD_*` env it inherited.
  * Who holds the lease does not matter (a new shell pid per `bun run`, a new CI run id, keep the helper). A helper
- * spawned under the device's current lease is never replaced: the run it serves keeps it. A record without those
+ * spawned under the device's current lease is never replaced: the run it serves keeps it. Nor is one while someone else
+ * watches the device live (`stream/viewers.ts`): their stream runs on it. A record without those
  * fields (older warden) is not guessed at: the helper is reused.
  */
 function staleReason(
@@ -638,6 +640,8 @@ function staleReason(
 	if (record === undefined) return undefined;
 	const lease = currentLease(host.store(), kind, udid);
 	if (lease !== undefined && record.lease === lease.id) return undefined;
+	const self = { pid: deps.pid, alive: deps.pidAlive, command: deps.command };
+	if (otherViewers(viewersDir(host, udid), self) > 0) return undefined;
 	if (record.env !== undefined && record.env !== kind.envKey(host.env)) {
 		return "the helper's environment changed";
 	}

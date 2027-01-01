@@ -61,7 +61,7 @@ export type RunOpts = ClaimFlagValues &
 	PhysicalOptionValues & {
 		json?: true;
 		port: string[];
-		/** `--host <name|auto>`: claim the devices on a host */
+		/** `--host <name|auto|cloud>`: claim the devices on a host */
 		host?: string;
 		/** false = `--no-shutdown`: a successful `--host` run leaves its devices running */
 		shutdown?: boolean;
@@ -170,7 +170,9 @@ async function runOnHost(
 	]);
 	const { platform, args, cmd } = target;
 	const passed = new Set(Object.keys(opts).filter((k) => opts[k as keyof RunOpts] !== undefined));
-	const there = await hostSide(ctx, { name: "run", host, platform, opts, passed, app: args.app }, hostRunDeps(deps));
+	const devices = async () => ok(args.flags.request.count);
+	const input = { name: "run" as const, host, platform, opts, passed, app: args.app, devices };
+	const there = await hostSide(ctx, input, hostRunDeps(deps));
 	if (!there.ok) return there.exit;
 	const { remote } = there;
 	const { count, profile } = args.flags.request;
@@ -275,7 +277,7 @@ export function createRunCommand(deps: RunDeps): Command {
 					)
 				)
 			)
-				.option("--host <name|auto>", HOST_OPTION_HELP)
+				.option("--host <name|auto|cloud>", HOST_OPTION_HELP)
 				.option("--no-shutdown", HOST_NO_SHUTDOWN_HELP)
 				.addHelpText("after", "\nExample:\n  warden run ios --count 2 --port 8091:20 -- bun e2e")
 				.action(async (platform, rest, opts) =>

@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { markLeaseEnding } from "@delacour/warden-core/lease-ending";
 import type { HostDeviceResource } from "@delacour/warden-core/types";
 import { ok } from "@delacour/warden-types/result";
 import { type TestContext, testContext } from "../testing";
 import type { HostLease } from "./claim";
-import { hostLeaseHint, type LocalLease, pickHostLease, pickViewLease, viewHost } from "./view-run";
+import { hostLeaseHint, type LocalLease, leaseAliveBeat, pickHostLease, pickViewLease, viewHost } from "./view-run";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -232,4 +233,11 @@ describe("viewHost", () => {
 		});
 		expect(f.state.closed).toBe(true);
 	});
+});
+
+test("leaseAliveBeat: a lease whose device is being shut down for its release has ended for a view", () => {
+	const { ctx, lease } = withLocalLease();
+	expect(leaseAliveBeat(ctx, lease)).toBe(true);
+	markLeaseEnding(ctx.db, lease.id, ctx.now());
+	expect(leaseAliveBeat(ctx, lease)).toBe(false);
 });

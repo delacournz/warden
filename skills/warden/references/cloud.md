@@ -7,12 +7,12 @@ Hosted iOS / Android devices you lease like a local sim. Local sims and emulator
 | Need | Command |
 |---|---|
 | log in (a person, once per machine) | `warden login` (`--no-browser` prints the code; `--api-url <url>` for staging; `--org <slug\|id>` = default org, no prompt; `--json` → `{ account, apiUrl, user, organization, profiles: [{ account, organization }], machine }`) |
-| login's orgs | none → at a terminal, creates one there (same prompts as `warden org create`; Esc skips, still logged in); else notes `warden org create <name>`. One org → used. Several → a terminal asks which is the default; no terminal / `--json` → the session's active org, else the first. That org is made active and saved on the account; every other org is saved as a profile: account named by its slug, same session (`--account <slug>` or `warden org link <slug> --account <slug>`). An existing account of another user / api is never overwritten (warning). Unknown `--org` → exit 1, nothing saved |
+| login's orgs | none → at a terminal, offers to create one in the browser (declining keeps the login); else notes `warden org create`. One org → used. Several → a terminal asks which is the default; no terminal / `--json` → the session's active org, else the first. That org is made active and saved on the account; every other org is saved as a profile: account named by its slug, same session (`--account <slug>` or `warden org link <slug> --account <slug>`). An existing account of another user / api is never overwritten (warning). Unknown `--org` → exit 1, nothing saved |
 | who am I, balance | `warden whoami [--json]` → account, org, remote status, `billing: { balanceUsd, ratePerMinuteUsd, estMinutesLeft, lowBalance, trial: { state, amountUsd }, billingUrl }` (`null` when billing can't be read) |
-| Revyl approval | `remote.state: awaiting_approval` = the org owner already has a Revyl account; `warden whoami` prints `approve in Revyl with code <code>  <uri>` (`--json`: `remote.approval: { userCode, uri, expiresAt }`, owner only). Devices can't start until a person approves it in Revyl |
-| Revyl dashboard | warden-web's **Open in Revyl** (`remote.dashboard: true`). A person signs in to Revyl themselves; agents never need it |
-| organizations | `warden org list` (`*` = the org this directory uses) · `warden org use <org> [--account <name>]` (that account's fallback org) · `warden org create [name] [--slug <slug>] [--account <name>] [--json]` → `{ organization, account, saved }` |
-| create an org | slug = the name lower-cased in dashes (≤40, like warden-web), else it + 6 hex when taken / under 3 chars; checked for availability first. No `[name]` = asks name then slug (prefilled; a taken slug re-asks) at a terminal, else exit 1 `pass a name: warden org create <name>`. `--slug` taken or not 3–48 `[a-z0-9]` dash-runs → exit 1. An account with no org takes it (`saved: true`); one with an org keeps it (`warden org use <slug>`) |
+| hosted device approval | `remote.state: awaiting_approval` = the org owner must approve warden's hosted devices once; `warden whoami` prints `approve hosted devices with code <code>  <uri>` (`--json`: `remote.approval: { userCode, uri, expiresAt }`, owner only). Devices can't start until a person opens the link and approves |
+| hosted device dashboard | a person opens it from warden's web dashboard (`remote.dashboard: true`) and signs in themselves; agents never need it |
+| organizations | `warden org list` (`*` = the org this directory uses) · `warden org use <org> [--account <name>]` (that account's fallback org) · `warden org create [--no-browser] [--account <name>] [--json]` → `{ organization, account, saved }` |
+| create an org | only a person can, in the web app. At a terminal `warden org create` opens the page (it signs them in first), waits for the organization and saves it on the account; not logged in = it logs in as `--account` / `WARDEN_ACCOUNT` / `default`, never over a login saved for another server (exit 1: pass a new `--account <name>`), and exits 1 when that ends in no organization. No terminal / `--json` → exit 1 with the page: give the person that link, then run it again, which takes the new org (`saved: true`; `false` with `WARDEN_TOKEN`). An account already in one → exit 1 (`warden org use <slug>`) |
 | more accounts | `warden login --account <name>` (name: `[a-z0-9-]`, ≤32; first login = `default`, and becomes the default) · `warden account [list] [--json]` (`*` default, `>` this directory) · `warden account default <name>` · `warden account rm <name>` |
 | bind a directory to an org | `warden org link [org] [--account <name>] [--path <dir>] [--remote] [--json]`: default target = git top-level of cwd (else cwd); `--path` for a parent dir (every worktree under it matches); `--remote` = any checkout of `origin`. Longest path wins; path beats remote. No `<org>` = picker at a terminal (agents must pass one) |
 | list / remove links | `warden org links [--json]` (`*` = the link matching cwd) · `warden org unlink [--path <dir>\|--remote]` |
@@ -30,18 +30,19 @@ Org (sent as `X-Warden-Organization`): lease > `WARDEN_ORG=<slug|id>` > link > t
 ## Credits
 
 - $0.20 per device-minute, billed per second from start to stop (boot counts). Prepaid only; credits never expire.
-- Devices started directly in Revyl's dashboard are billed too: a nightly job debits that usage at the same rate.
-- Free trial: $2 per person, held until the first `claim --remote` from a machine you ran `warden login` on. A machine that already had a trial gets none (paid credit still works).
+- Hosted devices your organization uses other than through warden are billed too: a nightly job debits that usage at the same rate, as `hosted_usage` in the ledger.
+- Free trial: $2 per person, held until the first claim of a hosted device or a Warden Mac from a machine you ran `warden login` on (both send the machine hash). A machine that already had a trial gets none (paid credit still works).
 - At ~2 min left: heartbeats warn, the viewer shows a low-balance banner. At $0 warden cloud stops the device; the viewer shows "You've run out of credits" with **Top up**.
 
 | Need | Command |
 |---|---|
-| balance, minutes left, trial, ledger | `warden billing [--limit <n>] [--json]` (default 10 entries, 1..100) → `{ billing, ledger: [{ id, kind, amountUsd, createdAt }] }`; kinds `grant` `grant_revoked` `topup` `usage` `refund` `dispute` `adjust` (unknown → `other`) |
+| balance, minutes left, trial, ledger | `warden billing [--limit <n>] [--json]` (default 10 entries, 1..100) → `{ billing, ledger: [{ id, kind, amountUsd, createdAt }] }`; kinds `grant` `grant_revoked` `topup` `topup_bonus` `subscription_grant` (plan credit) `usage` `hosted_usage` (hosted devices used other than through warden) `refund` `dispute` `adjust` (unknown → `other`) |
 | buy credit | `warden billing --top-up <amount>` ($10–$500, whole cents) opens Stripe Checkout; no amount = pick $10 / $20 / $50 at a terminal (agents must pass one). `--no-browser` prints the link. `--json` → `{ amountUsd, checkoutUrl, opened }` (`opened: false` and the link only printed, here and in `warden login`, when it is not `https:` or `http:` to this machine). Owners and admins only |
 
 ## Hosted devices
 
-- `warden claim ios --remote --json` → `{ leases: [{ leaseId, remote: true, remoteId, platform, name }], remoteIds }`; one device per claim (`--profile` = model, `--runtime` = OS). Sends the machine hash as `X-Warden-Machine` when there is one.
+- `warden claim ios --remote` is `--host auto`: a runner of the organization, else a Warden Mac (hosts.md "Warden Macs"), and answers a host lease (`udids`, no `remoteIds`) that `warden ui` / `e2e` drive. The rest of this section is the hosted device: `android --remote`, and `ios --remote` when no runner has room and Warden Macs are not offered to the organization, at first or when the Mac it got is stopping, or when the runner list cannot be read (a server error; an expired login still exits 15) (one stderr line says so; JSON then has `remoteIds`, no `udids`, so check which you got).
+- `warden claim android --remote --json` → `{ leases: [{ leaseId, remote: true, remoteId, platform, name }], remoteIds }`; one device per claim (`--profile` = model, `--runtime` = OS). Sends the machine hash as `X-Warden-Machine` when there is one.
 - `warden ui` can't drive it yet: a `remoteId` in `--udid` / `--serial` / `WARDEN_UDID` is refused with `<id> is not a device on this Mac` (`usage`; another owner's: `device_foreign`), with `--claim` too.
 - `release` / `heartbeat` stop / extend it like any lease. `heartbeat` warns `low balance ($0.30 left)` and `stopped: out of credits`.
 - A device warden cloud stopped: `warden ls` shows `stop_reason: <reason>` in STATE (`--json`: `stopReason` on the lease); `warden release --json` → `remoteStopReasons: { <remoteId>: <reason> }`. Reasons: `user` `idle` `credits_exhausted` `error`.
@@ -52,7 +53,7 @@ Org (sent as `X-Warden-Organization`): lease > `WARDEN_ORG=<slug|id>` > link > t
 
 | Code | When | Fix |
 |---|---|---|
-| `credits_exhausted` | claim with no balance (HTTP 402); `error.billingUrl` = top-up page | A person runs `warden billing --top-up <amount>` (or opens `billingUrl`), then claim again |
+| `credits_exhausted` | claim of a hosted device or a Warden Mac with no balance (HTTP 402); `error.billingUrl` = top-up page | A person runs `warden billing --top-up <amount>` (or opens `billingUrl`), then claim again |
 | `machine_required_for_trial` | balance 0, trial waiting for a machine check (e.g. from CI) | `warden login` on your own machine and claim from there, or top up |
 | `billing_role` | `--top-up` by a member | Ask an owner or admin |
 | — `<dir> is linked to account <a>; run warden login --account <a>` | a link (or `WARDEN_ACCOUNT`, or a lease) names an account not logged in here | A person runs `warden login --account <a>`, or `warden org unlink` |

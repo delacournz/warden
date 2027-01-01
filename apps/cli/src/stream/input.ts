@@ -202,10 +202,12 @@ export function liveInput(deps: InputDeps): LiveInput {
 			warnedNoTouch = true;
 			return;
 		}
-		const due = dueOps(ops, held);
-		const sent = await applyTouchOps(live, due);
-		for (const op of due) track(held, op);
-		if (!sent.success) refuse("touch", `${sent.error.code} ${sent.error.message}`);
+		for (const op of dueOps(ops, held)) {
+			const sent = await applyTouchOps(live, [op]);
+			// a refused down is not ours to move or lift: another viewer may be holding that finger
+			if (sent.success || op.op !== "down") track(held, op);
+			if (!sent.success) return refuse("touch", `${sent.error.code} ${sent.error.message}`);
+		}
 	};
 	const applyScreenshot = async (frame: unknown) => {
 		const id = field(frame, "id");

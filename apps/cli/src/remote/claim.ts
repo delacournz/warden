@@ -2,6 +2,7 @@ import type { NewLease } from "@delacour/warden-core/store";
 import type { Lease, Owner, Platform, RemoteDeviceResource } from "@delacour/warden-core/types";
 import { type AsyncResult, type ErrorResult, ok } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
+import { type FarEnd, RETRY_NOTE } from "../far-release";
 import type { WardenApi } from "./api";
 import type { CreateRemoteDevice, RemoteDevice, StopReason } from "./api.types";
 import type { AuthPin } from "./context";
@@ -132,7 +133,7 @@ function remoteLeases(leases: readonly Lease[]): RemoteLease[] {
 }
 
 /** The account + org a remote lease was claimed under; empty for leases from before named accounts. */
-export function leasePin(lease: RemoteLease): AuthPin {
+export function leasePin(lease: { resource: RemoteDeviceResource }): AuthPin {
 	const { account, organizationId } = lease.resource;
 	return { ...(account ? { account } : {}), ...(organizationId ? { organizationId } : {}) };
 }
@@ -179,43 +180,91 @@ export type RemoteStopOutcome = {
 
 /**
  * Stop the hosted devices behind `leases` (non-remote ones are skipped); a failure is a note, never fatal. A device
- * the server already stopped (out of credits, idle) reports its `stopReason`, so the user learns why it went away.
+ * the server already stopped (out of credits, idle) reports its `stopReason`, so the user learns why it went away. Each
+ * is recorded as owed before it is asked for, so one that could not be stopped is tried again by a later pass
+ * (`far-release.ts`). The caller drops the leases here.
  */
 export async function stopRemoteLeases(ctx: CommandContext, leases: readonly Lease[]): Promise<RemoteStopOutcome> {
-	const groups = byClient(ctx, leases);
-	if (groups.length === 0) return { stopped: [], notes: [], stopReasons: {} };
-	const authNotes = groups.flatMap((g) =>
-		g.authed.success ? [] : g.ids.map((id) => `remote device ${id}: ${g.authed.success ? "" : g.authed.error}`)
+	const resources = remoteLeases(leases).map((l) => l.resource);
+	if (resources.length === 0) return { stopped: [], notes: [], stopReasons: {} };
+	const store = ctx.store();
+	store.oweFarReleases(resources, ctx.now(), { shutdown: true });
+	const results = await Promise.all(
+		resources.map(async (r) => ({
+			id: r.id,
+			reason: await stopReasonOf(ctx, r),
+			end: await endOne(ctx, r, END_TIMEOUT_MS),
+		}))
 	);
-	const results = (
-		await Promise.all(
-			groups.map(async ({ ids, authed }) => {
-				if (!authed.success) return [];
-				const { api } = authed.data;
-				return Promise.all(
-					ids.map(async (id) => {
-						const before = await api.getDevice(id);
-						const reason = before.success && before.data.status === "stopped" ? before.data.stopReason : undefined;
-						return { id, reason, result: await api.stopDevice(id) };
-					})
-				);
-			})
-		)
-	).flat();
+	const over = (id: string) => results.some((r) => r.id === id && r.end.kind !== "failed");
+	store.settleFarReleases(resources.filter((r) => over(r.id)));
+	store.unsentFarReleases(resources.filter((r) => !over(r.id)));
 	const stopReasons: Record<string, StopReason> = {};
 	for (const r of results) if (r.reason) stopReasons[r.id] = r.reason;
 	return {
-		stopped: results.flatMap((r) => (r.result.success ? [r.id] : [])),
+		stopped: results.flatMap((r) => (r.end.kind === "stopped" ? [r.id] : [])),
 		notes: [
-			...authNotes,
 			...results.flatMap((r) => [
 				...(r.reason
 					? [`remote device ${r.id} had stopped (stop_reason: ${r.reason}): ${describeStopReason(r.reason)}`]
 					: []),
-				...(r.result.success ? [] : [`remote device ${r.id}: ${r.result.error.message}`]),
+				...(r.end.kind === "gone" ? [`remote device ${r.id}: ${r.end.why}`] : []),
+				...(r.end.kind === "failed" ? [`remote device ${r.id}: ${r.end.why} (released here; ${RETRY_NOTE})`] : []),
 			]),
 		],
 		stopReasons,
+	};
+}
+
+/** How long stopping one hosted device may take before the pass moves on (the client itself has no timeout). */
+const END_TIMEOUT_MS = 15_000;
+
+/** `promise`'s value, or undefined once `ms` have passed. */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<undefined>((done) => {
+		timer = setTimeout(() => done(undefined), ms);
+	});
+	try {
+		return await Promise.race([promise, late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** Why warden cloud had already stopped a hosted device, if it had and says so. */
+async function stopReasonOf(ctx: CommandContext, resource: RemoteDeviceResource): Promise<StopReason | undefined> {
+	const authed = authedApi(ctx, leasePin({ resource }));
+	if (!authed.success) return undefined;
+	const device = await within(authed.data.api.getDevice(resource.id), END_TIMEOUT_MS);
+	return device?.success && device.data.status === "stopped" ? device.data.stopReason : undefined;
+}
+
+type HostedEnd = { kind: "stopped" } | { kind: "gone"; why: string } | { kind: "failed"; why: string };
+
+/** Stop one hosted device, as the account and org that claimed it. */
+async function endOne(ctx: CommandContext, resource: RemoteDeviceResource, timeoutMs: number): Promise<HostedEnd> {
+	const authed = authedApi(ctx, leasePin({ resource }));
+	if (!authed.success) return { kind: "failed", why: authed.error };
+	const stopped = await within(authed.data.api.stopDevice(resource.id), timeoutMs);
+	if (stopped === undefined) return { kind: "failed", why: `no answer in ${timeoutMs} ms` };
+	if (stopped.success) return { kind: "stopped" };
+	// another account (or WARDEN_TOKEN) than the claim's is told "not found" for a device that is still running
+	const claimant = authed.data.source === "saved" ? authed.data.account : undefined;
+	const gone = stopped.error.kind === "not_found" && claimant === resource.account;
+	return { kind: gone ? "gone" : "failed", why: stopped.error.message };
+}
+
+/** Send the releases owed for hosted devices (`far-release.ts`). */
+export async function endHosted(
+	ctx: CommandContext,
+	resources: readonly RemoteDeviceResource[],
+	timeoutMs = END_TIMEOUT_MS
+): Promise<FarEnd> {
+	const results = await Promise.all(resources.map(async (r) => ({ r, end: await endOne(ctx, r, timeoutMs) })));
+	return {
+		ended: results.flatMap(({ r, end }) => (end.kind === "failed" ? [] : [r])),
+		notes: results.flatMap(({ r, end }) => (end.kind === "failed" ? [`remote device ${r.id}: ${end.why}`] : [])),
 	};
 }
 

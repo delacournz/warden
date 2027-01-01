@@ -17,12 +17,12 @@ export function watchEvents(onEvent: (event: unknown) => void): Promise<void> {
 	return call<void>("dashboard_watch", { onEvent: channel });
 }
 
-/** Claim one device and open it with `warden view --release`: closing its window releases it. */
+/** Claim one device and open it with `warden view --release`: closing its window asks; ending without an answer releases it. */
 export const startSession = (platform: Platform) => call<unknown>("dashboard_claim", { platform });
 
 /**
  * Open (or focus) a lease's window. `release` for a session the dashboard took: the new view takes over the one
- * `startSession` opened, so it must keep closing-releases-the-lease or the lease outlives its window.
+ * `startSession` opened, so without it a view that ends with no answer would no longer release the lease.
  */
 export const viewSession = (leaseId: string, release: boolean) => call<void>("dashboard_view", { leaseId, release });
 

@@ -324,7 +324,7 @@ Debug loop: `warden dev logs --kind bundle_failed,error` (does it build?) → `u
 | Exit | Codes |
 |---|---|
 | 0 | ok |
-| 1 | `failed` `usage` `target_not_found` `no_alert` `wait_*` `no_recording` `recording_active` `target_exists` `empty_recording` `verify_failed` `verify_unavailable` `helper_missing` `use_failed` |
+| 1 | `failed` `usage` `target_not_found` `no_alert` `wait_*` `no_recording` `recording_active` `target_exists` `empty_recording` `verify_failed` `verify_unavailable` `helper_missing` `use_failed` `credits_exhausted` `machine_required_for_trial` (the last two: `--claim` on a Warden Mac, cloud.md; the top-up link is `error.details.billingUrl`) |
 | 2 | `device_foreign` `device_busy` `device_not_leased` `no_device_leased` `ambiguous_device` `lease_not_found` `device_unknown` `device_unauthorized` `device_offline` `device_locked` |
 | 3 | `engine_unavailable` `devtools_unavailable` |
 | 4 | `stale_ref` |
@@ -379,7 +379,7 @@ One JSON object per line. Stdout:
 | `{"t":"hello","v":1,"platform","name","width","height","watch"}` | first. `width` x `height` are device points: the space input frames use, not the picture's pixels |
 | `{"t":"au","seq","key","ptsUs","codec"?,"data"}` | one H.264 access unit, base64 Annex-B; the first is a key; `codec` (`avc1.…`, for WebCodecs) on keys. A jump in `seq` always resumes on a key |
 | `{"t":"input-error","type","message"}` | an input frame that was not applied |
-| `{"t":"end","reason","message"?}` | last. `closed` · `lease-released` · `lease-expired` · `source-failed` (e.g. `warden view` took an iOS sim's stream) · `superseded` (a newer `warden stream` of this lease: never restart by yourself, the two would take turns) |
+| `{"t":"end","reason","message"?}` | last. `closed` · `lease-released` · `lease-expired` · `source-failed` (the device's helper or encoder stopped; a `warden view` of the same device runs beside it) · `superseded` (a newer `warden stream` of this lease: never restart by yourself, the two would take turns) |
 | `{"t":"error","code","message"}` | alone, instead of a stream: `NO_LEASE` · `LEASE_GONE` · `NOT_OWNER` · `UNSUPPORTED` · `SOURCE` · `USAGE` |
 
 Stdin: `{"t":"input","frame":{…}}` · `{"t":"keyframe"}` · `{"t":"close"}`; the end of stdin closes too and lifts a finger still down. Frames: `{"type":"touch","phase":"down|move|up","x","y"}`, `multiTouch` (`touches: [{id,x,y}]`), `input` (`text`), `key` (`ENTER` / `BACKSPACE`), `goHome`, `shake`, `openUrl`, `location`, `orientation`. No screenshots or conditions here.

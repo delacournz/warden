@@ -38,6 +38,8 @@ export const UI_ERROR_EXIT = {
 	wait_text_absent: UI_EXIT.failed,
 	wait_not_stable: UI_EXIT.failed,
 	target_not_found: UI_EXIT.failed,
+	credits_exhausted: UI_EXIT.failed,
+	machine_required_for_trial: UI_EXIT.failed,
 	no_alert: UI_EXIT.failed,
 	device_foreign: UI_EXIT.lease,
 	device_busy: UI_EXIT.lease,

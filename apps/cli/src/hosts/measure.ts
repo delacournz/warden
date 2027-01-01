@@ -2,8 +2,8 @@ import type { CpuInfo } from "node:os";
 import type { Exec } from "@delacour/warden-core/exec";
 
 /**
- * What this Mac measures in use, for the uplink `stat` (`measured.*`) and the policy's ceilings: RAM from
- * `vm_stat`, CPU from `os.cpus()` time deltas between two beats. darwin only; everything else, and any reading
+ * What this machine measures in use, for the uplink `stat` (`measured.*`) and the policy's ceilings: RAM from
+ * `vm_stat` (a Mac) or `/proc/meminfo` (Linux), CPU from `os.cpus()` time deltas between two beats. Any other OS, and any reading
  * that cannot be parsed, is null ("no reading"), never a guess. Side effects are injected.
  */
 
@@ -42,14 +42,26 @@ export function parseVmStat(text: string, totalMem: number): number | null {
 	return clampPct(((active + wired + compressed) * pageSize * 100) / totalMem);
 }
 
+/** RAM in use, % of `MemTotal`, from `/proc/meminfo`: what no new program could have (`MemAvailable`), page cache left out. */
+export function parseMeminfo(text: string): number | null {
+	const kb = (name: string) => Number(new RegExp(`^${name}:\\s*(\\d+) kB$`, "m").exec(text)?.[1] ?? Number.NaN);
+	const total = kb("MemTotal");
+	const available = kb("MemAvailable");
+	return total > 0 ? clampPct(((total - available) * 100) / total) : null;
+}
+
+/** The OSes with a reading. */
+const measures = (platform: NodeJS.Platform): boolean => platform === "darwin" || platform === "linux";
+
 export type MemDeps = { exec: Exec; platform: NodeJS.Platform; totalMem: number };
 
-/** Run `vm_stat` and parse it; null off darwin, on a failed or throwing run, or on output it cannot read. */
+/** Read and parse the RAM in use; null on an OS with no reading, on a failed or throwing run, or on output it cannot read. */
 export async function readMemUsedPct({ exec, platform, totalMem }: MemDeps): Promise<number | null> {
-	if (platform !== "darwin") return null;
+	if (!measures(platform)) return null;
 	try {
-		const result = await exec(["vm_stat"]);
-		return result.exitCode === 0 ? parseVmStat(result.stdout, totalMem) : null;
+		const result = await exec(platform === "linux" ? ["cat", "/proc/meminfo"] : ["vm_stat"]);
+		if (result.exitCode !== 0) return null;
+		return platform === "linux" ? parseMeminfo(result.stdout) : parseVmStat(result.stdout, totalMem);
 	} catch {
 		return null;
 	}
@@ -96,7 +108,7 @@ export type CpuDeps = { cpus: () => readonly CpuInfo[]; platform: NodeJS.Platfor
 export function createCpuSampler({ cpus, platform }: CpuDeps): () => number | null {
 	let previous: CpuTicks | undefined;
 	return () => {
-		if (platform !== "darwin") return null;
+		if (!measures(platform)) return null;
 		const now = cpuTicks(cpus());
 		const pct = previous === undefined ? null : cpuPctBetween(previous, now);
 		previous = now;
@@ -136,20 +148,37 @@ export type Measured = { memUsedPct: number | null; cpuUsedPct: number | null };
 /** `latest` = this beat's reading (what `stat.measured` carries); `average` = the `MEASURE_WINDOW` mean (what the policy gates on). */
 export type MeasureSample = { latest: Measured; average: Measured };
 
-export type MeasurerDeps = MemDeps & CpuDeps;
+export type MeasurerDeps = MemDeps & CpuDeps & { now: () => number };
 
-/** One measurer per uplink: call `sample()` once per stat beat. */
+/**
+ * The least time between two readings that count towards the average, under the shortest beat. The dashboard can ask
+ * for a reading at any moment, and each one taking a slot would shrink the average the ceilings gate on to seconds.
+ */
+export const MEASURE_MIN_GAP_MS = 10_000;
+
+/**
+ * One measurer per uplink: call `sample()` once per stat beat, and whenever the relay asks. One that comes sooner than
+ * {@link MEASURE_MIN_GAP_MS} reads RAM afresh and repeats the rest: CPU over a moment is noise.
+ */
 export function createMeasurer(deps: MeasurerDeps): { sample(): Promise<MeasureSample> } {
 	const cpu = createCpuSampler(deps);
 	const memAvg = rollingAverage();
 	const cpuAvg = rollingAverage();
+	let counted: { at: number; sample: MeasureSample } | undefined;
 	return {
 		async sample() {
-			const latest: Measured = { memUsedPct: await readMemUsedPct(deps), cpuUsedPct: cpu() };
-			return {
-				latest,
-				average: { memUsedPct: memAvg.push(latest.memUsedPct), cpuUsedPct: cpuAvg.push(latest.cpuUsedPct) },
-			};
+			const memUsedPct = await readMemUsedPct(deps);
+			const at = deps.now();
+			const since = counted === undefined ? undefined : at - counted.at;
+			// a clock set back counts as a beat, or nothing would until it caught up
+			if (counted !== undefined && since !== undefined && since >= 0 && since < MEASURE_MIN_GAP_MS) {
+				const { latest, average } = counted.sample;
+				return { latest: { memUsedPct, cpuUsedPct: latest.cpuUsedPct }, average };
+			}
+			const latest: Measured = { memUsedPct, cpuUsedPct: cpu() };
+			const average = { memUsedPct: memAvg.push(latest.memUsedPct), cpuUsedPct: cpuAvg.push(latest.cpuUsedPct) };
+			counted = { at, sample: { latest, average } };
+			return counted.sample;
 		},
 	};
 }

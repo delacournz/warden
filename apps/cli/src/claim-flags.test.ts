@@ -11,7 +11,7 @@ import {
 } from "@delacour/warden-core/providers/devicectl.fixtures";
 import { simctlDevicesJson } from "@delacour/warden-core/providers/ios.fixture";
 import type { InventoryDevice, Lease } from "@delacour/warden-core/types";
-import { buildCapacityDeps } from "./capacity-deps";
+import { capacityDepsOf } from "./capacity-deps";
 import {
 	bootedByClaim,
 	claimedJson,
@@ -620,8 +620,8 @@ describe("resolveDefaultMax", () => {
 
 	test("capacity on: a defaulted max grows to the budget's room, an explicit one stays", async () => {
 		ctx = testContext([]);
-		ctx.env = { ...ctx.env, ...OWNER_ENV, WARDEN_CAPACITY: "on", WARDEN_CAPACITY_HEADROOM_GB: "8" };
-		const capacity = await buildCapacityDeps(ctx, resolveOwner(ctx));
+		ctx.env = { ...ctx.env, ...OWNER_ENV, WARDEN_CAPACITY_HEADROOM_GB: "8" };
+		const capacity = await capacityDepsOf(ctx, resolveOwner(ctx));
 		const defaulted = flags();
 		expect(resolveDefaultMax(defaulted.request, capacity, defaulted).max).toBeGreaterThan(defaulted.request.max);
 		const explicit = flags("2");

@@ -20,7 +20,7 @@ import { createIosProvider } from "./providers/ios";
 import { simctlDevicesJson } from "./providers/ios.fixture";
 import type { BootReady, DeviceProvider } from "./providers/provider.types";
 import { PRIORITY } from "./queue";
-import { openStore, ownerKey as ownerKeyOf, type Store } from "./store";
+import { openStore, ownerKey as ownerKeyOf, Store } from "./store";
 import { type DeviceRequest, type InventoryDevice, type Owner, resourceKey } from "./types";
 import { saveWarmSet } from "./warm-pool";
 
@@ -32,7 +32,7 @@ const other: Owner = { kind: "agent", sessionId: "s2", cwd: "/x" };
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "warden-claim-"));
-	store = openStore(join(dir, "warden.db"));
+	store = new Store(openStore(join(dir, "warden.db")).db, () => "bootsession:now");
 });
 
 afterEach(() => {
@@ -276,6 +276,23 @@ describe("claimDevices", () => {
 		const result = await claimDevices(input(provider, { request: request({ max: 1 }) }));
 		expect(result.success).toBe(true);
 		if (result.success) expect(result.data.reclaimed).toHaveLength(1);
+	});
+
+	test("right after a reboot the previous boot's lease does not hold its simulator: it is booted, none is created", async () => {
+		const before = new Store(store.db, () => "bootsession:before");
+		const old = before.insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "1", name: "warden-iphone-17-1" },
+				owner: other,
+				ttlMs: 60_000,
+			},
+			NOW
+		);
+		const provider = fakeProvider([sim("1")]);
+		const result = await claimDevices(input(provider, { pidAlive: () => true }));
+		expect(result.success && result.data.claimed.map((c) => [c.device.id, c.action])).toEqual([["1", "boot"]]);
+		expect(result.success && result.data.reclaimed).toEqual([old.id]);
+		expect(provider.calls).toEqual(["boot 1", "ready 1"]);
 	});
 
 	test("boot failure → all leases from this claim released, err returned", async () => {
@@ -1840,6 +1857,33 @@ describe("claimDevices admission", () => {
 		expect(store.listQueue()).toEqual([]);
 	});
 
+	test("with no capacity gate a held claim still keeps its queue row, so others see it is first", async () => {
+		let now = NOW;
+		const provider = fakeProvider([sim("1", { state: "booted" })]);
+		const seen: { own: string[]; enqueuedAt: number }[] = [];
+		const result = await claimDevices(
+			input(provider, {
+				now: () => now,
+				waitMs: 5_000,
+				pidAlive: (pid) => pid === process.pid,
+				sleep: async (ms) => {
+					now += ms;
+				},
+				admission: (view) => {
+					const own = view.queue.filter((q) => q.id === view.queueId).map((q) => `${q.reason}:${q.units}`);
+					seen.push({ own, enqueuedAt: view.enqueuedAt });
+					return { kind: "hold", reason: "cpu-budget", message: "the cap is reached" };
+				},
+			})
+		);
+		expect(result.success).toBe(false);
+		if (result.success) return;
+		expect(parseClaimError(result.error)).toMatchObject({ code: "NO_CAPACITY", capacityReason: "cpu-budget" });
+		expect(seen[1]).toEqual({ own: ["device-limit:0"], enqueuedAt: NOW });
+		expect(store.listLeases()).toEqual([]);
+		expect(store.listQueue()).toEqual([]);
+	});
+
 	test("a hold that lifts lets the claim through", async () => {
 		const provider = fakeProvider([sim("1", { state: "booted" })]);
 		let calls = 0;
@@ -1853,6 +1897,7 @@ describe("claimDevices admission", () => {
 		expect(result.success).toBe(true);
 		expect(calls).toBe(2);
 		expect(store.listLeases()).toHaveLength(1);
+		expect(store.listQueue()).toEqual([]);
 	});
 
 	test("refuse ends the claim at once with the message and takes nothing", async () => {

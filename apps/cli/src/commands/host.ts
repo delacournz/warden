@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { Option } from "@commander-js/extra-typings";
 import {
 	deleteHost,
 	getHost,
@@ -13,10 +14,13 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
 import { sanitizeLine } from "../dev-tui/ansi";
+import { emitDoctor, hostRow, whileChecking } from "../doctor-report";
 import type { AttachFlags } from "../hosts/attach-run";
-import { AUTO_HOST, type RelayPin } from "../hosts/cloud";
+import type { BootstrapDeps } from "../hosts/bootstrap";
+import { AUTO_HOST, CLOUD_HOST, type RelayPin } from "../hosts/cloud";
 import { directTarget } from "../hosts/direct-dial";
 import { dropTicket, lastDirectUrl } from "../hosts/direct-tickets";
+import { type HostCheck, warning as hostWarning } from "../hosts/doctor-check";
 import type { EnrollDeps, EnrollFlags, ServiceAction } from "../hosts/enroll";
 import type { FetchSpawn } from "../hosts/evidence";
 import { grantKey, revokeKey } from "../hosts/grant";
@@ -40,6 +44,7 @@ import { tailnetPath } from "../hosts/tailscale";
 import { emit, note, reportError, success, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
 import type { AuthPin } from "../remote/context";
+import { currentBuild } from "../update/build-info";
 import { SSHD_STREAM_FORWARD } from "./doctor-sshd";
 
 /** What `warden host` reaches the outside world through beyond the context; tests inject the upload. */
@@ -47,8 +52,9 @@ export type HostDeps = {
 	upload?: UploadFile;
 	passthrough?: PassthroughSpawn;
 	fetch?: FetchSpawn;
-	/** `host enroll` / `unenroll` / `service` / local `doctor`: hidden prompt, uid, the argv the LaunchAgent runs */
+	/** `host enroll` / `unenroll` / `service` / local `doctor`: hidden prompt, uid, the argv the background service runs */
 	enroll?: EnrollDeps;
+	bootstrap?: BootstrapDeps;
 };
 
 const SCOPE = "host";
@@ -174,6 +180,9 @@ function addedText(name: string, host: HostRecord, version: Result<string>, gran
 
 /** Record a host and make first contact (pins its host key; reads its warden version when one is installed). */
 async function add(ctx: CommandContext, name: string, opts: AddOpts): Promise<number> {
+	if (name === CLOUD_HOST) {
+		return fail(ctx, `${CLOUD_HOST} is reserved: claim ios --host ${CLOUD_HOST} claims on a Warden Mac`);
+	}
 	if (name === AUTO_HOST) {
 		return fail(ctx, `${AUTO_HOST} is reserved: claim --host ${AUTO_HOST} picks one of your organization's runners`);
 	}
@@ -307,9 +316,6 @@ function rm(ctx: CommandContext, name: string, opts: { json?: true }): number {
 	return 0;
 }
 
-/** `warning`: the check passed but found something a person may want to clean up (never fails the doctor). */
-type Check = { name: string; ok: boolean; detail: string; warning?: true };
-
 /** `{ findings: [{ kind }] }` from the host's `doctor --leases --json` → `2 device_missing, 1 stale_claim_key`. */
 function findingKinds(json: unknown): { count: number; kinds: string } | undefined {
 	const findings: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "findings") : undefined;
@@ -328,7 +334,7 @@ function findingKinds(json: unknown): { count: number; kinds: string } | undefin
  * The host's own lease registry. Drift there (stale rows of deleted devices, orphan claim keys) is the host's
  * housekeeping, not a link problem: a warning. Only a call that broke (ssh dropped, refused, no findings) fails.
  */
-function leasesCheck(ran: Awaited<ReturnType<typeof wardenJson>>): Check {
+function leasesCheck(ran: Awaited<ReturnType<typeof wardenJson>>): HostCheck {
 	if (!ran.success) return { name: "leases", ok: false, detail: ran.error };
 	const failure = remoteFailure(ran.data.json);
 	if (failure !== undefined) return { name: "leases", ok: false, detail: failure.message };
@@ -337,12 +343,8 @@ function leasesCheck(ran: Awaited<ReturnType<typeof wardenJson>>): Check {
 	if (found === undefined || found.count === 0) {
 		return { name: "leases", ok: false, detail: `doctor --leases exited ${ran.data.exitCode}` };
 	}
-	return {
-		name: "leases",
-		ok: true,
-		warning: true,
-		detail: `${found.count} finding(s) on the host: ${found.kinds} (there: warden doctor --leases --fix)`,
-	};
+	const hint = "run warden doctor --leases --fix on the host";
+	return hostWarning("leases", `${found.count} finding(s) on the host: ${found.kinds} (${hint})`, hint);
 }
 
 type ToolRow = { name: "simctl" | "adb" | "emulator"; status: "ok" | "missing" | "unread" };
@@ -376,6 +378,12 @@ function toolRow(json: unknown, name: ToolRow["name"]): ToolRow {
 	return { name, status: Reflect.get(row, "status") === "ok" ? "ok" : "missing" };
 }
 
+/** A host that says it is not a Mac: it has no `simctl`, and nothing to install would give it one. */
+function runsNoIos(json: unknown): boolean {
+	const os: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "os") : undefined;
+	return typeof os === "string" && os !== "darwin";
+}
+
 /** Why the host's tool report cannot be used, when it cannot. */
 function unreadable(ran: Awaited<ReturnType<typeof wardenJson>>): string | undefined {
 	if (!ran.success) return ran.error;
@@ -387,19 +395,20 @@ function unreadable(ran: Awaited<ReturnType<typeof wardenJson>>): string | undef
  * claim gets). Never fails the doctor: a host may serve one platform only. A missing or unreadable tool is a warning.
  * The host's exit code is ignored: its doctor exits 1 for unrelated core rows and still reports the tools.
  */
-function toolChecks(ran: Awaited<ReturnType<typeof wardenJson>>): Check[] {
+function toolChecks(ran: Awaited<ReturnType<typeof wardenJson>>): HostCheck[] {
 	const why = unreadable(ran);
 	const json = ran.success && why === undefined ? ran.data.json : undefined;
-	return PLATFORM_TOOLS.map(({ name, platform, tools, found, fix }): Check => {
+	return PLATFORM_TOOLS.map(({ name, platform, tools, found, fix }): HostCheck => {
+		if (name === "ios" && runsNoIos(json)) return { name, ok: true, detail: "not a Mac: Android emulators only" };
 		const rows = tools.map((tool) => toolRow(json, tool));
 		const missing = rows.filter((r) => r.status === "missing").map((r) => r.name);
 		if (missing.length > 0) {
 			const detail = `${missing.join(" and ")} not found on the host (${fix}) — ${platform} claims will fail`;
-			return { name, ok: true, warning: true, detail };
+			return hostWarning(name, detail, fix);
 		}
 		if (rows.some((r) => r.status === "unread")) {
 			const reason = why ?? "its doctor --json has no such row";
-			return { name, ok: true, warning: true, detail: `could not read the host's tools: ${reason}` };
+			return hostWarning(name, `could not read the host's tools: ${reason}`);
 		}
 		return { name, ok: true, detail: found };
 	});
@@ -410,7 +419,7 @@ function toolChecks(ran: Awaited<ReturnType<typeof wardenJson>>): Check[] {
  * granted key open remote Unix-socket forwards. A warning at most; a host with no such row (an older warden, a
  * relayed runner, no grant in its `authorized_keys`) has no check.
  */
-function sshForwardingCheck(ran: Awaited<ReturnType<typeof wardenJson>>): Check[] {
+function sshForwardingCheck(ran: Awaited<ReturnType<typeof wardenJson>>): HostCheck[] {
 	const rows: unknown =
 		ran.success && typeof ran.data.json === "object" && ran.data.json !== null
 			? Reflect.get(ran.data.json, "checks")
@@ -420,19 +429,20 @@ function sshForwardingCheck(ran: Awaited<ReturnType<typeof wardenJson>>): Check[
 		: undefined;
 	if (typeof row !== "object" || row === null) return [];
 	const said: unknown = Reflect.get(row, "detail");
+	const fix: unknown = Reflect.get(row, "hint");
 	const detail = sanitizeLine(typeof said === "string" ? said : "");
 	return Reflect.get(row, "status") === "ok"
 		? [{ name: "ssh-forwarding", ok: true, detail }]
-		: [{ name: "ssh-forwarding", ok: true, warning: true, detail }];
+		: [hostWarning("ssh-forwarding", detail, typeof fix === "string" ? sanitizeLine(fix) : undefined)];
 }
 
 /**
  * Live view on the host (`__device-stream --check`): the `warden-stream` it would run. Never fails the doctor (a
  * host without it still drives devices); a warning names the fix.
  */
-async function streamCheck(ctx: CommandContext, host: HostRecord): Promise<Check> {
+async function streamCheck(ctx: CommandContext, host: HostRecord): Promise<HostCheck> {
 	const ran = await runOnHost(ctx, host, wardenArgv(host, ["__device-stream", "--check"]));
-	const warning = (detail: string): Check => ({ name: "stream", ok: true, warning: true, detail });
+	const warning = (detail: string, hint?: string) => hostWarning("stream", detail, hint);
 	if (!ran.success) return warning(ran.error);
 	const line = parseJsonOutput(ran.data.stdout);
 	const field = (key: string): unknown =>
@@ -443,13 +453,15 @@ async function streamCheck(ctx: CommandContext, host: HostRecord): Promise<Check
 	if (field("t") === "error" && typeof field("message") === "string") {
 		return warning(`live view unavailable: ${String(field("message"))}`);
 	}
+	const hint = `\`warden host setup ${host.name}\` again`;
 	return warning(
-		`live view unavailable: the host's warden has no \`__device-stream\` (${lastLines(ran.data.stderr || ran.data.stdout) || `exit ${ran.data.exitCode}`}); \`warden host setup ${host.name}\` again`
+		`live view unavailable: the host's warden has no \`__device-stream\` (${lastLines(ran.data.stderr || ran.data.stdout) || `exit ${ran.data.exitCode}`}); ${hint}`,
+		hint
 	);
 }
 
 /** A Tailscale-only runner: whether the two machines talk straight or through a DERP relay. Never fails the doctor. */
-async function pathCheck(ctx: CommandContext, hostId: string): Promise<Check> {
+async function pathCheck(ctx: CommandContext, hostId: string): Promise<HostCheck> {
 	const url = lastDirectUrl(ctx.env, hostId);
 	const target = url === undefined ? undefined : directTarget(url);
 	const path = target === undefined ? undefined : await tailnetPath(ctx.exec, new URL(target.url).hostname);
@@ -458,7 +470,7 @@ async function pathCheck(ctx: CommandContext, hostId: string): Promise<Check> {
 		path?.kind === "derp"
 			? `Tailscale, through its DERP relay ${path.region}: encrypted end to end, but slower. A firewall or NAT blocks the direct path`
 			: "Tailscale; could not read the path from tailscale ping";
-	return { name: "path", ok: true, warning: true, detail };
+	return hostWarning("path", detail);
 }
 
 /**
@@ -467,36 +479,55 @@ async function pathCheck(ctx: CommandContext, hostId: string): Promise<Check> {
  * (`__device-stream --check`). Exit 1 only for the link; drift, missing tools, an sshd that allows those forwards and
  * no publisher are `warn` lines.
  */
-async function doctor(ctx: CommandContext, name: string, opts: { json?: true }): Promise<number> {
-	const host = await resolveHostRecord(ctx, name);
-	if (!host.success) return reportHostFailure(ctx, SCOPE, host.error);
-	const checks: Check[] = [];
-	const version = await hostVersion(ctx, host.data);
-	checks.push({ name: "warden", ok: version.success, detail: version.success ? version.data : version.error });
+async function hostChecks(ctx: CommandContext, host: HostRecord) {
+	const link: HostCheck[] = [];
+	const there: HostCheck[] = [];
+	// a runner updates itself, so it is often on another version than this laptop: said, never a failure
+	const version = await hostVersion(ctx, host, { allowSkew: host.relay !== undefined });
+	const mine = currentBuild().version;
+	const skew = version.success && version.data !== mine ? ` (this laptop: ${mine})` : "";
+	link.push({
+		name: "warden",
+		ok: version.success,
+		detail: version.success ? `${version.data}${skew}` : version.error,
+	});
 	let leases: unknown;
 	if (version.success) {
 		// read again: the dial may have learned that the runner is now reached another way
-		const now = getHost(ctx.store(), host.data.name) ?? host.data;
+		const now = getHost(ctx.store(), host.name) ?? host;
 		putHost(ctx.store(), { ...now, version: version.data });
-		if (now.relay?.network === "tailnet") checks.push(await pathCheck(ctx, now.relay.hostId));
-		const ran = await wardenJson(ctx, host.data, ["doctor", "--leases", "--json"]);
+		if (now.relay?.network === "tailnet") link.push(await pathCheck(ctx, now.relay.hostId));
+		const ran = await wardenJson(ctx, host, ["doctor", "--leases", "--json"]);
 		leases = ran.success ? ran.data.json : undefined;
-		checks.push(leasesCheck(ran));
-		const hostDoctor = await wardenJson(ctx, host.data, ["doctor", "--json"]);
-		checks.push(...toolChecks(hostDoctor), ...sshForwardingCheck(hostDoctor));
-		checks.push(await streamCheck(ctx, host.data));
+		there.push(leasesCheck(ran));
+		const hostDoctor = await wardenJson(ctx, host, ["doctor", "--json"]);
+		there.push(...toolChecks(hostDoctor), ...sshForwardingCheck(hostDoctor));
+		there.push(await streamCheck(ctx, host));
 	}
-	const okAll = checks.every((c) => c.ok);
-	const label = (c: Check) => (!c.ok ? "FAIL" : c.warning ? "warn" : "ok  ");
-	emit(
-		ctx,
-		opts.json === true,
-		{ host: name, ok: okAll, checks, leases },
-		checks.map((c) => `${label(c)} ${c.name}: ${c.detail}`).join("\n"),
-		{ scope: SCOPE, detail: name }
+	return { version, link, there, leases };
+}
+
+async function doctor(ctx: CommandContext, name: string, opts: { json?: true }): Promise<number> {
+	const host = await resolveHostRecord(ctx, name);
+	if (!host.success) return reportHostFailure(ctx, SCOPE, host.error);
+	const json = opts.json === true;
+	const { version, link, there, leases } = await whileChecking(ctx, json, `checking ${name}…`, (c) =>
+		hostChecks(c, host.data)
 	);
+	const checks = [...link, ...there];
+	const ok = checks.every((c) => c.ok);
+	emitDoctor(ctx, {
+		json,
+		data: { host: name, ok, checks, leases },
+		scope: "host doctor",
+		subject: name,
+		groups: [
+			{ title: "Connection", rows: link.map(hostRow) },
+			{ title: "On the host", rows: there.map(hostRow) },
+		],
+	});
 	if (!version.success) return reportHostFailure(ctx, SCOPE, version.error);
-	return okAll ? 0 : 1;
+	return ok ? 0 : 1;
 }
 
 type SetupOpts = {
@@ -662,7 +693,7 @@ async function key(ctx: CommandContext, opts: { json?: true }): Promise<number> 
 	return 0;
 }
 
-async function uplink(ctx: CommandContext, opts: { tokenFile?: string }): Promise<number> {
+async function uplink(ctx: CommandContext, opts: { tokenFile?: string; preflight?: true }): Promise<number> {
 	return (await import("../hosts/uplink-run")).uplinkHost(ctx, opts);
 }
 
@@ -694,6 +725,10 @@ async function service(ctx: CommandContext, deps: HostDeps, action: ServiceActio
 
 async function localDoctor(ctx: CommandContext, deps: HostDeps, opts: { json?: true }): Promise<number> {
 	return (await import("../hosts/service-doctor")).hostLocalDoctor(ctx, opts, deps.enroll);
+}
+
+async function bootstrap(ctx: CommandContext, deps: HostDeps, opts: { json?: true }): Promise<number> {
+	return (await import("../hosts/bootstrap")).bootstrapHost(ctx, opts, { ...deps.enroll, ...deps.bootstrap });
 }
 
 async function attach(ctx: CommandContext, opts: AttachFlags): Promise<number> {
@@ -752,41 +787,69 @@ export function createHostCommand(deps: HostDeps = {}) {
 			cmd
 				.command("uplink")
 				.description(
-					"on an enrolled runner Mac: keep an outbound link to the relay so laptops reach it with no inbound at all"
+					"on an enrolled runner: keep an outbound link to the relay so laptops reach it with no inbound at all"
 				)
 				.option("--token-file <file>", "the host credential (default: the one warden host enroll saved)")
+				.addOption(
+					new Option("--preflight", "check that this warden could run the uplink, without dialling").hideHelp()
+				)
 				.action(async (opts) => done(await uplink(ctx, opts)));
 			cmd
 				.command("enroll")
 				.description(
-					"on the runner Mac: join an org with a one-time code from the web app, then run the uplink as a LaunchAgent"
+					"on the runner (a Mac, Linux or WSL2): join an org with a one-time code from the web app, then run the uplink in the background"
 				)
 				.option("--token-file <file>", "read the enrollment code from this file (default: hidden prompt, or stdin)")
 				.option(
 					"--api <url>",
 					"the warden-api that made the code (default: $WARDEN_API_URL, else your login's, else the hosted one)"
 				)
-				.option("--no-service", "do not install or start the LaunchAgent (run warden host uplink yourself)")
+				.option("--no-service", "do not install or start the background service (run warden host uplink yourself)")
 				.option("--json", "machine-readable output")
 				.allowExcessArguments()
 				.action(async (opts, command) => done(await enroll(ctx, deps, opts, command.args)));
 			cmd
+				.command("bootstrap")
+				.description(
+					"on a Mac a server started: enroll with the code piped on stdin, start the uplink service, report how it went"
+				)
+				.option("--json", "machine-readable output")
+				.action(async (opts) => done(await bootstrap(ctx, deps, opts)));
+			cmd
 				.command("unenroll")
-				.description("on the runner Mac: stop and remove the uplink service, delete the credential and the pin")
+				.description("on the runner: stop and remove the uplink service, delete the credential and the pin")
 				.option("--json", "machine-readable output")
 				.action(async (opts) => done(await unenroll(ctx, deps, opts)));
-			const svc = cmd.command("service").description("on the runner Mac: the uplink LaunchAgent");
+			const svc = cmd
+				.command("service")
+				.description("on the runner: the uplink's background service (a LaunchAgent, or a systemd user service)");
 			for (const [action, about] of [
-				["status", "show whether the uplink LaunchAgent is installed and running (exit 1 when not running)"],
-				["start", "install (from the enrollment) and start the uplink LaunchAgent"],
-				["stop", "stop the uplink LaunchAgent until the next login or service start"],
+				["status", "show whether the uplink service is installed and running (exit 1 when not running)"],
+				["start", "install (from the enrollment) and start the uplink service; already running = restart it"],
+				["stop", "stop the uplink service until the next login, boot or service start"],
 			] as const) {
-				svc
+				const sub = svc
 					.command(action)
 					.description(about)
 					.option("--json", "machine-readable output")
 					.action(async (opts) => done(await service(ctx, deps, action, opts)));
+				if (action === "start") sub.alias("restart");
 			}
+			cmd
+				.command("auto-update")
+				.description("on the runner: whether it may update warden by itself; off here beats the web app's setting")
+				.argument("[action]", "on | off | status", "status")
+				.option("--json", "machine-readable output")
+				.action(async (action, opts) => done((await import("../hosts/update-run")).hostAutoUpdate(ctx, action, opts)));
+			cmd
+				.command("logs")
+				.description(
+					"on the host: commands other machines ran here, the uplink's status and lease events, by time (--follow to tail)"
+				)
+				.option("--since <duration>", "start this long ago, e.g. 1h (default: 24h; with --follow: new only)")
+				.option("--follow", "keep printing new entries (polls every 1 s) until Ctrl-C; with --json, NDJSON")
+				.option("--json", "machine-readable output")
+				.action(async (opts) => done(await (await import("../hosts/activity-run")).runHostLogs(ctx, opts)));
 			cmd
 				.command("setup")
 				.description("install this warden on the host (no sudo), fetch its helper, grant this laptop's key")
@@ -807,7 +870,7 @@ export function createHostCommand(deps: HostDeps = {}) {
 				.description(
 					"check a host: reachable, key accepted, same warden version, iOS / Android tools, lease drift there; no name = this enrolled runner (service, sleep, auto-login, Remote Login)"
 				)
-				.argument("[name]", "host name (omit on an enrolled runner Mac)")
+				.argument("[name]", "host name (omit on an enrolled runner)")
 				.option("--json", "machine-readable output")
 				.action(async (name, opts) =>
 					done(name === undefined ? await localDoctor(ctx, deps, opts) : await doctor(ctx, name, opts))

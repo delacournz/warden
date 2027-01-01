@@ -68,6 +68,44 @@
 			"items": {
 				"type": "string"
 			}
+		},
+		"all": {
+			"type": "boolean",
+			"const": true
+		},
+		"leases": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"properties": {
+					"leaseId": {
+						"type": "string"
+					},
+					"resource": {
+						"type": "string"
+					},
+					"owner": {
+						"type": "string"
+					},
+					"state": {
+						"type": "string",
+						"enum": [
+							"alive",
+							"stale"
+						]
+					},
+					"label": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"leaseId",
+					"resource",
+					"owner",
+					"state"
+				],
+				"additionalProperties": false
+			}
 		}
 	},
 	"required": [

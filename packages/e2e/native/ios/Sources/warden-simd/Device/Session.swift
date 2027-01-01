@@ -97,7 +97,7 @@ final class Session: @unchecked Sendable {
   /// The pid each bundle id last resolved to, for `frontmost`.
   let bundlePids = BundlePidMemory()
   let orientationMemory = OrientationMemory()
-  /// `stream.*`: the live H.264 stream of the display, if one is running.
+  /// `stream.*`: the live H.264 streams of the display, one per client.
   let streams = StreamHolder()
   /// `touch.*`: the fingers a live viewer holds down.
   let liveTouch = LiveTouchHolder()
@@ -144,7 +144,7 @@ final class Session: @unchecked Sendable {
   }
 
   func close() async {
-    _ = streams.stop()
+    streams.stopAll()
     await liveTouch.close()
     await quiescence.stop()
     await hid.close()

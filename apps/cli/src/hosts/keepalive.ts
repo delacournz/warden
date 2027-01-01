@@ -2,6 +2,7 @@ import { isLeaseAlive, type PidAlive, processAlive } from "@delacour/warden-core
 import type { Store } from "@delacour/warden-core/store";
 import { backgroundAllowed, selfCommand, spawnDetached } from "../autogc";
 import type { CommandContext } from "../context";
+import { sendFarReleases } from "../far-release";
 import { type HostLease, heartbeatHostLeases, hostLeases, loseHostLeases, releaseHostLeases } from "./claim";
 
 /**
@@ -43,11 +44,12 @@ export async function keepaliveTick(
 	const live = all.filter((l) => !expired.includes(l));
 	const stale = live.filter((l) => !isLeaseAlive(l, now, pidAlive));
 	if (stale.length > 0) {
-		await releaseHostLeases(ctx, stale, {});
+		// dropped first: that records the release each owes the host, sent now, or by a later pass if the host is away
 		ctx.store().deleteLeases(
 			stale.map((l) => l.id),
 			{ type: "expired", now }
 		);
+		await sendFarReleases(ctx);
 	}
 	const held = live.filter((l) => !stale.includes(l));
 	if (held.length === 0) return { done: true, failures: 0 };

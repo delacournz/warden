@@ -23,6 +23,13 @@ describe("checkChangesets", () => {
 		expect(problems(result).join("\n")).toContain('"@delacour/warden"');
 	});
 
+	test("the API client's dependencies ship (they are bundled), its contract and scripts don't", () => {
+		const changed = (path: string) => checkChangesets(input({ changed: [{ path, status: "M" }] })).ok;
+		expect(changed("packages/warden-api/package.json")).toBe(false);
+		expect(changed("packages/warden-api/openapi/warden-cli.openapi.json")).toBe(true);
+		expect(changed("packages/warden-api/scripts/pull.ts")).toBe(true);
+	});
+
 	test("a shipping change with a valid changeset is ok", () => {
 		const result = checkChangesets(
 			input({

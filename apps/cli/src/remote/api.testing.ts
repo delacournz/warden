@@ -23,8 +23,6 @@ export type FakeServer = {
 	issued: string[];
 	me: Me;
 	orgs: Organization[];
-	/** slugs other people's organizations hold: `check-slug` / `create` answer `ORGANIZATION_SLUG_ALREADY_TAKEN` */
-	takenSlugs: string[];
 	devices: Map<string, RemoteDevice>;
 	/** `GET /v1/devices/:id` calls before a starting device reports ready */
 	readyAfterGets: number;
@@ -43,6 +41,12 @@ export type FakeServer = {
 	topupError?: { status: number; body: Record<string, unknown> };
 	/** `GET /v1/hosts`: the organization's runners as the API sends them (`Host` rows) */
 	hosts: unknown[];
+	/** answer `GET /v1/hosts` with this error instead of `hosts` */
+	hostsError?: { status: number; body: Record<string, unknown> };
+	/** `POST /v1/runners/acquire`'s answers, in order, the last one again and again; none = a server without the route */
+	acquire: Array<{ status: number; body: unknown }>;
+	/** each `GET /v1/hosts/:id`, counted from 1; unset (or undefined back) = the row of `hosts` with that id */
+	hostGet?: (id: string, nth: number) => unknown;
 };
 
 type Request = { method: string; path: string; body: Record<string, unknown>; query: URLSearchParams };
@@ -86,24 +90,11 @@ const PUBLIC: Record<string, Handler> = {
 
 const AUTHED: Record<string, Handler> = {
 	"GET /v1/me": (server) => json(server.me),
-	"GET /v1/hosts": (server) => json(server.hosts),
+	"GET /v1/hosts": (server) =>
+		server.hostsError ? json(server.hostsError.body, server.hostsError.status) : json(server.hosts),
 	"POST /api/auth/sign-out": () => json({ success: true }),
 	"GET /api/auth/organization/list": (server) => json(server.orgs),
 	"POST /api/auth/organization/set-active": (_, req) => json({ id: req.body.organizationId }),
-	"POST /api/auth/organization/check-slug": (server, { body }) =>
-		server.orgs.some((o) => o.slug === body.slug) || server.takenSlugs.includes(String(body.slug))
-			? json({ code: "ORGANIZATION_SLUG_ALREADY_TAKEN", message: "slug is taken" }, 400)
-			: json({ status: true }),
-	"POST /api/auth/organization/create": (server, { body }) => {
-		const slug = String(body.slug);
-		if (server.orgs.some((o) => o.slug === slug) || server.takenSlugs.includes(slug)) {
-			return json({ code: "ORGANIZATION_SLUG_ALREADY_TAKEN", message: "slug is taken" }, 400);
-		}
-		const org = { id: `o${server.orgs.length + 1}`, name: String(body.name), slug };
-		server.orgs.push(org);
-		server.me = { ...server.me, organization: org };
-		return json({ ...org, createdAt: "2026-11-01T00:00:00.000Z", members: [] });
-	},
 	"GET /v1/devices": (server) => json([...server.devices.values()]),
 	"POST /v1/rtc/ice": (server) => json(server.rtcIce.body, server.rtcIce.status),
 	"POST /v1/machines": (server, { body }) => {
@@ -165,6 +156,24 @@ function deviceRoute(server: FakeServer, req: Request): Response | undefined {
 	return json(device);
 }
 
+/** `GET /v1/hosts/:id`: what `hostGet` answers (a `Response` as it is), else the listed row. */
+function hostRoute(server: FakeServer, req: Request): Response | undefined {
+	const id = req.method === "GET" ? req.path.match(/^\/v1\/hosts\/([^/]+)$/)?.[1] : undefined;
+	if (id === undefined) return undefined;
+	const nth = server.calls.filter((c) => c.method === "GET" && c.path === req.path).length;
+	const answer = server.hostGet?.(id, nth);
+	if (answer instanceof Response) return answer;
+	const row = answer ?? server.hosts.find((h) => typeof h === "object" && h !== null && Reflect.get(h, "id") === id);
+	return row ? json(row) : json({ success: false, error: "no such host", code: "HOST_NOT_FOUND" }, 404);
+}
+
+/** `POST /v1/runners/acquire`, once the server has it. */
+function acquireRoute(server: FakeServer, route: string): Response | undefined {
+	if (route !== "POST /v1/runners/acquire") return undefined;
+	const answer = server.acquire.length > 1 ? server.acquire.shift() : server.acquire[0];
+	return answer && json(answer.body, answer.status);
+}
+
 /** Log one request in `server.calls`; returns its bearer and parsed JSON body. */
 function recordCall(
 	server: FakeServer,
@@ -205,9 +214,7 @@ export const FAKE_RTC_ICE = {
 
 /** An in-memory warden-api: device-flow login, `/v1/me`, organizations and `/v1/devices`. */
 export function fakeServer(
-	overrides: Partial<
-		Pick<FakeServer, "me" | "orgs" | "polls" | "readyAfterGets" | "billing" | "ledger" | "takenSlugs">
-	> = {}
+	overrides: Partial<Pick<FakeServer, "me" | "orgs" | "polls" | "readyAfterGets" | "billing" | "ledger">> = {}
 ): FakeServer {
 	const server: FakeServer = {
 		calls: [],
@@ -223,7 +230,6 @@ export function fakeServer(
 			{ id: "o1", name: "Acme", slug: "acme" },
 			{ id: "o2", name: "Side", slug: "side" },
 		],
-		takenSlugs: overrides.takenSlugs ?? [],
 		devices: new Map(),
 		viewerTokens: [],
 		readyAfterGets: overrides.readyAfterGets ?? 1,
@@ -241,6 +247,7 @@ export function fakeServer(
 		],
 		machines: [],
 		hosts: [],
+		acquire: [],
 		rtcIce: { status: 200, body: FAKE_RTC_ICE },
 		fetch: async (input, init) => {
 			const url = new URL(input);
@@ -256,7 +263,12 @@ export function fakeServer(
 			}
 			const handler = AUTHED[route];
 			if (handler) return handler(server, req);
-			return deviceRoute(server, req) ?? json({ success: false, error: `no route ${route}`, code: "NOT_FOUND" }, 404);
+			return (
+				acquireRoute(server, route) ??
+				hostRoute(server, req) ??
+				deviceRoute(server, req) ??
+				json({ success: false, error: `no route ${route}`, code: "NOT_FOUND" }, 404)
+			);
 		},
 	};
 	return server;

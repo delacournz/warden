@@ -1,8 +1,9 @@
 import { hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
 import { hostOwnerFromRelay, sameRelayOwner } from "@delacour/warden-core/types";
 import { relayChannelEnv } from "../commands/host-serve";
-import { clearToSend, isBlocked, type Pace, type SendState, type Sleep } from "./relay-flow";
+import { isBlocked, type Pace, SEND_MAX_BYTES, type SendState, type Sleep, sendWhenClear } from "./relay-flow";
 import { dataFrames, RELAY_LIMITS, type RelayOwner, STREAM, type Stream } from "./relay-protocol";
+import { commandWord } from "./relay-word";
 import { shellQuote } from "./ssh";
 
 /**
@@ -76,8 +77,8 @@ export const bunChannel: ChannelSpawn = (argv, env) => {
 
 /**
  * The channel's argv and env: the relay's owner as a flag (`hostOwnerEnv`, org kept), its command line where sshd
- * would put it, and the relay channel env ({@link relayChannelEnv}: capacity on) laid over last so nothing in the
- * uplink's own env can turn it off.
+ * would put it, and the relay channel env ({@link relayChannelEnv}: the capacity setting) laid over last so nothing in
+ * the uplink's own env can change it.
  */
 export function channelCommand(
 	self: readonly string[],
@@ -192,6 +193,12 @@ export type ChannelTableOptions = {
 	drainGraceMs?: number;
 	/** the poll while a channel's output waits for leave to be sent (default `Bun.sleep`) */
 	poll?: Sleep;
+	/** why nothing may start now, whoever asks (this warden is being replaced); undefined = go ahead */
+	closed?: () => string | undefined;
+	/** a command was refused here, before any `__host-serve` ran: who asked (as the relay said) and why */
+	onRefused?: (owner: RelayOwner | undefined, cmd: readonly string[], reason: string) => void;
+	/** a command started; `word` as {@link commandWord} */
+	onStart?: (word: string) => void;
 };
 
 export type ChannelTable = {
@@ -199,12 +206,15 @@ export type ChannelTable = {
 	refusal: (owner: RelayOwner | undefined, cmd: readonly string[]) => string | undefined;
 	/** start it; throws what the spawn throws */
 	start: (o: ChannelStart) => Channel;
+	/** what runs now: `claim`s, which may only be waiting for a device, and everything else */
+	commands: () => { claims: number; others: number };
 	/** end every channel */
 	endAll: () => void;
 };
 
 export function createChannelTable(o: ChannelTableOptions): ChannelTable {
 	const live = new Set<Channel>();
+	const claims = new Set<Channel>();
 	const sleep = o.poll ?? Bun.sleep;
 
 	const start = ({ owner, cmd, link, env, onExit }: ChannelStart): Channel => {
@@ -246,6 +256,9 @@ export function createChannelTable(o: ChannelTableOptions): ChannelTable {
 			},
 		};
 		live.add(channel);
+		const word = commandWord(cmd);
+		if (word === "claim") claims.add(channel);
+		o.onStart?.(word);
 		const exited = proc.exited.then((code) => {
 			// a process the command left behind (a served driver) must not hold the channel open
 			proc.kill();
@@ -254,10 +267,9 @@ export function createChannelTable(o: ChannelTableOptions): ChannelTable {
 		const sending: SendState = { alive: () => link.open() && !ended, held: () => held, backlog: link.backlog };
 		const grace = drainGrace(exited, o.drainGraceMs ?? DRAIN_GRACE_MS, () => isBlocked(sending), sleep);
 		const forward = (stream: Stream) => async (chunk: Uint8Array) => {
-			for (const frame of dataFrames(stream, link.ch, chunk)) {
+			for (const frame of dataFrames(stream, link.ch, chunk, SEND_MAX_BYTES)) {
 				await link.pace(frame.byteLength);
-				if (!(await clearToSend(sending, sleep))) return false;
-				link.send(frame);
+				if (!(await sendWhenClear(sending, frame, link.send, sleep))) return false;
 			}
 			return true;
 		};
@@ -267,26 +279,37 @@ export function createChannelTable(o: ChannelTableOptions): ChannelTable {
 			// nothing is left to send: a channel told to wait after its last frame would never hear `send: true`
 			ended = true;
 			live.delete(channel);
+			claims.delete(channel);
 			onExit(code);
 		});
 		return channel;
 	};
 
+	const refusal: ChannelTable["refusal"] = (owner, cmd) => {
+		const problem = openProblem(cmd, owner, o.organizationId);
+		if (problem !== undefined) return problem;
+		const closed = o.closed?.();
+		if (closed !== undefined) return closed;
+		if (live.size >= RELAY_LIMITS.maxChannelsPerHost) {
+			return "refused: this runner has no free channel now, try again shortly";
+		}
+		const mine = [...live].filter((c) => c.user === owner?.user).length;
+		if (mine < RELAY_LIMITS.maxChannelsPerUser) return undefined;
+		return `refused: you have ${RELAY_LIMITS.maxChannelsPerUser} channels open on this runner already`;
+	};
+
 	return {
 		refusal: (owner, cmd) => {
-			const problem = openProblem(cmd, owner, o.organizationId);
-			if (problem !== undefined) return problem;
-			if (live.size >= RELAY_LIMITS.maxChannelsPerHost) {
-				return "refused: this runner has no free channel now, try again shortly";
-			}
-			const mine = [...live].filter((c) => c.user === owner?.user).length;
-			if (mine < RELAY_LIMITS.maxChannelsPerUser) return undefined;
-			return `refused: you have ${RELAY_LIMITS.maxChannelsPerUser} channels open on this runner already`;
+			const reason = refusal(owner, cmd);
+			if (reason !== undefined) o.onRefused?.(owner, cmd, reason);
+			return reason;
 		},
 		start,
+		commands: () => ({ claims: claims.size, others: live.size - claims.size }),
 		endAll: () => {
 			for (const channel of live) channel.end();
 			live.clear();
+			claims.clear();
 		},
 	};
 }

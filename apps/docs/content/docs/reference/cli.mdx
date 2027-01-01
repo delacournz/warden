@@ -6,7 +6,7 @@ icon: Terminal
 
 This is the exhaustive list of `warden` commands and flags; use it to look up an option, and `warden <command> --help` for the version you have installed.
 
-With `--json`, stdout holds exactly one JSON document, success or failure, and everything else (progress, Metro, a child command's output) goes to stderr. A failure that has no report of its own prints `{"ok":false,"schemaVersion":1,"command":"<command>","error":{"code":"usage"|"failed","message":"…"}}`, with the exit code unchanged: `usage` for an unknown option or a missing argument, `failed` for the rest. `warden ui` and `warden perf` failures carry their own codes (`stale_ref`, `device_not_leased`, …). `warden dev`, `warden run`, `warden view`, `warden host attach` and `warden claim --remote --view` keep running, so their document is the first stdout line. Versioned outputs carry `schemaVersion` and have a published JSON Schema: see [JSON output](/docs/reference/json).
+With `--json`, stdout holds exactly one JSON document, success or failure, and everything else (progress, Metro, a child command's output) goes to stderr. A failure that has no report of its own prints `{"ok":false,"schemaVersion":1,"command":"<command>","error":{"code":"usage"|"failed","message":"…"}}`, with the exit code unchanged: `usage` for an unknown option or a missing argument, `failed` for the rest. A claim refused for credit has the code `credits_exhausted` and, when the server gave one, a `billingUrl`. `warden ui` and `warden perf` failures carry their own codes (`stale_ref`, `device_not_leased`, …). `warden dev`, `warden run`, `warden view`, `warden host attach` and `warden claim --remote --view` keep running, so their document is the first stdout line. Versioned outputs carry `schemaVersion` and have a published JSON Schema: see [JSON output](/docs/reference/json).
 
 ## Quick reference
 
@@ -42,7 +42,10 @@ With `--json`, stdout holds exactly one JSON document, success or failure, and e
 | why does this screen re-render? | `warden perf react --duration 10s` |
 | native CPU / hangs / leaks | `warden perf native --duration 10s` |
 | the boot queue and host budget | `warden capacity` · `warden queue` |
-| a device on your organization's runner Mac | `warden claim ios --host auto` · `warden host ls` ([guide](/docs/sims/hosts)) |
+| a simulator on your organization's runner, or on a Warden Mac when none is free | `warden claim ios --host auto` · `warden host ls` ([guide](/docs/sims/hosts)) |
+| sign in to warden cloud | `warden login` ([guide](/docs/sims/remote#log-in)) |
+| which account and organization this directory uses | `warden whoami` · `warden account` |
+| switch organization | `warden org use <org>` · `warden org link <org>` |
 | make this Mac a runner | `warden host enroll` (a code from the web app) |
 | a dev client per worktree | `warden dev` ([guide](/docs/sims/dev)) |
 | set an Expo app up for warden | `warden init` |
@@ -63,8 +66,8 @@ Lease iOS sims / Android emulators — reuse, boot or create — booted and read
 | `--profile <slug>` | `iphone-17` / first AVD | device profile, e.g. `iphone-17`, `pixel-10` |
 | `--runtime <runtime>` | `latest` | `latest`, `iOS-26-5`, `26.5` … |
 | `--count <n>` | `1` | how many devices |
-| `--max <n>` | uncapped (with `WARDEN_CAPACITY=on`: what the machine's capacity allows) | max warden devices of this profile (pool size; with `WARDEN_CAPACITY=on` machine-wide boots are also capped by [capacity](/docs/sims/capacity)) |
-| `--wait <duration>` | `30m` | how long to wait for a free device or a slot in the boot queue, e.g. `10m` |
+| `--max <n>` | uncapped | max warden devices of this profile (pool size) |
+| `--wait <duration>` | `30m` | how long to wait for a free device, e.g. `10m` |
 | `--no-wait` | | fail fast instead of queueing |
 | `--priority <interactive\|high\|normal\|low\|N>` | `WARDEN_PRIORITY`, else per command | boot queue priority; see [Capacity & queue](/docs/sims/capacity) |
 | `--ttl <duration>` | `30m` (bare `claim` by an agent: `5m`) | lease TTL without heartbeat |
@@ -72,16 +75,19 @@ Lease iOS sims / Android emulators — reuse, boot or create — booted and read
 | `--adopt` | | allow allocating foreign (non-warden) devices |
 | `--slim` / `--no-slim` | config `slim`, `WARDEN_SLIM=0`, else on | iOS: boot and keep the claimed sims slim (see [`warden sim slim`](#warden-sim-slim-udid)); `--no-slim` leaves every daemon running. Ignored on Android. Also on `run`, `dev`, `batch` and `e2e` |
 | `--headless` / `--no-headless` | `WARDEN_HEADLESS`, else off | iOS: close the claimed sims' Simulator.app windows instead of tiling them; `--no-headless` overrides config and env. See [Headless e2e](/docs/sims/headless) |
-| `--host <name\|auto>` | `auto` for `ios` on Linux and WSL2, else this machine | claim on another Mac: a host you added (`warden host add`), your organization's runner of that name, or `auto` (the least busy online runner). See [Hosts and runners](/docs/sims/hosts) |
-| `--view` | | with `--host` or `--remote` (or `ios` off macOS): open the device in the viewer and stay until it closes; closing releases it. With `--host`: one device, no `--json` |
+| `--host <name\|auto\|cloud>` | `auto` for `ios` on Linux and WSL2, else this machine | claim on another Mac: a host you added (`warden host add`), your organization's runner of that name, `auto` (the least busy online runner, else for `ios` a [Warden Mac](/docs/sims/remote#warden-macs)) or `cloud` (`ios`: always a Warden Mac). A Warden Mac that has to start is waited for up to `--wait` (default 10 minutes). See [Hosts and runners](/docs/sims/hosts) |
+| `--remote` | | a device that is not on this machine: `ios` is claimed as with `--host auto`, `android` leases a [hosted device](/docs/sims/remote). With `--json`, `ios` answers `udids` on a runner or Warden Mac, and `remoteIds` only for a hosted simulator: [handle both](/docs/sims/remote#warden-macs) |
+| `--view` | | with `--host` or `--remote` (or `ios` off macOS): open the device in the viewer and stay until it closes; closing the window asks to keep the device running or shut it down. One device; with `--host`, no `--json` |
 
 ### `warden capacity` / `warden queue`
 
-`warden capacity [--json]` prints the host budget (RAM, performance cores), what is booted (warden and foreign), per-device cost, the binding dimension and memory pressure. `warden queue [--json]` lists claims waiting for a boot slot: position, effective priority, age, owner. Both print the numbers and say whether capacity limits are enforced (`enforced` in `--json`); they are not by default, `WARDEN_CAPACITY=on` enforces them. See [Capacity & queue](/docs/sims/capacity).
+`warden capacity [--json]` prints the host budget (RAM, performance cores), what is booted (warden and foreign), per-device cost, the binding dimension and memory pressure. `warden queue [--json]` lists claims waiting for a boot slot: position, effective priority, age, owner. Both print the numbers and say whether capacity limits are enforced (`enforced` in `--json`); they are turned off in this version, and `WARDEN_CAPACITY=on` is ignored. See [Capacity & queue](/docs/sims/capacity).
 
 ### `warden release [leaseIds...]`
 
-Release leases, selected by id, `--udid <udid...>`, `--mine` or `--session <id>`. `--label <label>` narrows `--mine` to leases with that label (what subagents should use). `--shutdown` also shuts down devices warden created (or the lease owner booted). A device on a host is shut down by default; `--no-shutdown` leaves it running. An iOS simulator warden created is deleted once shut down, with its apps and logins.
+Release leases, selected by id, `--udid <udid...>`, `--mine` or `--session <id>`, or every lease on the machine with `--all`. `--label <label>` narrows `--mine` to leases with that label (what subagents should use). `--shutdown` also shuts down devices warden created (or the lease owner booted). A device on a host is shut down by default; `--no-shutdown` leaves it running. An iOS simulator warden created is deleted once shut down, with its apps and logins. When the host or hosted device service behind a lease cannot be reached, the lease is still freed here, with a note, and later claims and `warden gc` send the release again for up to a day. `--udid` also finds a device on another host, unless a device here has the same id.
+
+`--all` releases every lease here, whoever holds it: devices, ports, build locks, and the leases this machine holds on hosts or hosted devices. It is for a machine with no other users, such as a runner at boot; never run it where another session is working. It cannot be combined with another selector, says on stderr how many leases it is taking, and lists each with its holder. `--json` adds `all: true` and `leases: [{ leaseId, resource, owner, state, label? }]`. `--shutdown` works as above, except that a device here leased before the machine restarted is left alone. Not available over `warden host run`.
 
 ### `warden run [platform] -- <cmd...>`
 
@@ -99,7 +105,7 @@ Claim devices, run a command with `WARDEN_UDIDS` set, release on exit. Takes eve
 | `--install-mode <clean\|reinstall>` | `--app`: `clean` = fresh app data each run without reinstalling an unchanged build (falls back to reinstall if the reset fails); `reinstall` = uninstall + install each run. Default: install only when the build differs |
 | `--reset-keychain` | `--install-mode`: also reset the iOS simulator's keychain (not cleared by uninstall either) |
 | `--clean` | deprecated alias of `--install-mode reinstall` |
-| `--host <name\|auto>` | claim the devices on another Mac ([Hosts and runners](/docs/sims/hosts#run-a-script-on-a-host)); the command runs here, both sides are released on exit. `--app` installs the `simulator` build there unless `--kind release` or a `--variant` says otherwise; dev builds are refused. Sets `WARDEN_HOST`, `WARDEN_HOST_DRIVER`, `WARDEN_UDID` (first device; `WARDEN_HOST_DRIVER_<i>` beside each `WARDEN_UDID_<i>`). Refused with it: `--port`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--physical` / `--serial` / `--udid`, `--install-mode` / `--reset-keychain` / `--clean`; `batch` also `--serve`, `--record`, `--keychain-acl` |
+| `--host <name\|auto\|cloud>` | claim the devices on another Mac ([Hosts and runners](/docs/sims/hosts#run-a-script-on-a-host)); the command runs here, both sides are released on exit. `--app` installs the `simulator` build there unless `--kind release` or a `--variant` says otherwise; dev builds are refused. Sets `WARDEN_HOST`, `WARDEN_HOST_DRIVER`, `WARDEN_UDID` (first device; `WARDEN_HOST_DRIVER_<i>` beside each `WARDEN_UDID_<i>`). Refused with it: `--port`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--physical` / `--serial` / `--udid`, `--install-mode` / `--reset-keychain` / `--clean`; `batch` also `--serve`, `--record`, `--keychain-acl` |
 | `--no-shutdown` | with `--host`: leave the devices running there after a success. Default: shut down the ones warden created or the claim booted; kept under CI, after a failure and after Ctrl-C. An iOS simulator warden created is deleted once shut down, with its apps and logins |
 
 See [e2e scripts](/docs/sims/scripts).
@@ -183,7 +189,7 @@ With no `e2e` suite configured (and none named), the Expo app around the cwd get
 | `--dev` | run on the dev client (kind `dev`) against a Metro warden starts: the suite's `metro` block, else the defaults. Not with `--kind` / `--variant` |
 | `--kind <kind>` | `dev`, `simulator` (default: the suite's `app.kind`, else the repacked simulator build) or `release` |
 | `--no-warm` | skip the iOS driver-helper warm-up (the suite's `warmDrivers: false`); with `--host`, don't wait for the host's simulator to answer before the app is sent |
-| `--host <name\|auto>` | run on another Mac's devices ([Hosts and runners](/docs/sims/hosts#run-a-suite-on-a-host)): claim and install there, run the specs here. Simulator and release builds only; `--dev`, `--perf`, `--port`, `--serve`, physical devices, camera, biometrics and a suite `setup` are refused |
+| `--host <name\|auto\|cloud>` | run on another Mac's devices ([Hosts and runners](/docs/sims/hosts#run-a-suite-on-a-host)): claim and install there, run the specs here. Simulator and release builds only; `--dev`, `--perf`, `--port`, `--serve`, physical devices, camera, biometrics and a suite `setup` are refused |
 
 The suite's `count`, `profile`, `retry`, `passes`, `app`, `ports`, `env`, `serve`, `serveReady` and `serveTimeout` apply unless the flag is passed; `project` sets the cwd. With [`metro`](/docs/reference/configuration#e2e) warden starts and verifies its own Metro before any spec and stops it last. With `devices`, every picked leg claims its own pool and runs the specs concurrently (`--profile` / `--count` replace the legs with one claim); the report then has one verdict per spec and leg. By default (`isolate: "device"`) one spec process per device runs its share of the specs (round-robin by spec id) and every spec still gets its own verdict; `--retry` reruns only the specs that did not pass, and `--job-timeout` / `jobTimeoutMs` is per spec. With `isolate: "spec"` every spec is its own process. 
 
@@ -201,7 +207,7 @@ List leases: resource, state, owner, repo/worktree, age, heartbeat.
 
 ### `warden desktop`
 
-Opens the dashboard of the **Warden** desktop app (the same app `warden view` opens): every device lease on this machine, live, whoever took it. A claim or release in any terminal or agent shows up within a second; a host lease, or one that ends without its release being logged, within 10 seconds. macOS only for now. **New iOS / Android session** claims a device and opens its window; closing that window releases the lease (`warden view <id> --release`). **View** opens any lease's window, and **Release** runs `warden release <id>`, asking first when the dashboard didn't take that lease. On macOS, opening `Warden.app` from Finder, Spotlight or the Dock with no device window up opens the dashboard too.
+Opens the dashboard of the **Warden** desktop app (the same app `warden view` opens): every device lease on this machine, live, whoever took it. A claim or release in any terminal or agent shows up within a second; a host lease, or one that ends without its release being logged, within 10 seconds. macOS only for now. **New iOS / Android session** claims a device and opens its window; closing that window asks to keep the device running or shut it down. **View** opens any lease's window, and **Release** runs `warden release <id>`, asking first when the dashboard didn't take that lease. On macOS, opening `Warden.app` from Finder, Spotlight or the Dock with no device window up opens the dashboard too.
 
 - `--install`: copies `Warden.app` into `~/Applications`, so Spotlight, Launchpad and the Dock can open it. `warden view` then uses that copy while it is from the same warden version, and `warden desktop` refreshes it after an update.
 - `--json`: `{ "schemaVersion": 1, "app": "<path>", "installed": boolean }` ([`warden.desktop`](/schemas/warden.desktop/1.json)).
@@ -231,7 +237,7 @@ Streams a leased simulator or emulator to another program: an editor panel, a de
 
 The first unit is always a keyframe, and a jump in `seq` always lands on one. Closing stdin ends the stream and lifts any finger still down. A refusal is a single `{"t":"error","code","message"}` line: `NO_LEASE`, `LEASE_GONE`, `NOT_OWNER`, `UNSUPPORTED`, `SOURCE` or `USAGE`. The last line of a stream is `end` with `closed`, `lease-released`, `lease-expired`, `source-failed` or `superseded`.
 
-It opens only leases of the session that runs it, on this machine: a device on another Mac, a hosted device and a physical iPhone are refused. That keeps the agents of one user out of each other's way; it is not a security boundary. A lease has one stream: a newer `warden stream` ends the older one with `superseded`, and the older one should not start again by itself. While it runs it keeps the lease alive (unless it borrowed it with `--force`), and it ends within 2 seconds of the lease.
+It opens only leases of the session that runs it, on this machine: a device on another Mac, a hosted device and a physical iPhone are refused. That keeps the agents of one user out of each other's way; it is not a security boundary. A lease has one stream: a newer `warden stream` ends the older one with `superseded`, and the older one should not start again by itself. `warden view` of the same device runs beside it. While it runs it keeps the lease alive (unless it borrowed it with `--force`), and it ends within 2 seconds of the lease.
 
 Exit codes: 0 closed or superseded, 1 the device or its stream failed, 2 refused, 11 the lease ended.
 
@@ -384,11 +390,11 @@ Exit 0 if a device (`--udid`) is free or yours, **2** if another owner holds it.
 
 ### `warden heartbeat [leaseIds...]`
 
-Refresh heartbeats so leases don't go stale. Same selectors as `release`.
+Refresh heartbeats so leases don't go stale. Same selectors as `release`, except `--all`. A lease from before the machine restarted is not renewed: it is listed under `unknown`, exit 1. One on another host's device or a hosted device is renewed as usual.
 
 ### `warden gc`
 
-Reclaim stale leases and shut down unleased warden devices idle for `--idle` (default `20m`). Never deletes devices — use `warden sims prune` to free sim disk. Then prunes the build cache, least-recently-used first, down to `--max-cache-size` (else `WARDEN_MAX_CACHE_SIZE`, default `20G`; the same cap as `warden builds prune --max-size`); builds used in the last 30 min and builds being fetched or built stay, and the notes list what was pruned. A bad `WARDEN_MAX_CACHE_SIZE` only skips the prune, with a note; a bad `--max-cache-size` exits 1. Background auto-gc also runs when the cache is over that cap. `--quiet` prints nothing (used by background auto-gc).
+Reclaim stale leases and shut down unleased warden devices idle for `--idle` (default `20m`). A stale lease on another host's device or a hosted device is also released there, and its device shut down; one that cannot be reached is a note and is tried again by later passes for a day. Never deletes devices — use `warden sims prune` to free sim disk. Then prunes the build cache, least-recently-used first, down to `--max-cache-size` (else `WARDEN_MAX_CACHE_SIZE`, default `20G`; the same cap as `warden builds prune --max-size`); builds used in the last 30 min and builds being fetched or built stay, and the notes list what was pruned. A bad `WARDEN_MAX_CACHE_SIZE` only skips the prune, with a note; a bad `--max-cache-size` exits 1. Background auto-gc also runs when the cache is over that cap. `--quiet` prints nothing (used by background auto-gc). `--no-boot` starts no device: it skips warm-pool boots and pending Android snapshot builds.
 
 ## Ports
 
@@ -487,7 +493,7 @@ The agent CLI over the e2e driver: read the screen, act on it, wait. Full guide:
 | `--no-record` | while a `record` is active, do not append this call to it |
 | `--json` | one JSON document on stdout: `{ok, command, device, generation?, durationMs, result, warnings?}` or `{ok:false, command, error:{code, message, hint?}}` |
 
-Exit codes: 0 ok · 1 failed or usage (also the `record` errors `no_recording`, `recording_active`, `target_exists`, `empty_recording`, `verify_failed`, `verify_unavailable`) · 2 lease · 3 engine unavailable (`engine_unavailable`, `devtools_unavailable`) · 4 stale ref · 130 interrupted.
+Exit codes: 0 ok · 1 failed or usage (also the `record` errors `no_recording`, `recording_active`, `target_exists`, `empty_recording`, `verify_failed`, `verify_unavailable`; and from `--claim` on a Warden Mac, `credits_exhausted` with `error.details.billingUrl`, and `machine_required_for_trial`) · 2 lease · 3 engine unavailable (`engine_unavailable`, `devtools_unavailable`) · 4 stale ref · 130 interrupted.
 
 | Subcommand | Notes |
 |---|---|
@@ -555,7 +561,7 @@ One active session per device, whoever holds the lease (`session_active` names t
 |---|---|
 | `ls` | recorded sessions, newest first (id, device, app, status `running\|stopped\|aborted\|overdue`, age, cap, marks); `--device <udid>` filters, `--devices` lists the warden devices a session could attach to; `--json` |
 | `mark <label...>` | annotate the device's running session (`session_not_found`, exit 1, when none): commits, hangs and jank are tagged with the last mark before them |
-| `doctor` | read-only checks, one line each: `xctrace` (macOS; fails when missing), `xcode` (warns on 26.4+, where `xctrace --device` deadlocks), `adb`, `device-tools` (`perfetto` and `simpleperf` on an Android device), `trace-processor` (cached under `$WARDEN_HOME/tools`), `metro`, `app` (Android: debuggable or `<profileable android:shell="true"/>`). Exit 1 only on a `fail`; with no resolvable device the device checks are `skip` |
+| `doctor` | read-only checks of this machine, then of the device and app: `xctrace` (macOS; fails when missing), `xcode` (warns on 26.4+, where `xctrace --device` deadlocks), `adb`, `device-tools` (`perfetto` and `simpleperf` on an Android device), `trace-processor` (cached under `$WARDEN_HOME/tools`), `metro`, `app` (Android: debuggable or `<profileable android:shell="true"/>`). Exit 1 only on a `fail`; with no resolvable device the device checks are `skip` |
 
 Errors carry `{code, message, hint?}`; the codes added for perf are `device_unknown`, `session_active`, `session_not_found`, `app_not_found`, `unsupported`, `not_profileable` (exit 1) and `tool_missing` (exit 3) (plus the `warden ui` lease codes). `--json` prints the `warden ui` envelope (`command` is `perf <sub>`); `ls` and `doctor` print their own document (`{sessions}` / `{devices}` / `{ok, device?, checks}`).
 
@@ -818,25 +824,102 @@ warden perf tools install trace-processor [--yes] [--json]
 
 Downloads the pinned Perfetto `trace_processor_shell` (about 14 MB; sha256-verified, installed atomically) into `$WARDEN_HOME/tools/`. On a terminal it asks first; without a terminal it fails with `tool_missing` (exit 3) unless `--yes` is given. A progress bar (bytes, percent, MB/s) is drawn on stderr only, so `--json` stdout stays one document. Re-running reports `already installed`.
 
+## Account and organizations
+
+Signing in to warden cloud, for hosted devices and your organization's runners. The guide is [Remote devices](/docs/sims/remote).
+
+### `warden login`
+
+Sign in through the browser: warden prints a code and opens the approval page, then saves the session to `$WARDEN_HOME/auth.json`, readable only by you. With no organization yet, it offers to create one; with several, it asks which is the default and saves each of the others as an account named by its slug. With `--json` or no terminal it asks nothing: it creates no organization, and the default is the active one, else the first.
+
+| Flag | |
+|---|---|
+| `--account <name>` | save this login as a named account (default: `default`). Logging in again under the same name replaces that login |
+| `--api-url <url>` | the warden-api to log in to (default: `$WARDEN_API_URL`, else `https://api.warden.co.nz`). It is saved with the account, so other commands need no flag; `warden login` itself does not read it, so pass it again when you log in again |
+| `--org <org>` | default organization for this login, slug or id, instead of being asked |
+| `--no-browser` | print the approval link instead of opening it |
+| `--json` | `{ account, apiUrl, user, organization, profiles, machine }`; the code and link go to stderr |
+
+### `warden logout`
+
+Forget a saved login and end its session on the server. With no flag it is the account this directory uses. `--account <name>` picks another and `--all` is every account; pass one or the other, not both. Accounts saved by one `warden login` share a session, so it is ended only when the last of them goes. If the server cannot be reached, the login is still forgotten here and the output says the session was not ended. Nothing to log out of: exit 0. `--json`: `{ loggedOut, revoked, kept, accounts }`; `kept` is `true` when another account still uses the session.
+
+### `warden whoami`
+
+The account this directory uses and why (a link, `WARDEN_ACCOUNT` or the default), its organization, whether hosted devices are ready for it, the prepaid balance and trial, and the warden-api it talks to. It asks the server, so it exits 1 when you are not logged in, the session has expired or the server cannot be reached. A balance that cannot be read is left out (`billing` is `null` with `--json`).
+
+### `warden account`
+
+The logins saved on this machine. Every subcommand takes `--json`.
+
+| Command | |
+|---|---|
+| `warden account list` | every saved account with its email, number of directory links and warden-api; `*` marks the default, `>` the one this directory uses. Plain `warden account` does the same |
+| `warden account default <name>` | make an account the default, used where no link or `WARDEN_ACCOUNT` applies |
+| `warden account rm <name>` | the same as `warden logout --account <name>`. Removing the default makes the first one left, by name, the default |
+
+### `warden org`
+
+Which organization hosted devices are billed to. `<org>` is a slug or an id. Every subcommand takes `--json`; `list`, `use`, `create` and `link` also take `--account <name>` (default: the account this directory uses).
+
+| Command | |
+|---|---|
+| `warden org list` | your organizations; `*` marks the active one. Plain `warden org` does the same |
+| `warden org use <org>` | switch the active organization, and save it with the account. A directory link or `WARDEN_ORG` still wins where one applies |
+| `warden org create` | create your organization in the browser, then use it: opens the page (you sign in there first if needed) and waits. Not logged in, it logs in first, as `--account`, `WARDEN_ACCOUNT` or `default`; it never replaces a login saved for another server, and exits 1 if you end up without an organization. `--no-browser` prints the page. Without a terminal it prints the page and exits 1; run it again once the organization exists. An account that already has an organization is refused |
+| `warden org link [org]` | use an organization for a directory; asks which when left out at a terminal, and fails without one. `--path <dir>` (default: the git top-level, else the current directory) or `--remote` for every checkout of this repository's `origin` |
+| `warden org unlink` | remove that link; takes the same `--path` or `--remote` |
+| `warden org links` | every link; `*` marks the one for this directory |
+
 ## Hosts and runners
 
-Another Mac's devices, through warden's relay (an organization runner) or over ssh. The guide is [Hosts and runners](/docs/sims/hosts); these are the commands for a runner Mac and for finding runners.
+Another machine's devices, through warden's relay (an organization runner) or over ssh. The guide is [Hosts and runners](/docs/sims/hosts); these are the commands for a runner and for finding runners.
 
 ### `warden host enroll`
 
-On the runner Mac: join an organization with a one-time code (`wre_…`) an owner or admin made in the web app, then run the uplink as a LaunchAgent. The code is read from a hidden prompt, from `--token-file <file>` or from stdin, never as an argument. `--api <url>` (the warden-api that made the code; default `$WARDEN_API_URL`, else the one your `warden login` account uses, else the hosted one; `https://` only, `http://` for localhost; printed on stderr before the code is read), `--no-service` (install no LaunchAgent; run `warden host uplink` yourself), `--json` (`{ hostId, organizationId, apiUrl, relayUrl, tokenFile, verified, service, network, tailscale }`, never the code, the credential or a Tailscale address). Stores the credential in `$WARDEN_HOME/hosts/uplink.token` (0600), then checks that the relay accepts it before starting the service. Refused: nothing is kept and it exits 1. No answer from the relay within 15 seconds, or a dropped connection: the credential is kept, the service starts, a warning is printed and `verified` is `false`. A code made for a Tailscale only runner (`network` is `tailnet`, else `any`) also checks Tailscale on this Mac (`tailscale` is `up`, `down`, `not-installed` or `unknown`, and `null` for `any`): if it is not connected, the Mac is still enrolled, with a warning that nobody can use it until you connect Tailscale. Already enrolled: `warden host unenroll` first. A refused code: check the API named in the error is the one that made it (`--api`), else ask for a new one (codes are single-use and expire after 15 minutes).
+On the runner (a Mac, Linux, or Windows inside WSL2; the last two run [Android emulators only](/docs/sims/hosts#add-a-runner)): join an organization with a one-time code (`wre_…`) an owner or admin made in the web app, then run the uplink as a background service: a LaunchAgent on a Mac, a systemd user unit on Linux. The code is read from a hidden prompt, from `--token-file <file>` or from stdin, never as an argument. `--api <url>` (the warden-api that made the code; default `$WARDEN_API_URL`, else the one your `warden login` account uses, else the hosted one; `https://` only, `http://` for localhost; printed on stderr before the code is read), `--no-service` (install no service; run `warden host uplink` yourself; on Linux without a systemd user session, enrolling without this flag exits 1 before it uses the code), `--json` (`{ hostId, organizationId, apiUrl, relayUrl, tokenFile, verified, service, network, tailscale }`, never the code, the credential or a Tailscale address). Stores the credential in `$WARDEN_HOME/hosts/uplink.token` (0600), then checks that the relay accepts it before starting the service. Refused: nothing is kept and it exits 1. No answer from the relay within 15 seconds, or a dropped connection: the credential is kept, the service starts, a warning is printed and `verified` is `false`. A code made for a Tailscale only runner (`network` is `tailnet`, else `any`) also checks Tailscale on the machine (`tailscale` is `up`, `down`, `not-installed` or `unknown`, and `null` for `any`): if it is not connected, the machine is still enrolled, with a warning that nobody can use it until you connect Tailscale. Already enrolled: `warden host unenroll` first. A refused code: check the API named in the error is the one that made it (`--api`), else ask for a new one (codes are single-use and expire after 15 minutes).
+
+### `warden host bootstrap`
+
+For a server that starts a Mac and makes it a runner with nobody at it. Run it as the user whose desktop session is logged in, with `WARDEN_API_URL` set to the warden-api that made the code and the one-time code piped on stdin. It never prompts and refuses a terminal. It enrolls, checks that the relay accepts the credential, then installs and starts the LaunchAgent, which outlives the shell that ran it.
+
+Safe to run again. While the runner is up it changes nothing and leaves the code unspent. A Mac that is enrolled but not running starts with the credential it has, or with the new code when the relay refuses that credential. On a disk used before, run `warden host unenroll` first.
+
+`--json` prints one document, on failure too ([schema](https://warden.co.nz/schemas/warden.host.bootstrap/1.json)): `{ schemaVersion, status: "serving", alreadyEnrolled, hostId, organizationId, service: { label, pid, environment } }`, where `environment` is what the LaunchAgent runs with, or `{ schemaVersion, status, message }`. The code and the credential are never printed.
+
+| Exit | `status` | Meaning |
+|---|---|---|
+| 0 | `serving` | The runner is up. `alreadyEnrolled: true` = the code was not needed |
+| 30 | `code-refused` | No code on stdin, or the API refused it (used, expired, made elsewhere) |
+| 31 | `api-unavailable` | The API did not answer, or failed. Run it again |
+| 32 | `relay-unavailable` | Enrolled, but the relay did not answer, so nothing was started. Run it again |
+| 33 | `relay-refused` | The relay refused the new credential. Nothing is kept: use a new code |
+| 34 | `service-failed` | Enrolled, but the LaunchAgent did not start or stay up. Run it again |
+| 1 | `failed` | Not macOS, stdin is a terminal, `WARDEN_API_URL` missing or not usable |
 
 ### `warden host unenroll`
 
-On the runner Mac: stop and remove the uplink LaunchAgent and delete the credential and the enrollment, on this Mac only. The runner stays listed in the web app until an owner or admin removes it there. Not enrolled: nothing to do, exit 0. `--json`: `{ unenrolled, hostId, stillListed, note }`.
+On the runner: stop and remove the uplink service and delete the credential and the enrollment, on this machine only. The runner stays listed in the web app until an owner or admin removes it there. Not enrolled: nothing to do, exit 0. `--json`: `{ unenrolled, hostId, stillListed, note }`.
 
 ### `warden host service status | start | stop`
 
-On the runner Mac: the uplink LaunchAgent (`~/Library/LaunchAgents/nz.co.warden.host-uplink.plist`, logs in `$WARDEN_HOME/logs/host-uplink.log`). `status` exits 1 unless it is running; `start` rewrites it from the enrollment and starts it; `stop` stops it until the next login or `start`. `--json`: `{ plist, state }`.
+On the runner: the uplink service (`~/Library/LaunchAgents/nz.co.warden.host-uplink.plist` on a Mac, `~/.config/systemd/user/nz.co.warden.host-uplink.service` on Linux; logs in `$WARDEN_HOME/logs/host-uplink.log`). `status` exits 1 unless it is running; `start` rewrites it from the enrollment and starts it, or restarts it when it is already running (`restart` is the same command); `stop` stops it until the next login (Linux: boot) or `start`. `--json`: `{ plist, state }` on a Mac, `{ unit, state }` on Linux.
+
+### `warden host auto-update [on | off | status]`
+
+On the runner: whether the background service may replace warden with a newer release when nobody uses the runner ([Updates](/docs/sims/hosts#updates)). On by default. `off` here beats the web app's switch and its **Update now**. No argument is `status`. `--json`: `{ here, webApp, state, latest, reason, checkedAt }`; `webApp` is `null` until the relay has said, `state` is `current | waiting | installing | failed | unsupported | off-on-host`. Not a runner: exit 1.
 
 ### `warden host uplink`
 
-On an enrolled runner Mac: keep the outbound connection to the relay that members' commands arrive through. The LaunchAgent runs it; run it by hand only with `--no-service`. `--token-file <file>` (default: the credential `host enroll` saved). Not enrolled, a credential the relay refused or revoked, another uplink for this runner taking over, or a hosted session ending: one line saying why and exit 0, so launchd does not restart it.
+On an enrolled runner: keep the outbound connection to the relay that members' commands arrive through. The background service runs it; run it by hand only with `--no-service`. `--token-file <file>` (default: the credential `host enroll` saved). Not enrolled, a credential the relay refused or revoked, another uplink for this runner taking over, or a hosted session ending: one line saying why and exit 0, so the service is not restarted. After it has installed a newer warden it exits 75, so the service starts the new version. At start it clears the leases of earlier boots and logs how many; leases of the current boot, and any on other hosts' or hosted devices, are kept, so a service restart never takes a device from running work. Expired leases on other hosts' or hosted devices are released there in the background.
+
+### `warden host logs [--since <duration>] [--follow]`
+
+On the host itself (an enrolled runner, or a Mac laptops reach over ssh): what happened there, by time. It merges the commands other machines ran, who ran them and any that were refused; the uplink's status lines; and the lease events `warden events` shows. The last 24 hours, or `--since 1h`. `--follow` prints only new entries (after the `--since` history, if given) until Ctrl-C.
+
+Commands are kept in `$WARDEN_HOME/logs/host-activity.jsonl`, readable by your user only, 10 MB at most, from the first run of a warden that has this command. Secret flag values are hidden, and the heartbeats that keep a lease alive are left out. A member who came in through your organization shows as their account id, not a name. A `warden ui` session on a leased device shows as the one command that opened it, not each tap. A laptop cannot run this command over `warden host run`.
+
+`--json`: `{ entries }`, or one entry per line with `--follow`. Each has `at` and `kind`: `command` (`argv`, `user`, `machineId`, `org`, and `refused` with the reason when it did not run), `uplink` (`text`) or `lease` (`event`).
 
 ### `warden host ls`
 
@@ -848,7 +931,7 @@ On a laptop, signed in: record one of your organization's runners under a local 
 
 ### `warden host doctor [name]`
 
-With a name: check that host (reachable, key accepted, same warden version, lease drift there, its `ios` and `android` tools: a missing one warns, without failing; for a runner set to Tailscale only, whether the path is direct or through a DERP relay); a runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns), Tailscale (fails only on a runner set to Tailscale only that laptops cannot reach) and, on macOS, the LaunchAgent running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for sleep, automatic login off and Remote Login on. `--json`.
+With a name: check that host (reachable, key accepted, same warden version for a host you reach over ssh, lease drift there, its `ios` and `android` tools: a missing one warns, without failing; for a runner set to Tailscale only, whether the path is direct or through a DERP relay). An organization runner updates itself, so another version there passes and both are shown. A runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns), Tailscale (fails only on a runner set to Tailscale only that laptops cannot reach) and the background service running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for an update that failed or a warden that cannot [update itself](/docs/sims/hosts#updates), and for what takes it offline unseen: on a Mac, sleep, automatic login off and Remote Login on; on Linux, no Android emulator or KVM, a service that does not start at boot and, in WSL2, no task keeping the distro running. `--json`.
 
 ## Setup
 
@@ -870,7 +953,7 @@ Every tab asks `warden __complete -- <words…>`, which walks the same command t
 
 ### `warden hook session-end`
 
-The SessionEnd hook entrypoint: shuts down what the session booted and releases its leases. Called by Claude Code / Codex, not by hand. `warden install` removes the `PreToolUse` hook an older warden wrote, and a hidden `warden hook pretool` no-op keeps a PreToolUse hook written by an older warden from erroring.
+The SessionEnd hook entrypoint: shuts down what the session booted and releases its leases, on other hosts and the hosted service too (in the background). Called by Claude Code / Codex, not by hand. `warden install` removes the `PreToolUse` hook an older warden wrote, and a hidden `warden hook pretool` no-op keeps a PreToolUse hook written by an older warden from erroring.
 
 ### `warden hook mcp-session`
 
@@ -878,7 +961,9 @@ Called by Claude Code before each tool call of an MCP server named `warden`, not
 
 ### `warden doctor`
 
-Check home, db, device tools, the iOS simulator helper, install method (and its upgrade command), `PATH`, Claude/Codex hooks + skill, rule, and stale leases. `--fetch-helper` first downloads `warden-simd` for this version into `$WARDEN_HOME/simd/<version>/`. See [iOS driver helper](/docs/reference/e2e-driver).
+Check home, db, device tools, the iOS simulator helper, install method (and its upgrade command), `PATH`, Claude/Codex hooks + skill, rule, and stale leases. `--leases` checks the lease registry for drift instead (`--fix` deletes the rows that are safe to). `--fetch-helper` first downloads `warden-simd` for this version into `$WARDEN_HOME/simd/<version>/`. See [iOS driver helper](/docs/reference/e2e-driver).
+
+Every doctor (`warden doctor`, `warden host doctor`, `warden perf doctor`) prints the same way. `✓` passed, `!` is a warning, `✗` failed (exit 1), `·` was skipped. At a terminal, checks are grouped, what to do about a problem follows `→` on its own line, and the last line counts the results and names what failed. Piped, each check is one unwrapped line. With `--json`, a check that has a known fix carries it as `hint`.
 
 ### `warden update`
 

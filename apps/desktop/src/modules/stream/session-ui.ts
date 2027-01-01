@@ -22,6 +22,8 @@ export type SessionUi = {
 	onTopUp: () => void;
 	/** The close button and Cmd/Ctrl+W: the kind decides whether to ask first. */
 	requestClose: () => void;
+	/** The close prompt is up (or closing): clicks and keys are for the prompt, never the device. */
+	closing: boolean;
 	/**
 	 * A line of connection detail (the `warden` kind: fps, round trip, bitrate, path) shown in the status tooltip in
 	 * the titlebar, off the picture; null for none.

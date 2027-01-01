@@ -17,6 +17,7 @@ describe("releaseTarget", () => {
 		if (!result.success) {
 			expect(result.error).toContain("win32-x64");
 			expect(result.error).toContain("darwin-arm64");
+			expect(result.error).toContain("WSL2");
 		}
 	});
 });

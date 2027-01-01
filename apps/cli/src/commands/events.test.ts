@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { type TestContext, testContext } from "../testing";
-import { runEvents } from "./events";
+import { formatAt, runEvents } from "./events";
 
 let ctx: TestContext | undefined;
 afterEach(() => ctx?.cleanup());
@@ -101,5 +101,19 @@ describe("warden events", () => {
 		const deps = { sleep: async () => {}, aborted: () => true };
 		await runEvents(ctx, { follow: true, json: true, since: "1h" }, deps);
 		expect(ctx.stdout.map((l) => JSON.parse(l).leaseId)).toEqual(["l_new"]);
+	});
+});
+
+describe("formatAt", () => {
+	const zone = process.env.TZ;
+	afterEach(() => {
+		process.env.TZ = zone ?? "Etc/UTC"; // what `bun test` runs in
+	});
+
+	test("the date of an older entry is the local one, like its time", () => {
+		process.env.TZ = "Pacific/Auckland";
+		const at = Date.parse("2026-03-04T20:30:00Z");
+		expect(formatAt(at, at + 2 * 86_400_000)).toBe("03-05 09:30:00");
+		expect(formatAt(at, at + 60_000)).toBe("09:30:00");
 	});
 });

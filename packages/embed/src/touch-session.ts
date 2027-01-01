@@ -28,6 +28,8 @@ export type TouchSession = {
 	down: (device: Point, client: Point, t: number) => void;
 	move: (device: Point, client: Point, t: number) => void;
 	up: (device: Point, client: Point, t: number) => TouchGesture | null;
+	/** End a press nobody will release here (input went off mid-press), where the finger last was. */
+	lift: (t: number) => void;
 };
 
 /**
@@ -37,18 +39,21 @@ export type TouchSession = {
  */
 export function createTouchSession(actions: TouchActions): TouchSession {
 	let start: { client: Point; t: number } | null = null;
+	let last: { device: Point; client: Point } | null = null;
 	let lastSent = Number.NEGATIVE_INFINITY;
 	let travel = 0;
 
-	return {
+	const session: TouchSession = {
 		down(device, client, t) {
 			start = { client, t };
+			last = { device, client };
 			lastSent = t;
 			travel = 0;
 			actions.touchDown(device);
 		},
 		move(device, client, t) {
 			if (!start) return;
+			last = { device, client };
 			travel = Math.max(travel, Math.hypot(client.x - start.client.x, client.y - start.client.y));
 			if (t - lastSent < MOVE_THROTTLE_MS) return;
 			lastSent = t;
@@ -64,28 +69,38 @@ export function createTouchSession(actions: TouchActions): TouchSession {
 			actions.touchUp({ x: device.x, y: device.y, durationMs, gesture });
 			return gesture;
 		},
+		lift(t) {
+			if (last) session.up(last.device, last.client, t);
+		},
 	};
+	return session;
 }
 
 export type MultiTouchSession = {
 	down: (touches: FingerTouch[], centreDistance: number, t: number) => void;
 	move: (touches: FingerTouch[], centreDistance: number, t: number) => void;
 	up: (touches: FingerTouch[], centreDistance: number) => PinchGesture | null;
+	/** As the single-finger session's `lift`, for both fingers. */
+	lift: () => void;
 };
 
 /** The Alt two-finger press: throttled moves, and on release zoom_in or zoom_out by centre distance. */
 export function createMultiTouchSession(actions: MultiTouchActions): MultiTouchSession {
 	let startDistance: number | null = null;
+	let last: { touches: FingerTouch[]; centreDistance: number } | null = null;
 	let lastSent = Number.NEGATIVE_INFINITY;
 
-	return {
+	const session: MultiTouchSession = {
 		down(touches, centreDistance, t) {
 			startDistance = centreDistance;
+			last = { touches, centreDistance };
 			lastSent = t;
 			actions.multiTouchDown({ touches });
 		},
-		move(touches, _centreDistance, t) {
-			if (startDistance === null || t - lastSent < MOVE_THROTTLE_MS) return;
+		move(touches, centreDistance, t) {
+			if (startDistance === null) return;
+			last = { touches, centreDistance };
+			if (t - lastSent < MOVE_THROTTLE_MS) return;
 			lastSent = t;
 			actions.multiTouchMove({ touches });
 		},
@@ -96,5 +111,9 @@ export function createMultiTouchSession(actions: MultiTouchActions): MultiTouchS
 			actions.multiTouchUp({ touches, gesture });
 			return gesture;
 		},
+		lift() {
+			if (last) session.up(last.touches, last.centreDistance);
+		},
 	};
+	return session;
 }

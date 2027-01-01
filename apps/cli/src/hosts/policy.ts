@@ -24,7 +24,7 @@ export const MEASURED_MAX_AGE_MS = 60_000;
 
 export type HostPolicy = Omit<RelayPolicy, "t">;
 
-/** No policy received yet: capacity enforcement (forced on for relay channels anyway) and no extra caps. */
+/** No policy received yet: no caps. */
 export const DEFAULT_POLICY: HostPolicy = { maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false };
 
 type MetaStore = { getMeta(key: string): string | undefined; setMeta(key: string, value: string): void };
@@ -118,6 +118,17 @@ export function relayDeviceCount(leases: readonly Lease[], now: number, pidAlive
 	return leases.filter((l) => isRelayOwner(l.owner) && liveLocalDevice(l, now, pidAlive)).length;
 }
 
+/** Labels of the short leases `warden gc` holds on an idle device while it shuts down, deletes or cleans it. */
+const GC_LEASE_LABELS: readonly string[] = ["gc-shutdown", "gc-ephemeral", "reclaiming"];
+
+/**
+ * This Mac's own `gc` tidying an idle device: nobody is using it. Never true of a relay or ssh caller's lease: a caller
+ * picks its own `--label`, so the label alone would let one hide a device from `exclusive`.
+ */
+export function isOwnGc(lease: Lease): boolean {
+	return lease.owner.kind !== "host" && lease.label !== undefined && GC_LEASE_LABELS.includes(lease.label);
+}
+
 /** The person behind an owner: a relay or ssh user by id; every local session is this Mac's own user. */
 function personOf(owner: Owner): string {
 	return owner.kind === "host" ? `host-user:${owner.user}` : "local";
@@ -157,7 +168,7 @@ function ceilingHold(policy: HostPolicy, measured: Measured | undefined): Admiss
  * pass. `exclusive` refuses at once while another person holds a device here or has a claim queued ahead of this
  * one (no name, no count). `maxDevices` holds the claim (`NO_CAPACITY[cpu-budget]` when `--wait` runs out); a cap
  * of 0 holds even on an empty host. The RAM/CPU ceilings hold new boots (`memory-pressure` / `host-load`), never
- * a claim that only reuses booted devices.
+ * a claim that only reuses booted devices. `updating` holds every claim until the new version runs.
  */
 export function policyAdmission(input: {
 	policy: HostPolicy;
@@ -165,11 +176,19 @@ export function policyAdmission(input: {
 	owner: Owner;
 	view: AdmissionView;
 	pidAlive: PidAlive;
+	/** the runner is emptying to update itself (`update-record.ts`) */
+	updating?: boolean;
 }): AdmissionVerdict | undefined {
 	const { policy, owner, view, pidAlive } = input;
+	if (input.updating) {
+		// an older laptop or relay drops a reason it does not know, so this borrows the closest one
+		return { kind: "hold", reason: "cpu-budget", message: "this runner is about to update warden" };
+	}
 	if (policy.exclusive) {
 		const me = personOf(owner);
-		const holds = view.leases.some((l) => liveLocalDevice(l, view.now, pidAlive) && personOf(l.owner) !== me);
+		const holds = view.leases.some(
+			(l) => liveLocalDevice(l, view.now, pidAlive) && !isOwnGc(l) && personOf(l.owner) !== me
+		);
 		const queued = view.queue.some((row) => personOf(row.owner) !== me && queuedAhead(row, view));
 		if (holds || queued) {
 			return {

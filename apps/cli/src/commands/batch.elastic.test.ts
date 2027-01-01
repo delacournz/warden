@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { Exec } from "@delacour/warden-core/exec";
 import { type FixtureSim, simctlDevicesJson } from "@delacour/warden-core/providers/ios.fixture";
+import { CAPACITY_ADMISSION_ENABLED } from "../capacity-switch";
 import { fakeSimctl, OWNER_ENV, wardenSim } from "../simctl.testing";
 import { type TestContext, testContext } from "../testing";
 import { createBatchCommand } from "./batch";
@@ -88,7 +89,7 @@ function freeForeign(c: TestContext, sims: FixtureSim[]) {
 	);
 }
 
-describe("warden batch elastic workers", () => {
+describe.skipIf(!CAPACITY_ADMISSION_ENABLED)("warden batch elastic workers", () => {
 	test("3 wanted, 2 fit: starts with 2; a freed slot lets the 3rd join and take jobs", async () => {
 		const { c, sims } = setup();
 		const h = fastHarness();
@@ -149,6 +150,18 @@ describe("warden batch elastic workers", () => {
 		expect(c.db.listLeases().filter((l) => !(l.owner.kind === "agent" && l.owner.sessionId === "other"))).toEqual([]);
 		expect(c.db.listQueue()).toEqual([]);
 	}, 15_000);
+});
+
+describe("warden batch with capacity limits not enforced", () => {
+	test("WARDEN_CAPACITY=on is ignored while admission is switched off: all workers claimed up front", async () => {
+		expect(CAPACITY_ADMISSION_ENABLED).toBe(false);
+		const { c } = setup();
+		const h = harness();
+		expect(await createBatchCommand(h.deps).run(c)).toBe(0);
+		expect(new Set(h.jobs().map((j) => j.opts.env.WARDEN_UDID)).size).toBe(3);
+		expect(c.stderr.join("\n")).not.toContain("host fits");
+		expect(c.db.listQueue()).toEqual([]);
+	});
 
 	test("default (capacity not opted in): all workers claimed up front, no elastic note", async () => {
 		const { c } = setup();

@@ -37,7 +37,9 @@
 		"nuke": "rm -rf node_modules ./apps/**/node_modules ./packages/**/node_modules && bun install --no-cache -f",
 		"bench": "bun packages/e2e-bench/src/cli.ts",
 		"signoff": "bun scripts/signoff/signoff.ts",
-		"changeset:check": "bun scripts/signoff/changeset-guard.ts"
+		"changeset:check": "bun scripts/signoff/changeset-guard.ts",
+		"spec:pull": "bun run --cwd packages/warden-api spec:pull",
+		"spec:pull:local": "bun packages/warden-api/scripts/pull-local.ts"
 	},
 	"workspaces": [
 		"apps/*",

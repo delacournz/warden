@@ -290,6 +290,9 @@ export function InteractionLayer({
 			window.removeEventListener("keyup", onAltKey);
 			window.removeEventListener("blur", onBlur);
 			if (removeTimer) clearTimeout(removeTimer);
+			// the release goes unheard from here on (the close prompt opened mid-press): never leave a finger down
+			single.lift(performance.now());
+			multi.lift();
 			setTouch(idleTouch);
 			setFingers(null);
 			setTyping(false);

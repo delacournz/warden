@@ -161,10 +161,12 @@ describe("buildStat", () => {
 
 	test("capacity not enforced: still the finite host budget", async () => {
 		ctx = fakeHost(["--json"]);
-		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "off" };
-		const stat = await statOf(ctx);
-		expect(stat.enforced).toBe(false);
-		expect(stat.budget).toEqual({ memMb: 57344, cpu: 12, maxUnits: 3 });
+		for (const value of ["off", "on"]) {
+			ctx.env = { ...ctx.env, WARDEN_CAPACITY: value };
+			const stat = await statOf(ctx);
+			expect(stat.enforced).toBe(false);
+			expect(stat.budget).toEqual({ memMb: 57344, cpu: 12, maxUnits: 3 });
+		}
 	});
 
 	test("a bad measured value goes out as null, an out-of-range one is clamped", async () => {
@@ -203,6 +205,40 @@ describe("buildStat", () => {
 		]) {
 			expect(text).not.toContain(secret);
 		}
+	});
+});
+
+describe("memberDevices", () => {
+	test("the devices members hold, as the device cap counts them: not this Mac's own, an ssh laptop's or an ended lease", async () => {
+		ctx = fakeHost(["--json"]);
+		const input = await readStatInput(ctx, resolveOwner(ctx), NO_READING, () => true);
+		const held = (id: string, owner: Owner, heartbeatAt = NOW): Lease => ({
+			id,
+			resource: { kind: "device", platform: "ios", id, name: id },
+			owner,
+			acquiredAt: heartbeatAt,
+			heartbeatAt,
+			ttlMs: 60_000,
+		});
+		const member = hostOwnerFromRelay({ machineId: "m1", user: "user-a", org: "org-1" });
+		const leases = [
+			held("a", member),
+			held("b", agent),
+			held("c", { kind: "host", machineId: "m2", user: "user-b" }),
+			held("d", member, NOW - 10 * 60_000),
+		];
+		const stat = buildStat({ ...input, leases, pidAlive: () => false });
+		expect(stat.memberDevices).toBe(1);
+		expect(buildStat({ ...input, leases: [] }).memberDevices).toBe(0);
+	});
+});
+
+describe("devices", () => {
+	test("one row per booted device, and the frame decodes to itself", async () => {
+		ctx = fakeHost(["--json"]);
+		const stat = await statOf(ctx);
+		expect(stat.devices).toHaveLength(stat.usage.ios.booted + stat.usage.android.booted);
+		expect(decodeControl(encodeControl(stat))).toEqual(stat);
 	});
 });
 
@@ -345,12 +381,12 @@ describe("readStat", () => {
 			},
 			{ now: () => NOW, log: (line) => lines.push(line) }
 		);
-		expect((await stat()).usage.ios.booted).toBe(2);
+		expect((await stat()).stat.usage.ios.booted).toBe(2);
 		answers = false;
-		expect((await stat()).usage.ios.booted).toBe(2);
+		expect((await stat()).stat.usage.ios.booted).toBe(2);
 		expect(lines.join("\n")).toContain("ios device listing got no answer");
 		answers = true;
-		expect((await stat()).usage.ios.booted).toBe(2);
+		expect((await stat()).stat.usage.ios.booted).toBe(2);
 		expect(lines).toHaveLength(1);
 	});
 });
@@ -422,7 +458,7 @@ describe("steadyStat", () => {
 		expect(r.pending()).toHaveLength(0);
 		expect(await settled(first)).toBe("pending");
 		r.reads[0]?.resolve(figures(1));
-		expect((await first).activeOwners).toBe(1);
+		expect(await first).toEqual({ stat: figures(1), fresh: true });
 	});
 
 	test("a first read that fails rejects, so that beat is skipped", async () => {
@@ -440,7 +476,7 @@ describe("steadyStat", () => {
 		const second = r.stat();
 		expect(r.pending().map((t) => t.ms)).toEqual([STAT_READ_WAIT_MS]);
 		r.reads[1]?.resolve(figures(2));
-		expect((await second).activeOwners).toBe(2);
+		expect(await second).toEqual({ stat: figures(2), fresh: true });
 		expect(r.pending()).toHaveLength(0);
 		expect(r.lines).toEqual([]);
 	});
@@ -454,14 +490,14 @@ describe("steadyStat", () => {
 		const second = r.stat();
 		expect(await settled(second)).toBe("pending");
 		r.fire();
-		expect((await second).activeOwners).toBe(1);
+		expect(await second).toEqual({ stat: figures(1), fresh: false });
 		expect(r.lines).toHaveLength(1);
 
 		// the slow read is still running: the next beat waits on it, it does not start another
 		const third = r.stat();
 		expect(r.reads).toHaveLength(2);
 		r.fire();
-		expect((await third).activeOwners).toBe(1);
+		expect((await third).stat.activeOwners).toBe(1);
 
 		// it lands between beats: its figures are the ones repeated from then on
 		r.reads[1]?.resolve(figures(2));
@@ -469,7 +505,7 @@ describe("steadyStat", () => {
 		const fourth = r.stat();
 		expect(r.reads).toHaveLength(3);
 		r.fire();
-		expect((await fourth).activeOwners).toBe(2);
+		expect((await fourth).stat.activeOwners).toBe(2);
 	});
 
 	test("a read that fails repeats the last figures", async () => {
@@ -479,7 +515,7 @@ describe("steadyStat", () => {
 		await first;
 		const second = r.stat();
 		r.reads[1]?.reject(new Error("simctl did not finish"));
-		expect((await second).activeOwners).toBe(1);
+		expect(await second).toEqual({ stat: figures(1), fresh: false });
 		expect(r.pending()).toHaveLength(0);
 		expect(r.lines.join("\n")).toContain("simctl did not finish");
 	});
@@ -494,7 +530,7 @@ describe("steadyStat", () => {
 		expect(r.pending()).toHaveLength(0);
 		expect(await settled(second)).toBe("pending");
 		r.reads[1]?.resolve(figures(2));
-		expect((await second).activeOwners).toBe(2);
+		expect((await second).stat.activeOwners).toBe(2);
 	});
 
 	test("a slow read that fails after its beat was answered is not reported twice", async () => {

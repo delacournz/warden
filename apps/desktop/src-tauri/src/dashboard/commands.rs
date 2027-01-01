@@ -152,7 +152,7 @@ pub async fn dashboard_watch(
 }
 
 /// `warden claim <platform> --json`, then `warden view <id> --release` for each lease: the window
-/// owns the session, closing it releases the lease. Answers with the claim's JSON.
+/// owns the session: closing it asks, and ending it without an answer releases the lease. Answers with the claim's JSON.
 #[tauri::command]
 pub async fn dashboard_claim(
     window: tauri::WebviewWindow,
@@ -184,7 +184,7 @@ pub async fn dashboard_claim(
 
 /// `warden view <id>`: opens (or focuses) that device's window in this app. `release` (a lease the dashboard
 /// took) adds `--release`: this view takes over the one `dashboard_claim` opened, and a taken-over view keeps
-/// the lease, so without it closing the window would no longer release it.
+/// the lease, so without it a view that ends with no answer would no longer release it.
 #[tauri::command]
 pub async fn dashboard_view(
     window: tauri::WebviewWindow,

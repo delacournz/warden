@@ -153,14 +153,57 @@ final class StreamSlot<Value>: @unchecked Sendable {
   }
 }
 
-/// The helper's one stream (a device has one display). A new `stream.start` replaces a running one; starts and stops
-/// that overlap leave only the latest standing (`StreamSlot`).
+/// One `StreamSlot` per client connection (`ServedConnection.id`): every call acts on the calling client's own value, so
+/// one client starting or stopping never touches another's.
+final class ClientStreams<Value>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var slots: [String: StreamSlot<Value>] = [:]
+  private let stopValue: (Value) -> Void
+
+  init(stop: @escaping (Value) -> Void) {
+    stopValue = stop
+  }
+
+  var current: Value? { lock.withLock { slots[ServedConnection.id] }?.current }
+
+  func start(_ open: () async throws -> Value) async throws -> Value {
+    let slot = lock.withLock { () -> StreamSlot<Value> in
+      if let own = slots[ServedConnection.id] { return own }
+      let made = StreamSlot<Value>(stop: stopValue)
+      slots[ServedConnection.id] = made
+      return made
+    }
+    return try await slot.start(open)
+  }
+
+  /// True when the caller's value was running or starting.
+  func stop() -> Bool {
+    lock.withLock { slots[ServedConnection.id] }?.stop() ?? false
+  }
+
+  /// `connection` is gone: end what it had, also a start still in flight.
+  func disconnected(_ connection: String) {
+    _ = lock.withLock { slots.removeValue(forKey: connection) }?.stop()
+  }
+
+  func stopAll() {
+    let all = lock.withLock {
+      defer { slots = [:] }
+      return Array(slots.values)
+    }
+    for slot in all { _ = slot.stop() }
+  }
+}
+
+/// The display's streams, one per client: each viewer has its own encoder and socket, so one that falls behind never
+/// slows or resets another's picture. A new `stream.start` from the same client replaces its running one
+/// (`StreamSlot`); a client that disconnects ends its own.
 final class StreamHolder: @unchecked Sendable {
-  private let slot = StreamSlot<StreamSession>(stop: { $0.stop() })
+  private let slot = ClientStreams<StreamSession>(stop: { $0.stop() })
 
   func start(session: Session, request: StreamStartRequest) async throws -> JSON {
     let defaultPath = (NSTemporaryDirectory() as NSString).appendingPathComponent(
-      "wsimd-\(session.udid.prefix(8)).sock")
+      "wsimd-\(session.udid.prefix(8))-\(ServedConnection.id).sock")
     guard let display = session.display else {
       throw WireError(.unsupported, "this helper's device backend has no display stream")
     }
@@ -186,8 +229,17 @@ final class StreamHolder: @unchecked Sendable {
     return stream.stats
   }
 
-  /// True when a stream was running or starting.
+  /// True when the caller's stream was running or starting.
   func stop() -> Bool {
     slot.stop()
+  }
+
+  func disconnected(_ connection: String) {
+    slot.disconnected(connection)
+  }
+
+  /// The helper is closing.
+  func stopAll() {
+    slot.stopAll()
   }
 }

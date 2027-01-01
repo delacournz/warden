@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { HOST_OWNER_ENV, hostOwnerEnv } from "@delacour/warden-core/hosts/registry";
 import type { HostOwner } from "@delacour/warden-core/types";
+import { AUTO_GC_META_KEY, AUTO_GC_NO_BOOT_META_KEY } from "../autogc";
+import { allowAutoGc } from "../autogc.testing";
+import { GOLDEN_PRUNED_META_KEY } from "../golden-prune";
 import { MEASURED_META, POLICY_META } from "../hosts/policy";
 import { fakeSimctl, wardenSim } from "../simctl.testing";
 import { type TestContext, testContext } from "../testing";
@@ -88,6 +91,17 @@ describe("claim under the runner policy", () => {
 		expect(JSON.parse(c.stdout.join("\n")).error.code).toBe("NO_CAPACITY");
 	});
 
+	test("device cap: a waiting claim shows in the queue and gets the device once the cap frees", async () => {
+		const c = ctx(alice, { maxDevices: 1 });
+		c.argv.splice(c.argv.indexOf("--no-wait"), 1, "--wait", "20s");
+		const running = claimCommand.run(c);
+		for (let i = 0; i < 1_200 && c.db.listQueue().length === 0; i++) await Bun.sleep(5);
+		expect(c.db.listQueue().map((q) => q.reason)).toEqual(["device-limit"]);
+		c.db.deleteLeases(c.db.listLeases().map((l) => l.id));
+		expect(await running).toBe(0);
+		expect(c.db.listQueue()).toEqual([]);
+	}, 30_000);
+
 	test("a repeat of an earlier claim (same --idempotency-key) at the cap returns its leases, not NO_CAPACITY", async () => {
 		const first = ctx(alice, { maxDevices: 2 });
 		first.argv.push("--idempotency-key", "k1");
@@ -102,6 +116,19 @@ describe("claim under the runner policy", () => {
 		again.env[HOST_OWNER_ENV] = hostOwnerEnv(alice);
 		expect(await claimCommand.run(again)).toBe(0);
 		expect(JSON.parse(again.stdout.join("\n")).leases[0].action).toBe("reuse");
+	});
+
+	test("background gc: a relay caller on a runner with limits gets the pass that boots nothing; without limits, the full one", async () => {
+		const considered = async (policy: object) => {
+			const c = ctx(alice, policy, false);
+			c.env = allowAutoGc(c.env);
+			c.db.setMeta("ephemeral_swept_at", "0");
+			c.db.setMeta(GOLDEN_PRUNED_META_KEY, String(Number.MAX_SAFE_INTEGER));
+			expect(await claimCommand.run(c)).toBe(0);
+			return [AUTO_GC_META_KEY, AUTO_GC_NO_BOOT_META_KEY].map((k) => c.db.getMeta(k) !== undefined);
+		};
+		expect(await considered({ maxDevices: 2 })).toEqual([false, true]);
+		expect(await considered({})).toEqual([true, false]);
 	});
 
 	test("an ssh caller (no org) is not held by the policy", async () => {

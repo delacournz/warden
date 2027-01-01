@@ -69,6 +69,29 @@ describe("liveInput", () => {
 		expect(t.calls).toEqual(["down 600,600#0", "move 620,600#0", "up 620,600#0", "down 200,600#0"]);
 	});
 
+	test("a finger refused because another viewer holds it stays that viewer's: no move, up or cancel from here", async () => {
+		const t = target();
+		const refused: string[] = [];
+		const live: LiveTouch = {
+			...t.live,
+			touchDown: () =>
+				Promise.resolve({ success: false, error: driverError("E_BAD_REQUEST", "pointer 0 is already down") }),
+		};
+		const input = liveInput({
+			driver: t.driver,
+			live,
+			screen: portrait,
+			log: () => undefined,
+			refuse: (type) => refused.push(type),
+		});
+		await input.apply('{"type":"touch","phase":"down","x":10,"y":20}');
+		await input.apply('{"type":"touch","phase":"move","x":11,"y":21}');
+		await input.apply('{"type":"touch","phase":"up","x":12,"y":22}');
+		await input.end();
+		expect(t.calls).toEqual([]);
+		expect(refused).toEqual(["touch"]);
+	});
+
 	test("home, url, shake, keys, typing, location and orientation are driver calls", async () => {
 		const t = target();
 		const refused: string[] = [];
