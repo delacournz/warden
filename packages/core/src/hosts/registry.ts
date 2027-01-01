@@ -49,6 +49,8 @@ export type HostRecord = {
 	/** a hosted Mac's session end (epoch ms): leases on it are capped here and end `LEASE_LOST` `host_expired` */
 	expiresAt?: number;
 	relay?: HostRelay;
+	/** a Warden Mac: it comes and goes, so the API is asked about it before a claim that names it */
+	managed?: true;
 	addedAt: number;
 };
 

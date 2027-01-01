@@ -2,9 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { putHost } from "@delacour/warden-core/hosts/registry";
-import type { HostDeviceResource } from "@delacour/warden-core/types";
+import type { HostDeviceResource, Owner } from "@delacour/warden-core/types";
 import { uiDir } from "../agent-ui/paths";
 import { FAKE_RTC_ICE, FAKE_TURN_CREDENTIAL, fakeServer } from "../remote/api.testing";
+import { fakeSimctl } from "../simctl.testing";
 import { type TestContext, testContext } from "../testing";
 import { fakeViewer } from "../viewer/launch.testing";
 import type { WardenSessionInput } from "../viewer/warden-session";
@@ -64,7 +65,10 @@ function firstLineDoc(ctx: TestContext): unknown {
 
 type PageCall = { leaseId: string; watch: boolean; reason?: string };
 
-function harness(argv: string[], live: "connect" | "fallback" | "no-viewer" | "crash" | "superseded", fresh = false) {
+type Live = "connect" | "fallback" | "no-viewer" | "crash" | "superseded" | "full" | "keep" | "shutdown";
+
+/** `connect` closes without an answer (Ctrl-C, a viewer without the prompt); `keep` / `shutdown` answer the prompt. */
+function harness(argv: string[], live: Live, fresh = false) {
 	const ctx = context(argv);
 	putHost(ctx.db, { name: "mac", ssh: { hostname: "mac.tail" }, addedAt: 1 });
 	const lease = ctx.db.insertLease(
@@ -96,10 +100,12 @@ function harness(argv: string[], live: "connect" | "fallback" | "no-viewer" | "c
 			run: async (_c, input) => {
 				runs.push(input);
 				if (live === "fallback") return { kind: "fallback", reason: "no direct path to mac in 5 s", phases: {} };
+				if (live === "full") return { kind: "refused", reason: "5 viewers are already watching", phases: {} };
 				if (live === "crash") return { kind: "viewer_failed", reason: "the viewer exited with code 1", phases: {} };
 				input.onConnected?.({ connected: 900 });
 				if (live === "superseded") return { kind: "superseded", phases: { connected: 900 } };
-				return { kind: "closed", phases: { connected: 900 } };
+				const choice = live === "keep" || live === "shutdown" ? { choice: live } : {};
+				return { kind: "closed", ...choice, phases: { connected: 900 } };
 			},
 		},
 	});
@@ -130,6 +136,14 @@ describe("warden view: live", () => {
 		expect(h.ctx.stderr.join("\n")).toContain(`the viewer exited with code 1; lease ${h.lease.id} is kept`);
 	});
 
+	test("a device with no room for another viewer: exit 1 saying so, no page, the lease is kept", async () => {
+		const h = harness([], "full");
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		expect(h.pages).toEqual([]);
+		expect(h.released).toEqual([]);
+		expect(h.ctx.stderr.join("\n")).toContain(`5 viewers are already watching; lease ${h.lease.id} is kept`);
+	});
+
 	test("a view another warden view took over exits 0 and keeps the lease", async () => {
 		const h = harness([], "superseded");
 		expect(await h.cmd.run(h.ctx)).toBe(0);
@@ -158,7 +172,7 @@ describe("warden view: live", () => {
 		expect(h.ctx.stderr.join("\n")).toContain(`lease ${h.lease.id} is kept`);
 	});
 
-	test("the hint says closing releases it; the screenshot page releases too (after a fallback or --browser)", async () => {
+	test("the hint says what Ctrl-C does; the screenshot page releases too (after a fallback or --browser)", async () => {
 		const live = harness([], "connect");
 		expect(await live.cmd.run(live.ctx)).toBe(0);
 		expect(live.ctx.stdout.join("\n")).toContain(
@@ -301,6 +315,8 @@ describe("warden view: relayed host (host add --cloud)", () => {
 			"https://api.test",
 			"--host-id",
 			"h1",
+			"--name",
+			"mac",
 			"--account",
 			"work",
 			"--",
@@ -654,5 +670,84 @@ describe("warden view --release: a lease on this Mac", () => {
 		h.ctx.argv = [other.id, "--release"];
 		expect(await h.cmd.run(h.ctx)).toBe(0);
 		expect(h.ctx.db.getLease(other.id)).toBeDefined();
+	});
+});
+
+describe("warden view: the close prompt's answer, the same for a lease here and a host's", () => {
+	const ME: Owner = { kind: "agent", sessionId: "me", cwd: "/" };
+	const OTHER: Owner = { kind: "agent", sessionId: "other", cwd: "/" };
+
+	function local(argv: string[], live: Live, opts: { owner?: Owner; booted?: boolean } = {}) {
+		const h = harness(argv, live);
+		const calls: string[][] = [];
+		h.ctx.exec = fakeSimctl([], calls);
+		const lease = h.ctx.db.insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "UDID-L", name: "iPhone 17" },
+				owner: opts.owner ?? ME,
+				ttlMs: 60_000,
+				bootedByOwner: opts.booted ?? true,
+			},
+			h.ctx.now()
+		);
+		h.ctx.argv = [lease.id, ...argv];
+		const shutdowns = () => calls.filter((c) => c.join(" ").includes("simctl shutdown"));
+		return { ...h, local: lease, simShutdowns: shutdowns };
+	}
+
+	test("Keep running leaves the lease and the device, whatever the flags release", async () => {
+		const host = harness([], "keep");
+		expect(await host.cmd.run(host.ctx)).toBe(0);
+		expect(host.released).toEqual([]);
+		expect(host.ctx.db.getLease(host.lease.id)).toBeDefined();
+		expect(host.ctx.stderr.join("\n")).toContain(`lease ${host.lease.id} is kept`);
+
+		for (const argv of [[], ["--release"]]) {
+			const here = local(argv, "keep");
+			expect(await here.cmd.run(here.ctx)).toBe(0);
+			expect(here.ctx.db.getLease(here.local.id)).toBeDefined();
+			expect(here.simShutdowns()).toEqual([]);
+			expect(here.ctx.stderr.join("\n")).toContain(`lease ${here.local.id} is kept`);
+		}
+	});
+
+	test("Shut down stops a host's device and releases its lease, over --keep and --no-shutdown", async () => {
+		for (const argv of [[], ["--keep"], ["--no-shutdown"]]) {
+			const h = harness(argv, "shutdown");
+			expect(await h.cmd.run(h.ctx)).toBe(0);
+			expect(h.released).toEqual([h.lease.id]);
+			expect(h.shutdowns).toEqual([true]);
+			expect(h.ctx.stderr.join("\n")).not.toContain("is kept");
+		}
+	});
+
+	test("Shut down stops a device on this Mac and releases its lease", async () => {
+		const h = local([], "shutdown");
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.simShutdowns()).toHaveLength(1);
+		expect(h.ctx.db.getLease(h.local.id)).toBeUndefined();
+		expect(h.ctx.stderr.join("\n")).toContain(`released ${h.local.id}; shut down iPhone 17`);
+	});
+
+	test("Shut down of a sim warden created says it was deleted too", async () => {
+		const h = local([], "shutdown");
+		h.ctx.db.recordDevice({ platform: "ios", id: "UDID-L", name: "iPhone 17" }, 0);
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.ctx.stderr.join("\n")).toContain("shut down iPhone 17 and deleted it (ephemeral)");
+	});
+
+	test("Shut down on a lease another session holds does the same: the person at the window asked for it", async () => {
+		const h = local([], "shutdown", { owner: OTHER });
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.simShutdowns()).toHaveLength(1);
+		expect(h.ctx.db.getLease(h.local.id)).toBeUndefined();
+	});
+
+	test("Shut down never stops a sim that was already running when leased: released, and it says why", async () => {
+		const h = local([], "shutdown", { booted: false });
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.simShutdowns()).toEqual([]);
+		expect(h.ctx.db.getLease(h.local.id)).toBeUndefined();
+		expect(h.ctx.stderr.join("\n")).toContain("it was already running when leased");
 	});
 });

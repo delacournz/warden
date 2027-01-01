@@ -71,7 +71,8 @@ export const COMMANDS: readonly CommandEntry[] = [
 	{
 		name: "queue",
 		group: "Lease",
-		summary: "claims waiting for host capacity or a free device, head first (position, priority, reason, age, owner)",
+		summary:
+			"claims waiting for a free device or a runner's limits, head first (position, priority, reason, age, owner)",
 		load: async () => (await import("./queue")).queueCommand,
 	},
 	{
@@ -202,6 +203,12 @@ export const COMMANDS: readonly CommandEntry[] = [
 		summary: "stream a leased device live over WebRTC, signalling on stdin/stdout (internal)",
 		hidden: true,
 		load: async () => (await import("./device-stream")).deviceStreamCommand,
+	},
+	{
+		name: "__far-release",
+		summary: "release expired leases on hosts and hosted devices there, in the background after a claim (internal)",
+		hidden: true,
+		load: async () => (await import("./far-release")).farReleaseCommand,
 	},
 	{
 		name: "__host-keepalive",

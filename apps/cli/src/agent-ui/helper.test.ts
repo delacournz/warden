@@ -5,6 +5,7 @@ import type { Owner } from "@delacour/warden-core/types";
 import type { DriverError } from "@delacour/warden-e2e/driver/driver.types";
 import type { SimdClient } from "@delacour/warden-e2e/driver/ios/simd-client";
 import type { Result } from "@delacour/warden-types/result";
+import { joinViewers, viewersDir } from "../stream/viewers";
 import { type TestContext, testContext } from "../testing";
 import { currentBuild } from "../update/build-info";
 import {
@@ -806,6 +807,21 @@ describe("ensureHelper: a resident helper", () => {
 		expect(same.s.spawns).toEqual([]);
 	});
 
+	test("the binary changed but someone is watching the device live: kept, their stream runs on it", async () => {
+		const t = resident(agentA, { owner: ownerKey(agentA), binary: { path: "/h/w", mtimeMs: 100 } });
+		t.s.mtimes.set("/h/w", 200);
+		const ensure = () => ensureHelper(t.host, UDID, { socketPath: t.socketPath, helperPath: "/h/w", deps: t.s.deps });
+		t.s.alive.add(4242);
+		const viewer = joinViewers(viewersDir(t.c, UDID), { pid: 4242, alive: () => true });
+		const watched = await ensure();
+		expect(watched.success && watched.data.spawned).toBe(false);
+		expect(t.s.requests).toEqual([]);
+
+		if (viewer.success) viewer.data.leave();
+		const after = await ensure();
+		expect(after.success && after.data.spawned).toBe(true);
+	});
+
 	test("another caller already replacing it (live spawn row): waits for the new helper, never stops it twice", async () => {
 		const { s, c, socketPath, host } = resident(agentB, { env: "stale-env" });
 		c.db.setMeta(`simd_spawn:${UDID}`, JSON.stringify({ pid: 999, at: s.clock.t }));
@@ -884,6 +900,22 @@ describe("stopHelper", () => {
 		expect(s.clock.t - 1_000_000).toBeLessThanOrEqual(2100);
 		expect(existsSync(socketPath)).toBe(false);
 		expect(readState(c, UDID).helper).toBeUndefined();
+	});
+
+	test("a helper that outlives its SIGTERM is waited for ≤ 2.5 s in all, not until it exits", async () => {
+		const { c, s, socketPath } = setup();
+		mkdirSync(join(socketPath, ".."), { recursive: true });
+		writeFileSync(socketPath, "");
+		s.alive.add(4242);
+		writeState(c, UDID, { generation: 0, updatedAt: 0, helper: { pid: 4242, socket: socketPath } });
+		const outcome = await stopHelper(c, UDID, {
+			deps: { ...s.deps, kill: (pid, signal) => s.kills.push([pid, signal]) },
+		});
+		expect(outcome).toEqual({ stopped: true, how: "sigterm" });
+		expect(s.kills).toEqual([[4242, "SIGTERM"]]);
+		expect(s.clock.t - 1_000_000).toBeGreaterThan(SHUTDOWN_WAIT_MS);
+		expect(s.clock.t - 1_000_000).toBeLessThanOrEqual(2500);
+		expect(existsSync(socketPath)).toBe(false);
 	});
 });
 

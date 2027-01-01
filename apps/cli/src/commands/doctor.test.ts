@@ -13,7 +13,7 @@ import { packHelper } from "../npm/helper-asset";
 import { RULE_MD, SKILL_FILES, SKILL_PATHS } from "../skill";
 import { fakeExec, scriptedUi, type TestContext, testContext } from "../testing";
 import { makeTgz } from "../update/tar.testing";
-import { createDoctorCommand, type DoctorCheck, doctorCommand, installProbe } from "./doctor";
+import { createDoctorCommand, type DoctorCheck, doctorCommand, groupChecks, installProbe } from "./doctor";
 import type { HelperDeps } from "./doctor-helper";
 
 let ctx: TestContext | undefined;
@@ -243,6 +243,31 @@ describe("warden doctor", () => {
 		d.ui = { ...scriptedUi(), color: new Chalk({ level: 1 }) };
 		await doctorCommand.run(d);
 		expect(d.stdout.join("\n")).not.toContain("\u001b[");
+	});
+
+	test("at a terminal: every check has a group, the fix is on its own line, --json gains `hint` beside `detail`", async () => {
+		const c = setup([]);
+		c.ui = scriptedUi({ rich: true, columns: 120 });
+		expect(await doctorCommand.run(c)).toBe(0);
+		const out = c.stdout.join("\n");
+		expect(out).toMatch(/^Warden\n {2}✓ home/);
+		expect(out).toMatch(/\n\nAgents\n/);
+		expect(out).not.toContain("\nOther\n");
+		expect(out).toMatch(/! rule +→ run `warden install --claude`/);
+		expect(c.stderr.at(-1)).toMatch(/^! \d+ warnings · \d+ ok$/);
+		c.cleanup();
+		const d = setup(["--json"]);
+		await doctorCommand.run(d);
+		const hook = byName(d)["claude-hook"];
+		expect(hook?.hint).toBe("run `warden install --claude`");
+		expect(hook?.detail).toEndWith(` — ${hook?.hint}`);
+	});
+
+	test("groupChecks: a check no group names is shown last; phones get a line each", () => {
+		const row = (name: string, detail = "") => ({ name, level: "optional", status: "ok", detail }) as const;
+		const groups = groupChecks([row("brand-new"), row("ios-devices", "A | B")]).filter((g) => g.rows.length > 0);
+		expect(groups.map((g) => g.title)).toEqual(["iOS", "Other"]);
+		expect(groups[0]?.rows[0]?.detail).toBe("A\nB");
 	});
 
 	test("unknown option → commander usage error, exit 1", async () => {

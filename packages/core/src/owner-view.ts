@@ -64,9 +64,10 @@ export type ViewedLease = Omit<Lease, "owner" | "pid"> & { owner: Owner | OtherO
  * (→ `OtherOwner`) and its pid.
  */
 export function viewLease(lease: Lease, view: OwnerView): ViewedLease {
-	if (view.kind === "local") return lease;
-	if (seesOwner(lease.owner, view)) return { ...lease, mine: true };
-	const { pid: _pid, owner, ...rest } = lease;
+	const { pidFromEarlierBoot: _, ...shown } = lease;
+	if (view.kind === "local") return shown;
+	if (seesOwner(lease.owner, view)) return { ...shown, mine: true };
+	const { pid: _pid, owner, ...rest } = shown;
 	return {
 		...rest,
 		owner: { kind: "other", id: ownerKeyTag(ownerKey(owner), view.salts.ownerTagSalt()) },

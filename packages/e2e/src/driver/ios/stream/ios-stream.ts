@@ -25,8 +25,8 @@ function outdated<T>(result: Awaited<DriverResult<T>>, op: string): Awaited<Driv
 /**
  * `stream.*` of an iOS simulator through its `warden-simd` (`stream.start{fps, bitrate, maxEdge, keepaliveMs, path}` →
  * `{path, width, height, fps, bitrate, framing}`, `stream.keyframe`, `stream.stats`, `stream.stop` → `{stopped}`), the
- * same `StreamService` shape as Android's `androidStreamService`. The stream belongs to the helper's device session,
- * not to this client: closing the client leaves it running, so a caller always ends it with `stop()`.
+ * same `StreamService` shape as Android's `androidStreamService`. The stream belongs to this client's connection: every
+ * op acts on its own stream, other clients' streams run beside it, and closing the client ends it.
  */
 export function iosStreamService(simd: SimdRequester): StreamService {
 	const call = async (op: string, params?: Record<string, unknown>) => outdated(await simd.request(op, params), op);

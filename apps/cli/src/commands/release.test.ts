@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Store } from "@delacour/warden-core/store";
 import type { Owner } from "@delacour/warden-core/types";
 import { expectContract } from "../contracts/contracts.testing";
 import { fakeSimctl, OWNER_ENV } from "../simctl.testing";
@@ -223,5 +224,104 @@ describe("warden release", () => {
 		expect(out.shutdown).toEqual([]);
 		expect(out.notes.join("\n")).toContain("never shut down");
 		expect(calls.filter((x) => x.includes("shutdown") || x.includes("emu") || x.includes("kill"))).toEqual([]);
+	});
+});
+
+describe("warden release --all", () => {
+	test("releases every lease whoever holds it, and says whose each was", async () => {
+		const c = setup([]);
+		const mine = lease(c, "U1");
+		const theirs = lease(c, "U2", other);
+		const port = c.db.insertLease({ resource: { kind: "port", port: 8091 }, owner: other, ttlMs: 1 }, 0);
+		c.argv = ["--all"];
+		expect(await releaseCommand.run(c)).toBe(0);
+		expect(c.db.listLeases()).toEqual([]);
+		expect(c.stderr.join("\n")).toContain("releasing every lease on this machine, whoever holds it (3 leases)");
+		const text = c.stdout.join("\n");
+		for (const l of [mine, theirs, port]) expect(text).toContain(l.id);
+		expect(text).toContain("agent me");
+		expect(text).toContain("agent other");
+		expect(text).toContain("port 8091");
+	});
+
+	test("--json lists each lease with its resource, owner and state", async () => {
+		const c = setup([]);
+		const theirs = lease(c, "U2", other);
+		const port = c.db.insertLease({ resource: { kind: "port", port: 8091 }, owner: me, ttlMs: 1 }, 0);
+		c.argv = ["--all", "--json"];
+		expect(await releaseCommand.run(c)).toBe(0);
+		const out = JSON.parse(c.stdout.join("\n"));
+		expect(out.all).toBe(true);
+		expect([...out.released].sort()).toEqual([theirs.id, port.id].sort());
+		expect(out.leases).toContainEqual({
+			leaseId: theirs.id,
+			resource: "device:ios:U2",
+			owner: "agent other",
+			state: "alive",
+		});
+		expect(out.leases).toContainEqual({ leaseId: port.id, resource: "port:8091", owner: "agent me", state: "stale" });
+		expectContract("warden.release", out);
+	});
+
+	test("nothing leased: exit 0, an empty list", async () => {
+		const c = setup(["--all", "--json"]);
+		expect(await releaseCommand.run(c)).toBe(0);
+		expect(JSON.parse(c.stdout.join("\n"))).toMatchObject({ all: true, released: [], leases: [] });
+	});
+
+	test("--shutdown shuts down other owners' warden devices, never a foreign one", async () => {
+		const calls: string[][] = [];
+		const c = setup([], calls);
+		c.env = { ...c.env, WARDEN_EPHEMERAL: "0" };
+		c.db.recordDevice({ platform: "ios", id: "U1", name: "warden-iphone-17-1", profile: "iphone-17" }, 0);
+		lease(c, "U1", other);
+		lease(c, "FOREIGN", other);
+		c.argv = ["--all", "--shutdown", "--json"];
+		expect(await releaseCommand.run(c)).toBe(0);
+		expect(calls.filter((x) => x[2] === "shutdown").map((x) => x[3])).toEqual(["U1"]);
+		expect(JSON.parse(c.stdout.join("\n")).shutdown).toEqual(["U1"]);
+		expect(c.db.listLeases()).toEqual([]);
+	});
+
+	test("--shutdown leaves the device of a lease that ended at a reboot: it went down with the machine", async () => {
+		const calls: string[][] = [];
+		const c = setup([], calls);
+		c.db.recordDevice({ platform: "ios", id: "U1", name: "warden-iphone-17-1", profile: "iphone-17" }, 0);
+		new Store(c.db.db, () => "bootsession:before").insertLease(
+			{
+				resource: { kind: "device", platform: "ios", id: "U1", name: "warden-iphone-17-1" },
+				owner: other,
+				ttlMs: 60_000,
+				bootedByOwner: true,
+			},
+			c.now()
+		);
+		c.argv = ["--all", "--shutdown", "--json"];
+		expect(await releaseCommand.run(c)).toBe(0);
+		expect(calls.filter((x) => x[2] === "shutdown" || x[2] === "delete")).toEqual([]);
+		expect(JSON.parse(c.stdout.join("\n")).leases).toMatchObject([{ state: "stale" }]);
+		expect(c.db.listLeases()).toEqual([]);
+		expect(c.db.listDevices("ios").map((d) => d.id)).toEqual(["U1"]);
+	});
+
+	test("with another selector it is refused and nothing is released", async () => {
+		const c = setup([]);
+		const mine = lease(c, "U1");
+		for (const extra of [[mine.id], ["--mine"], ["--udid", "U1"], ["--session", "me"], ["--label", "x"]]) {
+			c.argv = ["--all", ...extra];
+			expect(await releaseCommand.run(c)).toBe(1);
+		}
+		expect(c.stderr.join("\n")).toContain("--all releases every lease on this machine");
+		expect(c.db.listLeases()).toHaveLength(1);
+	});
+
+	test("--mine still releases only the caller's", async () => {
+		const c = setup([]);
+		lease(c, "U1");
+		const theirs = lease(c, "U2", other);
+		c.argv = ["--mine", "--json"];
+		expect(await releaseCommand.run(c)).toBe(0);
+		expect(c.db.listLeases().map((l) => l.id)).toEqual([theirs.id]);
+		expect(JSON.parse(c.stdout.join("\n"))).not.toHaveProperty("all");
 	});
 });

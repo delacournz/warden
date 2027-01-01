@@ -222,7 +222,7 @@ export type BatchOpts = ClaimFlagValues &
 		tui: boolean;
 		/** `--keychain-acl` / `--no-keychain-acl` (over the preset's `keychainAcl`): `WARDEN_KEYCHAIN_ACL` for every job */
 		keychainAcl?: boolean;
-		/** `--host <name|auto>`: run the jobs against a host's devices */
+		/** `--host <name|auto|cloud>`: run the jobs against a host's devices */
 		host?: string;
 	};
 
@@ -2383,7 +2383,7 @@ export function clampToJobs(args: BatchArgs, jobCount: number): BatchArgs {
 async function batchOnHost(
 	ctx: CommandContext,
 	deps: BatchDeps,
-	input: Omit<HostSideInput, "name" | "app">,
+	input: Omit<HostSideInput, "name" | "app" | "devices">,
 	args: BatchArgs,
 	cmd: string[],
 	shutdown: boolean | undefined
@@ -2393,18 +2393,20 @@ async function batchOnHost(
 		import("../hosts/session"),
 		import("../hosts/run-flags"),
 	]);
-	const there = await hostSide(ctx, { ...input, name: "batch", app: args.app }, hostRunDeps(deps));
+	let jobs: string[] = [];
+	const devices = async (): AsyncResult<number> => {
+		const loaded = await loadJobs(ctx, deps, args);
+		if (!loaded.success) return loaded;
+		jobs = loaded.data;
+		return ok(clampToJobs(args, jobs.length).flags.request.count);
+	};
+	const there = await hostSide(ctx, { ...input, name: "batch", app: args.app, devices }, hostRunDeps(deps));
 	if (!there.ok) return there.exit;
-	const jobs = await loadJobs(ctx, deps, args);
-	if (!jobs.success) {
-		reportError(ctx, "batch", jobs.error);
-		return 1;
-	}
 	const hooks: SessionHooks = {
 		remote: there.remote,
 		...(shutsHostDown(ctx.env, shutdown) ? { shutdownIf: (summary) => summary.ok } : {}),
 	};
-	return (await runSession(ctx, deps, args, jobs.data, cmd, hooks)).code;
+	return (await runSession(ctx, deps, args, jobs, cmd, hooks)).code;
 }
 
 /** The run's args: the preset-merged options with the run's resolved headless. */
@@ -2783,7 +2785,7 @@ export function createBatchCommand(deps: BatchDeps): Command {
 					"iOS simulators: Keychain items with access control prompt on read; sets WARDEN_KEYCHAIN_ACL=1 for every job (preset keychainAcl)"
 				)
 				.option("--no-keychain-acl", "WARDEN_KEYCHAIN_ACL=0 for every job, even when the preset sets keychainAcl")
-				.option("--host <name|auto>", HOST_OPTION_HELP)
+				.option("--host <name|auto|cloud>", HOST_OPTION_HELP)
 				.option("--no-shutdown", HOST_NO_SHUTDOWN_HELP)
 				.addHelpText(
 					"after",

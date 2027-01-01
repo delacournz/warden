@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { type TestContext, testContext } from "../testing";
 import { fakeViewer } from "./launch.testing";
-import { runWardenSession, type SpawnStream, type WardenSessionInput } from "./warden-session";
+import { bunSpawnStream, runWardenSession, type SpawnStream, type WardenSessionInput } from "./warden-session";
 
 let ctx: TestContext | undefined;
 afterEach(() => {
@@ -120,6 +120,25 @@ describe("runWardenSession", () => {
 		expect(t.stream.state.closed).toBe(true);
 	});
 
+	test("the close prompt's answer comes back with the close; a viewer without the prompt gives none", async () => {
+		for (const [release, choice] of [
+			[true, "shutdown"],
+			[false, "keep"],
+			[undefined, undefined],
+		] as const) {
+			const t = setup();
+			const run = runWardenSession(t.ctx, t.input);
+			await tick();
+			if (release !== undefined) t.viewer.say({ event: "close", release });
+			t.viewer.say({ event: "closed", reason: "window" });
+			t.viewer.exit(0);
+			const result = await run;
+			expect(result.kind).toBe("closed");
+			if (result.kind === "closed") expect(result.choice).toBe(choice);
+			t.ctx.cleanup();
+		}
+	});
+
 	test("a viewer that crashes after connecting is viewer_failed, not a window close", async () => {
 		const t = setup();
 		const run = runWardenSession(t.ctx, t.input);
@@ -201,6 +220,35 @@ describe("runWardenSession", () => {
 		expect(await run).toMatchObject({ kind: "fallback", reason: "physical iPhone" });
 	});
 
+	test("a full device (VIEWERS) is refused, never a fallback to the page", async () => {
+		const t = setup();
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		t.stream.say({ t: "error", code: "VIEWERS", message: "5 viewers are already watching" });
+		t.stream.exit(2);
+		expect(await run).toMatchObject({ kind: "refused", reason: "5 viewers are already watching" });
+	});
+
+	test("a stream that dies because the lease was released is lease_gone, not a fallback", async () => {
+		const t = setup({ tickMs: 60_000 });
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		await connect(t);
+		t.endLease();
+		t.stream.exit(1);
+		expect((await run).kind).toBe("lease_gone");
+	});
+
+	test("the host ending the lease mid-view (a LEASE line) is lease_gone, though this machine's copy lives on", async () => {
+		const t = setup();
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		await connect(t);
+		t.stream.say({ t: "error", code: "LEASE", message: "no lease R1: the stream is closed" });
+		t.stream.exit(2);
+		expect((await run).kind).toBe("lease_gone");
+	});
+
 	test("a stream that exits before connecting (old host warden) → fallback with its stderr", async () => {
 		const t = setup({ where: "mini" });
 		const run = runWardenSession(t.ctx, t.input);
@@ -234,5 +282,15 @@ describe("runWardenSession", () => {
 		b.stream.say({ t: "state", state: "connected" });
 		b.endLease();
 		expect((await run2).kind).toBe("lease_gone");
+	});
+});
+
+describe("bunSpawnStream", () => {
+	test("reports the exit only once the last line was read (a LEASE line right before it decides the view's end)", async () => {
+		const seen: string[] = [];
+		const proc = bunSpawnStream(["/bin/sh", "-c", "(sleep 0.2; echo last) & exit 2"], { PATH: "/usr/bin:/bin" });
+		proc.onLine((line) => seen.push(line));
+		expect(await proc.exited).toBe(2);
+		expect(seen).toEqual(["last"]);
 	});
 });

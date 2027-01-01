@@ -1,6 +1,8 @@
+import { shellQuote } from "@delacour/warden-core/shell-words";
 import { err, ok, type Result } from "@delacour/warden-types/result";
+import type { AuthPin } from "../remote/context";
 import { validateRelayUrl } from "./enroll-store";
-import { clearToSend, pacer, type Sleep } from "./relay-flow";
+import { pacer, SEND_MAX_BYTES, type Sleep, sendWhenClear } from "./relay-flow";
 import {
 	dataFrames,
 	decodeControl,
@@ -57,12 +59,20 @@ export function dialUrl(relayUrl: string, hostId: string): Result<string> {
 	return ok(`${base.data}/v1/hosts/${encodeURIComponent(hostId)}/dial`);
 }
 
+/**
+ * `sameName`: how many of the organization's runners are called `name` now. `under`: the record's own account and
+ * organization, when a command here would not use them.
+ */
+type StaleRecord = { kind: "stale-record"; name: string; sameName: "none" | "one" | "several"; under?: AuthPin };
+
 /** Why a dial did not run its command. Every kind has one fixed line of copy (`relayFailureCopy`). */
 export type RelayFailure =
 	| { kind: "offline" }
 	| { kind: "paused" }
 	/** unknown, another org's, revoked and not permitted look the same at the relay, on purpose */
 	| { kind: "no-access" }
+	/** `no-access`, and the local record `name` points to a runner that is gone (`stale-record.ts`) */
+	| StaleRecord
 	| { kind: "session" }
 	| { kind: "expired" }
 	| { kind: "unreachable"; where: string }
@@ -88,6 +98,7 @@ const KINDS: readonly RelayFailureKind[] = [
 	"offline",
 	"paused",
 	"no-access",
+	"stale-record",
 	"session",
 	"expired",
 	"unreachable",
@@ -145,6 +156,31 @@ export function relayFailureOfFrame(text: string): RelayFailure | undefined {
 	return { kind: "relay", message: typeof message === "string" && message !== "" ? message : UNDESCRIBED };
 }
 
+const RECORD_GONE = "the runner this host record points to is gone (removed, or you no longer have access)";
+
+/** The environment that makes one command use `pin`. */
+function pinEnv(pin: AuthPin): string {
+	return [
+		...(pin.account !== undefined ? [`WARDEN_ACCOUNT=${shellQuote(pin.account)}`] : []),
+		...(pin.organizationId !== undefined ? [`WARDEN_ORG=${shellQuote(pin.organizationId)}`] : []),
+	].join(" ");
+}
+
+function staleRecordCopy({ name, sameName, under }: StaleRecord): string {
+	const word = shellQuote(name);
+	const env = under === undefined ? "" : pinEnv(under);
+	const again = env === "" ? "" : ` with ${env} set (this record's organization is not the one in use here)`;
+	const warden = env === "" ? "warden" : `${env} warden`;
+	switch (sameName) {
+		case "one":
+			return `${RECORD_GONE}, and another runner is now called ${name}: to use that one, run warden host rm ${word}, then try again${again}`;
+		case "none":
+			return `${RECORD_GONE}: run warden host rm ${word} to forget it, then pick another with warden host ls`;
+		case "several":
+			return `${RECORD_GONE}, and several runners are now called ${name}: pick one with ${warden} host add ${word} --cloud --host-id <id> (ids: ${warden} host ls --json)`;
+	}
+}
+
 /** The one line a member reads for each failure. */
 export function relayFailureCopy(f: RelayFailure): string {
 	switch (f.kind) {
@@ -154,6 +190,8 @@ export function relayFailureCopy(f: RelayFailure): string {
 			return "the runner is paused by an organization admin: ask them to resume it, or pick another with warden host ls";
 		case "no-access":
 			return "no such runner, or you do not have access";
+		case "stale-record":
+			return staleRecordCopy(f);
 		case "session":
 			return "your session has expired: run warden login";
 		case "expired":
@@ -190,6 +228,7 @@ const COPY_STARTS: ReadonlyArray<[RelayFailureKind, string]> = [
 	["offline", relayFailureCopy({ kind: "offline" })],
 	["paused", relayFailureCopy({ kind: "paused" })],
 	["no-access", relayFailureCopy({ kind: "no-access" })],
+	["stale-record", RECORD_GONE],
 	["session", relayFailureCopy({ kind: "session" })],
 	["expired", relayFailureCopy({ kind: "expired" })],
 	["unreachable", "cannot reach the relay ("],
@@ -246,23 +285,22 @@ export class StdinFeed {
 		if (this.reader === undefined) this.ended = true;
 	}
 
-	/** `clear` waits for leave to send one frame. A chunk stays pending until its first frame goes, so a retry has it. */
-	async pump(ws: WebSocket, clear: (bytes: number) => Promise<boolean>): Promise<void> {
+	/** `put` sends one frame once it may go. A chunk stays pending until its first frame goes, so a retry has it. */
+	async pump(ws: WebSocket, put: (frame: Uint8Array) => Promise<boolean>): Promise<void> {
 		while (!this.ended && this.reader !== undefined) {
 			this.pending ??= this.reader.read();
 			const r = await this.pending;
 			if (ws.readyState !== WebSocket.OPEN) return;
 			if (r.done) this.ended = true;
-			else if (!(await this.send(ws, r.value, clear))) return;
+			else if (!(await this.send(r.value, put))) return;
 			this.pending = undefined;
 		}
 		if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "eof" }));
 	}
 
-	private async send(ws: WebSocket, chunk: Uint8Array, clear: (bytes: number) => Promise<boolean>): Promise<boolean> {
-		for (const frame of dataFrames(STREAM.stdin, 0, chunk)) {
-			if (!(await clear(frame.byteLength))) return false;
-			ws.send(frame);
+	private async send(chunk: Uint8Array, put: (frame: Uint8Array) => Promise<boolean>): Promise<boolean> {
+		for (const frame of dataFrames(STREAM.stdin, 0, chunk, SEND_MAX_BYTES)) {
+			if (!(await put(frame))) return false;
 			this.sent = true;
 		}
 		return true;
@@ -406,12 +444,12 @@ export function dialOnce(o: SocketDial, stdin: StdinFeed): Promise<Attempt> {
 			if (o.direct) watch = watchPeer(ws, o.direct.pingMs, vanished);
 			ws.send(JSON.stringify({ t: "open", cmd: o.cmd }));
 			const pace = pacer();
-			void stdin.pump(ws, async (bytes) => {
-				await pace(bytes);
-				const clear = await clearToSend(sending, o.sleep ?? Bun.sleep);
+			void stdin.pump(ws, async (frame) => {
+				await pace(frame.byteLength);
+				const sent = await sendWhenClear(sending, frame, (f) => ws.send(f), o.sleep ?? Bun.sleep);
 				// the socket drains, so someone is taking the upload
-				if (clear) watch?.heard();
-				return clear;
+				if (sent) watch?.heard();
+				return sent;
 			});
 		};
 		const onControl = (text: string) => {

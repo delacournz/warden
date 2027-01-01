@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ afterEach(() => {
 	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-async function start(extra: string[]): Promise<string> {
+function start(extra: string[]): string {
 	const dir = mkdtempSync(join(tmpdir(), "wfr-"));
 	const socket = join(dir, "r.sock");
 	const proc = Bun.spawn([process.execPath, FAKE, "--socket", socket, ...extra], {
@@ -22,17 +22,25 @@ async function start(extra: string[]): Promise<string> {
 		proc.kill();
 		rmSync(dir, { recursive: true, force: true });
 	});
-	const end = Date.now() + 10_000;
-	while (!existsSync(socket)) {
-		if (Date.now() > end) throw new Error("fake-runner did not listen");
+	return socket;
+}
+
+/** A connection to the fake once it takes them: its socket file is there a moment before it does. */
+async function connect(socket: string): Promise<net.Socket> {
+	for (;;) {
+		const client = net.connect(socket);
+		const connected = await new Promise<boolean>((resolve) => {
+			client.once("connect", () => resolve(true));
+			client.once("error", () => resolve(false));
+		});
+		if (connected) return client;
 		await Bun.sleep(10);
 	}
-	return socket;
 }
 
 /** Connect, write `first`, and collect what comes back until a line arrived, the connection closed, or `ms` passed. */
 async function exchange(socket: string, first: string, ms = 5000): Promise<{ lines: string[]; closed: boolean }> {
-	const client = net.connect(socket);
+	const client = await connect(socket);
 	let text = "";
 	let closed = false;
 	client.on("data", (chunk) => {
@@ -51,13 +59,13 @@ async function exchange(socket: string, first: string, ms = 5000): Promise<{ lin
 
 describe("fake-runner", () => {
 	test("without --token a connection gets the ready event at once", async () => {
-		const socket = await start([]);
+		const socket = start([]);
 		const { lines } = await exchange(socket, "");
 		expect(JSON.parse(lines[0] ?? "{}").event).toBe("ready");
 	});
 
 	test("with --token it is silent until the auth line, then ready", async () => {
-		const socket = await start(["--token", "t".repeat(64)]);
+		const socket = start(["--token", "t".repeat(64)]);
 		const silent = await exchange(socket, "", 300);
 		expect(silent).toEqual({ lines: [], closed: false });
 		const authed = await exchange(socket, runnerAuthLine("t".repeat(64)));
@@ -65,7 +73,7 @@ describe("fake-runner", () => {
 	});
 
 	test("with --token any other first line closes the connection with nothing sent", async () => {
-		const socket = await start(["--token", "t".repeat(64)]);
+		const socket = start(["--token", "t".repeat(64)]);
 		expect(await exchange(socket, runnerAuthLine("u".repeat(64)))).toEqual({ lines: [], closed: true });
 		expect(await exchange(socket, '{"id":"1","op":"health"}\n')).toEqual({ lines: [], closed: true });
 	});

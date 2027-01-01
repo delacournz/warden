@@ -4,6 +4,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { getInstall, listBuilds, recordInstall } from "./builds/cache";
+import { FAR_RELEASE_BACKOFF_MS, FAR_RELEASE_GIVE_UP_MS, FAR_RELEASE_SEND_MS } from "./far-releases";
+import { isLeaseAlive } from "./liveness";
 import {
 	HOST_OWNER_KEY_MIGRATION,
 	MIGRATIONS,
@@ -11,10 +13,10 @@ import {
 	ownerKey,
 	ownerTag,
 	QUEUE_TTL_MS,
-	type Store,
+	Store,
 	wardenHome,
 } from "./store";
-import { type Owner, type QueueEntry, sameOwner } from "./types";
+import { type FarResource, type Owner, type QueueEntry, type Resource, sameOwner } from "./types";
 
 let dir: string;
 let store: Store;
@@ -772,3 +774,284 @@ describe("ownerKey and ownerTag", () => {
 		}
 	});
 });
+
+describe("leases and reboots", () => {
+	const BOOT_A = "bootsession:aaaaaaaa-0000-0000-0000-000000000000";
+	const BOOT_B = "bootsession:bbbbbbbb-0000-0000-0000-000000000000";
+	const dead = () => false;
+	const port = (n: number) => ({ resource: { kind: "port", port: n } as const, owner, ttlMs: 60_000 });
+	/** the same database as a process of boot `id` sees it */
+	const inBoot = (id: string | undefined) => new Store(store.db, () => id);
+
+	test("a lease from another boot is dead at once, whatever its heartbeat and pid say", () => {
+		const lease = inBoot(BOOT_A).insertLease({ ...port(1), pid: 42 }, 1_000);
+		expect(isLeaseAlive(lease, 1_000, dead)).toBe(true);
+		const after = inBoot(BOOT_B);
+		const [seen] = after.listLeases();
+		expect(seen?.endedByReboot).toBe(true);
+		expect(seen && isLeaseAlive(seen, 1_000, () => true)).toBe(false);
+		expect(after.gcWork(1_000, 60_000, () => true).staleLeases).toBe(1);
+		expect(after.reclaimStale(1_000, () => true)).toEqual([lease.id]);
+		expect(after.listLeases()).toEqual([]);
+	});
+
+	test("the same boot keeps today's rules, even for a lease stamped seconds before the corrected boot time", () => {
+		const boot = inBoot(BOOT_A);
+		// the clock ran 8 s behind when the lease was taken, then was corrected
+		const lease = boot.insertLease(port(1), 992_000);
+		const [seen] = boot.listLeases();
+		expect(seen).toEqual(lease);
+		expect(seen && "endedByReboot" in seen).toBe(false);
+		expect(boot.reclaimStale(1_000_000, dead)).toEqual([]);
+		expect(boot.reclaimStale(992_000 + 60_001, dead)).toEqual([lease.id]);
+	});
+
+	test("on boot times alone, a clock corrected by 8 s keeps the lease alive", () => {
+		inBoot("boottime:1000000").insertLease(port(1), 1_000_500);
+		expect(inBoot("boottime:1008000").reclaimStale(1_008_500, dead)).toEqual([]);
+		expect(inBoot("boottime:1500000").reclaimStale(1_008_500, dead)).toHaveLength(1);
+	});
+
+	test("no boot identity on the lease (an older warden's), or none readable now: today's rules", () => {
+		const old = inBoot(undefined).insertLease(port(1), 1_000);
+		const stamped = inBoot(BOOT_A).insertLease(port(2), 1_000);
+		expect(inBoot(BOOT_B).getLease(old.id)?.endedByReboot).toBeUndefined();
+		expect(inBoot(undefined).getLease(stamped.id)?.endedByReboot).toBeUndefined();
+		expect(inBoot(BOOT_B).reclaimStale(61_000, dead)).toEqual([stamped.id]);
+		expect(inBoot(BOOT_B).reclaimStale(61_001, dead)).toEqual([old.id]);
+	});
+
+	test("a heartbeat never brings a lease back from an earlier boot; it stamps one that has no identity", () => {
+		const ended = inBoot(BOOT_A).insertLease(port(1), 1_000);
+		const old = inBoot(undefined).insertLease(port(2), 1_000);
+		expect(inBoot(BOOT_B).heartbeat([ended.id, old.id], 5_000)).toBe(1);
+		expect(inBoot(BOOT_B).getLease(ended.id)).toMatchObject({ heartbeatAt: 1_000, endedByReboot: true });
+		expect(inBoot(BOOT_B).getLease(old.id)?.endedByReboot).toBeUndefined();
+		// renewed in boot B, so it ends with boot B
+		expect(inBoot(BOOT_A).getLease(old.id)?.endedByReboot).toBe(true);
+	});
+
+	test("a heartbeat with no readable identity keeps the recorded one", () => {
+		const lease = inBoot(BOOT_A).insertLease(port(1), 1_000);
+		expect(inBoot(undefined).heartbeat([lease.id], 2_000)).toBe(1);
+		expect(inBoot(BOOT_B).getLease(lease.id)?.endedByReboot).toBe(true);
+	});
+
+	test("reclaimEarlierBoots drops only earlier boots' leases, not expired ones of this boot", () => {
+		const earlier = inBoot(BOOT_A).insertLease(port(1), 1_000);
+		const expired = inBoot(BOOT_B).insertLease({ ...port(2), ttlMs: 1 }, 0);
+		const old = inBoot(undefined).insertLease({ ...port(3), ttlMs: 1 }, 0);
+		expect(inBoot(BOOT_B).reclaimEarlierBoots(1_000)).toEqual([earlier.id]);
+		const kept = inBoot(BOOT_B).listLeases();
+		expect(kept.map((l) => l.id).sort()).toEqual([expired.id, old.id].sort());
+	});
+
+	test("a lease on another machine's device outlives this one's restart, on the TTL and pid rules alone", () => {
+		const elsewhere: Resource[] = [
+			{ kind: "host-device", host: "mac", remoteLeaseId: "R1", platform: "ios", id: "U1", name: "warden-iphone-1" },
+			{ kind: "remote-device", platform: "ios", id: "rd1", name: "iphone-17" },
+		];
+		const ids = elsewhere.map((resource) => inBoot(BOOT_A).insertLease({ resource, owner, ttlMs: 60_000 }, 1_000).id);
+		const local: Resource[] = [
+			{ kind: "device", platform: "ios", id: "U2", name: "warden-iphone-2" },
+			{ kind: "port", port: 1 },
+			{ kind: "build", key: "k1" },
+		];
+		const ended = local.map((resource) => inBoot(BOOT_A).insertLease({ resource, owner, ttlMs: 60_000 }, 1_000).id);
+		const after = inBoot(BOOT_B);
+		for (const id of ids) expect(after.getLease(id)?.endedByReboot).toBeUndefined();
+		for (const id of ended) expect(after.getLease(id)?.endedByReboot).toBe(true);
+		expect(after.reclaimEarlierBoots(1_000).sort()).toEqual([...ended].sort());
+		expect(after.reclaimStale(61_000, dead)).toEqual([]);
+		expect(after.heartbeat(ids, 50_000)).toBe(2);
+		expect(after.reclaimStale(110_000, dead)).toEqual([]);
+		expect(after.reclaimStale(110_001, dead).sort()).toEqual([...ids].sort());
+	});
+
+	test("a pid recorded in an earlier boot does not keep a lease elsewhere alive, even once renewed", () => {
+		const resource: Resource = {
+			kind: "host-device",
+			host: "mac",
+			remoteLeaseId: "R1",
+			platform: "ios",
+			id: "U1",
+			name: "warden-iphone-1",
+		};
+		const { id } = inBoot(BOOT_A).insertLease({ resource, owner, ttlMs: 60_000, pid: 42 }, 1_000);
+		expect(inBoot(BOOT_A).getLease(id)?.pidFromEarlierBoot).toBeUndefined();
+		const after = inBoot(BOOT_B);
+		expect(after.getLease(id)?.pidFromEarlierBoot).toBe(true);
+		expect(after.reclaimStale(61_000, () => true)).toEqual([]);
+		expect(after.heartbeat([id], 50_000)).toBe(1);
+		expect(after.getLease(id)?.pidFromEarlierBoot).toBe(true);
+		expect(after.reclaimStale(110_000, () => true)).toEqual([]);
+		expect(after.reclaimStale(110_001, () => true)).toEqual([id]);
+	});
+
+	test("a database from before boot_id upgrades: its leases still read, with no boot identity", () => {
+		const old = join(dir, "old-boot.db");
+		const db = new Database(old, { create: true });
+		const before = MIGRATIONS.findIndex((sql) => sql.includes("ADD COLUMN boot_id"));
+		expect(before).toBeGreaterThan(0);
+		for (const sql of MIGRATIONS.slice(0, before)) db.exec(sql);
+		db.exec(`PRAGMA user_version = ${before}`);
+		db.exec(OLD_INSERT);
+		db.close();
+		const migrated = openStore(old);
+		expect(migrated.getLease("l_old")).toEqual({
+			id: "l_old",
+			resource: { kind: "port", port: 1 },
+			owner,
+			acquiredAt: 0,
+			heartbeatAt: 0,
+			ttlMs: 60_000,
+			pid: 7,
+		});
+		expect(migrated.reclaimStale(59_000, dead)).toEqual([]);
+		migrated.close();
+	});
+
+	test("an older warden's statements still work on the new schema", () => {
+		store.db.exec(OLD_INSERT);
+		store.db.exec("UPDATE leases SET heartbeat_at = 5, heartbeat_ms = COALESCE(NULL, heartbeat_ms) WHERE id = 'l_old'");
+		expect(store.getLease("l_old")).toMatchObject({ id: "l_old", heartbeatAt: 5 });
+		expect(store.getLease("l_old")?.endedByReboot).toBeUndefined();
+	});
+});
+
+describe("far releases", () => {
+	const dead = () => false;
+	const ON_HOST: FarResource = {
+		kind: "host-device",
+		host: "mac",
+		remoteLeaseId: "R1",
+		platform: "ios",
+		id: "U1",
+		name: "warden-iphone-1",
+	};
+	const HOSTED: FarResource = {
+		kind: "remote-device",
+		platform: "ios",
+		id: "rd1",
+		name: "iphone-17",
+		account: "work",
+		organizationId: "o1",
+	};
+	const owed = (resource: FarResource, shutdown = true) => ({ resource, shutdown });
+	const lease = (resource: Resource, at = 0) => store.insertLease({ resource, owner, ttlMs: 1_000 }, at);
+
+	test("reclaiming an expired lease on a device elsewhere records its release; a live one and local ones do not", () => {
+		lease(ON_HOST);
+		lease({ kind: "port", port: 1 });
+		lease({ kind: "device", platform: "ios", id: "L1", name: "local" });
+		lease(HOSTED, 5_000);
+		expect(store.reclaimStale(5_000, dead)).toHaveLength(3);
+		expect(store.farReleasesDue(5_000)).toBe(1);
+		expect(store.takeFarReleases(5_000)).toEqual({ due: [owed(ON_HOST)], gaveUp: [] });
+	});
+
+	test("the account and organization a hosted device was claimed under are kept", () => {
+		lease(HOSTED);
+		store.reclaimStale(5_000, dead);
+		expect(store.takeFarReleases(5_000).due).toEqual([owed(HOSTED)]);
+	});
+
+	test("a lease that was released, or rolled back, records nothing", () => {
+		store.deleteLeases([lease(ON_HOST).id], { type: "released", now: 1 });
+		store.deleteLeases([lease(HOSTED).id]);
+		expect(store.farReleasesDue(1)).toBe(0);
+	});
+
+	test("a taken release is not handed out again before its backoff, nor ever once it is settled", () => {
+		lease(ON_HOST);
+		store.reclaimStale(5_000, dead);
+		expect(store.takeFarReleases(5_000).due).toHaveLength(1);
+		store.unsentFarReleases([ON_HOST]);
+		expect(store.farReleasesDue(5_000)).toBe(0);
+		expect(store.takeFarReleases(5_000 + FAR_RELEASE_BACKOFF_MS - 1).due).toEqual([]);
+		expect(store.takeFarReleases(5_000 + FAR_RELEASE_BACKOFF_MS).due).toEqual([owed(ON_HOST)]);
+		store.settleFarReleases([ON_HOST]);
+		expect(store.takeFarReleases(FAR_RELEASE_GIVE_UP_MS * 2)).toEqual({ due: [], gaveUp: [] });
+	});
+
+	test("given up after the bound, once; one never tried still gets its try, however late", () => {
+		lease(ON_HOST);
+		store.reclaimStale(5_000, dead);
+		const late = 5_000 + FAR_RELEASE_GIVE_UP_MS;
+		expect(store.takeFarReleases(late)).toEqual({ due: [owed(ON_HOST)], gaveUp: [] });
+		const later = late + FAR_RELEASE_GIVE_UP_MS;
+		expect(store.takeFarReleases(later)).toEqual({ due: [], gaveUp: [ON_HOST] });
+		expect(store.takeFarReleases(later * 2)).toEqual({ due: [], gaveUp: [] });
+	});
+
+	test("one a local lease holds again is dropped, not sent", () => {
+		lease(ON_HOST);
+		store.reclaimStale(5_000, dead);
+		const again = lease(ON_HOST, 5_000);
+		expect(store.takeFarReleases(5_000)).toEqual({ due: [], gaveUp: [] });
+		expect(store.farReleasesDue(FAR_RELEASE_GIVE_UP_MS)).toBe(0);
+		expect(store.getLease(again.id)).toBeDefined();
+	});
+
+	test("one owed by a release being sent now waits for its backoff, and keeps the caller's --no-shutdown", () => {
+		const held = lease(ON_HOST);
+		store.oweFarReleases([ON_HOST], 5_000, { shutdown: false });
+		store.deleteLeases([held.id], { type: "released", now: 5_000 });
+		expect(store.farReleasesDue(5_000)).toBe(0);
+		store.unsentFarReleases([ON_HOST]);
+		expect(store.takeFarReleases(5_000 + FAR_RELEASE_BACKOFF_MS)).toEqual({ due: [owed(ON_HOST, false)], gaveUp: [] });
+	});
+
+	test("owed while the lease being released is still recorded here: not sent, and not forgotten either", () => {
+		const held = lease(ON_HOST);
+		store.oweFarReleases([ON_HOST], 5_000, { shutdown: true });
+		store.unsentFarReleases([ON_HOST]);
+		const next = 5_000 + FAR_RELEASE_BACKOFF_MS;
+		expect(store.farReleasesDue(next)).toBe(0);
+		expect(store.takeFarReleases(next)).toEqual({ due: [], gaveUp: [] });
+		store.deleteLeases([held.id]);
+		expect(store.takeFarReleases(next).due).toEqual([owed(ON_HOST)]);
+	});
+
+	test("one still being sent is not handed to another pass, however short the backoff", () => {
+		lease(ON_HOST);
+		store.reclaimStale(5_000, dead);
+		store.takeFarReleases(5_000);
+		expect(store.takeFarReleases(5_000 + FAR_RELEASE_BACKOFF_MS).due).toEqual([]);
+		expect(store.takeFarReleases(5_000 + FAR_RELEASE_SEND_MS).due).toEqual([owed(ON_HOST)]);
+	});
+
+	test("contestFarReleases: what was sent for a lease handed back, and nothing sends it from then on", () => {
+		const other: FarResource = { ...ON_HOST, remoteLeaseId: "R2" };
+		expect(store.contestFarReleases([ON_HOST], 5_000)).toBe("untouched");
+		for (const r of [ON_HOST, other]) lease(r);
+		store.reclaimStale(5_000, dead);
+		// never sent: simply dropped
+		expect(store.contestFarReleases([ON_HOST], 5_000)).toBe("untouched");
+		expect(store.takeFarReleases(5_000).due).toEqual([owed(other)]);
+		expect(store.contestFarReleases([other], 5_000)).toBe("sending");
+		store.unsentFarReleases([other]);
+		expect(store.contestFarReleases([other], 5_000)).toBe("sent");
+		expect(store.contestFarReleases([other], 5_000)).toBe("untouched");
+	});
+
+	test("contestFarReleases: one that has ended there is still known as sent", () => {
+		lease(ON_HOST);
+		store.reclaimStale(5_000, dead);
+		store.takeFarReleases(5_000);
+		store.settleFarReleases([ON_HOST]);
+		expect(store.contestFarReleases([ON_HOST], 5_000)).toBe("sent");
+	});
+
+	test("reclaimStaleElsewhere takes only expired leases on devices elsewhere", () => {
+		const far = lease(ON_HOST);
+		const kept = [lease(HOSTED, 5_000).id, lease({ kind: "port", port: 1 }).id];
+		expect(store.reclaimStaleElsewhere(5_000, dead)).toEqual([far.id]);
+		const left = store.listLeases().map((l) => l.id);
+		expect(left.sort()).toEqual(kept.sort());
+	});
+});
+
+/** How a warden from before `boot_id` inserts a lease. */
+const OLD_INSERT = `INSERT INTO leases (id, resource_key, resource, owner_key, owner, label, acquired_at, heartbeat_at, ttl_ms, pid, booted_by_owner, shared, claim_id)
+	VALUES ('l_old', 'port:1', '{"kind":"port","port":1}', 'agent:s1', '{"kind":"agent","sessionId":"s1","cwd":"/tmp"}', NULL, 0, 0, 60000, 7, NULL, NULL, NULL)`;

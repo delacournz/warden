@@ -1,0 +1,5 @@
+{
+	"schemaVersion": 1,
+	"status": "api-unavailable",
+	"message": "warden-api sent an unexpected reply to the enrollment (no host id, credential or relay)"
+}

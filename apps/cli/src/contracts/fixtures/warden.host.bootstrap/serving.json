@@ -1,0 +1,15 @@
+{
+	"schemaVersion": 1,
+	"status": "serving",
+	"alreadyEnrolled": false,
+	"hostId": "host_1",
+	"organizationId": "org_1",
+	"service": {
+		"label": "nz.co.warden.host-uplink",
+		"pid": 77,
+		"environment": {
+			"PATH": "/opt/homebrew/bin:/usr/bin",
+			"WARDEN_HOME": "/tmp/warden"
+		}
+	}
+}

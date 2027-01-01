@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Exec, ExecResult } from "@delacour/warden-core/exec";
 import { createGitFactsCache } from "@delacour/warden-core/git-facts";
 import type { HostFacts } from "@delacour/warden-core/host";
-import { openStore, type Store } from "@delacour/warden-core/store";
+import { openStore, Store } from "@delacour/warden-core/store";
 import { Chalk } from "chalk";
 import type { CommandContext } from "./context";
 import type { Choice, Spinner, Ui } from "./ui";
@@ -90,10 +90,13 @@ export type TestContext = CommandContext & {
 	db: Store;
 };
 
+/** The boot a test's store runs in: never this machine's, whose id differs in kind between macOS and Linux. */
+export const TEST_BOOT_ID = "bootsession:now";
+
 /** Temp-store command context with captured output. Call `cleanup()` in afterEach. */
 export function testContext(argv: string[], overrides: Partial<CommandContext> = {}): TestContext {
 	const dir = mkdtempSync(join(tmpdir(), "warden-cli-"));
-	const db = openStore(join(dir, "warden.db"));
+	const db = new Store(openStore(join(dir, "warden.db")).db, () => TEST_BOOT_ID);
 	const stdout: string[] = [];
 	const stderr: string[] = [];
 	const exec: Exec = async () => ({ exitCode: 0, stdout: "", stderr: "" });

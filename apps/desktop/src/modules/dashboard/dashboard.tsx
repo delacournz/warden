@@ -140,7 +140,7 @@ function Body({
 
 /**
  * The Warden dashboard (window `dashboard`): every device lease on this machine, live, whoever took it. New
- * session claims a device and opens its window (closing that window releases it); View opens any lease's window;
+ * session claims a device and opens its window (closing that window asks to keep it running or shut it down); View opens any lease's window;
  * Release ends a lease, asking first when this app did not take it.
  */
 export function Dashboard() {

@@ -76,6 +76,11 @@ protocol OpObserver: Sendable {
   func opFinished(key: String)
 }
 
+/// The connection whose request is being handled, for ops whose state belongs to one client (`stream.*`).
+enum ServedConnection {
+  @TaskLocal static var id = "stdio"
+}
+
 /// NDJSON over a byte stream: one request per line, one response per request (possibly out of order), events
 /// pushed by the caller through the same `OutputChannel`. One instance serves one connection (or stdio).
 struct StdioServer<Context: Sendable>: Sendable {
@@ -131,7 +136,9 @@ struct StdioServer<Context: Sendable>: Sendable {
     case let .success(request):
       let key = "\(connectionID):\(request.id)"
       observer?.opStarted(key: key)
-      let response = await dispatcher.handle(request, context: context, mapError: mapError)
+      let response = await ServedConnection.$id.withValue(connectionID) {
+        await dispatcher.handle(request, context: context, mapError: mapError)
+      }
       output.send(response)
       observer?.opFinished(key: key)
       if request.op == Dispatcher<Context>.shutdownOp, case .success = response {

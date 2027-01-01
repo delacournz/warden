@@ -55,6 +55,23 @@ pub fn warden_signal(
     Ok(())
 }
 
+/// Close from the window's prompt: the answer goes to the CLI (`release` = shut the device down and
+/// end its lease, else keep both), then this window closes and the host's `Destroyed` handler ends
+/// the relay.
+#[tauri::command]
+pub fn warden_close(
+    window: tauri::WebviewWindow,
+    registry: State<'_, Arc<Registry>>,
+    release: bool,
+) -> CmdResult<()> {
+    let viewer = viewer_for(&registry, window.label())?;
+    warden_for(&registry, window.label())?;
+    viewer.send(&Event::Close { release });
+    window
+        .destroy()
+        .map_err(|e| ApiError::new("WINDOW", e.to_string()))
+}
+
 /// The PNG bytes are the raw request body, its file name the `x-name` header. Returns the saved
 /// path, or null when the save panel was cancelled.
 #[tauri::command]

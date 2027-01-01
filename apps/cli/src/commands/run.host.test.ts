@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import { driverLease, type FakeHost, fakeHost } from "../hosts/fake-host.testing";
+import { acquires, macAcquired, relayRefuses, signedInTo } from "../hosts/warden-mac.testing";
 import type { ChildHandle } from "../lease-session";
+import { fakeServer } from "../remote/api.testing";
 import { OWNER_ENV } from "../simctl.testing";
 import { type ScriptedUi, type TestContext, testContext } from "../testing";
 import { createRunCommand, type RunDeps } from "./run";
@@ -210,5 +212,63 @@ describe("warden run --host", () => {
 		expect(await run(harness())).toBe(1);
 		expect(said()).toContain("--count 6 at most");
 		expect(host.remote).toEqual([]);
+	});
+});
+
+describe("warden run --host auto|cloud on a Warden Mac", () => {
+	function onMac(argv: string[]) {
+		const host = setup(argv);
+		const server = fakeServer();
+		server.acquire = [macAcquired(200, "online")];
+		ctx.fetch = server.fetch;
+		ctx.env = { ...ctx.env, ...signedInTo(server) };
+		return { host, server };
+	}
+
+	test("the command gets the Mac's device", async () => {
+		for (const pick of ["auto", "cloud"]) {
+			const { host, server } = onMac(["ios", "--host", pick, "--", "true"]);
+			const h = harness();
+			const running = run(h);
+			await until(() => h.spawned.length > 0);
+			expect(h.spawned[0]?.env.WARDEN_HOST).toBe("warden-mac-1");
+			h.finish(0);
+			expect(await running).toBe(0);
+			expect(acquires(server)).toHaveLength(1);
+			expect(releases(host)).toHaveLength(1);
+			ctx.cleanup();
+		}
+	});
+
+	test("what no Mac could do is refused before one is asked for", async () => {
+		for (const [flags, why] of [
+			[["--port", "8091:20"], "is relayed"],
+			[["--count", "7"], "--count 6 at most"],
+			[["--wait", "soon"], "soon"],
+		] as const) {
+			const { server } = onMac(["ios", "--host", "cloud", ...flags, "--", "true"]);
+			expect(await run(harness())).toBe(1);
+			expect(said()).toContain(why);
+			expect(server.calls).toEqual([]);
+			ctx.cleanup();
+		}
+	});
+
+	test("no credit for the Mac after a stopping one: the same --json error as for the first", async () => {
+		const billingUrl = "https://app.warden.test/billing";
+		const noCredit = { status: 402, body: { code: "CREDITS_EXHAUSTED", error: "no credit", billingUrl } };
+		for (const before of [[], [macAcquired(200, "online")]]) {
+			const { server } = onMac(["ios", "--host", "cloud", "--json", "--", "true"]);
+			server.acquire = [...before, noCredit];
+			ctx.exec = async () => relayRefuses();
+			expect(await run(harness())).toBe(1);
+			expect(JSON.parse(ctx.stdout.join("")).error).toEqual({
+				code: "credits_exhausted",
+				message: `The organization has no credit: ${billingUrl}`,
+				billingUrl,
+			});
+			expect(acquires(server)).toHaveLength(before.length + 1);
+			ctx.cleanup();
+		}
 	});
 });

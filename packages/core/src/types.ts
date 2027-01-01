@@ -62,6 +62,17 @@ export type HostDeviceResource = {
 };
 export type Resource = DeviceResource | PortResource | BuildResource | RemoteDeviceResource | HostDeviceResource;
 
+/** A device that is not on this machine; `isElsewhere` tells. */
+export type FarResource = RemoteDeviceResource | HostDeviceResource;
+
+/**
+ * A device that is not on this machine (another host's, or a hosted one). It keeps running when this machine restarts,
+ * so its lease must too: dropping the row here would leave the far side held, or billed, until its own timeout.
+ */
+export function isElsewhere(resource: Resource): resource is FarResource {
+	return resource.kind === "host-device" || resource.kind === "remote-device";
+}
+
 export type AgentOwner = { kind: "agent"; sessionId: string; cwd: string; repo?: string; worktree?: string };
 export type UserOwner = { kind: "user"; pid: number; tty?: string; cwd: string; repo?: string; worktree?: string };
 export type CiOwner = { kind: "ci"; runId: string };
@@ -104,6 +115,17 @@ export type Lease = {
 	 * claims, not devices. Absent on leases an older binary wrote (each counts as its own claim).
 	 */
 	claimId?: string;
+	/**
+	 * Taken in an earlier boot of this machine (set by the store as it reads the row, never stored): nothing the lease
+	 * protected survived, so it is dead whatever its heartbeat and pid say. Never set on a device elsewhere
+	 * (`isElsewhere`).
+	 */
+	endedByReboot?: true;
+	/**
+	 * `pid` was recorded in an earlier boot of this machine, on a lease a restart does not end (a device elsewhere): it
+	 * is no proof of life, since another process may have it now. Set by the store as it reads the row, never stored.
+	 */
+	pidFromEarlierBoot?: true;
 };
 
 export type DeviceState = "booted" | "shutdown" | "booting";
