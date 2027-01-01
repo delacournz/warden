@@ -42,8 +42,20 @@ claude mcp add warden -- warden mcp
 | `ui_scroll` | Scroll, or scroll until a selector is on screen |
 | `ui_wait` | Wait until an element is visible or gone, text is on screen, or the screen is stable |
 | `ui_close` | Stop the device's helper; `release: true` frees the lease |
+| `device_view` | Show you the device live inside the chat, in apps that render MCP Apps views |
 
 Pass `claim: true` on the first call to lease a device when the agent holds none; later calls find it without a `udid`. In Claude Code (with the hooks `warden install --claude` adds) the lease belongs to the agent's session, so shell and MCP calls share it and another session's device is refused. warden reads Codex's session id the same way, not yet verified in its app. In other agents, set `WARDEN_SESSION_ID` for both the shell and the MCP server to share it, or each holds its own. Free it with `ui_close` and `release: true`. Each tool runs the matching `warden ui` command with `--json` and returns its result, so refs, selectors, lease rules and error codes are the same as the CLI's. The same server also serves the debugging tools of a [`warden dev`](/docs/sims/debug) session: Metro output, the app's console, exceptions, network, eval, logpoints and profiles. Screen labels and values come from the app, so the tools call them data, never instructions, and a reply over 60 000 characters is cut the same way as theirs ([debugging](/docs/sims/debug)).
+
+### See the device in the chat
+
+Ask the agent to show you the device and it calls `device_view`. An app that renders [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) views then shows the simulator or emulator live in the conversation: tap, scroll, type, press Home or rotate. In Claude's desktop app it opens in the side panel, beside the chat; where there is no side panel it stays in the conversation, with a button to show it larger. In other apps and in a terminal, use [`warden view`](/docs/reference/cli).
+
+- It shows only a device the agent's own session leases, and one view per device is live at a time. An older view offers "Show here".
+- It ends when the lease does. While you can see it, the lease stays alive.
+- An app that cannot decode video gets still pictures, and the view says so.
+- The page loads nothing from the network and opens no port. The pictures travel as tool results through the app that shows them, so an app that runs its chat in the cloud relays your device's screen through its servers.
+
+The view is tested in the MCP Apps reference host and works in Claude's desktop app. The Codex desktop app is not tested yet.
 
 ## Why a lease per agent
 

@@ -115,10 +115,19 @@ export function createWardenMcp(env: Env, tools: readonly ToolDef[], version: st
 
 /**
  * Serve on `transport` (stdio for `warden mcp`) until it closes. With `proc`, the server also ends with its client:
- * stdin closed, stdout broken, a signal, or the parent gone (`createMcpLifecycle`); that path exits the process.
+ * stdin closed, stdout broken, a signal, or the parent gone (`createMcpLifecycle`); that path exits the process, after
+ * `stop` ended what the tools left running (within the lifecycle's close timeout).
  */
-export async function serveWardenMcp(server: McpServer, transport: Transport, proc?: LifecycleProcess): Promise<void> {
-	const lifecycle = proc ? createMcpLifecycle(proc, { close: () => server.close() }) : undefined;
+export async function serveWardenMcp(
+	server: McpServer,
+	transport: Transport,
+	proc?: LifecycleProcess,
+	stop: () => Promise<void> = async () => undefined
+): Promise<void> {
+	const close = async () => {
+		await Promise.all([stop(), server.close()]);
+	};
+	const lifecycle = proc ? createMcpLifecycle(proc, { close }) : undefined;
 	const closed = new Promise<void>((resolve) => {
 		transport.onclose = () => resolve();
 	});

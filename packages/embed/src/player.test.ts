@@ -12,6 +12,7 @@ const unit = (seq: number, key = false, codec = "avc1.640028"): AccessUnit => ({
 
 function setup() {
 	let now = 0;
+	let queued = 0;
 	const log: string[] = [];
 	const asks: number[] = [];
 	let hooks: { output: (picture: PictureLike) => void; error: (error: Error) => void } | undefined;
@@ -23,11 +24,17 @@ function setup() {
 			hooks = init;
 			const decoder = {
 				state: "unconfigured" as DecoderLike["state"],
+				get decodeQueueSize() {
+					return queued;
+				},
 				configure: (config: { codec: string }) => {
 					decoder.state = "configured";
 					log.push(`configure ${config.codec}`);
 				},
-				decode: (chunk: { type: string; timestamp: number }) => log.push(`${chunk.type} ${chunk.timestamp}`),
+				decode: (chunk: { type: string; timestamp: number }) => {
+					queued += 1;
+					log.push(`${chunk.type} ${chunk.timestamp}`);
+				},
 				close: () => {
 					decoder.state = "closed";
 					log.push("close");
@@ -43,6 +50,9 @@ function setup() {
 		canvas,
 		log,
 		asks,
+		backlog: (units: number) => {
+			queued = units;
+		},
 		tick: (ms: number) => {
 			now += ms;
 		},
@@ -64,6 +74,24 @@ describe("player", () => {
 		expect(p.asks).toHaveLength(1);
 		p.player.push([unit(2, true), unit(3)]);
 		expect(p.log).toEqual(["configure avc1.640028", "key 2000", "delta 3000"]);
+	});
+
+	test("a decoder that falls behind skips to the next key instead of playing late", () => {
+		const p = setup();
+		p.player.push([unit(1, true)]);
+		p.backlog(9);
+		p.player.push([unit(2), unit(3)]);
+		expect(p.asks).toHaveLength(1);
+		p.backlog(0);
+		p.player.push([unit(4), unit(5, true), unit(6)]);
+		expect(p.log).toEqual(["configure avc1.640028", "key 1000", "key 5000", "delta 6000"]);
+	});
+
+	test("many units in one push are not a decoder that is behind", () => {
+		const p = setup();
+		p.player.push([unit(1, true), ...Array.from({ length: 30 }, (_, i) => unit(i + 2))]);
+		expect(p.asks).toHaveLength(0);
+		expect(p.log).toHaveLength(32);
 	});
 
 	test("a gap skips to the next key and asks for one, again only after a while", () => {

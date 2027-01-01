@@ -106,6 +106,7 @@ export async function runUi<C extends string>(
 			...(deps.pidAlive ? { pidAlive: deps.pidAlive } : {}),
 		});
 		if (!device.success) return reportError(ctx, report, device.error);
+		deps.onDevice?.(device.data);
 		const onHost = await hostRefusals(device.data, command);
 		if (onHost.refused) return reportError(ctx, report, onHost.refused);
 		const info = { udid: device.data.udid, platform: device.data.platform, name: device.data.name };
