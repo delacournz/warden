@@ -414,12 +414,17 @@ export function createDevice({
 	};
 
 	const perfUnavailable = (): string | undefined => {
-		// `warden perf` runs on this machine, and the udid is a device of the host's
-		if (env.hostDriver !== undefined) return "not supported for a device on a host yet";
 		if (env.wardenBin === undefined && perfExec === undefined)
 			return "WARDEN_BIN is not set (run the spec with `warden e2e`)";
+		// the udid is a device of the host's: without its lease there, perf would look for it on this machine
+		if (env.hostDriver !== undefined && (env.host === undefined || env.hostLease === undefined))
+			return "WARDEN_HOST and WARDEN_HOST_LEASE must name the host and its lease of the device";
 		return undefined;
 	};
+	const perfHost =
+		env.hostDriver === undefined || env.host === undefined || env.hostLease === undefined
+			? undefined
+			: { name: env.host, lease: env.hostLease, app: env.bundleId };
 	const unavailable = perfUnavailable();
 	const perf = createDevicePerf({
 		exec: perfExec ?? spawnWarden(env.wardenBin),
@@ -428,6 +433,7 @@ export function createDevice({
 		attemptDir: () => session.attemptDir,
 		addFile: (relative) => session.attempt?.files.add(relative),
 		...(unavailable === undefined ? {} : { unavailable }),
+		...(perfHost === undefined ? {} : { host: perfHost }),
 	});
 
 	const a11y = createDeviceA11y({

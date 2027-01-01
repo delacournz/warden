@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { Command, type CommandUnknownOpts } from "@commander-js/extra-typings";
+import { shellQuote } from "@delacour/warden-core/shell-words";
+import { createDevicePerf } from "@delacour/warden-e2e/perf/device-perf";
 import { buildProgram } from "../command";
 import { COMMANDS } from "../commands/registry";
 import { testContext } from "../testing";
@@ -438,5 +440,37 @@ describe("the table keeps up with the commands' real flags", () => {
 			return cmd ? walk(cmd, name) : [];
 		}).filter((p) => !(p in SERVED_FLAGS) && !UNSERVED_SUBCOMMANDS.includes(p));
 		expect(missing).toEqual([]);
+	});
+});
+
+describe("device.perf in a spec", () => {
+	test("every warden perf command it sends a host is one the host serves", async () => {
+		const lines: string[] = [];
+		const perf = createDevicePerf({
+			exec: async (argv) => {
+				if (argv[0] === "--host") lines.push(["warden", ...argv.slice(2)].map(shellQuote).join(" "));
+				const result = { sessionId: "20261220-101500-abcdef", report: { metrics: {} } };
+				return { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" };
+			},
+			udid: "U1",
+			budgets: {},
+			attemptDir: () => undefined,
+			host: { name: "mini", lease: "R1", app: "com.acme.app" },
+		});
+		await perf.start({
+			js: true,
+			react: true,
+			native: "perfetto",
+			metrics: true,
+			frames: true,
+			logs: true,
+			relaunch: true,
+			maxDurationMs: 45_000,
+		});
+		await perf.start({ all: true, native: true, reset: true });
+		await perf.mark("add todo");
+		await perf.stop();
+		expect(lines).toHaveLength(4);
+		for (const line of lines) expect({ line, ...checkHostCommand(line) }).toMatchObject({ line, success: true });
 	});
 });

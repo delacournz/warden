@@ -25,6 +25,15 @@ export type DevicePerf = {
 	readonly active: boolean;
 };
 
+/** Where `warden perf` runs for a device on a warden host. */
+export type PerfHost = {
+	name: string;
+	/** the host's own id of the lease: it refuses a udid */
+	lease: string;
+	/** the app to profile: the host has no project config to read it from */
+	app: string;
+};
+
 export type DevicePerfDeps = {
 	exec: PerfExec;
 	udid: string;
@@ -36,6 +45,8 @@ export type DevicePerfDeps = {
 	addFile?: (relative: string) => void;
 	/** `warden` is not reachable (no `WARDEN_BIN`) */
 	unavailable?: string;
+	/** the device is on this host: its warden records the session, and the files are fetched here on `stop` */
+	host?: PerfHost;
 };
 
 type Envelope = { ok: true; result: unknown } | { ok: false; error: { code: string; message: string; hint?: string } };
@@ -65,22 +76,51 @@ const flagsOf = (o: PerfStartOptions): string[] => [
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
+/** The session's files on this machine; a host's that could not be fetched has `error` only. */
+type SessionFiles = { dir?: string; reportPath?: string; host?: string; error?: string };
+
+function localFiles(result: Record<string, unknown>): SessionFiles {
+	return {
+		...(typeof result.dir === "string" ? { dir: result.dir } : {}),
+		...(typeof result.reportPath === "string" ? { reportPath: result.reportPath } : {}),
+	};
+}
+
+function fetchedDir(stdout: string): string | undefined {
+	try {
+		const json: unknown = JSON.parse(stdout);
+		return isRecord(json) && typeof json.dir === "string" ? json.dir : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * A host's session, copied into this machine's perf dir while the lease is still held (the host sends it to nobody
+ * else). The paths in the host's own result name files there, so they are never read here.
+ */
+async function fetchFiles(exec: PerfExec, host: string, sessionId: string): Promise<SessionFiles> {
+	const { code, stdout, stderr } = await exec(["host", "fetch", host, "perf", sessionId, "--json"]);
+	const dir = code === 0 ? fetchedDir(stdout) : undefined;
+	if (dir === undefined) return { host, error: stderr.trim() || `warden host fetch exited ${code}` };
+	return { host, dir, reportPath: join(dir, "report.json") };
+}
+
 /**
  * Copies the session's `report.json` / `report.md` and a `session.json` pointer into `<attempt>/perf/`, recording each
  * file; returns where `report.json` is (the session's own when no attempt is running).
  */
 function saveReport(
 	deps: DevicePerfDeps,
-	result: Record<string, unknown>,
+	files: SessionFiles,
 	report: Record<string, unknown>,
 	sessionId: string
 ): string | undefined {
-	const sessionReport = typeof result.reportPath === "string" ? result.reportPath : undefined;
+	const { dir: sessionDir, reportPath: sessionReport } = files;
 	const attempt = deps.attemptDir();
 	if (attempt === undefined) return sessionReport;
 	const out = join(attempt, PERF_DIR);
 	mkdirSync(out, { recursive: true });
-	const sessionDir = typeof result.dir === "string" ? result.dir : undefined;
 	const write = (name: string, from: string | undefined, fallback?: string): void => {
 		if (from !== undefined && existsSync(from)) copyFileSync(from, join(out, name));
 		else if (fallback !== undefined) writeFileSync(join(out, name), fallback);
@@ -89,14 +129,24 @@ function saveReport(
 	};
 	write("report.json", sessionReport, `${JSON.stringify(report, null, 2)}\n`);
 	write("report.md", sessionDir === undefined ? undefined : join(sessionDir, "report.md"));
-	write("session.json", undefined, `${JSON.stringify({ sessionId, dir: sessionDir }, null, 2)}\n`);
+	write(
+		"session.json",
+		undefined,
+		`${JSON.stringify({ sessionId, dir: sessionDir, host: files.host, fetchError: files.error }, null, 2)}\n`
+	);
 	return join(out, "report.json");
+}
+
+/** The argv of one `warden perf <sub>` on the device: here by udid, on a host by its lease there. */
+function perfArgv({ host, udid }: DevicePerfDeps, sub: string, extra: readonly string[]): string[] {
+	if (host === undefined) return ["perf", sub, "--json", "--udid", udid, ...extra];
+	return ["--host", host.name, "perf", sub, "--json", "--lease", host.lease, "--app", host.app, ...extra];
 }
 
 export function createDevicePerf(deps: DevicePerfDeps): DevicePerf {
 	const run = async (sub: string, extra: readonly string[]): Promise<Record<string, unknown>> => {
 		if (deps.unavailable !== undefined) throw new E2eError("SESSION", `device.perf unavailable: ${deps.unavailable}`);
-		const { code, stdout, stderr } = await deps.exec(["perf", sub, "--json", "--udid", deps.udid, ...extra]);
+		const { code, stdout, stderr } = await deps.exec(perfArgv(deps, sub, extra));
 		const env = parseEnvelope(stdout);
 		if (env === undefined || !env.ok) {
 			const why = env === undefined ? stderr.trim() || `exit ${code}` : `${env.error.code}: ${env.error.message}`;
@@ -126,7 +176,9 @@ export function createDevicePerf(deps: DevicePerfDeps): DevicePerf {
 			const report = result.report;
 			if (!isRecord(report)) throw new E2eError("SESSION", "warden perf stop returned no report");
 			const sessionId = typeof result.sessionId === "string" ? result.sessionId : "";
-			const reportPath = saveReport(deps, result, report, sessionId);
+			const files =
+				deps.host === undefined ? localFiles(result) : await fetchFiles(deps.exec, deps.host.name, sessionId);
+			const reportPath = saveReport(deps, files, report, sessionId);
 			const typed = { ...report, ...(reportPath === undefined ? {} : { reportPath }) } as PerfReport;
 			const breaches = checkBudgets(typed, deps.budgets, options.budgets);
 			if (breaches.length > 0) throw new E2eError("PERF_BUDGET", describeBreaches(breaches, reportPath));

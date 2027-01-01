@@ -99,6 +99,10 @@ describe("warden run --host", () => {
 		expect(driverLease(env.WARDEN_HOST_DRIVER)).toBe("R1");
 		expect(driverLease(env.WARDEN_HOST_DRIVER_0)).toBe("R1");
 		expect(driverLease(env.WARDEN_HOST_DRIVER_1)).toBe("R2");
+		expect(env.WARDEN_HOST_LEASE_0).toBe("R1");
+		expect(env.WARDEN_HOST_LEASE_1).toBe("R2");
+		// a script that moves to device 1 by udid and driver alone must not profile device 0
+		expect(env.WARDEN_HOST_LEASE).toBeUndefined();
 		expect(env.WARDEN_LEASE_ID).toBeUndefined();
 		// in `WARDEN_UDIDS` order
 		const udidOf = (id: string) => ctx.db.getLease(id)?.resource;

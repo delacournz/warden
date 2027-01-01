@@ -220,6 +220,8 @@ With `WARDEN_METRO_URL` set, `app.open()` attaches devtools in the background an
 
 Shells out to the `warden` that started the run (`WARDEN_BIN`); by hand it throws `SESSION` ("device.perf unavailable"). One session per device at a time.
 
+On a host's device (`warden e2e --host`) the same calls run the host's `warden perf` on your lease there (`WARDEN_HOST_LEASE`, set for you) and profile `WARDEN_BUNDLE_ID`. `stop` also fetches the session into `$WARDEN_HOME/perf/<id>`, so `warden perf report <id>` works here after the run. If the fetch fails the report and budgets still count and `perf/session.json` has `fetchError`. A `mark` label there is 64 characters at most, without shell characters; the host refuses any other and the call throws `SESSION` with its reason. `warden e2e --perf` is still refused with `--host`.
+
 | Member | Does |
 |---|---|
 | `start({ js?, react?, native?: boolean \| "perfetto" \| "simpleperf", metrics?, frames?, logs?, all?, relaunch?, reset?, maxDurationMs? })` | open a session; no capture flag = warden's default set; `relaunch` arms captures then launches (startup recorded); `reset` = relaunch after wiping app data; `maxDurationMs` caps it (warden default 30 s, max 5 min). Returns `{ sessionId }` |

@@ -436,6 +436,8 @@ Ctrl-C doesn't ask, and neither does the screenshot page. It stops viewing and r
 
 If no direct path connects within 5 seconds (15 seconds on a viewer's first launch after its download), there is no viewer for your OS, or the host is a Linux or Windows machine, `warden view` says why and opens the screenshot page instead: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
 
+If warden's relay drops a live view, for example while it restarts, `warden view` keeps the lease, waits about 35 seconds for the runner to come back and opens the stream again in a new window. If the runner stays away, you get the screenshot page.
+
 ### Run a suite on a host
 
 ```bash
@@ -447,6 +449,8 @@ warden e2e mobile --host auto    # a runner, else a Warden Mac
 
 It runs simulator and release builds, not the dev client, and takes at most 6 devices on a runner reached through the relay. It needs an app to install (the suite's `app`, or `--app`), and refuses before claiming anything what would run on your machine or be silently dropped: Metro, `--perf`, `--record`, ports, `serve`, a suite `setup`, physical devices, biometrics, camera, conditions, accessibility injection, the Keychain ACL shim, install modes and `devices` legs.
 
+`device.perf` works in a spec there: the host records the session, and `stop` copies the report and traces to your machine, where `warden perf report <session id>` reads them.
+
 ### Run a script on a host
 
 ```bash
@@ -454,7 +458,7 @@ warden run ios --host mac --count 2 -- ./script.sh
 warden batch ios --host mac --count 2 --jobs a,b -- ./job.sh {job} {udid}
 ```
 
-The devices are claimed with the host's warden and your command runs on your machine. Each `batch` job gets its own device as `WARDEN_UDID` (also `{udid}`), with `WARDEN_HOST` and `WARDEN_HOST_DRIVER`; `run` gets the first device there, and device `<i>` as `WARDEN_UDID_<i>` and `WARDEN_HOST_DRIVER_<i>`. Both sides are released when the command ends, fails or you press Ctrl-C. A command that succeeds (for `batch`, every job) also shuts the devices down on the host; after a failure or Ctrl-C they stay up for a look. An iOS simulator warden created is deleted once shut down, so an app or login one run leaves is gone for the next. Keep the devices and their state for the next run with `--no-shutdown`; under CI they stay up anyway.
+The devices are claimed with the host's warden and your command runs on your machine. Each `batch` job gets its own device as `WARDEN_UDID` (also `{udid}`), with `WARDEN_HOST` and `WARDEN_HOST_DRIVER`; `run` gets the first device there, and device `<i>` as `WARDEN_UDID_<i>` and `WARDEN_HOST_DRIVER_<i>`. `WARDEN_HOST_LEASE` is the device's lease id on the host, which `device.perf` needs; a `run` with several devices sets only `WARDEN_HOST_LEASE_<i>`. Both sides are released when the command ends, fails or you press Ctrl-C. A command that succeeds (for `batch`, every job) also shuts the devices down on the host; after a failure or Ctrl-C they stay up for a look. An iOS simulator warden created is deleted once shut down, so an app or login one run leaves is gone for the next. Keep the devices and their state for the next run with `--no-shutdown`; under CI they stay up anyway.
 
 A job drives its device with the usual commands:
 
