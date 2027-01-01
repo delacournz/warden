@@ -197,10 +197,10 @@ describe("warden run --host", () => {
 		expect(ctx.db.listLeases()).toEqual([]);
 	});
 
-	test("--port on a relayed host is refused with the tunnel text", async () => {
+	test("--port on a relayed host is refused as on any host", async () => {
 		const host = setup(["ios", "--host", "mini", "--port", "8091:20", "--", "true"], { relayed: true });
 		expect(await run(harness())).toBe(1);
-		expect(said()).toContain("mini is relayed (host add --cloud)");
+		expect(said()).toContain("--host does not support --port");
 		expect(host.remote).toEqual([]);
 	});
 
@@ -246,7 +246,7 @@ describe("warden run --host auto|cloud on a Warden Mac", () => {
 
 	test("what no Mac could do is refused before one is asked for", async () => {
 		for (const [flags, why] of [
-			[["--port", "8091:20"], "is relayed"],
+			[["--port", "8091:20"], "--host does not support --port"],
 			[["--count", "7"], "--count 6 at most"],
 			[["--wait", "soon"], "soon"],
 		] as const) {

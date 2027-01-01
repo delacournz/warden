@@ -225,6 +225,8 @@ describe("per-command flag allow-lists", () => {
 		refused("warden release --json");
 		refused("warden __driver-serve --lease ../x");
 		refused("warden __host-tunnel --port 80 --lease P1 --json");
+		refused("warden __host-forward --port 80 --lease P1");
+		refused("warden __host-forward --port 8091 --lease ../x");
 		refused("warden __host-recv --hash abc --name ../x.app --json");
 		refused("warden __device-stream --lease L1 --ice-servers notjson");
 		refused("warden __device-stream --lease L1 --ice bogus");
@@ -272,6 +274,8 @@ describe("per-command flag allow-lists", () => {
 			"warden __host-recv --hash 0123abcdef --name My_App.app --check --json",
 			"warden __host-recv --hash 0123abcdef --name app-release.apk --json",
 			"warden __host-tunnel --port 8091 --lease P1 --json",
+			"warden __host-forward --port 8091 --lease P1",
+			"warden __host-forward --check",
 			"warden __host-send --perf 20261220-101500-abcdef",
 			"warden capacity --json",
 			"warden queue",

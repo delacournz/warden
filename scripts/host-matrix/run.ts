@@ -6,8 +6,8 @@
  * boots a simulator. The `app-dev` cell never builds: `--seed-builds` must hold the example app's dev client.
  *
  * `--route relay` reaches the host through the relay instead of ssh: the fake relay of the CLI's tests in this process,
- * a real `warden host uplink` on the host side and `host add --cloud` on the laptop. Same cells, plus `dev --host`,
- * which is refused on a relayed host. `relay-bytes` checks that the relay carried the run.
+ * a real `warden host uplink` on the host side and `host add --cloud` on the laptop. Same cells, plus `dev --host`:
+ * a second simulator whose dev client loads from Metro on the laptop side. `relay-bytes` checks that the relay carried the run.
  *
  * `--route direct` is the same with a runner set to Tailscale only, dialled on this machine's own tailnet address:
  * `relay-bytes` then checks that not one byte of the run went through the relay. It needs a Tailscale with a network
@@ -32,7 +32,6 @@ import { startFakeRelay } from "../../apps/cli/src/hosts/relay.testing";
 import { wardenArgv } from "../../apps/cli/src/hosts/remote";
 import { sshArgv } from "../../apps/cli/src/hosts/ssh";
 import { DIRECT_PORT_ENV, tailnetIp } from "../../apps/cli/src/hosts/tailscale";
-import { RELAY_NO_TUNNEL } from "../../apps/cli/src/hosts/tunnel";
 import { pngSize } from "../../apps/cli/src/hosts/view-page";
 import { androidSdk, avdNames, SDK_VARIABLES } from "./android";
 import { type HostAdd, parseHostAdd } from "./host-add";
@@ -186,7 +185,8 @@ export function cellsFor(route: Reach["route"], platform: Platform): readonly Ce
 	const stop = CELLS.findIndex((c) => c.id === "attach-stop");
 	return [
 		...CELLS.slice(0, at),
-		{ id: "dev-refused", needs: ["claim"] },
+		// the same cached dev client, on a device of its own
+		{ id: "dev-metro", needs: ["app-dev"] },
 		...CELLS.slice(at, stop),
 		{ id: "relay-bytes", needs: [], cleanup: true },
 		...CELLS.slice(stop),
@@ -315,8 +315,8 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 	const passIf = (result: RunResult): Outcome => (result.code === 0 ? pass() : fail(errorOf(result)));
 
 	/** Wait for a child to print what `read` looks for. */
-	async function awaitOutput<T>(child: Child, read: (json: unknown) => T | undefined): Promise<Result<T>> {
-		const deadline = deps.now() + MINUTE;
+	async function awaitOutput<T>(child: Child, read: (json: unknown) => T | undefined, minutes = 1): Promise<Result<T>> {
+		const deadline = deps.now() + minutes * MINUTE;
 		for (;;) {
 			const found = read(parseJson(child.stdout()));
 			if (found !== undefined) return ok(found);
@@ -560,11 +560,37 @@ function createSteps(deps: Deps, config: MatrixConfig) {
 			const hash = text(parseJson(result.stdout), "hash");
 			return result.code === 0 && hash?.endsWith(":dev") ? pass(hash) : fail(errorOf(result));
 		},
-		"dev-refused": async () => {
-			// refused before it claims or starts Metro; anything else means this cell must now expect a bundle
-			const result = await warden(["dev", "ios", "--host", hostName]);
-			const refused = result.code !== 0 && `${result.stdout}${result.stderr}`.includes(RELAY_NO_TUNNEL);
-			return refused ? pass("refused") : fail(`dev --host was not refused as relayed: ${errorOf(result)}`);
+		"dev-metro": async () => {
+			const argv = [bun, cli, "dev", "ios", "--host", hostName, "--no-build", "--no-eas", "--json"];
+			const child = deps.spawn(argv, { env: laptopEnv, cwd: example });
+			let udid: string | undefined;
+			let outcome: Outcome;
+			try {
+				const session = await awaitOutput(
+					child,
+					(json) => {
+						const [lease, device] = [text(json, "leaseId"), text(json, "udid")];
+						return lease && device ? { lease, device } : undefined;
+					},
+					12
+				);
+				udid = session.success ? session.data.device : undefined;
+				// a dev client embeds no JS: its first screen is a bundle that came from Metro on this side
+				outcome = session.success
+					? passIf(
+							await warden(["ui", "wait", "id=welcome-next", "--timeout", "120000", "--lease", session.data.lease], {
+								minutes: 3,
+							})
+						)
+					: fail(session.error);
+			} finally {
+				const gone = await stop(child);
+				record(argv, { code: child.exitCode() ?? 0, stdout: child.stdout(), stderr: child.stderr() });
+				if (!gone) outcome = fail("dev --host did not stop on SIGTERM");
+				// dev leaves its simulator booted for the next session, and this host has none
+				if (udid) await exec(["/usr/bin/xcrun", "simctl", "shutdown", udid], { env: hostEnv, cleanup: true });
+			}
+			return outcome;
 		},
 		release: async () => {
 			if (!state.claimTried) return skip("nothing was claimed");

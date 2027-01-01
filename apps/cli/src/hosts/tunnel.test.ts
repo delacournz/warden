@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { type HostRecord, putHost } from "@delacour/warden-core/hosts/registry";
 import { type TestContext, testContext } from "../testing";
-import { hostMetroUrl, openTunnel, RELAY_NO_TUNNEL, type TunnelProc, tunnelArgv } from "./tunnel";
+import { hostMetroUrl, openTunnel, RELAY_NO_BARE_ANDROID, type TunnelProc, tunnelArgv } from "./tunnel";
 
 const ctxs: TestContext[] = [];
 afterEach(() => {
@@ -123,7 +123,7 @@ describe("openTunnel", () => {
 		expect(remotes.at(-1)).toEqual(["port", "release", "--lease", "P1", "--json"]);
 	});
 
-	test("a relayed host has no ssh to forward over: refused before any port is leased there", async () => {
+	test("a runner has no ssh to open 8081 for a bare Android app: refused before any port is leased there", async () => {
 		const remotes: string[][] = [];
 		const ctx = context(remotes);
 		putHost(ctx.db, {
@@ -132,8 +132,8 @@ describe("openTunnel", () => {
 			relay: { apiUrl: "http://a", hostId: "h1" },
 			addedAt: 1,
 		});
-		const r = await openTunnel(ctx, "cloud", 8081, { spawn: fakeProc([]).spawn });
-		expect(!r.success && r.error).toContain(RELAY_NO_TUNNEL);
+		const r = await openTunnel(ctx, "cloud", 8095, { spawn: fakeProc([]).spawn, remotePort: 8081 });
+		expect(!r.success && r.error).toContain(RELAY_NO_BARE_ANDROID);
 		expect(remotes).toEqual([]);
 	});
 

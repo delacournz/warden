@@ -1683,7 +1683,10 @@ export function createDevCommand(deps: DevDeps): Command {
 				)
 				.option("--no-keychain-acl", "turn the Keychain ACL shim off for the device")
 				.option("--no-open", "don't open the dev client (Metro + the leases only)")
-				.option("--host <name>", "run on a device of this warden host: Metro stays here, reached over ssh -R")
+				.option(
+					"--host <name>",
+					"run on a device of this warden host (a name, auto or cloud): Metro stays here and the app there loads from it"
+				)
 				.option(
 					"--no-tui",
 					"plain output: Metro on this terminal, no dashboard (also WARDEN_TUI=0; --json and pipes are always plain)"

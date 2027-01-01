@@ -215,6 +215,13 @@ export const SERVED_FLAGS = {
 		refused: [],
 		positionals: NONE,
 	},
+	/** its stdout is the forward's own protocol, never --json; port and lease are held to the caller's by the command */
+	"__host-forward": {
+		json: "none",
+		flags: { "--port": value({ kind: "port" }), "--lease": ID, "--check": SWITCH },
+		refused: [],
+		positionals: NONE,
+	},
 	"__host-send": { json: "none", flags: { "--perf": value(SESSION_ARG) }, refused: [], positionals: NONE },
 	capacity: { json: "optional", flags: { "--json": SWITCH }, refused: [], positionals: NONE },
 	queue: { json: "optional", flags: { "--json": SWITCH }, refused: [], positionals: NONE },

@@ -152,6 +152,8 @@ async function connectDriver(r: Rig, lease: string) {
 	const connected = await connectRemoteDriver({
 		transport: stdioTransport({
 			cmd: dialArgv(r, ["__driver-serve", "--lease", lease]),
+			// the exit code is what is checked: on a busy machine a clean close can outlast the default 1.5 s and be killed
+			graceMs: 10_000,
 			spawn: (cmd) => {
 				const proc = spawnDialer(r, cmd);
 				exited = proc.exited;

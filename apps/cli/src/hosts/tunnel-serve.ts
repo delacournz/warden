@@ -46,7 +46,7 @@ function fail(ctx: CommandContext, message: string): number {
 }
 
 /** Which check refuses `leaseId` for this caller and port, if any. */
-function refusal(ctx: CommandContext, leaseId: string, port: number): string | undefined {
+export function portRefusal(ctx: CommandContext, leaseId: string, port: number): string | undefined {
 	const lease = ctx.store().getLease(leaseId);
 	if (lease === undefined || lease.endedByReboot) return `no lease ${leaseId} on this host`;
 	if (!sameOwner(lease.owner, resolveOwner(ctx))) return `${leaseId} is not your port lease`;
@@ -54,7 +54,8 @@ function refusal(ctx: CommandContext, leaseId: string, port: number): string | u
 	return undefined;
 }
 
-async function waitReady(
+/** Whether Metro answers on `port` before the time is up. */
+export async function waitReady(
 	ctx: CommandContext,
 	port: number,
 	probe: (port: number) => Promise<boolean>,
@@ -76,7 +77,7 @@ export async function serveTunnel(
 	deps: TunnelServeDeps = {}
 ): Promise<number> {
 	const { port, leaseId } = target;
-	const why = refusal(ctx, leaseId, port);
+	const why = portRefusal(ctx, leaseId, port);
 	if (why !== undefined) return fail(ctx, why);
 	const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
 	const store = ctx.store();
