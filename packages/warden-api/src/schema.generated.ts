@@ -323,7 +323,7 @@ export interface paths {
         put?: never;
         /**
          * Enrol a host with its enrolment code
-         * @description Called by `warden host enroll` on the runner. No session: the `wre_` code in the body authorises it once. Answers the host's `whc_` credential (returned only here, stored hashed), its organization and the `relayUrl` the host connects its uplink to (the relay is a separate service, not this API). An unknown, used or expired code is 401 `ENROLLMENT_INVALID`; 409 `HOST_NAME_TAKEN` / `HOST_LIMIT` leave the code unspent. 503 `RELAY_NOT_CONFIGURED` when this server has no relay (`WARDEN_RELAY_URL` unset). 429 `rate_limited` past 10 per minute per client address.
+         * @description Called by `warden host enroll` on the runner. No session: the `wre_` code in the body authorises it once. Answers the host's `whc_` credential (returned only here, stored hashed), its organization and the `relayUrl` the host connects its uplink to (the relay is a separate service, not this API). An unknown, used or expired code is 401 `ENROLLMENT_INVALID`; 402 and 409 `HOST_NAME_TAKEN` / `HOST_LIMIT` leave the code unspent. 402 `PLAN_REQUIRED` (with `billingUrl`) for a code that uses the relay: warden's relay needs a Pro or Team plan (or warden has turned it on for the organization or for you); a Tailscale only runner needs none. `HOST_LIMIT` carries `billingUrl` when a plan would raise the limit. 503 `RELAY_NOT_CONFIGURED` when this server has no relay (`WARDEN_RELAY_URL` unset). 429 `rate_limited` past 10 per minute per client address.
          */
         post: operations["enrollHost"];
         delete?: never;
@@ -443,7 +443,7 @@ export interface paths {
         put?: never;
         /**
          * Get a Warden Mac, starting one if needed
-         * @description Answers a host to claim on: 200 when a Warden Mac is online with room (it is kept running for the claim), 202 while one is starting; poll `GET /v1/hosts/:id` until `status` is `online`, and stop polling when `managed.state` is `draining`, `stopping`, `stopped` or `failed`, or the host answers 404 (removed). `managed.failure` says why a start was given up; a Mac stopped on purpose, by an admin for one, has none, so never wait on it alone. Members share a starting Mac; another starts only when every running one is full or draining and the plan allows it. 402 `CREDITS_EXHAUSTED` (with `billingUrl`) without 10 minutes of credit for each running Mac and one more, or, for an organization on its own workspace (charged nothing by warden), without any credit balance. Every plan alike, and granted or trial credit counts. Send `X-Warden-Machine` (the CLI's machine hash) to unlock the free trial first, as on `POST /v1/devices`; not on the organization's own workspace, where the trial stays held. 403 `BILLING_SUSPENDED`. 409 `REMOTE_NOT_READY` until the organization is set up, and while its Macs stop for a change of workspace; `POOL_DISABLED` when it turned Warden Macs off. 429 `POOL_AT_MAX` when all are full and no more may start: its body names a `host` to queue on, or it has `Retry-After`. 503 `MACS_UNAVAILABLE` when none can start right now. 503 `RELAY_NOT_CONFIGURED` when this server has no relay. 429 `rate_limited` past the per-user budget.
+         * @description Answers a host to claim on: 200 when a Warden Mac is online with room (it is kept running for the claim), 202 while one is starting; poll `GET /v1/hosts/:id` until `status` is `online`, and stop polling when `managed.state` is `draining`, `stopping`, `stopped` or `failed`, or the host answers 404 (removed). `managed.failure` says why a start was given up; a Mac stopped on purpose, by an admin for one, has none, so never wait on it alone. Members share a starting Mac; another of those added starts only when every running one is full or draining and the plan allows it. 402 `CREDITS_EXHAUSTED` (with `billingUrl`) without 10 minutes of credit for each running Mac and one more, or, for an organization on its own workspace (charged nothing by warden), without any credit balance. Every plan alike, and granted or trial credit counts. Send `X-Warden-Machine` (the CLI's machine hash) to unlock the free trial first, as on `POST /v1/devices`; not on the organization's own workspace, where the trial stays held. 403 `BILLING_SUSPENDED`. 409 `REMOTE_NOT_READY` until the organization is set up, and while its Macs stop for a change of workspace; `POOL_DISABLED` when Warden Macs are turned off for it or for the caller, or it has none the caller may use: an owner or admin adds each with `POST /v1/runners`. 429 `POOL_AT_MAX` when all are full or stopping and no more may start: its body names a `host` to queue on, or it has `Retry-After`. 503 `MACS_UNAVAILABLE` when none can start right now, or none starts on this server. 503 `RELAY_NOT_CONFIGURED` when this server has no relay. 429 `rate_limited` past the per-user budget.
          */
         post: operations["acquireRunner"];
         delete?: never;
@@ -1223,6 +1223,7 @@ export interface operations {
                         estMinutesLeft: number;
                         lowBalance: boolean;
                         macRatePerMinuteUsd?: number;
+                        macStorageRatePerGbMonthUsd?: number;
                         /** @enum {string} */
                         plan?: "free" | "pro" | "team";
                         ratePerMinuteUsd: number;
@@ -1312,7 +1313,7 @@ export interface operations {
                              * @default grant
                              * @enum {string}
                              */
-                            kind: "grant" | "grant_revoked" | "topup" | "usage" | "refund" | "dispute" | "adjust" | "revyl_direct" | "subscription_grant" | "topup_bonus";
+                            kind: "grant" | "grant_revoked" | "topup" | "usage" | "refund" | "dispute" | "adjust" | "hosted_usage" | "subscription_grant" | "topup_bonus";
                             note?: string;
                         }[];
                         /** Format: date-time */
@@ -2541,6 +2542,29 @@ export interface operations {
                                 maxUnits: number | null;
                                 memMb: number;
                             };
+                            /** @description Simulators and emulators running on the host, held ones first; at most 64. Left out by a warden too old to list them */
+                            devices?: {
+                                /** @description The kind of session holding it; null = no warden session does */
+                                held: {
+                                    /**
+                                     * @description `member` = through warden; `ssh` = someone's own ssh; `agent`, `user` (a terminal) and `ci` = on the machine itself
+                                     * @enum {string}
+                                     */
+                                    by: "member" | "ssh" | "agent" | "user" | "ci";
+                                    /** @description Epoch ms, by the host's clock */
+                                    since: number;
+                                    /** @description The member's user id. Only an owner or admin is given it; left out for every other kind of session */
+                                    user?: string;
+                                } | null;
+                                /** @description The hardware it simulates, such as `iphone-17-pro`; null = not a standard model */
+                                model: string | null;
+                                /** @description The iOS version (`26.5`) or Android API level (`35`); null = unknown */
+                                os: string | null;
+                                /** @enum {string} */
+                                platform: "ios" | "android";
+                                /** @enum {string} */
+                                state: "booted" | "booting";
+                            }[];
                             /** @description `WARDEN_CAPACITY=on` on the host: the budget gates claims */
                             enforced: boolean;
                             host: {
@@ -2588,6 +2612,19 @@ export interface operations {
                                 units: number;
                             };
                         };
+                        /** @description Present while the last claim failed, for 24 hours at most; a claim that works removes it */
+                        claimProblem?: {
+                            /**
+                             * Format: date-time
+                             * @description When a claim last failed this way, to about a minute
+                             */
+                            at: string;
+                            /**
+                             * @description Refused by warden: `plan_required` = without a Pro or Team plan the runner is on the relay or past the runner limit, `billing_suspended`, `no_credit`, `check_failed` = warden could not check the organization. Failed on the runner: `runtime_missing` = the iOS runtime or Android system image is not installed, `health_failed` = the devices it started did not work, `start_failed` = anything else
+                             * @enum {string}
+                             */
+                            reason: "plan_required" | "billing_suspended" | "no_credit" | "check_failed" | "runtime_missing" | "health_failed" | "start_failed";
+                        };
                         /**
                          * @description Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`
                          * @enum {string}
@@ -2601,12 +2638,14 @@ export interface operations {
                         /** @description Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host */
                         expiresAt?: number;
                         id: string;
+                        /** @description Warden Macs only: seconds without a lease before the Mac stops. Time it runs unused before that is billed like any other */
+                        idleTimeoutS?: number;
                         /**
                          * Format: date-time
                          * @description ISO 8601 timestamp
                          */
                         lastSeenAt: string | null;
-                        /** @description Warden Macs only */
+                        /** @description Warden Macs only; absent until one has been started */
                         managed?: {
                             /** @description Epoch ms its session ends */
                             deadlineAt?: number;
@@ -2637,6 +2676,10 @@ export interface operations {
                          * @enum {string}
                          */
                         network: "any" | "tailnet";
+                        /** @description The host's operating system as Node names it: `darwin` = a Mac, `linux` = Linux or WSL2. Only a `darwin` host runs iOS simulators; the others run Android emulators. null = not reported yet */
+                        os: string | null;
+                        /** @description `true` = the relay refuses the caller's new claims on this runner: the organization has more self-hosted runners than it may without a Pro or Team plan, and this is not one of those added first. Otherwise absent */
+                        overLimit?: boolean;
                         /** @description Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh */
                         policy: {
                             /** @description One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued */
@@ -2674,7 +2717,7 @@ export interface operations {
                              */
                             requestedAt: string | null;
                             /**
-                             * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet
+                             * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the machine, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the machine once; `unknown` = no report yet
                              * @enum {string}
                              */
                             state: "current" | "waiting" | "installing" | "failed" | "unsupported" | "off_on_host" | "update_required" | "unknown";
@@ -2833,6 +2876,21 @@ export interface operations {
                     };
                 };
             };
+            /** @description Response for status 402 */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billingUrl?: string;
+                        code?: string;
+                        error: string;
+                        /** @constant */
+                        success: false;
+                    };
+                };
+            };
             /** @description Response for status 409 */
             409: {
                 headers: {
@@ -2932,6 +2990,29 @@ export interface operations {
                                 maxUnits: number | null;
                                 memMb: number;
                             };
+                            /** @description Simulators and emulators running on the host, held ones first; at most 64. Left out by a warden too old to list them */
+                            devices?: {
+                                /** @description The kind of session holding it; null = no warden session does */
+                                held: {
+                                    /**
+                                     * @description `member` = through warden; `ssh` = someone's own ssh; `agent`, `user` (a terminal) and `ci` = on the machine itself
+                                     * @enum {string}
+                                     */
+                                    by: "member" | "ssh" | "agent" | "user" | "ci";
+                                    /** @description Epoch ms, by the host's clock */
+                                    since: number;
+                                    /** @description The member's user id. Only an owner or admin is given it; left out for every other kind of session */
+                                    user?: string;
+                                } | null;
+                                /** @description The hardware it simulates, such as `iphone-17-pro`; null = not a standard model */
+                                model: string | null;
+                                /** @description The iOS version (`26.5`) or Android API level (`35`); null = unknown */
+                                os: string | null;
+                                /** @enum {string} */
+                                platform: "ios" | "android";
+                                /** @enum {string} */
+                                state: "booted" | "booting";
+                            }[];
                             /** @description `WARDEN_CAPACITY=on` on the host: the budget gates claims */
                             enforced: boolean;
                             host: {
@@ -2979,6 +3060,19 @@ export interface operations {
                                 units: number;
                             };
                         };
+                        /** @description Present while the last claim failed, for 24 hours at most; a claim that works removes it */
+                        claimProblem?: {
+                            /**
+                             * Format: date-time
+                             * @description When a claim last failed this way, to about a minute
+                             */
+                            at: string;
+                            /**
+                             * @description Refused by warden: `plan_required` = without a Pro or Team plan the runner is on the relay or past the runner limit, `billing_suspended`, `no_credit`, `check_failed` = warden could not check the organization. Failed on the runner: `runtime_missing` = the iOS runtime or Android system image is not installed, `health_failed` = the devices it started did not work, `start_failed` = anything else
+                             * @enum {string}
+                             */
+                            reason: "plan_required" | "billing_suspended" | "no_credit" | "check_failed" | "runtime_missing" | "health_failed" | "start_failed";
+                        };
                         /**
                          * @description Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`
                          * @enum {string}
@@ -2992,12 +3086,14 @@ export interface operations {
                         /** @description Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host */
                         expiresAt?: number;
                         id: string;
+                        /** @description Warden Macs only: seconds without a lease before the Mac stops. Time it runs unused before that is billed like any other */
+                        idleTimeoutS?: number;
                         /**
                          * Format: date-time
                          * @description ISO 8601 timestamp
                          */
                         lastSeenAt: string | null;
-                        /** @description Warden Macs only */
+                        /** @description Warden Macs only; absent until one has been started */
                         managed?: {
                             /** @description Epoch ms its session ends */
                             deadlineAt?: number;
@@ -3028,6 +3124,10 @@ export interface operations {
                          * @enum {string}
                          */
                         network: "any" | "tailnet";
+                        /** @description The host's operating system as Node names it: `darwin` = a Mac, `linux` = Linux or WSL2. Only a `darwin` host runs iOS simulators; the others run Android emulators. null = not reported yet */
+                        os: string | null;
+                        /** @description `true` = the relay refuses the caller's new claims on this runner: the organization has more self-hosted runners than it may without a Pro or Team plan, and this is not one of those added first. Otherwise absent */
+                        overLimit?: boolean;
                         /** @description Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh */
                         policy: {
                             /** @description One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued */
@@ -3065,7 +3165,7 @@ export interface operations {
                              */
                             requestedAt: string | null;
                             /**
-                             * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet
+                             * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the machine, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the machine once; `unknown` = no report yet
                              * @enum {string}
                              */
                             state: "current" | "waiting" | "installing" | "failed" | "unsupported" | "off_on_host" | "update_required" | "unknown";
@@ -3559,6 +3659,29 @@ export interface operations {
                                     maxUnits: number | null;
                                     memMb: number;
                                 };
+                                /** @description Simulators and emulators running on the host, held ones first; at most 64. Left out by a warden too old to list them */
+                                devices?: {
+                                    /** @description The kind of session holding it; null = no warden session does */
+                                    held: {
+                                        /**
+                                         * @description `member` = through warden; `ssh` = someone's own ssh; `agent`, `user` (a terminal) and `ci` = on the machine itself
+                                         * @enum {string}
+                                         */
+                                        by: "member" | "ssh" | "agent" | "user" | "ci";
+                                        /** @description Epoch ms, by the host's clock */
+                                        since: number;
+                                        /** @description The member's user id. Only an owner or admin is given it; left out for every other kind of session */
+                                        user?: string;
+                                    } | null;
+                                    /** @description The hardware it simulates, such as `iphone-17-pro`; null = not a standard model */
+                                    model: string | null;
+                                    /** @description The iOS version (`26.5`) or Android API level (`35`); null = unknown */
+                                    os: string | null;
+                                    /** @enum {string} */
+                                    platform: "ios" | "android";
+                                    /** @enum {string} */
+                                    state: "booted" | "booting";
+                                }[];
                                 /** @description `WARDEN_CAPACITY=on` on the host: the budget gates claims */
                                 enforced: boolean;
                                 host: {
@@ -3606,6 +3729,19 @@ export interface operations {
                                     units: number;
                                 };
                             };
+                            /** @description Present while the last claim failed, for 24 hours at most; a claim that works removes it */
+                            claimProblem?: {
+                                /**
+                                 * Format: date-time
+                                 * @description When a claim last failed this way, to about a minute
+                                 */
+                                at: string;
+                                /**
+                                 * @description Refused by warden: `plan_required` = without a Pro or Team plan the runner is on the relay or past the runner limit, `billing_suspended`, `no_credit`, `check_failed` = warden could not check the organization. Failed on the runner: `runtime_missing` = the iOS runtime or Android system image is not installed, `health_failed` = the devices it started did not work, `start_failed` = anything else
+                                 * @enum {string}
+                                 */
+                                reason: "plan_required" | "billing_suspended" | "no_credit" | "check_failed" | "runtime_missing" | "health_failed" | "start_failed";
+                            };
                             /**
                              * @description Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`
                              * @enum {string}
@@ -3619,12 +3755,14 @@ export interface operations {
                             /** @description Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host */
                             expiresAt?: number;
                             id: string;
+                            /** @description Warden Macs only: seconds without a lease before the Mac stops. Time it runs unused before that is billed like any other */
+                            idleTimeoutS?: number;
                             /**
                              * Format: date-time
                              * @description ISO 8601 timestamp
                              */
                             lastSeenAt: string | null;
-                            /** @description Warden Macs only */
+                            /** @description Warden Macs only; absent until one has been started */
                             managed?: {
                                 /** @description Epoch ms its session ends */
                                 deadlineAt?: number;
@@ -3655,6 +3793,10 @@ export interface operations {
                              * @enum {string}
                              */
                             network: "any" | "tailnet";
+                            /** @description The host's operating system as Node names it: `darwin` = a Mac, `linux` = Linux or WSL2. Only a `darwin` host runs iOS simulators; the others run Android emulators. null = not reported yet */
+                            os: string | null;
+                            /** @description `true` = the relay refuses the caller's new claims on this runner: the organization has more self-hosted runners than it may without a Pro or Team plan, and this is not one of those added first. Otherwise absent */
+                            overLimit?: boolean;
                             /** @description Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh */
                             policy: {
                                 /** @description One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued */
@@ -3692,7 +3834,7 @@ export interface operations {
                                  */
                                 requestedAt: string | null;
                                 /**
-                                 * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet
+                                 * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the machine, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the machine once; `unknown` = no report yet
                                  * @enum {string}
                                  */
                                 state: "current" | "waiting" | "installing" | "failed" | "unsupported" | "off_on_host" | "update_required" | "unknown";
@@ -3737,6 +3879,29 @@ export interface operations {
                                     maxUnits: number | null;
                                     memMb: number;
                                 };
+                                /** @description Simulators and emulators running on the host, held ones first; at most 64. Left out by a warden too old to list them */
+                                devices?: {
+                                    /** @description The kind of session holding it; null = no warden session does */
+                                    held: {
+                                        /**
+                                         * @description `member` = through warden; `ssh` = someone's own ssh; `agent`, `user` (a terminal) and `ci` = on the machine itself
+                                         * @enum {string}
+                                         */
+                                        by: "member" | "ssh" | "agent" | "user" | "ci";
+                                        /** @description Epoch ms, by the host's clock */
+                                        since: number;
+                                        /** @description The member's user id. Only an owner or admin is given it; left out for every other kind of session */
+                                        user?: string;
+                                    } | null;
+                                    /** @description The hardware it simulates, such as `iphone-17-pro`; null = not a standard model */
+                                    model: string | null;
+                                    /** @description The iOS version (`26.5`) or Android API level (`35`); null = unknown */
+                                    os: string | null;
+                                    /** @enum {string} */
+                                    platform: "ios" | "android";
+                                    /** @enum {string} */
+                                    state: "booted" | "booting";
+                                }[];
                                 /** @description `WARDEN_CAPACITY=on` on the host: the budget gates claims */
                                 enforced: boolean;
                                 host: {
@@ -3784,6 +3949,19 @@ export interface operations {
                                     units: number;
                                 };
                             };
+                            /** @description Present while the last claim failed, for 24 hours at most; a claim that works removes it */
+                            claimProblem?: {
+                                /**
+                                 * Format: date-time
+                                 * @description When a claim last failed this way, to about a minute
+                                 */
+                                at: string;
+                                /**
+                                 * @description Refused by warden: `plan_required` = without a Pro or Team plan the runner is on the relay or past the runner limit, `billing_suspended`, `no_credit`, `check_failed` = warden could not check the organization. Failed on the runner: `runtime_missing` = the iOS runtime or Android system image is not installed, `health_failed` = the devices it started did not work, `start_failed` = anything else
+                                 * @enum {string}
+                                 */
+                                reason: "plan_required" | "billing_suspended" | "no_credit" | "check_failed" | "runtime_missing" | "health_failed" | "start_failed";
+                            };
                             /**
                              * @description Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`
                              * @enum {string}
@@ -3797,12 +3975,14 @@ export interface operations {
                             /** @description Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host */
                             expiresAt?: number;
                             id: string;
+                            /** @description Warden Macs only: seconds without a lease before the Mac stops. Time it runs unused before that is billed like any other */
+                            idleTimeoutS?: number;
                             /**
                              * Format: date-time
                              * @description ISO 8601 timestamp
                              */
                             lastSeenAt: string | null;
-                            /** @description Warden Macs only */
+                            /** @description Warden Macs only; absent until one has been started */
                             managed?: {
                                 /** @description Epoch ms its session ends */
                                 deadlineAt?: number;
@@ -3833,6 +4013,10 @@ export interface operations {
                              * @enum {string}
                              */
                             network: "any" | "tailnet";
+                            /** @description The host's operating system as Node names it: `darwin` = a Mac, `linux` = Linux or WSL2. Only a `darwin` host runs iOS simulators; the others run Android emulators. null = not reported yet */
+                            os: string | null;
+                            /** @description `true` = the relay refuses the caller's new claims on this runner: the organization has more self-hosted runners than it may without a Pro or Team plan, and this is not one of those added first. Otherwise absent */
+                            overLimit?: boolean;
                             /** @description Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh */
                             policy: {
                                 /** @description One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued */
@@ -3870,7 +4054,7 @@ export interface operations {
                                  */
                                 requestedAt: string | null;
                                 /**
-                                 * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet
+                                 * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the machine, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the machine once; `unknown` = no report yet
                                  * @enum {string}
                                  */
                                 state: "current" | "waiting" | "installing" | "failed" | "unsupported" | "off_on_host" | "update_required" | "unknown";
@@ -3992,6 +4176,29 @@ export interface operations {
                                     maxUnits: number | null;
                                     memMb: number;
                                 };
+                                /** @description Simulators and emulators running on the host, held ones first; at most 64. Left out by a warden too old to list them */
+                                devices?: {
+                                    /** @description The kind of session holding it; null = no warden session does */
+                                    held: {
+                                        /**
+                                         * @description `member` = through warden; `ssh` = someone's own ssh; `agent`, `user` (a terminal) and `ci` = on the machine itself
+                                         * @enum {string}
+                                         */
+                                        by: "member" | "ssh" | "agent" | "user" | "ci";
+                                        /** @description Epoch ms, by the host's clock */
+                                        since: number;
+                                        /** @description The member's user id. Only an owner or admin is given it; left out for every other kind of session */
+                                        user?: string;
+                                    } | null;
+                                    /** @description The hardware it simulates, such as `iphone-17-pro`; null = not a standard model */
+                                    model: string | null;
+                                    /** @description The iOS version (`26.5`) or Android API level (`35`); null = unknown */
+                                    os: string | null;
+                                    /** @enum {string} */
+                                    platform: "ios" | "android";
+                                    /** @enum {string} */
+                                    state: "booted" | "booting";
+                                }[];
                                 /** @description `WARDEN_CAPACITY=on` on the host: the budget gates claims */
                                 enforced: boolean;
                                 host: {
@@ -4039,6 +4246,19 @@ export interface operations {
                                     units: number;
                                 };
                             };
+                            /** @description Present while the last claim failed, for 24 hours at most; a claim that works removes it */
+                            claimProblem?: {
+                                /**
+                                 * Format: date-time
+                                 * @description When a claim last failed this way, to about a minute
+                                 */
+                                at: string;
+                                /**
+                                 * @description Refused by warden: `plan_required` = without a Pro or Team plan the runner is on the relay or past the runner limit, `billing_suspended`, `no_credit`, `check_failed` = warden could not check the organization. Failed on the runner: `runtime_missing` = the iOS runtime or Android system image is not installed, `health_failed` = the devices it started did not work, `start_failed` = anything else
+                                 * @enum {string}
+                                 */
+                                reason: "plan_required" | "billing_suspended" | "no_credit" | "check_failed" | "runtime_missing" | "health_failed" | "start_failed";
+                            };
                             /**
                              * @description Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`
                              * @enum {string}
@@ -4052,12 +4272,14 @@ export interface operations {
                             /** @description Epoch ms a draining Warden Mac stops at the latest, leases or not. Never set for a self-hosted host */
                             expiresAt?: number;
                             id: string;
+                            /** @description Warden Macs only: seconds without a lease before the Mac stops. Time it runs unused before that is billed like any other */
+                            idleTimeoutS?: number;
                             /**
                              * Format: date-time
                              * @description ISO 8601 timestamp
                              */
                             lastSeenAt: string | null;
-                            /** @description Warden Macs only */
+                            /** @description Warden Macs only; absent until one has been started */
                             managed?: {
                                 /** @description Epoch ms its session ends */
                                 deadlineAt?: number;
@@ -4088,6 +4310,10 @@ export interface operations {
                              * @enum {string}
                              */
                             network: "any" | "tailnet";
+                            /** @description The host's operating system as Node names it: `darwin` = a Mac, `linux` = Linux or WSL2. Only a `darwin` host runs iOS simulators; the others run Android emulators. null = not reported yet */
+                            os: string | null;
+                            /** @description `true` = the relay refuses the caller's new claims on this runner: the organization has more self-hosted runners than it may without a Pro or Team plan, and this is not one of those added first. Otherwise absent */
+                            overLimit?: boolean;
                             /** @description Limits on members' claims; null = no limit. While any is set, a member's `warden golden ensure` on the host is refused. They never limit someone working at the host itself or over their own ssh */
                             policy: {
                                 /** @description One person at a time, by user and not by machine. While someone else is using the host, a member's claim is refused at once, not queued */
@@ -4125,7 +4351,7 @@ export interface operations {
                                  */
                                 requestedAt: string | null;
                                 /**
-                                 * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet
+                                 * @description As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the machine, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the machine once; `unknown` = no report yet
                                  * @enum {string}
                                  */
                                 state: "current" | "waiting" | "installing" | "failed" | "unsupported" | "off_on_host" | "update_required" | "unknown";

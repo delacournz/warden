@@ -1325,6 +1325,10 @@
 											"minimum": 0,
 											"type": "number"
 										},
+										"macStorageRatePerGbMonthUsd": {
+											"minimum": 0,
+											"type": "number"
+										},
 										"plan": {
 											"enum": [
 												"free",
@@ -1570,7 +1574,7 @@
 															"refund",
 															"dispute",
 															"adjust",
-															"revyl_direct",
+															"hosted_usage",
 															"subscription_grant",
 															"topup_bonus"
 														],
@@ -4295,6 +4299,91 @@
 														],
 														"type": "object"
 													},
+													"devices": {
+														"description": "Simulators and emulators running on the host, held ones first; at most 64. Left out by a warden too old to list them",
+														"items": {
+															"additionalProperties": false,
+															"properties": {
+																"held": {
+																	"additionalProperties": false,
+																	"description": "The kind of session holding it; null = no warden session does",
+																	"properties": {
+																		"by": {
+																			"description": "`member` = through warden; `ssh` = someone's own ssh; `agent`, `user` (a terminal) and `ci` = on the machine itself",
+																			"enum": [
+																				"member",
+																				"ssh",
+																				"agent",
+																				"user",
+																				"ci"
+																			],
+																			"type": "string"
+																		},
+																		"since": {
+																			"description": "Epoch ms, by the host's clock",
+																			"maximum": 9007199254740991,
+																			"minimum": 0,
+																			"type": "integer"
+																		},
+																		"user": {
+																			"description": "The member's user id. Only an owner or admin is given it; left out for every other kind of session",
+																			"pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+																			"type": "string"
+																		}
+																	},
+																	"required": [
+																		"by",
+																		"since"
+																	],
+																	"type": [
+																		"object",
+																		"null"
+																	]
+																},
+																"model": {
+																	"description": "The hardware it simulates, such as `iphone-17-pro`; null = not a standard model",
+																	"maxLength": 40,
+																	"pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"os": {
+																	"description": "The iOS version (`26.5`) or Android API level (`35`); null = unknown",
+																	"pattern": "^\\d{1,3}(?:\\.\\d{1,3}){0,2}$",
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"platform": {
+																	"enum": [
+																		"ios",
+																		"android"
+																	],
+																	"type": "string"
+																},
+																"state": {
+																	"enum": [
+																		"booted",
+																		"booting"
+																	],
+																	"type": "string"
+																}
+															},
+															"required": [
+																"platform",
+																"model",
+																"os",
+																"state",
+																"held"
+															],
+															"type": "object"
+														},
+														"maxItems": 64,
+														"type": "array"
+													},
 													"enforced": {
 														"description": "`WARDEN_CAPACITY=on` on the host: the budget gates claims",
 														"type": "boolean"
@@ -4495,6 +4584,36 @@
 												],
 												"type": "object"
 											},
+											"claimProblem": {
+												"additionalProperties": false,
+												"description": "Present while the last claim failed, for 24 hours at most; a claim that works removes it",
+												"properties": {
+													"at": {
+														"description": "When a claim last failed this way, to about a minute",
+														"format": "date-time",
+														"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+														"type": "string"
+													},
+													"reason": {
+														"description": "Refused by warden: `plan_required` = without a Pro or Team plan the runner is on the relay or past the runner limit, `billing_suspended`, `no_credit`, `check_failed` = warden could not check the organization. Failed on the runner: `runtime_missing` = the iOS runtime or Android system image is not installed, `health_failed` = the devices it started did not work, `start_failed` = anything else",
+														"enum": [
+															"plan_required",
+															"billing_suspended",
+															"no_credit",
+															"check_failed",
+															"runtime_missing",
+															"health_failed",
+															"start_failed"
+														],
+														"type": "string"
+													}
+												},
+												"required": [
+													"reason",
+													"at"
+												],
+												"type": "object"
+											},
 											"direct": {
 												"description": "Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`",
 												"enum": [
@@ -4521,6 +4640,12 @@
 												"minLength": 1,
 												"type": "string"
 											},
+											"idleTimeoutS": {
+												"description": "Warden Macs only: seconds without a lease before the Mac stops. Time it runs unused before that is billed like any other",
+												"maximum": 3600,
+												"minimum": 60,
+												"type": "integer"
+											},
 											"lastSeenAt": {
 												"description": "ISO 8601 timestamp",
 												"format": "date-time",
@@ -4532,7 +4657,7 @@
 											},
 											"managed": {
 												"additionalProperties": false,
-												"description": "Warden Macs only",
+												"description": "Warden Macs only; absent until one has been started",
 												"properties": {
 													"deadlineAt": {
 														"description": "Epoch ms its session ends",
@@ -4612,6 +4737,17 @@
 													"tailnet"
 												],
 												"type": "string"
+											},
+											"os": {
+												"description": "The host's operating system as Node names it: `darwin` = a Mac, `linux` = Linux or WSL2. Only a `darwin` host runs iOS simulators; the others run Android emulators. null = not reported yet",
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"overLimit": {
+												"description": "`true` = the relay refuses the caller's new claims on this runner: the organization has more self-hosted runners than it may without a Pro or Team plan, and this is not one of those added first. Otherwise absent",
+												"type": "boolean"
 											},
 											"policy": {
 												"additionalProperties": false,
@@ -4720,7 +4856,7 @@
 														]
 													},
 													"state": {
-														"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet",
+														"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the machine, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the machine once; `unknown` = no report yet",
 														"enum": [
 															"current",
 															"waiting",
@@ -4793,6 +4929,7 @@
 											"status",
 											"policy",
 											"version",
+											"os",
 											"lastSeenAt",
 											"relayUrl",
 											"network",
@@ -4914,7 +5051,7 @@
 		},
 		"/v1/hosts/enroll": {
 			"post": {
-				"description": "Called by `warden host enroll` on the runner. No session: the `wre_` code in the body authorises it once. Answers the host's `whc_` credential (returned only here, stored hashed), its organization and the `relayUrl` the host connects its uplink to (the relay is a separate service, not this API). An unknown, used or expired code is 401 `ENROLLMENT_INVALID`; 409 `HOST_NAME_TAKEN` / `HOST_LIMIT` leave the code unspent. 503 `RELAY_NOT_CONFIGURED` when this server has no relay (`WARDEN_RELAY_URL` unset). 429 `rate_limited` past 10 per minute per client address.",
+				"description": "Called by `warden host enroll` on the runner. No session: the `wre_` code in the body authorises it once. Answers the host's `whc_` credential (returned only here, stored hashed), its organization and the `relayUrl` the host connects its uplink to (the relay is a separate service, not this API). An unknown, used or expired code is 401 `ENROLLMENT_INVALID`; 402 and 409 `HOST_NAME_TAKEN` / `HOST_LIMIT` leave the code unspent. 402 `PLAN_REQUIRED` (with `billingUrl`) for a code that uses the relay: warden's relay needs a Pro or Team plan (or warden has turned it on for the organization or for you); a Tailscale only runner needs none. `HOST_LIMIT` carries `billingUrl` when a plan would raise the limit. 503 `RELAY_NOT_CONFIGURED` when this server has no relay (`WARDEN_RELAY_URL` unset). 429 `rate_limited` past 10 per minute per client address.",
 				"operationId": "enrollHost",
 				"requestBody": {
 					"content": {
@@ -5190,6 +5327,36 @@
 						},
 						"description": "Response for status 401"
 					},
+					"402": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"billingUrl": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										},
+										"success": {
+											"const": false,
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success",
+										"error"
+									],
+									"title": "ErrorResponse",
+									"type": "object"
+								}
+							}
+						},
+						"description": "Response for status 402"
+					},
 					"409": {
 						"content": {
 							"application/json": {
@@ -5424,6 +5591,91 @@
 													],
 													"type": "object"
 												},
+												"devices": {
+													"description": "Simulators and emulators running on the host, held ones first; at most 64. Left out by a warden too old to list them",
+													"items": {
+														"additionalProperties": false,
+														"properties": {
+															"held": {
+																"additionalProperties": false,
+																"description": "The kind of session holding it; null = no warden session does",
+																"properties": {
+																	"by": {
+																		"description": "`member` = through warden; `ssh` = someone's own ssh; `agent`, `user` (a terminal) and `ci` = on the machine itself",
+																		"enum": [
+																			"member",
+																			"ssh",
+																			"agent",
+																			"user",
+																			"ci"
+																		],
+																		"type": "string"
+																	},
+																	"since": {
+																		"description": "Epoch ms, by the host's clock",
+																		"maximum": 9007199254740991,
+																		"minimum": 0,
+																		"type": "integer"
+																	},
+																	"user": {
+																		"description": "The member's user id. Only an owner or admin is given it; left out for every other kind of session",
+																		"pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+																		"type": "string"
+																	}
+																},
+																"required": [
+																	"by",
+																	"since"
+																],
+																"type": [
+																	"object",
+																	"null"
+																]
+															},
+															"model": {
+																"description": "The hardware it simulates, such as `iphone-17-pro`; null = not a standard model",
+																"maxLength": 40,
+																"pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+																"type": [
+																	"string",
+																	"null"
+																]
+															},
+															"os": {
+																"description": "The iOS version (`26.5`) or Android API level (`35`); null = unknown",
+																"pattern": "^\\d{1,3}(?:\\.\\d{1,3}){0,2}$",
+																"type": [
+																	"string",
+																	"null"
+																]
+															},
+															"platform": {
+																"enum": [
+																	"ios",
+																	"android"
+																],
+																"type": "string"
+															},
+															"state": {
+																"enum": [
+																	"booted",
+																	"booting"
+																],
+																"type": "string"
+															}
+														},
+														"required": [
+															"platform",
+															"model",
+															"os",
+															"state",
+															"held"
+														],
+														"type": "object"
+													},
+													"maxItems": 64,
+													"type": "array"
+												},
 												"enforced": {
 													"description": "`WARDEN_CAPACITY=on` on the host: the budget gates claims",
 													"type": "boolean"
@@ -5624,6 +5876,36 @@
 											],
 											"type": "object"
 										},
+										"claimProblem": {
+											"additionalProperties": false,
+											"description": "Present while the last claim failed, for 24 hours at most; a claim that works removes it",
+											"properties": {
+												"at": {
+													"description": "When a claim last failed this way, to about a minute",
+													"format": "date-time",
+													"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+													"type": "string"
+												},
+												"reason": {
+													"description": "Refused by warden: `plan_required` = without a Pro or Team plan the runner is on the relay or past the runner limit, `billing_suspended`, `no_credit`, `check_failed` = warden could not check the organization. Failed on the runner: `runtime_missing` = the iOS runtime or Android system image is not installed, `health_failed` = the devices it started did not work, `start_failed` = anything else",
+													"enum": [
+														"plan_required",
+														"billing_suspended",
+														"no_credit",
+														"check_failed",
+														"runtime_missing",
+														"health_failed",
+														"start_failed"
+													],
+													"type": "string"
+												}
+											},
+											"required": [
+												"reason",
+												"at"
+											],
+											"type": "object"
+										},
 										"direct": {
 											"description": "Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`",
 											"enum": [
@@ -5650,6 +5932,12 @@
 											"minLength": 1,
 											"type": "string"
 										},
+										"idleTimeoutS": {
+											"description": "Warden Macs only: seconds without a lease before the Mac stops. Time it runs unused before that is billed like any other",
+											"maximum": 3600,
+											"minimum": 60,
+											"type": "integer"
+										},
 										"lastSeenAt": {
 											"description": "ISO 8601 timestamp",
 											"format": "date-time",
@@ -5661,7 +5949,7 @@
 										},
 										"managed": {
 											"additionalProperties": false,
-											"description": "Warden Macs only",
+											"description": "Warden Macs only; absent until one has been started",
 											"properties": {
 												"deadlineAt": {
 													"description": "Epoch ms its session ends",
@@ -5741,6 +6029,17 @@
 												"tailnet"
 											],
 											"type": "string"
+										},
+										"os": {
+											"description": "The host's operating system as Node names it: `darwin` = a Mac, `linux` = Linux or WSL2. Only a `darwin` host runs iOS simulators; the others run Android emulators. null = not reported yet",
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"overLimit": {
+											"description": "`true` = the relay refuses the caller's new claims on this runner: the organization has more self-hosted runners than it may without a Pro or Team plan, and this is not one of those added first. Otherwise absent",
+											"type": "boolean"
 										},
 										"policy": {
 											"additionalProperties": false,
@@ -5849,7 +6148,7 @@
 													]
 												},
 												"state": {
-													"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet",
+													"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the machine, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the machine once; `unknown` = no report yet",
 													"enum": [
 														"current",
 														"waiting",
@@ -5922,6 +6221,7 @@
 										"status",
 										"policy",
 										"version",
+										"os",
 										"lastSeenAt",
 										"relayUrl",
 										"network",
@@ -6928,7 +7228,7 @@
 		},
 		"/v1/runners/acquire": {
 			"post": {
-				"description": "Answers a host to claim on: 200 when a Warden Mac is online with room (it is kept running for the claim), 202 while one is starting; poll `GET /v1/hosts/:id` until `status` is `online`, and stop polling when `managed.state` is `draining`, `stopping`, `stopped` or `failed`, or the host answers 404 (removed). `managed.failure` says why a start was given up; a Mac stopped on purpose, by an admin for one, has none, so never wait on it alone. Members share a starting Mac; another starts only when every running one is full or draining and the plan allows it. 402 `CREDITS_EXHAUSTED` (with `billingUrl`) without 10 minutes of credit for each running Mac and one more, or, for an organization on its own workspace (charged nothing by warden), without any credit balance. Every plan alike, and granted or trial credit counts. Send `X-Warden-Machine` (the CLI's machine hash) to unlock the free trial first, as on `POST /v1/devices`; not on the organization's own workspace, where the trial stays held. 403 `BILLING_SUSPENDED`. 409 `REMOTE_NOT_READY` until the organization is set up, and while its Macs stop for a change of workspace; `POOL_DISABLED` when it turned Warden Macs off. 429 `POOL_AT_MAX` when all are full and no more may start: its body names a `host` to queue on, or it has `Retry-After`. 503 `MACS_UNAVAILABLE` when none can start right now. 503 `RELAY_NOT_CONFIGURED` when this server has no relay. 429 `rate_limited` past the per-user budget.",
+				"description": "Answers a host to claim on: 200 when a Warden Mac is online with room (it is kept running for the claim), 202 while one is starting; poll `GET /v1/hosts/:id` until `status` is `online`, and stop polling when `managed.state` is `draining`, `stopping`, `stopped` or `failed`, or the host answers 404 (removed). `managed.failure` says why a start was given up; a Mac stopped on purpose, by an admin for one, has none, so never wait on it alone. Members share a starting Mac; another of those added starts only when every running one is full or draining and the plan allows it. 402 `CREDITS_EXHAUSTED` (with `billingUrl`) without 10 minutes of credit for each running Mac and one more, or, for an organization on its own workspace (charged nothing by warden), without any credit balance. Every plan alike, and granted or trial credit counts. Send `X-Warden-Machine` (the CLI's machine hash) to unlock the free trial first, as on `POST /v1/devices`; not on the organization's own workspace, where the trial stays held. 403 `BILLING_SUSPENDED`. 409 `REMOTE_NOT_READY` until the organization is set up, and while its Macs stop for a change of workspace; `POOL_DISABLED` when Warden Macs are turned off for it or for the caller, or it has none the caller may use: an owner or admin adds each with `POST /v1/runners`. 429 `POOL_AT_MAX` when all are full or stopping and no more may start: its body names a `host` to queue on, or it has `Retry-After`. 503 `MACS_UNAVAILABLE` when none can start right now, or none starts on this server. 503 `RELAY_NOT_CONFIGURED` when this server has no relay. 429 `rate_limited` past the per-user budget.",
 				"operationId": "acquireRunner",
 				"parameters": [
 					{
@@ -7092,6 +7392,91 @@
 															],
 															"type": "object"
 														},
+														"devices": {
+															"description": "Simulators and emulators running on the host, held ones first; at most 64. Left out by a warden too old to list them",
+															"items": {
+																"additionalProperties": false,
+																"properties": {
+																	"held": {
+																		"additionalProperties": false,
+																		"description": "The kind of session holding it; null = no warden session does",
+																		"properties": {
+																			"by": {
+																				"description": "`member` = through warden; `ssh` = someone's own ssh; `agent`, `user` (a terminal) and `ci` = on the machine itself",
+																				"enum": [
+																					"member",
+																					"ssh",
+																					"agent",
+																					"user",
+																					"ci"
+																				],
+																				"type": "string"
+																			},
+																			"since": {
+																				"description": "Epoch ms, by the host's clock",
+																				"maximum": 9007199254740991,
+																				"minimum": 0,
+																				"type": "integer"
+																			},
+																			"user": {
+																				"description": "The member's user id. Only an owner or admin is given it; left out for every other kind of session",
+																				"pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+																				"type": "string"
+																			}
+																		},
+																		"required": [
+																			"by",
+																			"since"
+																		],
+																		"type": [
+																			"object",
+																			"null"
+																		]
+																	},
+																	"model": {
+																		"description": "The hardware it simulates, such as `iphone-17-pro`; null = not a standard model",
+																		"maxLength": 40,
+																		"pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+																		"type": [
+																			"string",
+																			"null"
+																		]
+																	},
+																	"os": {
+																		"description": "The iOS version (`26.5`) or Android API level (`35`); null = unknown",
+																		"pattern": "^\\d{1,3}(?:\\.\\d{1,3}){0,2}$",
+																		"type": [
+																			"string",
+																			"null"
+																		]
+																	},
+																	"platform": {
+																		"enum": [
+																			"ios",
+																			"android"
+																		],
+																		"type": "string"
+																	},
+																	"state": {
+																		"enum": [
+																			"booted",
+																			"booting"
+																		],
+																		"type": "string"
+																	}
+																},
+																"required": [
+																	"platform",
+																	"model",
+																	"os",
+																	"state",
+																	"held"
+																],
+																"type": "object"
+															},
+															"maxItems": 64,
+															"type": "array"
+														},
 														"enforced": {
 															"description": "`WARDEN_CAPACITY=on` on the host: the budget gates claims",
 															"type": "boolean"
@@ -7292,6 +7677,36 @@
 													],
 													"type": "object"
 												},
+												"claimProblem": {
+													"additionalProperties": false,
+													"description": "Present while the last claim failed, for 24 hours at most; a claim that works removes it",
+													"properties": {
+														"at": {
+															"description": "When a claim last failed this way, to about a minute",
+															"format": "date-time",
+															"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+															"type": "string"
+														},
+														"reason": {
+															"description": "Refused by warden: `plan_required` = without a Pro or Team plan the runner is on the relay or past the runner limit, `billing_suspended`, `no_credit`, `check_failed` = warden could not check the organization. Failed on the runner: `runtime_missing` = the iOS runtime or Android system image is not installed, `health_failed` = the devices it started did not work, `start_failed` = anything else",
+															"enum": [
+																"plan_required",
+																"billing_suspended",
+																"no_credit",
+																"check_failed",
+																"runtime_missing",
+																"health_failed",
+																"start_failed"
+															],
+															"type": "string"
+														}
+													},
+													"required": [
+														"reason",
+														"at"
+													],
+													"type": "object"
+												},
 												"direct": {
 													"description": "Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`",
 													"enum": [
@@ -7318,6 +7733,12 @@
 													"minLength": 1,
 													"type": "string"
 												},
+												"idleTimeoutS": {
+													"description": "Warden Macs only: seconds without a lease before the Mac stops. Time it runs unused before that is billed like any other",
+													"maximum": 3600,
+													"minimum": 60,
+													"type": "integer"
+												},
 												"lastSeenAt": {
 													"description": "ISO 8601 timestamp",
 													"format": "date-time",
@@ -7329,7 +7750,7 @@
 												},
 												"managed": {
 													"additionalProperties": false,
-													"description": "Warden Macs only",
+													"description": "Warden Macs only; absent until one has been started",
 													"properties": {
 														"deadlineAt": {
 															"description": "Epoch ms its session ends",
@@ -7409,6 +7830,17 @@
 														"tailnet"
 													],
 													"type": "string"
+												},
+												"os": {
+													"description": "The host's operating system as Node names it: `darwin` = a Mac, `linux` = Linux or WSL2. Only a `darwin` host runs iOS simulators; the others run Android emulators. null = not reported yet",
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"overLimit": {
+													"description": "`true` = the relay refuses the caller's new claims on this runner: the organization has more self-hosted runners than it may without a Pro or Team plan, and this is not one of those added first. Otherwise absent",
+													"type": "boolean"
 												},
 												"policy": {
 													"additionalProperties": false,
@@ -7517,7 +7949,7 @@
 															]
 														},
 														"state": {
-															"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet",
+															"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the machine, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the machine once; `unknown` = no report yet",
 															"enum": [
 																"current",
 																"waiting",
@@ -7554,6 +7986,7 @@
 												"status",
 												"policy",
 												"version",
+												"os",
 												"lastSeenAt",
 												"relayUrl",
 												"network",
@@ -7692,6 +8125,91 @@
 															],
 															"type": "object"
 														},
+														"devices": {
+															"description": "Simulators and emulators running on the host, held ones first; at most 64. Left out by a warden too old to list them",
+															"items": {
+																"additionalProperties": false,
+																"properties": {
+																	"held": {
+																		"additionalProperties": false,
+																		"description": "The kind of session holding it; null = no warden session does",
+																		"properties": {
+																			"by": {
+																				"description": "`member` = through warden; `ssh` = someone's own ssh; `agent`, `user` (a terminal) and `ci` = on the machine itself",
+																				"enum": [
+																					"member",
+																					"ssh",
+																					"agent",
+																					"user",
+																					"ci"
+																				],
+																				"type": "string"
+																			},
+																			"since": {
+																				"description": "Epoch ms, by the host's clock",
+																				"maximum": 9007199254740991,
+																				"minimum": 0,
+																				"type": "integer"
+																			},
+																			"user": {
+																				"description": "The member's user id. Only an owner or admin is given it; left out for every other kind of session",
+																				"pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+																				"type": "string"
+																			}
+																		},
+																		"required": [
+																			"by",
+																			"since"
+																		],
+																		"type": [
+																			"object",
+																			"null"
+																		]
+																	},
+																	"model": {
+																		"description": "The hardware it simulates, such as `iphone-17-pro`; null = not a standard model",
+																		"maxLength": 40,
+																		"pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+																		"type": [
+																			"string",
+																			"null"
+																		]
+																	},
+																	"os": {
+																		"description": "The iOS version (`26.5`) or Android API level (`35`); null = unknown",
+																		"pattern": "^\\d{1,3}(?:\\.\\d{1,3}){0,2}$",
+																		"type": [
+																			"string",
+																			"null"
+																		]
+																	},
+																	"platform": {
+																		"enum": [
+																			"ios",
+																			"android"
+																		],
+																		"type": "string"
+																	},
+																	"state": {
+																		"enum": [
+																			"booted",
+																			"booting"
+																		],
+																		"type": "string"
+																	}
+																},
+																"required": [
+																	"platform",
+																	"model",
+																	"os",
+																	"state",
+																	"held"
+																],
+																"type": "object"
+															},
+															"maxItems": 64,
+															"type": "array"
+														},
 														"enforced": {
 															"description": "`WARDEN_CAPACITY=on` on the host: the budget gates claims",
 															"type": "boolean"
@@ -7892,6 +8410,36 @@
 													],
 													"type": "object"
 												},
+												"claimProblem": {
+													"additionalProperties": false,
+													"description": "Present while the last claim failed, for 24 hours at most; a claim that works removes it",
+													"properties": {
+														"at": {
+															"description": "When a claim last failed this way, to about a minute",
+															"format": "date-time",
+															"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+															"type": "string"
+														},
+														"reason": {
+															"description": "Refused by warden: `plan_required` = without a Pro or Team plan the runner is on the relay or past the runner limit, `billing_suspended`, `no_credit`, `check_failed` = warden could not check the organization. Failed on the runner: `runtime_missing` = the iOS runtime or Android system image is not installed, `health_failed` = the devices it started did not work, `start_failed` = anything else",
+															"enum": [
+																"plan_required",
+																"billing_suspended",
+																"no_credit",
+																"check_failed",
+																"runtime_missing",
+																"health_failed",
+																"start_failed"
+															],
+															"type": "string"
+														}
+													},
+													"required": [
+														"reason",
+														"at"
+													],
+													"type": "object"
+												},
 												"direct": {
 													"description": "Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`",
 													"enum": [
@@ -7918,6 +8466,12 @@
 													"minLength": 1,
 													"type": "string"
 												},
+												"idleTimeoutS": {
+													"description": "Warden Macs only: seconds without a lease before the Mac stops. Time it runs unused before that is billed like any other",
+													"maximum": 3600,
+													"minimum": 60,
+													"type": "integer"
+												},
 												"lastSeenAt": {
 													"description": "ISO 8601 timestamp",
 													"format": "date-time",
@@ -7929,7 +8483,7 @@
 												},
 												"managed": {
 													"additionalProperties": false,
-													"description": "Warden Macs only",
+													"description": "Warden Macs only; absent until one has been started",
 													"properties": {
 														"deadlineAt": {
 															"description": "Epoch ms its session ends",
@@ -8009,6 +8563,17 @@
 														"tailnet"
 													],
 													"type": "string"
+												},
+												"os": {
+													"description": "The host's operating system as Node names it: `darwin` = a Mac, `linux` = Linux or WSL2. Only a `darwin` host runs iOS simulators; the others run Android emulators. null = not reported yet",
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"overLimit": {
+													"description": "`true` = the relay refuses the caller's new claims on this runner: the organization has more self-hosted runners than it may without a Pro or Team plan, and this is not one of those added first. Otherwise absent",
+													"type": "boolean"
 												},
 												"policy": {
 													"additionalProperties": false,
@@ -8117,7 +8682,7 @@
 															]
 														},
 														"state": {
-															"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet",
+															"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the machine, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the machine once; `unknown` = no report yet",
 															"enum": [
 																"current",
 																"waiting",
@@ -8154,6 +8719,7 @@
 												"status",
 												"policy",
 												"version",
+												"os",
 												"lastSeenAt",
 												"relayUrl",
 												"network",
@@ -8448,6 +9014,91 @@
 															],
 															"type": "object"
 														},
+														"devices": {
+															"description": "Simulators and emulators running on the host, held ones first; at most 64. Left out by a warden too old to list them",
+															"items": {
+																"additionalProperties": false,
+																"properties": {
+																	"held": {
+																		"additionalProperties": false,
+																		"description": "The kind of session holding it; null = no warden session does",
+																		"properties": {
+																			"by": {
+																				"description": "`member` = through warden; `ssh` = someone's own ssh; `agent`, `user` (a terminal) and `ci` = on the machine itself",
+																				"enum": [
+																					"member",
+																					"ssh",
+																					"agent",
+																					"user",
+																					"ci"
+																				],
+																				"type": "string"
+																			},
+																			"since": {
+																				"description": "Epoch ms, by the host's clock",
+																				"maximum": 9007199254740991,
+																				"minimum": 0,
+																				"type": "integer"
+																			},
+																			"user": {
+																				"description": "The member's user id. Only an owner or admin is given it; left out for every other kind of session",
+																				"pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+																				"type": "string"
+																			}
+																		},
+																		"required": [
+																			"by",
+																			"since"
+																		],
+																		"type": [
+																			"object",
+																			"null"
+																		]
+																	},
+																	"model": {
+																		"description": "The hardware it simulates, such as `iphone-17-pro`; null = not a standard model",
+																		"maxLength": 40,
+																		"pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+																		"type": [
+																			"string",
+																			"null"
+																		]
+																	},
+																	"os": {
+																		"description": "The iOS version (`26.5`) or Android API level (`35`); null = unknown",
+																		"pattern": "^\\d{1,3}(?:\\.\\d{1,3}){0,2}$",
+																		"type": [
+																			"string",
+																			"null"
+																		]
+																	},
+																	"platform": {
+																		"enum": [
+																			"ios",
+																			"android"
+																		],
+																		"type": "string"
+																	},
+																	"state": {
+																		"enum": [
+																			"booted",
+																			"booting"
+																		],
+																		"type": "string"
+																	}
+																},
+																"required": [
+																	"platform",
+																	"model",
+																	"os",
+																	"state",
+																	"held"
+																],
+																"type": "object"
+															},
+															"maxItems": 64,
+															"type": "array"
+														},
 														"enforced": {
 															"description": "`WARDEN_CAPACITY=on` on the host: the budget gates claims",
 															"type": "boolean"
@@ -8648,6 +9299,36 @@
 													],
 													"type": "object"
 												},
+												"claimProblem": {
+													"additionalProperties": false,
+													"description": "Present while the last claim failed, for 24 hours at most; a claim that works removes it",
+													"properties": {
+														"at": {
+															"description": "When a claim last failed this way, to about a minute",
+															"format": "date-time",
+															"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+															"type": "string"
+														},
+														"reason": {
+															"description": "Refused by warden: `plan_required` = without a Pro or Team plan the runner is on the relay or past the runner limit, `billing_suspended`, `no_credit`, `check_failed` = warden could not check the organization. Failed on the runner: `runtime_missing` = the iOS runtime or Android system image is not installed, `health_failed` = the devices it started did not work, `start_failed` = anything else",
+															"enum": [
+																"plan_required",
+																"billing_suspended",
+																"no_credit",
+																"check_failed",
+																"runtime_missing",
+																"health_failed",
+																"start_failed"
+															],
+															"type": "string"
+														}
+													},
+													"required": [
+														"reason",
+														"at"
+													],
+													"type": "object"
+												},
 												"direct": {
 													"description": "Whether the runner could be dialled straight over Tailscale, as it last reported: `update_required` = its warden cannot do that (or it never connected), `no_address` = it has no Tailscale address. Only a `ready` runner can be changed to `network: tailnet`; one enrolled that way may be any of the three, and members can reach it only once it is `ready`",
 													"enum": [
@@ -8674,6 +9355,12 @@
 													"minLength": 1,
 													"type": "string"
 												},
+												"idleTimeoutS": {
+													"description": "Warden Macs only: seconds without a lease before the Mac stops. Time it runs unused before that is billed like any other",
+													"maximum": 3600,
+													"minimum": 60,
+													"type": "integer"
+												},
 												"lastSeenAt": {
 													"description": "ISO 8601 timestamp",
 													"format": "date-time",
@@ -8685,7 +9372,7 @@
 												},
 												"managed": {
 													"additionalProperties": false,
-													"description": "Warden Macs only",
+													"description": "Warden Macs only; absent until one has been started",
 													"properties": {
 														"deadlineAt": {
 															"description": "Epoch ms its session ends",
@@ -8765,6 +9452,17 @@
 														"tailnet"
 													],
 													"type": "string"
+												},
+												"os": {
+													"description": "The host's operating system as Node names it: `darwin` = a Mac, `linux` = Linux or WSL2. Only a `darwin` host runs iOS simulators; the others run Android emulators. null = not reported yet",
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"overLimit": {
+													"description": "`true` = the relay refuses the caller's new claims on this runner: the organization has more self-hosted runners than it may without a Pro or Team plan, and this is not one of those added first. Otherwise absent",
+													"type": "boolean"
 												},
 												"policy": {
 													"additionalProperties": false,
@@ -8873,7 +9571,7 @@
 															]
 														},
 														"state": {
-															"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the Mac, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the Mac once; `unknown` = no report yet",
+															"description": "As the runner last reported: `waiting` = a newer version is there and the runner is in use; `unsupported` = it cannot update the way warden was installed on it; `off_on_host` = turned off on the machine, which overrides this API; `update_required` = its warden is too old to update itself, so update it on the machine once; `unknown` = no report yet",
 															"enum": [
 																"current",
 																"waiting",
@@ -8910,6 +9608,7 @@
 												"status",
 												"policy",
 												"version",
+												"os",
 												"lastSeenAt",
 												"relayUrl",
 												"network",
