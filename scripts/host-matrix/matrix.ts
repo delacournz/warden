@@ -18,7 +18,7 @@ export type CellId =
 	| "spec"
 	| "view-frame"
 	| "app-dev"
-	| "dev-refused"
+	| "dev-metro"
 	| "release"
 	| "device-isolation"
 	| "device-gone"

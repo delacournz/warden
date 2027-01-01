@@ -1,6 +1,6 @@
 # The runner as its own warden host (loopback, a `WARDEN_HOME` per side): claim → push → drive → one spec → view frame →
 # dev-client push → release on a real simulator, one result cell each (scripts/host-matrix/run.ts). Two legs: `ssh` (a
-# user-level sshd) and `relay` (the CLI tests' fake relay, a real `host uplink`; also `dev --host`, refused there). The
+# user-level sshd) and `relay` (the CLI tests' fake relay, a real `host uplink`; also `dev --host` with its Metro). The
 # `summary` job shows them side by side; each leg's `host-matrix.json` names the cell that failed. Nightly, by hand, and on
 # pull requests that touch the host paths. Not a required check, and not part of signoff.
 #
