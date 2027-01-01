@@ -87,7 +87,12 @@ describe("openForward", () => {
 			"mini: P1 is not your port lease"
 		);
 		expect(await open((h) => h.mux.say({ t: "ready", v: 2 }))).toContain("too old");
-		expect(await open((h) => h.exit(2), "refused: no such command")).toContain("too old");
+		expect(await open((h) => h.exit(2), "refused: `__host-forward` is not allowed over warden host")).toContain(
+			"too old"
+		);
+		expect(await open((h) => h.exit(2), "refused: this runner has no free channel now, try again shortly")).toBe(
+			"mini: refused: this runner has no free channel now, try again shortly"
+		);
 		expect(await open((h) => h.exit(255), "relay[session]: your session has expired: run warden login")).toContain(
 			"your session has expired"
 		);
@@ -115,8 +120,16 @@ describe("checkForward", () => {
 	test("the version there decides; the relay's own failure is not blamed on it", async () => {
 		expect(await check(0, '{"ok":true,"v":1}\n')).toBe("ok");
 		expect(await check(0, '{"ok":true,"v":9}\n')).toContain("too old");
-		expect(await check(2, "", "refused: x")).toContain("mini: its warden (0.21.0) is too old");
+		expect(await check(2, "", "refused: `__host-forward` is not allowed over warden host (allowed: claim)")).toContain(
+			"mini: its warden (0.21.0) is too old"
+		);
 		expect(await check(255, "", "relay[offline]: gone")).not.toContain("too old");
+	});
+
+	test("a runner that is busy or updating says so: it is not too old", async () => {
+		const updating = "this runner is updating warden, try again in a minute";
+		expect(await check(2, "", updating)).toContain(updating);
+		expect(await check(2, "", updating)).not.toContain("too old");
 	});
 });
 

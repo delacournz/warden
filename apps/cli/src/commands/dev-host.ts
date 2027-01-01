@@ -17,10 +17,10 @@ import type { ReplaceHost } from "../hosts/acquire-host";
 import type { HostEnsureDeps } from "../hosts/app";
 import type { HostLease } from "../hosts/claim";
 import type { HostDevDeps, HostDevEnd, HostDevReady } from "../hosts/dev";
+import { reportHostFailure } from "../hosts/remote";
 import { splitCommand } from "../lease-session";
 import { metroUrl, startMetro } from "../metro";
 import { heading, note, reportError, success, warn } from "../output";
-import { reportClaimFailure } from "../physical-lock";
 import type { EnsureOptions } from "./app";
 import type { DevDeps, DevSpawnOutput } from "./dev";
 
@@ -364,7 +364,7 @@ async function devHostFor(ctx: CommandContext, req: HostDevRequest): Promise<Dev
 	if (bareAndroid) return noBareAndroid(host.name);
 	const able = await (await import("../hosts/forward")).checkForward(ctx, host);
 	if (able.success) return found;
-	return { ok: false, code: reportClaimFailure(ctx, "dev", able.error) };
+	return { ok: false, code: reportHostFailure(ctx, "dev", able.error) };
 }
 
 /** `warden dev --host <name>`: plain output only (no dashboard), one device; a dev client or a bare app. */
@@ -396,11 +396,21 @@ export async function devOnHost(
 	}
 	if (req.flags.json !== true) heading(ctx, "dev", `${req.platform} · host ${req.host}`);
 	const { runHostDev } = await import("../hosts/dev");
-	const ran = await runHostDev(req.platform, { ...effects.data, ...overrides });
-	if (!ran.success) return reportClaimFailure(ctx, "dev", ran.error);
+	const run = { ...effects.data, ...overrides };
+	// a claim may move to another Warden Mac: what is said at the end names the one the session ran on
+	let ranOn = req.host;
+	const ran = await runHostDev(req.platform, {
+		...run,
+		claim: async (signal) => {
+			const lease = await run.claim(signal);
+			if (lease.success) ranOn = lease.data.resource.host;
+			return lease;
+		},
+	});
+	if (!ran.success) return reportHostFailure(ctx, "dev", ran.error);
 	const end = ran.data;
 	const code = endCode(end);
-	if (code === 0) note(ctx, `dev on ${req.host}: ${END_TEXT[end.kind]}`);
-	else warn(ctx, `dev on ${req.host}: ${END_TEXT[end.kind]}`);
+	if (code === 0) note(ctx, `dev on ${ranOn}: ${END_TEXT[end.kind]}`);
+	else warn(ctx, `dev on ${ranOn}: ${END_TEXT[end.kind]}`);
 	return code;
 }

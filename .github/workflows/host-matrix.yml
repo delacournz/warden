@@ -37,6 +37,7 @@ on:
     paths:
       - apps/cli/src/hosts/**
       - apps/cli/src/commands/host*.ts
+      - apps/cli/src/commands/dev-host.ts
       - apps/cli/src/commands/driver-serve.ts
       - apps/cli/src/commands/relay-dial.ts
       - packages/core/src/hosts/**

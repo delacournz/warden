@@ -4,6 +4,7 @@ import { putHost } from "@delacour/warden-core/hosts/registry";
 import type { Platform } from "@delacour/warden-core/types";
 import { err, ok } from "@delacour/warden-types/result";
 import { type HostLease, hostLeases } from "../hosts/claim";
+import { relayFailureLine } from "../hosts/relay-dial";
 import { RELAY_NO_BARE_ANDROID } from "../hosts/tunnel";
 import { acquires, macAcquired, signedInTo } from "../hosts/warden-mac.testing";
 import { fakeServer } from "../remote/api.testing";
@@ -252,6 +253,54 @@ describe("dev --host on a runner", () => {
 		expect(ctx.stderr.join("\n")).toContain("mini: its warden (0.21.0) is too old to reach Metro");
 		expect(ctx.stderr.join("\n")).toContain("warden update");
 		expect(remote).toEqual([["__host-forward", "--check"]]);
+	});
+
+	test("an offline runner gets the relay's advice, not ssh's", async () => {
+		const { ctx } = runner({ exitCode: 255, stdout: "", stderr: relayFailureLine({ kind: "offline" }) });
+		await devOnHost(ctx, defaultDevDeps, request(ctx));
+		const said = ctx.stderr.join("\n");
+		expect(said).toContain("offline");
+		expect(said).not.toContain("ssh could not reach");
+	});
+
+	test("a claim the runner's policy refuses prints its words and exits 2, as `claim` does", async () => {
+		const { ctx } = runner({ exitCode: 0, stdout: '{"ok":true,"v":1}\n', stderr: "" });
+		const claim = async () => err("HOST_REFUSED\nthis runner takes no claims now");
+		expect(await devOnHost(ctx, defaultDevDeps, request(ctx), { claim })).toBe(2);
+		expect(ctx.stderr.join("\n")).toContain("this runner takes no claims now");
+		expect(ctx.stderr.join("\n")).not.toContain("HOST_REFUSED");
+	});
+
+	test("the closing line names the Mac the claim moved to", async () => {
+		const { ctx } = runner({ exitCode: 0, stdout: '{"ok":true,"v":1}\n', stderr: "" });
+		const lease: HostLease = {
+			id: "l1",
+			resource: {
+				kind: "host-device",
+				platform: "ios",
+				id: "U1",
+				name: "warden-iphone-17-1",
+				host: "other",
+				remoteLeaseId: "r1",
+			},
+			owner: request(ctx).owner,
+			acquiredAt: 0,
+			heartbeatAt: 0,
+			ttlMs: 1,
+		};
+		const code = await devOnHost(ctx, defaultDevDeps, request(ctx), {
+			claim: async () => ok(lease),
+			leasePort: async () => ok({ port: 8300, leaseId: "l2" }),
+			startMetro: async () => ok({ url: "http://127.0.0.1:8300", exited: new Promise(() => {}), stop: async () => {} }),
+			ensureApp: async () => ok({ source: "cache", hash: "h" }),
+			openTunnel: async () => ok({ remotePort: 8091, exited: new Promise(() => {}), close: async () => {} }),
+			launch: async () => ok(undefined),
+			ready: () => {},
+			hold: async () => ({ kind: "signal" }),
+			release: async () => {},
+		});
+		expect(code).toBe(0);
+		expect(ctx.stderr.join("\n")).toContain("dev on other: stopped");
 	});
 
 	test("one that can goes on to the claim", async () => {

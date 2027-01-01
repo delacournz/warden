@@ -60,6 +60,13 @@ export const spawnForward: ForwardSpawn = (argv, env) => {
 const tooOld = (host: HostRecord): string =>
 	`${host.name}: its warden${host.version !== undefined ? ` (${host.version})` : ""} is too old to reach Metro on this machine: run warden update on it (a runner's service also updates itself while nothing is leased), then try again`;
 
+/**
+ * The host's warden does not know the command. A runner also exits 2 while it updates or has no channel free: those
+ * words are passed on, since an update would not help.
+ */
+const unknownThere = (code: number, stderr: string): boolean =>
+	code === REFUSED_EXIT && /`__host-forward\b[^`]*` is not allowed/.test(stderr);
+
 function versionOf(stdout: string): unknown {
 	try {
 		const doc: unknown = JSON.parse(stdout);
@@ -75,7 +82,7 @@ export async function checkForward(ctx: CommandContext, host: HostRecord): Promi
 	if (!ran.success) return ran;
 	const { exitCode, stdout, stderr } = ran.data;
 	if (exitCode === 0 && versionOf(stdout) === MUX_VERSION) return ok(undefined);
-	if (exitCode === 0 || exitCode === REFUSED_EXIT) return err(tooOld(host));
+	if (exitCode === 0 || unknownThere(exitCode, stderr)) return err(tooOld(host));
 	return err(`${host.name}: ${lastLines(stderr || stdout) || `the forward check exited ${exitCode}`}`);
 }
 
@@ -152,7 +159,7 @@ export async function openForward(
 	});
 	void exited.then(async (code) => {
 		const stderr = await proc.stderr;
-		if (code === REFUSED_EXIT) return settle({ ready: false, message: tooOld(host) });
+		if (unknownThere(code, stderr)) return settle({ ready: false, message: tooOld(host) });
 		const failure = hostTransportFailure(host, code, stderr);
 		settle({ ready: false, message: failure ?? `${host.name}: ${lastLines(stderr) || `the forward exited ${code}`}` });
 	});
