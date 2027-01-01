@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { directWord } from "./direct-listen";
 import { cleanups, dec, enc, IP, ORG, owner, runner, TICKET, until } from "./direct-runner.testing";
 import {
 	DIRECT_CAP,
@@ -11,6 +10,7 @@ import {
 	type RelayControl,
 	STREAM,
 } from "./relay-protocol";
+import { commandWord } from "./relay-word";
 
 afterEach(() => {
 	for (const c of cleanups.splice(0)) c();
@@ -105,6 +105,31 @@ describe("where it listens", () => {
 		h.fire(30_000);
 		await until("the door opens", () => h.doors() === 1);
 		expect(h.sentOf("direct-ready").at(-1)?.addr).toBe(`${IP}:47600`);
+	});
+
+	test("a check looks now, not at the next poll, and reports before it answers", async () => {
+		const h = runner({ network: "tailnet", lookup: { kind: "down" } });
+		await until("a report", () => h.sentOf("direct-ready")[0]);
+		h.net.lookup = { kind: "up", ip: IP };
+		h.relay({ t: "check-now", id: 5 });
+		await until("the answer", () => h.sent().find((f) => f?.t === "checked"));
+		expect(h.doors()).toBe(1);
+		const sent = h.sent().map((f) => f?.t);
+		expect(h.sentOf("direct-ready").at(-1)?.addr).toBe(`${IP}:47600`);
+		expect(sent.lastIndexOf("direct-ready")).toBeLessThan(sent.indexOf("checked"));
+	});
+
+	test.each([
+		["tailnet", { kind: "unknown" }, false],
+		["tailnet", { kind: "down" }, true],
+		[undefined, { kind: "unknown" }, true],
+	] as const)("network %s, lookup %o: the check is fresh = %p", async (network, lookup, fresh) => {
+		const h = runner({ ...(network ? { network } : {}), lookup: { kind: "up", ip: IP } });
+		await until("a report", () => h.sentOf("direct-ready")[0]);
+		h.net.lookup = lookup;
+		h.relay({ t: "check-now", id: 6 });
+		const answer = await until("the answer", () => h.sent().find((f) => f?.t === "checked"));
+		expect(answer).toEqual({ t: "checked", id: 6, fresh });
 	});
 
 	test("the address goes: dials end, the door shuts, null; a slow lookup changes nothing", async () => {
@@ -209,7 +234,7 @@ describe("a dial", () => {
 		]);
 		expect(proc.env).toMatchObject({
 			SSH_ORIGINAL_COMMAND: "warden claim ios",
-			WARDEN_CAPACITY: "on",
+			WARDEN_CAPACITY: "off",
 			WARDEN_STREAM_TAILNET: IP,
 		});
 		expect(proc.stdin).toEqual(["early "]);
@@ -258,6 +283,24 @@ describe("a dial", () => {
 		await Bun.sleep(30);
 		expect(proc.kills).toBeGreaterThan(0);
 		expect(h.sentOf("direct-closed")).toMatchObject([{ id: check.id, exitCode: null }]);
+	});
+
+	test("a refusal's own words reach the laptop; without any, the runner's do", async () => {
+		const h = await listening();
+		const message = "Self-hosted runners need a Pro or Team plan.";
+		const told = await asked(h);
+		h.relay({ t: "direct-deny", id: told.check.id, code: "RELAY", message });
+		await until("closed", () => told.l.closed());
+		expect(told.l.got.at(-1)).toEqual({ t: "error", code: "RELAY", message });
+
+		const bare = await asked(h);
+		h.relay({ t: "direct-deny", id: bare.check.id, code: "RELAY" });
+		await until("closed", () => bare.l.closed());
+		expect(bare.l.got.at(-1)).toEqual({
+			t: "error",
+			code: "RELAY",
+			message: "the runner cannot take this connection now, try again shortly",
+		});
 	});
 
 	test("no answer in time fails closed, and a grant that comes later is given back", async () => {
@@ -408,7 +451,7 @@ test.each([
 	[["a b\tc"], "a_b_c"],
 	[["x".repeat(200)], "x".repeat(64)],
 ])("the audited word of %j", (cmd, word) => {
-	expect(directWord(cmd)).toBe(word);
+	expect(commandWord(cmd)).toBe(word);
 	const check: RelayControl = { t: "direct-check", id: 1, ticket: TICKET, word };
 	expect(decodeControl(encodeControl(check))).toEqual(check);
 });

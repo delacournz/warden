@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createWardenApi, type Fetch, WARDEN_CLI_CLIENT_ID } from "./api";
-import type { Billing, DeviceTokenPoll, Me, RemoteDevice } from "./api.types";
+import type { Billing, DeviceTokenPoll, Me, RelayHost, RemoteDevice } from "./api.types";
 
 type Call = { method: string; url: string; headers: Record<string, string>; body?: unknown };
 
@@ -168,35 +168,6 @@ describe("warden api client", () => {
 		expect(calls[1]?.body).toEqual({ organizationId: "o1" });
 	});
 
-	test("organizations: check a slug and create one", async () => {
-		const calls: Call[] = [];
-		const api = createWardenApi({
-			baseUrl: "https://api.test",
-			token: "tok",
-			fetch: fakeFetch(
-				{
-					"POST /api/auth/organization/check-slug": (body) =>
-						body?.slug === "taken"
-							? json({ code: "ORGANIZATION_SLUG_ALREADY_TAKEN", message: "Slug is taken" }, 400)
-							: body?.slug === "boom"
-								? json({ message: "nope" }, 500)
-								: json({ status: true }),
-					"POST /api/auth/organization/create": () =>
-						json({ id: "o9", name: "Acme Mobile", slug: "acme-mobile", members: [] }),
-				},
-				calls
-			),
-		});
-		expect(await api.checkOrganizationSlug("acme")).toEqual({ success: true, data: "available" });
-		expect(await api.checkOrganizationSlug("taken")).toEqual({ success: true, data: "taken" });
-		expect((await api.checkOrganizationSlug("boom")).success).toBe(false);
-		expect(await api.createOrganization({ name: "Acme Mobile", slug: "acme-mobile" })).toEqual({
-			success: true,
-			data: { id: "o9", name: "Acme Mobile", slug: "acme-mobile" },
-		});
-		expect(calls.at(-1)?.body).toEqual({ name: "Acme Mobile", slug: "acme-mobile" });
-	});
-
 	test("viewer token: scope and ttl in the body, 404 and bad bodies are errors", async () => {
 		const calls: Call[] = [];
 		const api = createWardenApi({
@@ -225,6 +196,78 @@ describe("warden api client", () => {
 		});
 		const odd = await api.viewerToken("odd", "view");
 		expect(!odd.success && odd.error.kind).toBe("invalid_response");
+	});
+});
+
+describe("warden api client: odd servers", () => {
+	const answering = (reply: () => Response, calls: Call[] = []) =>
+		createWardenApi({
+			baseUrl: "https://api.test",
+			token: "tok",
+			fetch: async (input, init) => {
+				const headers = Object.fromEntries(new Headers(init?.headers).entries());
+				calls.push({ method: init?.method ?? "GET", url: input, headers });
+				return reply();
+			},
+		});
+	const errorOf = async (r: Promise<{ success: true } | { success: false; error: unknown }>) => {
+		const done = await r;
+		return done.success ? "ok" : done.error;
+	};
+
+	test("a call with no answer to read takes an empty or a non-JSON 2xx", async () => {
+		for (const reply of [() => new Response(null, { status: 204 }), () => new Response(""), () => new Response("OK")]) {
+			expect(await answering(reply).signOut()).toEqual({ success: true, data: undefined });
+		}
+	});
+
+	test("an empty or non-JSON 2xx where an answer is due names the request", async () => {
+		for (const reply of [() => new Response(""), () => new Response("<html>")]) {
+			expect(await errorOf(answering(reply).getDevice("d 1"))).toEqual({
+				kind: "invalid_response",
+				message: "unexpected response from GET /v1/devices/d%201",
+			});
+			expect(await errorOf(answering(reply).listLedger({ limit: 5 }))).toEqual({
+				kind: "invalid_response",
+				message: "unexpected response from GET /v1/billing/ledger?limit=5",
+			});
+		}
+	});
+
+	test("an empty or non-JSON error body reads as its status", async () => {
+		const plain = { kind: "http", status: 502, message: "HTTP 502" };
+		expect(await errorOf(answering(() => new Response("", { status: 502 })).me())).toEqual(plain);
+		expect(await errorOf(answering(() => new Response("<html>", { status: 502 })).me())).toEqual(plain);
+		expect(await errorOf(answering(() => new Response(null, { status: 502 })).deviceToken("dc"))).toEqual(plain);
+	});
+
+	test("ids are encoded once in every path", async () => {
+		const calls: Call[] = [];
+		const api = answering(() => json({}), calls);
+		await api.getDevice("a/b?c%20");
+		await api.stopDevice("a/b");
+		await api.heartbeatDevice("a/b");
+		await api.viewerToken("a/b", "view");
+		await api.createDirectTicket("a/b", "m");
+		expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
+			"GET /v1/devices/a%2Fb%3Fc%2520",
+			"DELETE /v1/devices/a%2Fb",
+			"POST /v1/devices/a%2Fb/heartbeat",
+			"POST /v1/devices/a%2Fb/viewer-token",
+			"POST /v1/hosts/a%2Fb/direct-tickets",
+		]);
+	});
+
+	test("a connection lost while the answer is read, and a base URL that is none, are errors, never a throw", async () => {
+		const cut = () =>
+			new Response(
+				new ReadableStream({
+					start: (c) => c.error(new Error("socket closed")),
+				})
+			);
+		expect(await errorOf(answering(cut).me())).toEqual({ kind: "network", message: "socket closed" });
+		const nowhere = createWardenApi({ baseUrl: "not a url", token: "tok" });
+		expect(await errorOf(nowhere.me())).toMatchObject({ kind: "network" });
 	});
 });
 
@@ -375,7 +418,7 @@ describe("warden cloud billing", () => {
 							{ id: "l1", kind: "grant", amountUsd: 2, createdAt: "2026-10-30T00:00:00Z" },
 							{ id: "l0", kind: "mystery", amountUsd: 1, createdAt: "2026-10-29T00:00:00Z" },
 						],
-						nextCursor: "c2",
+						nextBefore: "2026-10-29T00:00:00Z",
 					}),
 			},
 			calls
@@ -389,10 +432,23 @@ describe("warden cloud billing", () => {
 					{ id: "l1", kind: "grant", amountUsd: 2, createdAt: "2026-10-30T00:00:00Z" },
 					{ id: "l0", kind: "other", amountUsd: 1, createdAt: "2026-10-29T00:00:00Z" },
 				],
-				nextCursor: "c2",
+				nextBefore: "2026-10-29T00:00:00Z",
 			},
 		});
 		expect(calls[0]?.url).toBe("https://api.test/v1/billing/ledger?limit=5");
+	});
+
+	test("listLedger asks for the next page with the `nextBefore` of the last one", async () => {
+		const calls: Call[] = [];
+		const api = authed({ "GET /v1/billing/ledger": () => json({ entries: [] }) }, calls);
+		expect(await api.listLedger({ limit: 5, before: "2026-10-29T00:00:00.000Z" })).toEqual({
+			success: true,
+			data: { entries: [] },
+		});
+		await api.listLedger();
+		const asked = new URL(calls[0]?.url ?? "").searchParams;
+		expect(Object.fromEntries(asked)).toEqual({ limit: "5", before: "2026-10-29T00:00:00.000Z" });
+		expect(calls[1]?.url).toBe("https://api.test/v1/billing/ledger");
 	});
 
 	test("me.remote carries balanceUsd when the server sends it", async () => {
@@ -485,6 +541,20 @@ describe("warden cloud runners (GET /v1/hosts)", () => {
 		expect(r.data[1]?.version).toBeUndefined();
 	});
 
+	test("a runner's OS; null or absent = not known", async () => {
+		const row = { status: "online", relayUrl: "wss://relay.test" };
+		const api = authed({
+			"GET /v1/hosts": () =>
+				Response.json([
+					{ ...row, id: "h1", name: "a", os: "linux" },
+					{ ...row, id: "h2", name: "b", os: null },
+					{ ...row, id: "h3", name: "c" },
+				]),
+		});
+		const r = await api.listHosts();
+		expect(r.success && r.data.map((h) => h.os)).toEqual(["linux", undefined, undefined]);
+	});
+
 	test("a Tailscale-only runner is marked; any other network value is not", async () => {
 		const row = { status: "online", relayUrl: "wss://relay.test" };
 		const api = authed({
@@ -497,6 +567,33 @@ describe("warden cloud runners (GET /v1/hosts)", () => {
 		});
 		const r = await api.listHosts();
 		expect(r.success && r.data.map((h) => h.network)).toEqual(["tailnet", undefined, undefined]);
+	});
+
+	test("a runner past the organization's limit is marked; anything but true is not", async () => {
+		const row = { name: "a", status: "online", relayUrl: "wss://relay.test" };
+		const values = [true, false, "true", undefined];
+		const api = authed({
+			"GET /v1/hosts": () => Response.json(values.map((overLimit, i) => ({ ...row, id: `h${i}`, overLimit }))),
+		});
+		const r = await api.listHosts();
+		expect(r.success && r.data.map((h) => h.overLimit)).toEqual([true, undefined, undefined, undefined]);
+	});
+
+	test("whether a runner can be dialled over Tailscale; an unknown value or none is left out, the runner kept", async () => {
+		const row = { name: "a", status: "online", relayUrl: "wss://relay.test", network: "tailnet" };
+		const states = ["ready", "update_required", "no_address", "later", 7, undefined];
+		const api = authed({
+			"GET /v1/hosts": () => Response.json(states.map((direct, i) => ({ ...row, id: `h${i}`, direct }))),
+		});
+		const r = await api.listHosts();
+		expect(r.success && r.data.map((h) => h.direct)).toEqual([
+			"ready",
+			"update_required",
+			"no_address",
+			undefined,
+			undefined,
+			undefined,
+		]);
 	});
 
 	test("a direct ticket is asked for with this machine's id; an answer without one is an error", async () => {
@@ -530,5 +627,120 @@ describe("warden cloud runners (GET /v1/hosts)", () => {
 		});
 		const r = await api.listHosts();
 		expect(r.success && r.data.map((h) => [h.id, h.capacity])).toEqual([["h1", undefined]]);
+	});
+});
+
+describe("Warden Macs", () => {
+	const host: RelayHost = {
+		id: "h1",
+		name: "warden-mac-1",
+		status: "pending",
+		provider: "managed",
+		managed: { instanceId: "i1", state: "creating" },
+	};
+	const api = (routes: Record<string, () => Response>) =>
+		createWardenApi({ baseUrl: "https://api.test", token: "t", fetch: fakeFetch(routes) });
+	const acquire = (body: unknown, status: number, headers: Record<string, string> = {}) =>
+		api({
+			"POST /v1/runners/acquire": () => new Response(JSON.stringify(body), { status, headers }),
+		}).acquireMac();
+
+	test("the host and its instance, on 200 and 202 alike", async () => {
+		for (const status of [200, 202]) {
+			expect(await acquire({ host, instance: { id: "i1", state: "creating", readyEtaS: 90 } }, status)).toEqual({
+				success: true,
+				data: { full: false, host, instance: { id: "i1", state: "creating", readyEtaS: 90 } },
+			});
+		}
+	});
+
+	test("429 POOL_AT_MAX that names a host is an answer: the Mac to queue on", async () => {
+		const r = await acquire(
+			{ success: false, code: "POOL_AT_MAX", error: "busy", host, instance: { id: "i1", state: "online" } },
+			429
+		);
+		expect(r).toEqual({ success: true, data: { full: true, host, instance: { id: "i1", state: "online" } } });
+	});
+
+	test("any other refusal is an error with its code; a 403 keeps its billing link", async () => {
+		const http = (status: number, code: string) => ({ kind: "http" as const, status, code, message: "no" });
+		for (const [status, code] of [
+			[409, "POOL_DISABLED"],
+			[429, "POOL_AT_MAX"],
+			[429, "rate_limited"],
+			[503, "MACS_UNAVAILABLE"],
+		] as const) {
+			expect(await acquire({ success: false, code, error: "no" }, status)).toEqual({
+				success: false,
+				error: http(status, code),
+			});
+		}
+		const billingUrl = "https://app.test/billing";
+		expect(await acquire({ success: false, code: "BILLING_SUSPENDED", error: "no", billingUrl }, 403)).toEqual({
+			success: false,
+			error: { kind: "forbidden", code: "BILLING_SUSPENDED", message: "no", billingUrl },
+		});
+	});
+
+	test("asks for an iOS Mac as this machine and organization, and reads a host by its escaped id", async () => {
+		const calls: Call[] = [];
+		const signedIn = createWardenApi({
+			baseUrl: "https://api.test/",
+			token: "tok",
+			organization: "acme",
+			fetch: fakeFetch({}, calls),
+		});
+		await signedIn.acquireMac({ machine: "m-1" });
+		await signedIn.acquireMac();
+		await signedIn.getHost("h/1");
+		const auth = { authorization: "Bearer tok", "x-warden-organization": "acme", accept: "application/json" };
+		const post = { method: "POST", url: "https://api.test/v1/runners/acquire", body: { platform: "ios" } };
+		expect(calls).toEqual([
+			{ ...post, headers: { ...auth, "content-type": "application/json", "x-warden-machine": "m-1" } },
+			{ ...post, headers: { ...auth, "content-type": "application/json" } },
+			{ method: "GET", url: "https://api.test/v1/hosts/h%2F1", headers: auth, body: undefined },
+		]);
+	});
+
+	test("a reply without a host or an instance is not an answer", async () => {
+		for (const body of [{ host }, { instance: { id: "i1", state: "online" } }, "soon"]) {
+			const r = await acquire(body, 200);
+			expect(r.success ? "" : r.error.kind).toBe("invalid_response");
+		}
+	});
+
+	test("GET /v1/hosts/:id: why a start was given up; what a newer server says reads as unknown", async () => {
+		const read = async (row: unknown) => {
+			const r = await api({ "GET /v1/hosts/h1": () => Response.json(row) }).getHost("h1");
+			return r.success ? r.data : r.error;
+		};
+		const failed = { instanceId: "i1", state: "failed", failure: { reason: "error", message: "no disk" } };
+		expect(await read({ ...host, managed: failed })).toMatchObject({ provider: "managed", managed: failed });
+		const quiet = { instanceId: "i1", state: "failed", failure: { reason: "boot_timeout", message: null } };
+		expect(await read({ ...host, managed: quiet })).toMatchObject({ managed: quiet });
+		const newer = { instanceId: "i1", state: "hibernating", failure: { reason: "meteor", message: 4 } };
+		expect(await read({ ...host, managed: newer })).toMatchObject({
+			managed: { instanceId: "i1", state: "unknown", failure: { reason: "error", message: null } },
+		});
+		expect(await read({ ...host, provider: "other", managed: undefined })).toMatchObject({ provider: "unknown" });
+		const own = await read({ id: "h1", name: "mini", status: "online", provider: "self_hosted" });
+		expect(own).toEqual({ id: "h1", name: "mini", status: "online" });
+	});
+
+	test("billing carries the price of a Mac minute, when the server has one", async () => {
+		const billing = {
+			balanceUsd: 1,
+			ratePerMinuteUsd: 0.2,
+			estMinutesLeft: 5,
+			lowBalance: false,
+			trial: { state: "none", amountUsd: 0 },
+			billingUrl: "https://app.test/billing",
+		};
+		const read = async (body: unknown) => {
+			const r = await api({ "GET /v1/billing": () => Response.json(body) }).getBilling();
+			return r.success ? r.data.macRatePerMinuteUsd : r.error;
+		};
+		expect(await read({ ...billing, macRatePerMinuteUsd: 0.1 })).toBe(0.1);
+		expect(await read(billing)).toBeUndefined();
 	});
 });

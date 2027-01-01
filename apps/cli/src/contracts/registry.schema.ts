@@ -5,6 +5,7 @@ import { failureSchema } from "./common.schema";
 import { desktopSchema } from "./desktop.schema";
 import { devSchema } from "./dev.schema";
 import { e2eEventSchema, e2eReportSchema, e2eResultSchema } from "./e2e.schema";
+import { hostBootstrapSchema } from "./host-bootstrap.schema";
 import { podsInstallSchema } from "./pods.schema";
 import { releaseSchema } from "./release.schema";
 import { type UiResultCommand, uiCommandSchema } from "./ui.schema";
@@ -105,6 +106,13 @@ export const CONTRACTS: readonly Contract[] = [
 		"with `--artifact`: the same document as `app install`"
 	),
 	entry("dev", "warden.dev", "warden.dev", devSchema, "the one ready line once device, app and Metro are up"),
+	entry(
+		"host bootstrap",
+		"warden.host.bootstrap",
+		"warden.host.bootstrap",
+		hostBootstrapSchema,
+		"a provisioned Mac enrolled and serving, or why not (each `status` has its own exit code)"
+	),
 	entry(
 		"pods install",
 		"warden.pods.install",

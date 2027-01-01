@@ -1,6 +1,7 @@
 import { CLAIM_ERRORS, type ClaimCapacityReason, type ClaimErrorCode } from "@delacour/warden-core/claim-errors";
 import { z } from "zod";
 import { UI_ERROR_EXIT, type UiErrorCode } from "../agent-ui/output";
+import type { CloudErrorCode } from "../remote/errors";
 import { SCHEMA_VERSIONS, type SchemaName } from "./versions";
 
 /** `schemaVersion: <N>` of a schema, as a literal. */
@@ -21,6 +22,10 @@ const CAPACITY_REASONS = [
 	"host-load",
 	"no-runner",
 ] as const satisfies readonly [ClaimCapacityReason, ...ClaimCapacityReason[]];
+const CLOUD_CODES = ["credits_exhausted", "machine_required_for_trial", "billing_role"] as const satisfies readonly [
+	CloudErrorCode,
+	...CloudErrorCode[],
+];
 const UI_ERROR_CODES = Object.keys(UI_ERROR_EXIT) as [UiErrorCode, ...UiErrorCode[]];
 
 /** A lease as `claim` (and `run`) report it. */
@@ -56,6 +61,7 @@ export const failureErrorSchema = z.union([
 		code: z.enum(CLAIM_CODES).exclude(["NO_CAPACITY"]),
 		hint: z.string(),
 	}),
+	z.strictObject({ message: z.string(), code: z.enum(CLOUD_CODES), billingUrl: z.string().optional() }),
 ]);
 
 /** What every failed `--json` run prints when the command itself wrote nothing. */

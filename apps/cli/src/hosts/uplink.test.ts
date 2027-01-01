@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
+import type { AutoUpdater, UpdateLink } from "./auto-update";
+import { SEND_MAX_BYTES } from "./relay-flow";
 import {
+	CHECK_CAP,
 	decodeControl,
 	decodeData,
 	encodeControl,
 	encodeData,
+	GOLDEN_CAP,
 	HOST_CAPS,
 	RELAY_CLOSE,
 	RELAY_LIMITS,
@@ -14,7 +18,9 @@ import {
 	type RelayPolicy,
 	type RelayStat,
 	STREAM,
+	UPDATE_CAP,
 } from "./relay-protocol";
+import type { StatReading } from "./stat";
 import {
 	bunChannel,
 	type ChannelProc,
@@ -216,7 +222,7 @@ function harness(over: Partial<UplinkOptions> & { throwOn?: (argv: readonly stri
 		hello: { version: "1.2.3", os: "darwin", arch: "arm64" },
 		spawn: stub.spawn,
 		connect: () => sock.socket,
-		stat: async () => fakeStat(),
+		stat: async () => ({ stat: fakeStat(), fresh: true }),
 		onStatSent: () => {
 			h.statsSent += 1;
 		},
@@ -253,7 +259,7 @@ describe("hello", () => {
 			version: "1.2.3",
 			os: "darwin",
 			arch: "arm64",
-			caps: [...HOST_CAPS],
+			caps: [...HOST_CAPS, CHECK_CAP],
 		});
 	});
 
@@ -302,7 +308,7 @@ describe("stat loop", () => {
 			stat: async () => {
 				n += 1;
 				if (n === 1) throw new Error("boom");
-				return fakeStat();
+				return { stat: fakeStat(), fresh: true };
 			},
 		});
 		h.open();
@@ -311,6 +317,69 @@ describe("stat loop", () => {
 		expect(h.closedBy()).toBeUndefined();
 		await h.clock.fireNext();
 		expect(h.controls().filter((c) => c?.t === "stat")).toHaveLength(1);
+	});
+});
+
+describe("check-now", () => {
+	const types = (h: Harness) => h.controls().map((c) => c?.t);
+
+	test("a fresh stat, then checked with the same id; the beat keeps its own time", async () => {
+		const h = harness();
+		h.open();
+		await flush();
+		h.control({ t: "check-now", id: 7 });
+		await flush();
+		expect(types(h)).toEqual(["hello", "stat", "stat", "checked"]);
+		expect(h.controls().at(-1)).toEqual({ t: "checked", id: 7, fresh: true });
+		expect(h.clock.pending().map((t) => t.ms)).toEqual([15_000]);
+	});
+
+	test("one that arrives while another runs shares its measurement and is still answered", async () => {
+		const reading = Promise.withResolvers<StatReading>();
+		let reads = 0;
+		const h = harness({
+			stat: async () => {
+				reads += 1;
+				return reads === 1 ? { stat: fakeStat(), fresh: true } : reading.promise;
+			},
+		});
+		h.open();
+		await flush();
+		h.control({ t: "check-now", id: 1 });
+		h.control({ t: "check-now", id: 2 });
+		await flush();
+		expect(types(h)).not.toContain("checked");
+		reading.resolve({ stat: fakeStat(), fresh: true });
+		await flush();
+		expect(reads).toBe(2);
+		expect(h.controls().slice(-2)).toEqual([
+			{ t: "checked", id: 1, fresh: true },
+			{ t: "checked", id: 2, fresh: true },
+		]);
+	});
+
+	test("answered even when the figures cannot be read", async () => {
+		const h = harness({
+			stat: async () => {
+				throw new Error("boom");
+			},
+		});
+		h.open();
+		await flush();
+		h.control({ t: "check-now", id: 4 });
+		await flush();
+		expect(types(h)).toEqual(["hello", "checked"]);
+		expect(h.controls().at(-1)).toEqual({ t: "checked", id: 4, fresh: false });
+	});
+
+	test("the last figures sent again are not called fresh", async () => {
+		const h = harness({ stat: async () => ({ stat: fakeStat(), fresh: false }) });
+		h.open();
+		await flush();
+		h.control({ t: "check-now", id: 5 });
+		await flush();
+		expect(types(h)).toEqual(["hello", "stat", "stat", "checked"]);
+		expect(h.controls().at(-1)).toEqual({ t: "checked", id: 5, fresh: false });
 	});
 });
 
@@ -330,13 +399,13 @@ describe("policy", () => {
 
 describe("open", () => {
 	test("spawns __host-serve with the owner (org kept) and the relay channel env laid over last", async () => {
-		const h = harness({ env: { PATH: "/bin", WARDEN_CAPACITY: "off", WARDEN_HOST_TOKEN: "x" } });
+		const h = harness({ env: { PATH: "/bin", WARDEN_CAPACITY: "on", WARDEN_HOST_TOKEN: "x" } });
 		h.open();
 		open(h, 1);
 		await flush();
 		const [proc] = h.stub.procs;
 		expect(proc?.argv).toEqual(["/w", "__host-serve", "--relay-owner", JSON.stringify(alice)]);
-		expect(proc?.env.WARDEN_CAPACITY).toBe("on");
+		expect(proc?.env.WARDEN_CAPACITY).toBe("off");
 		expect(proc?.env.SSH_ORIGINAL_COMMAND).toBe("ls --json");
 		expect(proc?.env[HOST_OWNER_ENV]).toBeUndefined();
 	});
@@ -383,7 +452,7 @@ describe("open", () => {
 		for (let i = 0; i < 50 && !h.controls().some((c) => c?.t === "exit"); i++) await Bun.sleep(2);
 		const frames = h.sent.filter((f): f is Uint8Array => typeof f !== "string");
 		expect(frames.length).toBeGreaterThan(1);
-		expect(Math.max(...frames.map((f) => f.byteLength))).toBeLessThanOrEqual(RELAY_LIMITS.maxFrameBytes);
+		expect(Math.max(...frames.map((f) => f.byteLength))).toBe(SEND_MAX_BYTES);
 		expect(Buffer.concat(frames.map((f) => decodeData(f)?.payload ?? new Uint8Array())).toString()).toBe(text);
 	});
 
@@ -396,6 +465,15 @@ describe("open", () => {
 		expect(h.stub.procs).toHaveLength(1);
 		expect(h.stub.procs[0]?.kills).toBe(0);
 		expect(h.controls().filter((c) => c?.t === "exit")).toEqual([]);
+	});
+
+	test("a command refused before it runs is reported with who asked and why; one that runs is not", () => {
+		const refused: unknown[][] = [];
+		const h = harness({ onRefused: (...args) => refused.push(args) });
+		h.open();
+		open(h, 1);
+		open(h, 2, ["x".repeat(RELAY_LIMITS.maxCmdBytes + 1)]);
+		expect(refused).toEqual([[alice, [expect.any(String)], expect.stringContaining("too long")]]);
 	});
 
 	test("command caps: more than 64 words, or more than 16 KiB, refused", async () => {
@@ -564,8 +642,8 @@ describe("channel lifetime", () => {
 
 describe("channelCommand", () => {
 	test("the relay env wins over the uplink's own WARDEN_CAPACITY", () => {
-		const run = channelCommand(["/w"], { WARDEN_CAPACITY: "0" }, alice, ["claim", "ios"]);
-		expect(run.env.WARDEN_CAPACITY).toBe("on");
+		const run = channelCommand(["/w"], { WARDEN_CAPACITY: "1" }, alice, ["claim", "ios"]);
+		expect(run.env.WARDEN_CAPACITY).toBe("off");
 		expect(run.argv.at(-1)).toBe(JSON.stringify(alice));
 	});
 });
@@ -658,6 +736,50 @@ describe("runUplink", () => {
 		expect(slept[1]).toBeGreaterThan(slept[0] ?? 0);
 	});
 
+	test("a stop during the wait to redial ends the run at once", async () => {
+		const sock = fakeSocket();
+		const stop = new AbortController();
+		const waiting = Promise.withResolvers<void>();
+		const run = runUplink({
+			...harness().options,
+			connect: () => sock.socket,
+			sleep: () => {
+				waiting.resolve();
+				return new Promise<void>(() => undefined);
+			},
+			signal: stop.signal,
+		});
+		sock.relayClose(1006);
+		await waiting.promise;
+		stop.abort();
+		expect(await run).toEqual({ kind: "stopped" });
+	});
+
+	test("a stop does not wait for a relay that never answers the close; frames after it are ignored", async () => {
+		const sock = fakeSocket();
+		const stop = new AbortController();
+		const h = harness({ signal: stop.signal, connect: () => ({ ...sock.socket, close: () => undefined }) });
+		sock.open();
+		await flush();
+		stop.abort();
+		const grace = h.clock.pending().at(-1);
+		expect(grace?.ms).toBe(2_000);
+		grace?.fn();
+		expect(await h.done).toEqual({ kind: "closed", code: 1000 });
+		sock.control({ t: "open", ch: 5, cmd: ["ls"], owner: alice });
+		expect(h.stub.procs).toHaveLength(0);
+	});
+
+	test("a relay that answers the close leaves no timer behind", async () => {
+		const stop = new AbortController();
+		const h = harness({ signal: stop.signal });
+		h.open();
+		await flush();
+		stop.abort();
+		await h.done;
+		expect(h.clock.pending()).toEqual([]);
+	});
+
 	test("proto 1 relay ends the run", async () => {
 		const sock = fakeSocket();
 		const run = runUplink({ ...harness().options, connect: () => sock.socket, sleep: async () => undefined });
@@ -700,9 +822,9 @@ describe("output and the relay's flow control", () => {
 		h.relayClose(1000);
 	});
 
-	test("it waits while the uplink's own socket has more than 1 MiB unsent", async () => {
+	test("it waits while the uplink's own socket has a full write unsent", async () => {
 		const { h, first } = await twoChannels();
-		h.unsent.bytes = 1024 * 1024 + 1;
+		h.unsent.bytes = SEND_MAX_BYTES;
 		first.stdoutWrite("later");
 		await settle();
 		expect(h.stdoutOn(1)).toBe("");
@@ -757,5 +879,112 @@ describe("output and the relay's flow control", () => {
 		await flush();
 		expect(h.stub.procs).toHaveLength(3);
 		h.relayClose(1000);
+	});
+});
+
+describe("a runner that builds goldens", () => {
+	test("lists the cap, hands on what the relay asks, and sends its state while connected", async () => {
+		const calls: string[] = [];
+		let send: ((frame: RelayControl) => void) | undefined;
+		const h = harness({
+			goldens: {
+				connected: (link) => {
+					send = link;
+				},
+				disconnected: () => calls.push("disconnected"),
+				list: () => calls.push("list"),
+				build: (profile) => calls.push(`build ${profile}`),
+			},
+		});
+		h.open();
+		await flush();
+		const hello = h.controls()[0];
+		expect(hello?.t === "hello" && hello.caps).toContain(GOLDEN_CAP);
+		h.control({ t: "golden-list" });
+		h.control({ t: "golden-build", profile: "iphone-17" });
+		h.control({ t: "golden-build", profile: "../x" });
+		send?.({ t: "golden-state", goldens: [], models: [] });
+		expect(h.controls().at(-1)).toEqual({ t: "golden-state", goldens: [], models: [] });
+		h.relayClose(1006);
+		await h.done;
+		expect(calls).toEqual(["list", "build iphone-17", "disconnected"]);
+	});
+
+	test("one that cannot does not say it can, and ignores the frames", async () => {
+		const h = harness();
+		h.open();
+		await flush();
+		const hello = h.controls()[0];
+		expect(hello?.t === "hello" && hello.caps).not.toContain(GOLDEN_CAP);
+		h.control({ t: "golden-list" });
+		await flush();
+		expect(h.controls().map((c) => c?.t)).toEqual(["hello", "stat"]);
+	});
+});
+
+describe("a runner that updates itself", () => {
+	function fakeUpdater() {
+		const calls: string[] = [];
+		const state = { link: undefined as UpdateLink | undefined, installing: false };
+		const updater: AutoUpdater = {
+			start: async () => false,
+			connected: (link) => {
+				state.link = link;
+			},
+			disconnected: () => calls.push("disconnected"),
+			proven: () => calls.push("proven"),
+			refused: async () => false,
+			policy: (policy) => calls.push(`policy ${policy.autoUpdate}`),
+			updateNow: () => calls.push("now"),
+			claimed: () => calls.push("claimed"),
+			installing: () => state.installing,
+			settled: async () => {},
+			stop: () => calls.push("stop"),
+		};
+		return { updater, calls, state };
+	}
+
+	test("lists the cap, hands the updater what the relay says, and sends its state", async () => {
+		const { updater, calls, state } = fakeUpdater();
+		const h = harness({ updater });
+		h.open();
+		await flush();
+		const hello = h.controls()[0];
+		expect(hello?.t === "hello" && hello.caps).toContain(UPDATE_CAP);
+		h.control({ t: "hello", proto: 2, version: "0", os: "linux", arch: "x64", caps: [] });
+		const limits = { maxDevices: null, maxMemPct: null, maxCpuPct: null, exclusive: false };
+		h.control({ t: "policy", ...limits, autoUpdate: true });
+		h.control({ t: "update-now" });
+		state.link?.send({ t: "update-state", state: "current", latest: null, reason: null });
+		expect(h.controls().at(-1)).toEqual({ t: "update-state", state: "current", latest: null, reason: null });
+		h.relayClose(1006);
+		await h.done;
+		expect(calls).toEqual(["proven", "policy true", "now", "disconnected"]);
+	});
+
+	test("counts claims apart from other commands, and tells the updater of a claim", async () => {
+		const { updater, calls, state } = fakeUpdater();
+		const h = harness({ updater });
+		h.open();
+		await flush();
+		open(h, 1, ["claim", "ios"]);
+		open(h, 2, ["ls", "--json"]);
+		expect(state.link?.commands()).toEqual({ claims: 1, others: 1 });
+		expect(calls).toEqual(["claimed"]);
+		h.relayClose(1006);
+		await h.done;
+		expect(state.link?.commands()).toEqual({ claims: 0, others: 0 });
+	});
+
+	test("starts nothing while warden is being replaced", async () => {
+		const { updater, state } = fakeUpdater();
+		const h = harness({ updater });
+		h.open();
+		await flush();
+		state.installing = true;
+		open(h, 1);
+		await flush();
+		expect(h.stderrOn(1)).toContain("this runner is updating warden, try again in a minute");
+		expect(h.controls().at(-1)).toEqual({ t: "exit", ch: 1, code: 2 });
 	});
 });

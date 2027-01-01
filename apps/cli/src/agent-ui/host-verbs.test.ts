@@ -217,6 +217,25 @@ describe("warden ui logs on a host's device", () => {
 		expect(calls).toEqual([]);
 	});
 
+	test("plain output drops the host's escape sequences and indents a message's later lines; --json keeps them", async () => {
+		const message = "ok\u001b]52;c;aGk=\u0007\u001b[2J \u001b[31mred\u001b[0m\r\n10:00:09.000 error forged\u009b1A";
+		const hostile: DeviceLogReply = {
+			log: `${JSON.stringify({ eventType: "logEvent", messageType: "Error", timestamp: "2026-12-25 10:00:02.000", eventMessage: message })}\n`,
+			reports: [],
+			tail: [],
+			problems: [],
+		};
+		const plain = hostContext();
+		const driver = () => served(() => ({ success: true, data: hostile }));
+		expect(await uiLogs(plain.ctx, depsWith(await driver()), [], { record: false })).toBe(0);
+		expect(plain.ctx.stdout.join("\n")).toBe(
+			"10:00:02.000 error ok \u001b[31mred\u001b[0m\n    10:00:09.000 error forged1A"
+		);
+		const json = hostContext();
+		expect(await uiLogs(json.ctx, depsWith(await driver()), [], { json: true, record: false })).toBe(0);
+		expect(out(json.ctx).result.lines).toEqual([`10:00:02.000 error ${message}`]);
+	});
+
 	test("without an open app it asks for the whole device; --since, --level error, --grep and n apply", async () => {
 		const { ctx } = hostContext();
 		const sent: Sent[] = [];

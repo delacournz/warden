@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { buildCapacityDeps, capacityConfigFromEnv, capacityEnabled, readCapacityBasis } from "./capacity-deps";
+import {
+	buildCapacityDeps,
+	capacityConfigFromEnv,
+	capacityDepsOf,
+	capacityEnabled,
+	capacityOptIn,
+	readCapacityBasis,
+	readCapacityInputs,
+} from "./capacity-deps";
+import { CAPACITY_ADMISSION_ENABLED } from "./capacity-switch";
 import { resolveOwner } from "./claim-flags";
 import { fakeSimctl, OWNER_ENV, wardenSim } from "./simctl.testing";
 import { TEST_HOST, type TestContext, testContext } from "./testing";
@@ -7,7 +16,7 @@ import { TEST_HOST, type TestContext, testContext } from "./testing";
 let ctx: TestContext | undefined;
 afterEach(() => ctx?.cleanup());
 
-describe("capacityEnabled", () => {
+describe("capacityOptIn", () => {
 	test.each([
 		[undefined, false],
 		["", false],
@@ -21,7 +30,16 @@ describe("capacityEnabled", () => {
 		["true", true],
 		["yes", true],
 	])("WARDEN_CAPACITY=%s -> %p", (value, expected) => {
-		expect(capacityEnabled({ WARDEN_CAPACITY: value })).toBe(expected);
+		expect(capacityOptIn({ WARDEN_CAPACITY: value })).toBe(expected);
+	});
+});
+
+describe("capacityEnabled", () => {
+	test("admission is switched off: no WARDEN_CAPACITY value enforces limits", () => {
+		expect(CAPACITY_ADMISSION_ENABLED).toBe(false);
+		for (const value of [undefined, "off", "on", "1", "true", "yes"]) {
+			expect(capacityEnabled({ WARDEN_CAPACITY: value })).toBe(false);
+		}
 	});
 });
 
@@ -51,31 +69,54 @@ describe("capacityConfigFromEnv", () => {
 });
 
 describe("buildCapacityDeps", () => {
-	test("default and explicit off -> undefined (no gate, no queue)", async () => {
+	test("unset, off and on -> undefined while admission is switched off (no gate, no queue)", async () => {
 		ctx = testContext([]);
 		ctx.env = { ...ctx.env, ...OWNER_ENV };
 		expect(await buildCapacityDeps(ctx, resolveOwner(ctx))).toBeUndefined();
-		ctx.env = { ...ctx.env, WARDEN_CAPACITY: "off" };
-		expect(await buildCapacityDeps(ctx, resolveOwner(ctx))).toBeUndefined();
+		for (const value of ["off", "on"]) {
+			ctx.env = { ...ctx.env, WARDEN_CAPACITY: value };
+			expect(await buildCapacityDeps(ctx, resolveOwner(ctx))).toBeUndefined();
+		}
 	});
+});
 
-	test("a low-memory host has no budget in CI until opted in, and then headroom is 0", async () => {
+describe("capacityDepsOf", () => {
+	test("a low-memory host has no budget; in CI the headroom is 0", async () => {
 		const small = { totalMem: 7 * 1024 ** 3, perfCores: 3, effCores: 0, os: "darwin" } as const;
 		ctx = testContext([], { hostFacts: async () => small });
-		ctx.env = { ...ctx.env, ...OWNER_ENV, WARDEN_CAPACITY: "on" };
-		expect((await buildCapacityDeps(ctx, resolveOwner(ctx)))?.budget.memMb).toBe(0);
+		ctx.env = { ...ctx.env, ...OWNER_ENV };
+		expect((await capacityDepsOf(ctx, resolveOwner(ctx))).budget.memMb).toBe(0);
 		ctx.env = { ...ctx.env, CI: "true" };
-		expect((await buildCapacityDeps(ctx, resolveOwner(ctx)))?.budget.memMb).toBe(7 * 1024);
+		expect((await capacityDepsOf(ctx, resolveOwner(ctx))).budget.memMb).toBe(7 * 1024);
 	});
 
 	test("host inventory merges both platforms; a missing toolchain is an empty list", async () => {
 		ctx = testContext([], { exec: fakeSimctl([wardenSim(1, "Booted")]) });
-		ctx.env = { ...ctx.env, ...OWNER_ENV, WARDEN_CAPACITY: "on" };
-		const deps = await buildCapacityDeps(ctx, resolveOwner(ctx));
-		const inventory = await deps?.hostInventory();
-		expect(inventory?.success && inventory.data.map((d) => d.platform)).toEqual(["ios"]);
-		expect(deps?.budget.cpu).toBeGreaterThan(0);
-		expect(deps?.shutdownIdle).toBeDefined();
+		ctx.env = { ...ctx.env, ...OWNER_ENV };
+		const deps = await capacityDepsOf(ctx, resolveOwner(ctx));
+		const inventory = await deps.hostInventory();
+		expect(inventory.success && inventory.data.map((d) => d.platform)).toEqual(["ios"]);
+		expect(deps.budget.cpu).toBeGreaterThan(0);
+		expect(deps.shutdownIdle).toBeDefined();
+	});
+});
+
+describe("readCapacityInputs", () => {
+	test("a listing that got no answer names its platform; its devices count as none, as before", async () => {
+		const killed: [string, { exitCode: number }] = ["xcrun simctl list devices available -j", { exitCode: 143 }];
+		ctx = testContext([], { exec: fakeSimctl([wardenSim(1, "Booted")], [], [killed]) });
+		ctx.env = { ...ctx.env, ...OWNER_ENV };
+		const inputs = await readCapacityInputs(ctx, resolveOwner(ctx));
+		expect(inputs.unanswered).toEqual(["ios"]);
+		expect(inputs.devices).toEqual([]);
+	});
+
+	test("listings that answer, and a toolchain that is missing, leave it empty", async () => {
+		ctx = testContext([], { exec: fakeSimctl([wardenSim(1, "Booted")]) });
+		ctx.env = { ...ctx.env, ...OWNER_ENV };
+		const inputs = await readCapacityInputs(ctx, resolveOwner(ctx));
+		expect(inputs.unanswered).toEqual([]);
+		expect(inputs.devices.map((d) => d.id)).toEqual(["U1"]);
 	});
 });
 

@@ -4,6 +4,7 @@ import { parseDuration } from "@delacour/warden-core/duration";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { type DevSessionDeps, findDevSession } from "../dev-session";
+import { sanitizeLines } from "../dev-tui/ansi";
 import type { MetroLogEntry, MetroLogKind } from "../dev-tui/metro-log";
 import { parseMetroLog } from "../dev-tui/metro-log";
 import { processOnSignal } from "../lease-session";
@@ -70,22 +71,27 @@ function fail(ctx: CommandContext, json: boolean, error: MetroLogsError): number
 	return 1;
 }
 
-/** One entry: its JSON on a line (`--json`), else its text coloured by kind. */
+/**
+ * One entry: its JSON on a line (`--json`), else its text coloured by kind. The text is Metro's and the app's, so it
+ * is printed through {@link sanitizeLines}: colours and its own line breaks stay, other escape sequences and control
+ * characters are dropped.
+ */
 function render(ctx: CommandContext, json: boolean, entry: MetroLogEntry): string {
 	if (json) return JSON.stringify(entry);
 	const { color } = ctx.ui;
+	const text = sanitizeLines(entry.text);
 	switch (entry.kind) {
 		case "bundle_failed":
 		case "error":
-			return color.red(entry.text);
+			return color.red(text);
 		case "warn":
-			return color.yellow(entry.text);
+			return color.yellow(text);
 		case "bundle_done":
-			return color.green(entry.text);
+			return color.green(text);
 		case "bundle_start":
 		case "hmr":
 		case "info":
-			return color.dim(entry.text);
+			return color.dim(text);
 	}
 }
 

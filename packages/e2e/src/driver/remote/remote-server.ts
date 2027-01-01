@@ -1,11 +1,12 @@
 import { realpathSync, statSync, unlinkSync } from "node:fs";
 import { join, sep } from "node:path";
+import { checkAppId } from "@delacour/warden-core/builds/app-id";
 import { cameraFeedDir } from "@delacour/warden-core/conditions/camera-media";
 import { ensureSocketDir, listenOwnerOnly, restrictSocket, type SocketScope } from "@delacour/warden-core/private-fs";
 import { wardenHome } from "@delacour/warden-core/store";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { DEVICE_LOG_OP, type DeviceLogService } from "../../devtools/device-log";
-import type { Driver, DriverError, DriverResult, Logger } from "../driver.types";
+import type { Driver, DriverError, DriverResult, Logger, Platform } from "../driver.types";
 import { driverError } from "../errors";
 import { createLineSplitter, MAX_LINE_BYTES } from "../ios/simd-protocol";
 import {
@@ -52,6 +53,12 @@ type ServiceOptions = {
 	 * from. Absent = unchecked (the local socket server; the stdio server always checks, see `serveDriverStdio`).
 	 */
 	pathRoots?: PathRoots;
+	/**
+	 * Whether the caller still holds the device (its lease), asked before every op but `shutdown`, when the op is
+	 * about to run. Once it says no, the op is answered {@link leaseLost} and that client's channel ends: a channel
+	 * never outlives the lease it was opened for. Absent = never asked (the local socket server).
+	 */
+	held?: () => boolean;
 	/** driver ops queued or running past which a request is refused at once (default {@link MAX_QUEUED_OPS}) */
 	maxQueued?: number;
 	/** longest request line; past it the client is dropped (default {@link MAX_LINE_BYTES}, 8 MiB) */
@@ -272,13 +279,40 @@ function valueAt(value: unknown, keys: readonly string[]): unknown {
 	return at;
 }
 
+/** the `app.*` ops whose first argument is an app id (`app.install` takes a path, `app.openUrl` a URL) */
+const APP_ID_OPS: ReadonlySet<string> = new Set([
+	"app.launch",
+	"app.terminate",
+	"app.uninstall",
+	"app.isInstalled",
+	"app.isRunning",
+	"app.clearData",
+] satisfies `app.${AppOp}`[]);
+
+/** Why `op`'s app id is refused, if it takes one: it reaches `simctl` / `adb` here, so it has the platform's shape. */
+function appIdRefusal(op: string, args: readonly unknown[], platform: Platform): string | undefined {
+	if (!APP_ID_OPS.has(op)) return undefined;
+	const [id] = args;
+	if (typeof id !== "string") return `\`${op}\` needs an app id`;
+	const checked = checkAppId(id, platform, op);
+	return checked.success ? undefined : checked.error;
+}
+
 /**
  * The arguments `op` may run with under `roots`: paths resolved to where they really are, or why the request is
- * refused. A caller never chooses where the host writes, and reads only from what it uploaded or staged.
+ * refused. A caller never chooses where the host writes, and reads only from what it uploaded or staged; an app id
+ * has the shape of `platform`'s (`checkAppId`), as one given on this machine's command line must.
  */
-export function checkArgs(op: string, args: readonly unknown[], roots: PathRoots): Result<unknown[], string> {
+export function checkArgs(
+	op: string,
+	args: readonly unknown[],
+	roots: PathRoots,
+	platform: Platform
+): Result<unknown[], string> {
 	const policy = policyOf(op);
 	if (policy === undefined) return err(`\`${op}\` has no argument policy`);
+	const appId = appIdRefusal(op, args, platform);
+	if (appId !== undefined) return err(appId);
 	const applied = applyPolicy(op, policy, [...args], roots);
 	if (!applied.success) return applied;
 	const { out, allowed, opaque } = applied.data;
@@ -493,6 +527,14 @@ async function runDriverOp(
 	}
 }
 
+/** What an op is answered once `held` says no: `E_BAD_REQUEST`, not retryable, `detail.reason` `lease_lost`. */
+export function leaseLost(): DriverError {
+	return driverError("E_BAD_REQUEST", "the lease this device was served under has ended: the channel is closed", {
+		retryable: false,
+		detail: { reason: "lease_lost" },
+	});
+}
+
 type DriverService = {
 	open(conn: Conn): void;
 	data(conn: Conn, chunk: Uint8Array): void;
@@ -560,10 +602,23 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 
 	const checkedArgs = (op: string, args: readonly unknown[]): Result<unknown[], string> => {
 		if (options.pathRoots === undefined) return ok([...args]);
-		const checked = checkArgs(op, args, options.pathRoots);
+		const checked = checkArgs(op, args, options.pathRoots, driver.platform);
 		if (!checked.success) log?.(`remote: refused ${op}: ${checked.error}`);
 		return checked;
 	};
+
+	/** Answer request `id` {@link leaseLost} and end its client's channel. */
+	const endLost = (conn: Conn, id: number) => {
+		log?.("remote: the lease has ended; closing the channel");
+		send(conn, { id, result: { success: false, error: leaseLost() } } satisfies RemoteResponse);
+		conns.delete(conn);
+		try {
+			conn.end();
+		} catch {
+			// already gone
+		}
+	};
+	const held = (op: string): boolean => op === "shutdown" || options.held === undefined || options.held();
 
 	const run = async (op: string, args: readonly unknown[]): DriverResult<unknown> => {
 		if (op === "ping") return { success: true, data: { pid: process.pid } };
@@ -602,6 +657,12 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 		}
 		inFlight += 1;
 		onActivity();
+		if ((isStreamOp(op) || op === DEVICE_LOG_OP) && !held(op)) {
+			inFlight -= 1;
+			endLost(conn, id);
+			onActivity();
+			return;
+		}
 		if (isStreamOp(op) || op === DEVICE_LOG_OP) {
 			// beside the driver chain: a keyframe request must not wait for a tap, nor a failure's log for a wedged op
 			void runBeside(op, args)
@@ -624,6 +685,11 @@ function driverService(options: ServiceOptions, onActivity: () => void = () => u
 		}
 		queued += 1;
 		const next = chain.then(async () => {
+			// asked when the op is about to run, not when it arrived: the lease may end while it waits its turn
+			if (!held(op)) {
+				endLost(conn, id);
+				return;
+			}
 			const result = await run(op, args);
 			send(conn, { id, result, capabilities: driver.capabilities } satisfies RemoteResponse);
 		});

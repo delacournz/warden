@@ -17,23 +17,30 @@ import type { CapacityReason } from "@delacour/warden-core/claim-errors";
 import { type HostFacts, type MemoryPressure, memoryPressure, readHostFacts } from "@delacour/warden-core/host";
 import { markWardenDevices } from "@delacour/warden-core/inventory";
 import { isCi } from "@delacour/warden-core/owner";
+import { isTimedOutError } from "@delacour/warden-core/providers/ios";
 import type { InventoryDevice, Owner, Platform } from "@delacour/warden-core/types";
 import { type AsyncResult, err, ok } from "@delacour/warden-types/result";
 import { stopHelperAfter } from "./agent-ui/stop-helper-after";
+import { CAPACITY_ADMISSION_ENABLED } from "./capacity-switch";
 import { closeSimWindowsAfter } from "./close-sim-windows-after";
 import type { CommandContext } from "./context";
 import { providerFor } from "./providers";
 
 export const CAPACITY_PLATFORMS: readonly Platform[] = ["ios", "android"];
 
-/**
- * Host-spec limits (the RAM / CPU budget, the boot queue, a `--max` grown to the budget) are opt-in:
- * `WARDEN_CAPACITY=on` (or 1 / true / yes). Anything else, including unset, enforces nothing and warden
- * boots what is asked for. An explicit `--max` / profile `max` is a user choice and always holds.
- */
-export function capacityEnabled(env: Record<string, string | undefined>): boolean {
+/** Whether the env asks for host-spec limits: `WARDEN_CAPACITY=on` (or 1 / true / yes). Unset or anything else does not. */
+export function capacityOptIn(env: Record<string, string | undefined>): boolean {
 	const value = env.WARDEN_CAPACITY?.trim().toLowerCase();
 	return value === "on" || value === "1" || value === "true" || value === "yes";
+}
+
+/**
+ * Whether host-spec limits (the RAM / CPU budget, the boot queue, a `--max` grown to the budget) gate claims: the
+ * env opts in ({@link capacityOptIn}) and {@link CAPACITY_ADMISSION_ENABLED} is on. It is off now, so nothing is
+ * enforced and warden boots what is asked for. An explicit `--max` / profile `max` is a user choice and always holds.
+ */
+export function capacityEnabled(env: Record<string, string | undefined>): boolean {
+	return CAPACITY_ADMISSION_ENABLED && capacityOptIn(env);
 }
 
 /**
@@ -76,17 +83,35 @@ export async function readCapacityBasis(ctx: CommandContext): Promise<CapacityBa
 	return { host, budget: hostBudget(host, config), config };
 }
 
+/** `unanswered`: platforms whose listing ran out of time. Their devices are unknown, and are not in `devices`. */
+export type HostInventory = { devices: InventoryDevice[]; unanswered: Platform[] };
+
 /** Every device on the host, both platforms; a platform whose toolchain is missing contributes none. */
-export function hostInventoryOf(ctx: CommandContext, owner: Owner): () => AsyncResult<InventoryDevice[]> {
+export function hostInventoryReport(ctx: CommandContext, owner: Owner): () => Promise<HostInventory> {
 	return async () => {
 		const lists = await Promise.all(
-			CAPACITY_PLATFORMS.map(async (platform): Promise<InventoryDevice[]> => {
+			CAPACITY_PLATFORMS.map(async (platform) => {
 				const inventory = await providerFor(platform, ctx, owner).inventory();
-				return inventory.success ? markWardenDevices(inventory.data, ctx.store().listDevices(platform)) : [];
+				if (inventory.success) {
+					return {
+						platform,
+						unanswered: false,
+						devices: markWardenDevices(inventory.data, ctx.store().listDevices(platform)),
+					};
+				}
+				return { platform, unanswered: isTimedOutError(inventory.error), devices: [] };
 			})
 		);
-		return ok(lists.flat());
+		return {
+			devices: lists.flatMap((l) => l.devices),
+			unanswered: lists.filter((l) => l.unanswered).map((l) => l.platform),
+		};
 	};
+}
+
+/** {@link hostInventoryReport}'s devices: what the claim gate counts. */
+export function hostInventoryOf(ctx: CommandContext, owner: Owner): () => AsyncResult<InventoryDevice[]> {
+	return async () => ok((await hostInventoryReport(ctx, owner)()).devices);
 }
 
 export const pressureOf = (ctx: CommandContext) => (): AsyncResult<MemoryPressure> => memoryPressure(ctx.exec);
@@ -96,9 +121,13 @@ export function enforcedBudget(env: Record<string, string | undefined>, basis: C
 	return capacityEnabled(env) ? basis.budget : UNLIMITED_BUDGET;
 }
 
-/** Capacity gate deps for a claim; undefined unless opted in with `WARDEN_CAPACITY=on`. */
+/** Capacity gate deps for a claim; undefined while limits are not enforced ({@link capacityEnabled}). */
 export async function buildCapacityDeps(ctx: CommandContext, owner: Owner): Promise<CapacityDeps | undefined> {
-	if (!capacityEnabled(ctx.env)) return undefined;
+	return capacityEnabled(ctx.env) ? capacityDepsOf(ctx, owner) : undefined;
+}
+
+/** The gate deps themselves, whether or not limits are enforced. Claims go through {@link buildCapacityDeps}. */
+export async function capacityDepsOf(ctx: CommandContext, owner: Owner): Promise<CapacityDeps> {
 	const { budget, config } = await readCapacityBasis(ctx);
 	return {
 		budget,
@@ -161,6 +190,8 @@ export type CapacityInputs = {
 	enforced: boolean;
 	basis: CapacityBasis;
 	devices: readonly InventoryDevice[];
+	/** platforms whose device listing ran out of time: `devices` has none of theirs, which does not mean none exist */
+	unanswered: readonly Platform[];
 	/** memory pressure, or `unknown` when it could not be read */
 	pressure: MemoryPressure | "unknown";
 	/** iOS ids whose store record says `sim slim` ran */
@@ -183,7 +214,7 @@ export type CapacityFigures = {
 export async function readCapacityInputs(ctx: CommandContext, owner: Owner): Promise<CapacityInputs> {
 	const enforced = capacityEnabled(ctx.env);
 	const basis = await readCapacityBasis(ctx);
-	const inventory = await hostInventoryOf(ctx, owner)();
+	const inventory = await hostInventoryReport(ctx, owner)();
 	const pressure = await pressureOf(ctx)();
 	const slimmed = new Set(
 		ctx
@@ -195,7 +226,8 @@ export async function readCapacityInputs(ctx: CommandContext, owner: Owner): Pro
 	return {
 		enforced,
 		basis,
-		devices: inventory.success ? inventory.data : [],
+		devices: inventory.devices,
+		unanswered: inventory.unanswered,
 		pressure: pressure.success ? pressure.data : "unknown",
 		slimmed,
 	};

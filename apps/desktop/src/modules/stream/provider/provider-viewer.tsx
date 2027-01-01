@@ -1,13 +1,12 @@
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { SessionArgs, SessionUi } from "../session-ui.ts";
 import type { StreamStatus } from "../stream-session.ts";
+import { useClosePrompt } from "../use-close-prompt.tsx";
 import { useDeviceStream } from "../use-device-stream.ts";
 import { Viewer } from "../viewer.tsx";
 import { overlayFor } from "./billing-state.ts";
 import { asksOnClose } from "./close-intent.ts";
-import { CloseOverlay, type Closing } from "./close-prompt.tsx";
 import { startNativeSession } from "./native-session.ts";
 import * as api from "./provider.api.ts";
 import { StoppedState } from "./stopped-state.tsx";
@@ -55,20 +54,8 @@ export function useProviderSession({ info, showNotice }: SessionArgs<api.Provide
 	const status: StreamStatus = overlay === "expired" ? "expired" : overlay ? "stopped" : stream.status;
 	const { live, ready } = useInputSocket(info.scope === "drive" && status === "streaming", showNotice);
 
-	const [closing, setClosing] = useState<Closing | null>(null);
 	const asks = asksOnClose({ detached: info.detached, scope: info.scope, overlay });
-	const requestClose = useCallback(() => {
-		if (asks) setClosing((current) => current ?? "asking");
-		else void getCurrentWindow().close();
-	}, [asks]);
-	const finishClose = (release: boolean) => {
-		setClosing(release ? "shutting-down" : "keeping");
-		api.closeViewer(release).catch((e: unknown) => {
-			setClosing(null);
-			showNotice(message(e));
-		});
-	};
-	const cancelClose = useCallback(() => setClosing(null), []);
+	const { requestClose, closing, overlay: closeOverlay } = useClosePrompt({ asks, close: api.closeViewer, showNotice });
 	const topUp = () => void api.openBilling().catch((e: unknown) => showNotice(message(e)));
 
 	const overlays = (
@@ -76,12 +63,7 @@ export function useProviderSession({ info, showNotice }: SessionArgs<api.Provide
 			{(overlay === "out-of-credits" || overlay === "stopped") && (
 				<StoppedState overlay={overlay} hasBillingUrl={info.hasBillingUrl} onTopUp={topUp} />
 			)}
-			<CloseOverlay
-				closing={closing}
-				onKeep={() => finishClose(false)}
-				onShutDown={() => finishClose(true)}
-				onCancel={cancelClose}
-			/>
+			{closeOverlay}
 		</>
 	);
 
@@ -94,6 +76,7 @@ export function useProviderSession({ info, showNotice }: SessionArgs<api.Provide
 		lowBalance: billing.lowBalance && info.hasBillingUrl,
 		onTopUp: topUp,
 		requestClose,
+		closing,
 		statusDetail: null,
 		overlays,
 		conditions: null,

@@ -13,6 +13,7 @@ import {
 	type RelayPolicy,
 	STREAM,
 } from "./relay-protocol";
+import { commandWord } from "./relay-word";
 import { DIRECT_PORT_ENV, isTailnetIp, STREAM_TAILNET_ENV, type TailnetLookup } from "./tailscale";
 
 /**
@@ -78,20 +79,14 @@ export type Direct = {
 	start: () => void;
 	policy: (policy: RelayPolicy) => void;
 	frame: (frame: RelayDirect) => void;
+	/**
+	 * Look the address up now, not at the next poll; resolves once the door and the relay have what it found. False when
+	 * Tailscale did not answer and laptops need the address: the one known before still stands.
+	 */
+	check: () => Promise<boolean>;
 	/** the uplink is gone: every dial ends and the door closes */
 	close: () => void;
 };
-
-/**
- * The word the relay audits: the warden command after a leading warden binary, as it reads a relayed `open`. Made to
- * fit the frame, because the relay drops one that does not and the dial would hang.
- */
-export function directWord(cmd: readonly string[]): string {
-	const [first = "", next = ""] = cmd;
-	const isBinary = /(^|\/)warden$/.test(first);
-	const word = !isBinary ? first : next === "" || next.startsWith("-") ? "warden" : next;
-	return word.replace(/\s+/g, "_").slice(0, 64) || "-";
-}
 
 type Phase = "opening" | "checking" | "running" | "over";
 
@@ -132,6 +127,7 @@ export function createDirect(o: DirectDeps): Direct {
 	let reported: string | null | undefined;
 	let state: DirectState | undefined;
 	let cancelPoll = () => {};
+	let looking: Promise<boolean> | undefined;
 	const checks = { since: 0, total: 0, byPeer: new Map<string, number>() };
 
 	const tell = (dial: Dial, frame: RelayControl) => {
@@ -206,7 +202,7 @@ export function createDirect(o: DirectDeps): Direct {
 		dial.cmd = cmd;
 		deadline(dial);
 		pause(dial, true);
-		control({ t: "direct-check", id: dial.id, ticket: dial.ticket, word: directWord(cmd) });
+		control({ t: "direct-check", id: dial.id, ticket: dial.ticket, word: commandWord(cmd) });
 	};
 
 	const feed = (dial: Dial, channel: Channel, bytes: Uint8Array) => {
@@ -383,18 +379,30 @@ export function createDirect(o: DirectDeps): Direct {
 		noteState(refused);
 		report(ip === null || refused ? null : `${ip}:${o.port}`);
 	};
-	const poll = async () => {
+	/** What the lookup finds, acted on; false when it found nothing out. One at a time: a check that comes during a poll takes that poll's answer. */
+	const look = (): Promise<boolean> => {
+		looking ??= lookOnce().finally(() => {
+			looking = undefined;
+		});
+		return looking;
+	};
+	const lookOnce = async (): Promise<boolean> => {
 		const found = await o.lookup().catch((): TailnetLookup => ({ kind: "unknown" }));
-		if (closed) return;
+		if (closed) return false;
 		if (found.kind === "up") ip = found.ip;
 		else if (found.kind !== "unknown") ip = null;
 		else ip ??= null;
 		apply();
-		cancelPoll = o.schedule(() => void poll(), POLL_MS);
+		return found.kind !== "unknown";
+	};
+	const poll = async () => {
+		await look();
+		if (!closed) cancelPoll = o.schedule(() => void poll(), POLL_MS);
 	};
 
 	return {
 		start: () => void poll(),
+		check: async () => (await look()) || network !== "tailnet",
 		policy: (policy) => {
 			network = policy.network ?? "any";
 			apply();
@@ -406,7 +414,7 @@ export function createDirect(o: DirectDeps): Direct {
 			}
 			if (frame.t !== "direct-deny" && frame.t !== "direct-end") return;
 			const dial = dials.get(frame.id);
-			if (dial !== undefined) fail(dial, frame.code);
+			if (dial !== undefined) fail(dial, frame.code, frame.t === "direct-deny" ? frame.message : undefined);
 		},
 		close: () => {
 			closed = true;

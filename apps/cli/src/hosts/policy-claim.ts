@@ -2,6 +2,7 @@ import type { AdmissionVerdict, AdmissionView } from "@delacour/warden-core/clai
 import type { PidAlive } from "@delacour/warden-core/liveness";
 import type { Owner } from "@delacour/warden-core/types";
 import { hasLimits, policyAdmission, readMeasured, readPolicy } from "./policy";
+import { updateHeld } from "./update-record";
 
 type MetaReader = { getMeta(key: string): string | undefined };
 
@@ -10,7 +11,7 @@ export type RelayAdmission = {
 	admission: (view: AdmissionView) => AdmissionVerdict | undefined;
 	/** the message of the refusal that ended the claim (`exclusive`), so the command can exit 2; undefined = none */
 	refused: () => string | undefined;
-	/** true while the stored policy sets any limit: the claim then starts no background `gc` (it can boot devices) */
+	/** true while the stored policy sets any limit: the claim then starts the background `gc` that boots nothing */
 	limited: () => boolean;
 };
 
@@ -30,6 +31,7 @@ export function relayAdmission(input: { store: MetaReader; owner: Owner; pidAliv
 				owner,
 				view,
 				pidAlive,
+				updating: updateHeld(store, view.now),
 			});
 			if (verdict?.kind === "refuse") refusal = verdict.message;
 			return verdict;

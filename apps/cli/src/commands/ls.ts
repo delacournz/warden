@@ -42,7 +42,7 @@ async function list(ctx: CommandContext, json: boolean, hostsOnly: boolean): Pro
 		.filter((l) => !hostsOnly || l.resource.kind === "host-device");
 	const showHost = stored.some((l) => l.resource.kind === "host-device");
 	const reasons = await stopReasons(ctx, stored);
-	const view = ownerViewOf(ctx.env);
+	const view = ownerViewOf(ctx.env, ctx.store());
 	const leases = stored.map((lease) => {
 		const stopReason = lease.resource.kind === "remote-device" ? reasons[lease.resource.id] : undefined;
 		return {

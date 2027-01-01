@@ -14,8 +14,10 @@ import { err, ok, type Result } from "@delacour/warden-types/result";
 export type SafeUnpackOptions = {
 	/** the parent of the fresh scratch dir (`.unpack-<uuid>`); on the same filesystem as `final` */
 	scratchDir: string;
-	/** where the single top-level entry ends up; one already there is kept (content-addressed callers) */
+	/** where the single top-level entry ends up; one already there is kept (content-addressed callers) unless `replace` */
 	final: string;
+	/** an entry already at `final` is removed once the new one passed every check, then replaced */
+	replace?: boolean;
 	/** the one top-level name the archive may hold */
 	expectName: string;
 	/** archive bytes read from the stream, at most (headers and padding included) */
@@ -100,6 +102,17 @@ function nameRefusal(name: string, expectName: string): string | undefined {
 	if (top === undefined) return "an entry with no name";
 	// macOS tar may carry a file's extended attributes as `._<name>` beside it
 	if (top !== expectName && top !== `._${expectName}`) return `the archive holds ${top}, not ${expectName}`;
+	return undefined;
+}
+
+/**
+ * Whether the header's prefix field is part of its name: yes for `ustar\0`, no for GNU tar's `ustar  \0`. Any other
+ * magic is refused, since bsdtar reads the prefix of every `ustar…` that is not GNU's and GNU tar of `ustar\0` only.
+ */
+function usesPrefix(block: Uint8Array): boolean | undefined {
+	const magic = String.fromCharCode(...block.subarray(257, 265));
+	if (magic.startsWith("ustar\0")) return true;
+	if (magic === "ustar  \0") return false;
 	return undefined;
 }
 
@@ -222,7 +235,7 @@ export class TarInspector {
 			this.phase = { kind: "end" };
 			return;
 		}
-		if (cString(block.subarray(257, 263)).slice(0, 5) !== "ustar" || !checksumOk(block)) {
+		if (usesPrefix(block) === undefined || !checksumOk(block)) {
 			throw new Refused("not a tar archive (only an uncompressed tar is taken)");
 		}
 		this.sawHeader = true;
@@ -239,10 +252,14 @@ export class TarInspector {
 	/** A file or directory header: its name checked and counted, its data skipped. */
 	private entry(block: Uint8Array, type: string, size: number): void {
 		const ustarName = cString(block.subarray(0, 100));
-		const prefix = cString(block.subarray(257, 263)) === "ustar" ? cString(block.subarray(345, 500)) : "";
+		const prefix = usesPrefix(block) ? cString(block.subarray(345, 500)) : "";
 		// a long name or pax path that replaces the header's own was checked when it was read
 		if (this.nextName === undefined) this.checkedName(prefix !== "" ? `${prefix}/${ustarName}` : ustarName);
 		const dataSize = this.nextSize ?? size;
+		// bsdtar takes such a file for a directory and reads its data as the next headers, which were never checked here
+		if (type !== "5" && (ustarName.endsWith("/") || this.nextName?.endsWith("/"))) {
+			throw new Refused("a file in the archive whose name ends in a slash");
+		}
 		this.nextName = undefined;
 		this.nextSize = undefined;
 		if (type === "5" && dataSize !== 0) throw new Refused("a directory entry that carries data");
@@ -329,7 +346,10 @@ export async function safeUnpack(input: ReadableStream<Uint8Array>, opts: SafeUn
 			const verified = await opts.verify(got);
 			if (!verified.success) return verified;
 		}
-		if (existsSync(opts.final)) return ok(opts.final);
+		if (existsSync(opts.final)) {
+			if (opts.replace !== true) return ok(opts.final);
+			rmSync(opts.final, { recursive: true, force: true });
+		}
 		mkdirSync(dirname(opts.final), { recursive: true });
 		renameSync(got, opts.final);
 		return ok(opts.final);

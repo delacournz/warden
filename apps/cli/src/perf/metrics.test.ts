@@ -254,3 +254,23 @@ describe("warden perf metrics --watch", () => {
 		expect(last.result.summary.durationMs).toBe(300_000);
 	});
 });
+
+describe("warden perf metrics served to a host caller", () => {
+	test("sampling stops LEASE_LOST (exit 11) at the first sample after the lease is gone", async () => {
+		const { c, deps, io, clock } = setup();
+		c.env.WARDEN_HOST_OWNER = JSON.stringify({ machineId: "m1", user: "me" });
+		const owner = { kind: "host", machineId: "m1", user: "me" } as const;
+		const lease = c.db.insertLease({ resource: { kind: "device", ...droid }, owner, ttlMs: 600_000 }, clock.now);
+		const { sleep } = io;
+		let sleeps = 0;
+		io.sleep = async (ms, signal) => {
+			await sleep(ms, signal);
+			if (++sleeps === 2) c.db.deleteLeases([lease.id]);
+		};
+		const opts = { app: APP, json: true, watch: true, duration: "30s", lease: lease.id } as const;
+		expect(await perfMetrics(c, deps, opts, io)).toBe(11);
+		const docs = c.stdout.map((l) => JSON.parse(l));
+		expect(docs.filter((d) => d.type === "sample")).toHaveLength(2);
+		expect(docs.at(-1)).toMatchObject({ ok: false, error: { code: "LEASE_LOST" } });
+	});
+});

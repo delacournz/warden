@@ -211,11 +211,12 @@ async function runningHelperRow(
  * Linux has no iOS, so it gets no rows; darwin-x64 has no helper build, which warns like any missing helper.
  */
 export async function helperChecks(ctx: CommandContext, deps: HelperDeps): Promise<DoctorCheck[]> {
-	const row = (name: string, status: DoctorCheck["status"], detail: string): DoctorCheck => ({
+	const row = (name: string, status: DoctorCheck["status"], detail: string, hint?: string): DoctorCheck => ({
 		name,
 		level: "optional",
 		status,
 		detail,
+		...(hint ? { hint } : {}),
 	});
 	const target = `${deps.platform}-${deps.arch}`;
 	if (deps.platform !== "darwin") return [];
@@ -240,7 +241,8 @@ export async function helperChecks(ctx: CommandContext, deps: HelperDeps): Promi
 	if (!located.success) {
 		// the driver's own hint says "run `warden doctor`", which is what is running: keep only the WARDEN_SIMD half
 		const message = located.error.message.replace(DOCTOR_HINT, "set WARDEN_SIMD=/path/to/warden-simd");
-		return [row("sim-helper", "warn", `${message} — or fetch it: \`warden doctor --fetch-helper\``)];
+		const hint = "fetch it: `warden doctor --fetch-helper`";
+		return [row("sim-helper", "warn", `${message} — or ${hint}`, hint)];
 	}
 	const { path, source } = located.data;
 	const info = helperInfo(deps, path);

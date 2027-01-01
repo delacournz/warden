@@ -4,6 +4,7 @@
  * process never races another — a clone never sees a half-built or deleted golden.
  */
 import { existsSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { type AsyncResult, err, ok, type Result } from "@delacour/warden-types/result";
 import { withBuildLock } from "../builds/lock";
@@ -17,6 +18,7 @@ import { parseAllSims, type SimctlSim } from "../sims/list";
 import type { Store } from "../store";
 import type { Owner } from "../types";
 import { readXcode } from "../xcode";
+import { onCi } from "./android-snapshot-pending";
 import {
 	GOLDEN_PREFIX,
 	GOLDEN_RECIPE,
@@ -40,6 +42,8 @@ export type GoldenTiming = {
 	settleMaxMs: number;
 	maxCpu: number;
 	window: number;
+	/** the build's own shutdown, of a simulator that may still be busy */
+	shutdownMs: number;
 	lockWaitMs: number;
 };
 
@@ -52,8 +56,16 @@ export const DEFAULT_GOLDEN_TIMING: GoldenTiming = {
 	settleMaxMs: 5 * 60_000,
 	maxCpu: 40,
 	window: 3,
+	// a 3-core runner's unsettled sim outran the 60 s of any other shutdown in 3 of 6 builds, and the build was thrown away
+	shutdownMs: 5 * 60_000,
 	lockWaitMs: 40 * 60_000,
 };
+
+/**
+ * A small CI runner (3 cores on GitHub's hosted Macs) never settles a golden, so it always pays the whole wait. Clones
+ * of one capped at 90 s booted and launched an app as fast as clones of one that waited 300 s (golden-settle.yml).
+ */
+const SMALL_CI = { maxCores: 3, settleMaxMs: 90_000 };
 
 /** Waiters on the golden lock retry this often: clones hold it for seconds, not the builds' minutes (16-6). */
 export const GOLDEN_LOCK_POLL_MS = 200;
@@ -75,7 +87,11 @@ export type GoldenDeps = {
 	log?: (line: string) => void;
 	/** a claim is waiting on this build: say how to prewarm it (off for `warden golden ensure`, which is the prewarm) */
 	prewarmHint?: boolean;
+	/** the simulator a build has just created, for a caller that may have to end before the build does */
+	onWip?: (udid: string) => void;
 	timing?: Partial<GoldenTiming>;
+	/** cores of this machine (default: `os.availableParallelism`) */
+	cores?: number;
 	/** bounds every simctl / Xcode call (default: real timers) */
 	timer?: (ms: number) => Timer;
 };
@@ -99,7 +115,12 @@ export const simctl = (deps: GoldenDeps, args: string[], timeoutMs?: number) =>
 	run(deps, ["xcrun", "simctl", ...args], timeoutMs);
 
 function timing(deps: GoldenDeps): GoldenTiming {
-	return { ...DEFAULT_GOLDEN_TIMING, ...deps.timing };
+	const small = onCi(deps.env) && (deps.cores ?? availableParallelism()) <= SMALL_CI.maxCores;
+	return {
+		...DEFAULT_GOLDEN_TIMING,
+		...(small ? { settleMaxMs: SMALL_CI.settleMaxMs } : {}),
+		...deps.timing,
+	};
 }
 
 export const log = (deps: GoldenDeps, line: string) => deps.log?.(`golden: ${line}`);
@@ -273,7 +294,7 @@ async function simCpuFromPs(deps: GoldenDeps, udid: string): Promise<number | un
  * is booted (Shutdown or missing = stopped) → CPU from `ps` by the udid on `launchd_sim`'s command line.
  * A booted device with no `launchd_sim` visible reads as 0 % (settled): nothing to wait for.
  */
-async function simCpu(deps: GoldenDeps, udid: string): Promise<number | undefined> {
+export async function simCpu(deps: GoldenDeps, udid: string): Promise<number | undefined> {
 	const list = await run(deps, ["launchctl", "list"]);
 	const row = list.success
 		? list.data
@@ -359,7 +380,7 @@ async function buildSteps(deps: GoldenDeps, target: GoldenTarget, udid: string):
 			if (waited.success) settled = waited.data;
 			return waited;
 		},
-		() => simctl(deps, ["shutdown", udid], IOS_TIMEOUTS.shutdownMs),
+		() => simctl(deps, ["shutdown", udid], t.shutdownMs),
 		() => writeAutomationEnabled(deps, udid),
 	];
 	for (const step of steps) {
@@ -392,6 +413,7 @@ async function buildGolden(deps: GoldenDeps, target: GoldenTarget, key: string):
 	const created = await createWip(deps, target, key);
 	if (!created.success) return created;
 	const udid = created.data;
+	deps.onWip?.(udid);
 	const built = await buildSteps(deps, target, udid);
 	if (!built.success) {
 		await discard(deps, udid);
@@ -479,7 +501,7 @@ export async function cloneFromGolden(
 }
 
 /** `warden-golden-<profile>-<key>[-r<recipe>][-wip]` → profile. */
-function goldenProfile(name: string): string | undefined {
+export function goldenProfile(name: string): string | undefined {
 	return new RegExp(`^${GOLDEN_PREFIX}-(.+)-[0-9a-f]{10}(-r\\d+)?(-wip)?$`).exec(name)?.[1];
 }
 

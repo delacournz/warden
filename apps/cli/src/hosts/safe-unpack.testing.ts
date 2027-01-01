@@ -1,7 +1,8 @@
 /** Hand-built ustar archives for tests: any entry type and name, which a real `tar -c` would refuse to write. */
 
 export type TarEntry =
-	| { type: "file"; name: string; body?: string; mode?: number }
+	/** `magic`: the 8 bytes at the magic field, in place of `ustar\0` + `00`; `prefix`: the ustar prefix field */
+	| { type: "file"; name: string; body?: string; mode?: number; magic?: string; prefix?: string }
 	| { type: "dir"; name: string; body?: string }
 	| { type: "symlink"; name: string; target: string }
 	| { type: "hardlink"; name: string; target: string }
@@ -20,7 +21,14 @@ function octal(value: number, len: number): string {
 	return `${value.toString(8).padStart(len - 1, "0")}\0`;
 }
 
-function header(name: string, typeflag: string, size: number, mode: number, link = ""): Uint8Array {
+function header(
+	name: string,
+	typeflag: string,
+	size: number,
+	mode: number,
+	link = "",
+	{ magic = "ustar\x0000", prefix = "" }: { magic?: string; prefix?: string } = {}
+): Uint8Array {
 	const block = new Uint8Array(BLOCK);
 	field(block, 0, 100, name);
 	field(block, 100, 8, octal(mode, 8));
@@ -31,8 +39,8 @@ function header(name: string, typeflag: string, size: number, mode: number, link
 	field(block, 148, 8, "        ");
 	field(block, 156, 1, typeflag);
 	field(block, 157, 100, link);
-	field(block, 257, 6, "ustar\0");
-	field(block, 263, 2, "00");
+	field(block, 257, 8, magic);
+	field(block, 345, 155, prefix);
 	const sum = block.reduce((a, b) => a + b, 0);
 	field(block, 148, 8, `${sum.toString(8).padStart(6, "0")}\0 `);
 	return block;
@@ -71,7 +79,7 @@ export function tarOf(entries: readonly TarEntry[]): Uint8Array {
 		switch (entry.type) {
 			case "file": {
 				const body = new TextEncoder().encode(entry.body ?? "");
-				parts.push(header(entry.name, "0", body.length, entry.mode ?? 0o644), ...padded(body));
+				parts.push(header(entry.name, "0", body.length, entry.mode ?? 0o644, "", entry), ...padded(body));
 				break;
 			}
 			case "dir": {

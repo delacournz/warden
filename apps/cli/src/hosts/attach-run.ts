@@ -23,6 +23,7 @@ export type AttachFlags = {
 	jumpPort?: string;
 	jumpIdentity?: string;
 	for?: string;
+	bareAndroid?: true;
 	json?: true;
 };
 
@@ -74,6 +75,7 @@ export async function attachOptions(ctx: CommandContext, flags: AttachFlags): Pr
 		...(flags.advertise !== undefined ? { advertise: flags.advertise } : {}),
 		...(sshdPort.data !== undefined ? { port: sshdPort.data } : {}),
 		...(jump.data !== undefined ? { jump: jump.data } : {}),
+		...(flags.bareAndroid === true ? { bareAndroid: true } : {}),
 	});
 }
 

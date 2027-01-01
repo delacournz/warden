@@ -150,8 +150,8 @@ describe("a Tailscale-only runner", () => {
 	});
 
 	test.each([
-		["via DERP(syd) in 40ms", "warn path: Tailscale, through its DERP relay syd"],
-		["via 192.168.1.4:41641 in 3ms", "ok   path: Tailscale, direct"],
+		["via DERP(syd) in 40ms", /^! path +Tailscale, through its DERP relay syd/m],
+		["via 192.168.1.4:41641 in 3ms", /^✓ path +Tailscale, direct/m],
 	])("doctor reports the path: %s", async (pong, line) => {
 		const { ctx } = setup(["doctor", "mini"]);
 		// what the dial learned while the doctor ran must survive the doctor saving the version
@@ -168,7 +168,7 @@ describe("a Tailscale-only runner", () => {
 		};
 		expect(await hostCommand.run(ctx)).toBe(0);
 		const text = [...ctx.stdout, ...ctx.stderr].join("\n");
-		expect(text).toContain(line);
+		expect(text).toMatch(line);
 		expect(text).not.toContain("100.64.");
 		expect(pinged).toEqual(["100.64.0.7"]);
 		expect(getHost(ctx.db, "mini")).toMatchObject({ version: VERSION, relay: { network: "tailnet" } });
@@ -185,6 +185,15 @@ describe("host doctor on a relayed runner", () => {
 		expect(text).toContain("mini: the runner is paused by an organization admin");
 		expect(text).not.toContain("relay[");
 		expect(text).not.toContain("ssh could not reach");
+	});
+
+	test("another warden version on the runner passes, with both versions shown: a runner updates itself", async () => {
+		const { ctx } = setup(["doctor", "mini"]);
+		const relay = { apiUrl: "https://api.warden.test", hostId: "h-mini", relayUrl: "wss://relay.warden.test" };
+		putHost(ctx.db, { name: "mini", ssh: { hostname: "relay" }, relay, addedAt: 2 });
+		ctx.exec = async () => ({ exitCode: 0, stdout: '{"version":"99.0.0","ok":true,"findings":[]}', stderr: "" });
+		expect(await hostCommand.run(ctx)).toBe(0);
+		expect([...ctx.stdout, ...ctx.stderr].join("\n")).toContain(`99.0.0 (this laptop: ${VERSION})`);
 	});
 });
 

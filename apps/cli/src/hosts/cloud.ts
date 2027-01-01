@@ -25,7 +25,7 @@ export function pickRelayHost(
 	if (hosts.length === 1 && hosts[0]) return ok(hosts[0]);
 	if (hosts.length === 0) {
 		return err(
-			"this account has no runners yet: enroll a Mac with warden host enroll (the code is in the web app), or start a hosted one"
+			"this account has no runners yet: enroll a machine with warden host enroll (the code is in the web app), or start a hosted one"
 		);
 	}
 	return err(`which host? pick one with --host-id: ${known}`);
@@ -46,6 +46,7 @@ export function cloudRecord(name: string, host: RelayHost, pin: RelayPin, now: n
 			...(pin.organization !== undefined ? { organization: pin.organization } : {}),
 		},
 		...(host.expiresAt !== undefined ? { expiresAt: host.expiresAt } : {}),
+		...(host.provider === "managed" ? { managed: true as const } : {}),
 		addedAt: now,
 	};
 }
@@ -57,6 +58,12 @@ export function findRunner(hosts: readonly RelayHost[], name: string): RelayHost
 
 /** `--host auto` and `host add auto` would clash: it is never a host name. */
 export const AUTO_HOST = "auto";
+
+/** `--host cloud`: a Warden Mac, always (`warden-mac.ts`). Reserved like `auto`. */
+export const CLOUD_HOST = "cloud";
+
+/** Both can end on a relayed runner whose name nobody typed. */
+export const isPickedHost = (name: string): boolean => name === AUTO_HOST || name === CLOUD_HOST;
 
 const booted = (h: RelayHost): number =>
 	h.capacity === undefined ? 0 : h.capacity.usage.ios.booted + h.capacity.usage.android.booted;
@@ -89,12 +96,33 @@ export function runnerFreeSlots(h: RelayHost): number | undefined {
 	return Math.max(0, Math.min(budgetSlots(c), cap));
 }
 
+/**
+ * Why nobody can reach a Tailscale only runner now, though it is online. A runner that just connected is
+ * `update_required` until it reports, so that says to wait first. No `direct` (an older API) = not known, so usable.
+ */
+function unreachableWhy(h: RelayHost): string | undefined {
+	if (h.network !== "tailnet") return undefined;
+	if (h.direct === "no_address") return "has reported no Tailscale address (warden host doctor on it says why)";
+	if (h.direct === "update_required") return "has not reported Tailscale yet (if this lasts, update warden on it)";
+	return undefined;
+}
+
+/** Whether the runner can never run `platform`: iOS simulators need a Mac. An OS it has not named is taken for one. */
+export function cannotRun(h: RelayHost, platform: Platform): boolean {
+	return platform === "ios" && h.os !== undefined && h.os !== "darwin";
+}
+
 /** Why `--host auto` cannot use this runner for `platform`, or undefined when it can. */
 export function unusableWhy(h: RelayHost, platform: Platform): string | undefined {
+	if (cannotRun(h, platform)) return "runs Android emulators only";
 	if (h.status === "offline") return "offline";
 	if (h.status === "pending") return "not connected yet";
 	if (h.status === "paused") return "paused by an organization admin";
-	const blocked = h.capacity?.blocked[platform];
+	if (h.overLimit) return "over the runner limit without a Pro or Team plan";
+	const unreachable = unreachableWhy(h);
+	if (unreachable !== undefined) return unreachable;
+	// `blocked` is reported either way: a runner that does not enforce its budget still takes the claim
+	const blocked = h.capacity?.enforced ? h.capacity.blocked[platform] : undefined;
 	if (blocked !== null && blocked !== undefined) return `at capacity for ${platform} (${blocked})`;
 	return undefined;
 }
@@ -125,8 +153,18 @@ function byName(a: RelayHost, b: RelayHost): number {
 	return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
 
-/** `--host auto`: the best online runner for `platform`, or why each one is unusable. */
-export function pickAutoRunner(hosts: readonly RelayHost[], platform: Platform): AutoPick {
+/** The Warden Mac on the list that takes iOS claims now, ranked as runners are; undefined when none does. */
+export function pickOnlineMac(listed: readonly RelayHost[]): RelayHost | undefined {
+	const takes = (h: RelayHost) => h.managed?.state === "online" && unusableWhy(h, "ios") === undefined;
+	return listed.filter((h) => h.provider === "managed" && takes(h)).sort(compareRunners)[0];
+}
+
+/**
+ * `--host auto`: the best online runner for `platform`, or why each one is unusable. Only Macs somebody enrolled: a
+ * Warden Mac is asked for (`acquireMac`), never picked from the list, or it could stop before the claim arrives.
+ */
+export function pickAutoRunner(listed: readonly RelayHost[], platform: Platform): AutoPick {
+	const hosts = listed.filter((h) => h.provider === undefined);
 	const usable = hosts.filter((h) => unusableWhy(h, platform) === undefined).sort(compareRunners);
 	const [best] = usable;
 	if (best !== undefined) return { kind: "picked", host: best, ranked: usable };

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -90,16 +90,19 @@ describe("device log window service", () => {
 	test("a log show that outlasts the caller's wait still answers in time, with the crash reports and why", async () => {
 		const fake = iosDeps({ reports: { "Example-1.ips": { mtimeMs: NOW, text: MINE } } });
 		const run = fake.deps.exec;
+		// a clock only the command moves: how busy the machine running this test is does not count
+		let clock = 0;
+		using _now = spyOn(performance, "now").mockImplementation(() => clock);
 		// like `bunExec`: a command is killed at its limit
 		fake.deps.exec = async (cmd, opts) => {
 			if (!cmd.includes("show")) return run(cmd, opts);
-			await Bun.sleep(opts?.timeoutMs ?? 60_000);
+			clock += opts?.timeoutMs ?? 60_000;
 			return { exitCode: 143, stdout: "", stderr: "" };
 		};
 		const wait = 400;
-		const started = performance.now();
 		const answered = await service(fake).window({ ...request, timeoutMs: wait });
-		expect(performance.now() - started).toBeLessThan(wait);
+		expect(clock).toBeGreaterThan(0);
+		expect(clock).toBeLessThan(wait);
 		if (!answered.success) throw new Error(answered.error.message);
 		expect(answered.data.reports.map((r) => r.name)).toEqual(["Example-1.ips"]);
 		expect(answered.data.log).toBeUndefined();

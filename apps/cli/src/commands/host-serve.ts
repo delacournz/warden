@@ -2,8 +2,10 @@ import { appendFileSync } from "node:fs";
 import { getGrant, HOST_OWNER_ENV, hostOwnerEnv, parseHostOwner } from "@delacour/warden-core/hosts/registry";
 import { type HostOwner, sameOwner } from "@delacour/warden-core/types";
 import { ok, type Result } from "@delacour/warden-types/result";
+import { CAPACITY_ADMISSION_ENABLED } from "../capacity-switch";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
+import { appendActivity, servedCommand } from "../hosts/activity-log";
 import { checkHostCommand, clampTtl, type HostCommand, redactArgv, remoteTtlMaxMs } from "../hosts/allowlist";
 import { SERVE_LOG_ENV, serveLogLine } from "../hosts/attach-log";
 import { readHostEnv, withHostEnv } from "../hosts/host-env";
@@ -31,10 +33,11 @@ const OWNER_ENV = [
 ];
 
 /**
- * Env every channel the relay uplink opens runs with: capacity limits always apply to relay callers, whatever the
- * host's own `WARDEN_CAPACITY` says. `__host-serve --relay-owner` applies it itself; the uplink may set it too.
+ * Env every channel the relay uplink opens runs with, whatever the host's own `WARDEN_CAPACITY` says: capacity limits
+ * on for relay callers, or off while {@link CAPACITY_ADMISSION_ENABLED} is off (now). `__host-serve --relay-owner`
+ * applies it itself; the uplink may set it too.
  */
-export const RELAY_CHANNEL_ENV = { WARDEN_CAPACITY: "on" } as const;
+export const RELAY_CHANNEL_ENV = { WARDEN_CAPACITY: CAPACITY_ADMISSION_ENABLED ? "on" : "off" } as const;
 
 /** `env` with {@link RELAY_CHANNEL_ENV} laid over it. */
 export function relayChannelEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
@@ -160,8 +163,14 @@ function callerOwner(ctx: CommandContext, opts: ServeOpts): Result<HostOwner, Re
 	return ok({ kind: "host", machineId: grant.machineId, user: grant.user });
 }
 
-/** One line in `host attach`'s live log, when this session came through it (best effort: never fails the call). */
+/**
+ * One entry in the file `warden host logs` reads, and one line in `host attach`'s live log when this session came
+ * through it (best effort: never fails the call). A served heartbeat, every 30 s per lease, stays out of the first.
+ */
 function logServe(ctx: CommandContext, owner: HostOwner, argv: readonly string[], refused?: string): void {
+	if (refused !== undefined || argv[0] !== "heartbeat") {
+		appendActivity(ctx.env, servedCommand(ctx.now(), owner, argv, refused));
+	}
 	const path = ctx.env[SERVE_LOG_ENV];
 	if (path === undefined || path === "") return;
 	const entry = {
@@ -178,13 +187,14 @@ function logServe(ctx: CommandContext, owner: HostOwner, argv: readonly string[]
 
 async function serve(ctx: CommandContext, deps: HostServeDeps, opts: ServeOpts): Promise<number> {
 	const who = callerOwner(ctx, opts);
+	const words = (ctx.env.SSH_ORIGINAL_COMMAND ?? "").split(/\s+/).filter((w) => w !== "");
+	const asked = /(^|\/)warden$/.test(words[0] ?? "") ? words.slice(1) : words;
 	if (!who.success) {
+		appendActivity(ctx.env, servedCommand(ctx.now(), undefined, asked, who.error.message));
 		reportError(ctx, SCOPE, who.error.message);
 		return who.error.exit;
 	}
 	const owner = who.data;
-	const words = (ctx.env.SSH_ORIGINAL_COMMAND ?? "").split(/\s+/).filter((w) => w !== "");
-	const asked = /(^|\/)warden$/.test(words[0] ?? "") ? words.slice(1) : words;
 	const ttlMaxMs = remoteTtlMaxMs(ctx.env);
 	const checked = checkHostCommand(ctx.env.SSH_ORIGINAL_COMMAND ?? "", { ttlMaxMs });
 	if (!checked.success) {
@@ -210,7 +220,7 @@ async function serve(ctx: CommandContext, deps: HostServeDeps, opts: ServeOpts):
 
 /**
  * The served command's env: no owner-picking or log env from the caller, the owner as `WARDEN_HOST_OWNER`, and on a
- * channel the relay opened {@link RELAY_CHANNEL_ENV} (capacity always enforced). An ssh session keeps the host's own,
+ * channel the relay opened {@link RELAY_CHANNEL_ENV} (its capacity setting). An ssh session keeps the host's own,
  * plus the tool env `host grant` saved (`hosts/host-env.ts`); a relay channel has the uplink's env.
  */
 function childEnv(ctx: CommandContext, owner: HostOwner, opts: ServeOpts): Record<string, string | undefined> {

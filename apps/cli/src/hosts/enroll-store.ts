@@ -105,13 +105,15 @@ function parsePin(raw: string | undefined): EnrollmentPin | undefined {
 }
 
 type PinContext = Pick<CommandContext, "env" | "store">;
+/** reading needs only the meta rows, so a preflight can hand in a read-only store */
+type PinReader = { env: Env; store: () => { getMeta(key: string): string | undefined } };
 
-export function readEnrollmentPin(ctx: PinContext): EnrollmentPin | undefined {
+export function readEnrollmentPin(ctx: PinReader): EnrollmentPin | undefined {
 	return parsePin(ctx.store().getMeta(ENROLLMENT_META));
 }
 
 /** The host's enrollment for the uplink: `{hostId, organizationId, apiUrl, relayUrl, tokenFile}`, or undefined. */
-export function readEnrollment(ctx: PinContext): Enrollment | undefined {
+export function readEnrollment(ctx: PinReader): Enrollment | undefined {
 	const pin = readEnrollmentPin(ctx);
 	if (pin === undefined) return undefined;
 	const { enrolledAt: _, ...rest } = pin;

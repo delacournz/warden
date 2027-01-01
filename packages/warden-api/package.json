@@ -1,0 +1,30 @@
+{
+	"name": "@delacour/warden-api",
+	"version": "0.1.0",
+	"description": "Typed client for the part of warden-api the CLI calls, generated from its OpenAPI document",
+	"type": "module",
+	"private": true,
+	"exports": {
+		"./client": "./src/client.ts",
+		"./wire": "./src/wire.ts"
+	},
+	"scripts": {
+		"fmt": "biome format --write ./src ./scripts",
+		"lint": "biome lint --write ./src ./scripts",
+		"check": "biome check ./src ./scripts",
+		"typecheck": "tsc --noEmit",
+		"test": "bun test",
+		"spec:pull": "bun scripts/pull.ts",
+		"spec:pull:local": "bun scripts/pull-local.ts",
+		"spec:generate": "bun scripts/generate.ts"
+	},
+	"dependencies": {
+		"openapi-fetch": "^0.17.0"
+	},
+	"devDependencies": {
+		"@delacour/warden-tsconfig": "workspace:*",
+		"@delacour/warden-types": "workspace:*",
+		"openapi-typescript": "^7.13.0",
+		"typescript": "^5.9.3"
+	}
+}

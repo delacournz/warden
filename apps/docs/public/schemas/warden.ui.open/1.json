@@ -451,6 +451,8 @@
 								"wait_text_absent",
 								"wait_not_stable",
 								"target_not_found",
+								"credits_exhausted",
+								"machine_required_for_trial",
 								"no_alert",
 								"device_foreign",
 								"device_busy",

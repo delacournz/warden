@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { putGrant } from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
 import type { Owner } from "@delacour/warden-core/types";
+import { readActivity } from "../hosts/activity-log";
 import { SESSION_OWNER_FILE } from "../perf/session";
 import { type TestContext, testContext } from "../testing";
 import { createHostServeCommand, type HostServeSpawn, RELAY_CHANNEL_ENV, relayChannelEnv } from "./host-serve";
@@ -266,10 +267,32 @@ describe("warden __host-serve: host attach's live log", () => {
 		expect(refused.ctx.stderr.join("\n")).not.toContain("hunter2");
 	});
 
-	test("no log env, no file", async () => {
-		const { spawned, run } = setup("warden ls --json");
-		expect(await run()).toBe(0);
-		expect(spawned).toHaveLength(1);
+	test("without that env, the file `warden host logs` reads still gets every call but a served heartbeat", async () => {
+		const ran = setup("warden ls --json");
+		expect(await ran.run()).toBe(0);
+		expect(readActivity(ran.ctx.env).entries).toEqual([
+			{ kind: "command", at: ran.ctx.now(), machineId: "m1", user: "chris", argv: ["ls", "--json"] },
+		]);
+		const refused = setup("warden doctor --fix --json");
+		expect(await refused.run()).toBe(2);
+		expect(readActivity(refused.ctx.env).entries).toMatchObject([{ refused: expect.stringContaining("refused") }]);
+		const beat = setup("warden heartbeat L1 --json");
+		expect(await beat.run()).toBe(0);
+		expect(readActivity(beat.ctx.env).entries).toEqual([]);
+	});
+
+	test("a laptop cannot read the host's log: it names every caller", async () => {
+		const h = setup("warden host logs --json");
+		expect(await h.run()).toBe(2);
+		expect(h.spawned).toEqual([]);
+	});
+
+	test("a key that is not granted is recorded as refused, with no owner", async () => {
+		const h = setup("warden ls --json", { grant: false });
+		expect(await h.run()).toBe(2);
+		const [entry] = readActivity(h.ctx.env).entries;
+		expect(entry).toMatchObject({ argv: ["ls", "--json"], refused: expect.stringContaining("not granted") });
+		expect(entry).not.toHaveProperty("user");
 	});
 });
 
@@ -378,15 +401,23 @@ describe("warden __host-serve: perf sessions are the caller's", () => {
 	});
 });
 
-describe("warden __host-serve: relay channels always enforce capacity", () => {
-	test("a channel the relay opened runs with WARDEN_CAPACITY=on, whatever the host's env says", async () => {
+describe("warden __host-serve: the capacity setting of relay channels", () => {
+	test("the runner's own WARDEN_EPHEMERAL reaches every command it serves", async () => {
+		const relayed = setup("warden ls --json", { grant: false });
+		relayed.ctx.argv = ["--relay-owner", '{"machineId":"m9","user":"me@x.nz"}'];
+		relayed.ctx.env.WARDEN_EPHEMERAL = "0";
+		expect(await relayed.run()).toBe(0);
+		expect(relayed.spawned[0]?.env.WARDEN_EPHEMERAL).toBe("0");
+	});
+
+	test("a channel the relay opened runs with WARDEN_CAPACITY=off while admission is switched off, whatever the host's env says", async () => {
 		const relayed = setup("warden claim ios --json", { grant: false });
 		relayed.ctx.argv = ["--relay-owner", '{"machineId":"m9","user":"me@x.nz"}'];
-		relayed.ctx.env.WARDEN_CAPACITY = "off";
+		relayed.ctx.env.WARDEN_CAPACITY = "on";
 		expect(await relayed.run()).toBe(0);
-		expect(relayed.spawned[0]?.env.WARDEN_CAPACITY).toBe("on");
-		expect(RELAY_CHANNEL_ENV).toEqual({ WARDEN_CAPACITY: "on" });
-		expect(relayChannelEnv({ A: "1", WARDEN_CAPACITY: "0" })).toEqual({ A: "1", WARDEN_CAPACITY: "on" });
+		expect(relayed.spawned[0]?.env.WARDEN_CAPACITY).toBe("off");
+		expect(RELAY_CHANNEL_ENV).toEqual({ WARDEN_CAPACITY: "off" });
+		expect(relayChannelEnv({ A: "1", WARDEN_CAPACITY: "1" })).toEqual({ A: "1", WARDEN_CAPACITY: "off" });
 	});
 
 	test("an ssh session keeps the host's own setting", async () => {

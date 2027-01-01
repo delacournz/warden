@@ -7,14 +7,14 @@ import { type HelperLocation, locateHelper } from "@delacour/warden-e2e/driver/i
 import { ok, type Result } from "@delacour/warden-types/result";
 import { type Command, defineCommand } from "../command";
 import type { CommandContext } from "../context";
+import { type DoctorGroup, emitDoctor, whileChecking } from "../doctor-report";
 import { codexDetected } from "../hooks/agents";
 import { hasWardenHook } from "../hooks/claude-settings";
 import { codexConfigPath, codexHooksPath, codexTomlHasWardenHook } from "../hooks/codex-hooks";
 import { errorMessage } from "../hooks/json";
 import { NPM_PACKAGE } from "../npm/platforms";
-import { emit, plural, reportError, warn } from "../output";
+import { reportError, warn } from "../output";
 import { RULE_MD, staleSkillFiles } from "../skill";
-import { SYMBOLS } from "../ui";
 import { type BuildInfo, currentBuild } from "../update/build-info";
 import { type FetchedHelper, fetchHelper, tarExtractHelper } from "../update/fetch-helper";
 import { type InstallOrigin, installOrigin } from "../update/install-origin";
@@ -22,19 +22,23 @@ import type { Fetch } from "../update/npm-registry";
 import { describePackageInstall, detectPackageInstall, upgradeCommand } from "../update/package-install";
 import { type HelperDeps, helperChecks, realHelperDeps, streamPublisherChecks } from "./doctor-helper";
 import type { LeaseDoctorDeps } from "./doctor-leases";
-import { physicalChecks } from "./doctor-physical";
+import { PHONE_SEPARATOR, physicalChecks } from "./doctor-physical";
+import { SSHD_STREAM_FORWARD, sshdChecks } from "./doctor-sshd";
 import { xcodeChecks } from "./doctor-xcode";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 /** core failures make doctor exit 1; optional ones only warn */
 export type CheckLevel = "core" | "optional";
-export type DoctorCheck = { name: string; level: CheckLevel; status: CheckStatus; detail: string };
+/** `hint`: what to do about a row that is not ok. `detail` says it too, for readers that only know `detail`. */
+export type DoctorCheck = { name: string; level: CheckLevel; status: CheckStatus; detail: string; hint?: string };
 
-type Probe = { ok: true; detail: string } | { ok: false; detail: string };
+type Probe = { ok: true; detail: string } | { ok: false; detail: string; hint?: string };
+
+const needs = (what: string, hint: string): Probe => ({ ok: false, detail: `${what} — ${hint}`, hint });
 
 function check(name: string, level: CheckLevel, probe: Probe): DoctorCheck {
 	const status: CheckStatus = probe.ok ? "ok" : level === "core" ? "fail" : "warn";
-	return { name, level, status, detail: probe.detail };
+	return { name, level, status, detail: probe.detail, ...(!probe.ok && probe.hint ? { hint: probe.hint } : {}) };
 }
 
 function attempt(fn: () => Probe): Probe {
@@ -60,20 +64,27 @@ function dbSchema(ctx: CommandContext): Probe {
 		const row = ctx.store().db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 		const version = row?.user_version ?? 0;
 		if (version > MIGRATIONS.length) {
-			return { ok: false, detail: `schema v${version} is newer than this warden (v${MIGRATIONS.length}) — upgrade` };
+			return needs(`schema v${version} is newer than this warden (v${MIGRATIONS.length})`, "upgrade: `warden update`");
 		}
 		return { ok: true, detail: `schema v${version}` };
 	});
 }
 
-async function tool(ctx: CommandContext, cmd: string[], missing: string): Promise<Probe> {
+/** `found` replaces the first line the tool prints, for one that prints no version. */
+async function tool(
+	ctx: CommandContext,
+	cmd: string[],
+	missing: { detail: string; hint: string },
+	found?: string
+): Promise<Probe> {
 	try {
 		const result = await ctx.exec(cmd, { timeoutMs: 10_000 });
-		if (result.exitCode !== 0) return { ok: false, detail: missing };
+		if (result.exitCode !== 0) return { ok: false, ...missing };
+		if (found !== undefined) return { ok: true, detail: found };
 		const first = result.stdout.trim().split("\n")[0] ?? "";
 		return { ok: true, detail: first || cmd.join(" ") };
 	} catch {
-		return { ok: false, detail: missing };
+		return { ok: false, ...missing };
 	}
 }
 
@@ -90,7 +101,7 @@ function executable(path: string): boolean {
 function onPath(ctx: CommandContext, home: string): Probe {
 	const bin = join(home, ".local", "bin");
 	const binary = join(bin, "warden");
-	if (!executable(binary)) return { ok: false, detail: `${binary} missing — run \`warden install\` (hooks call it)` };
+	if (!executable(binary)) return needs(`${binary} missing`, "run `warden install` (hooks call it)");
 	return attempt(() => {
 		const dirs = (ctx.env.PATH ?? "").split(delimiter).filter(Boolean);
 		if (dirs.includes(bin)) return { ok: true, detail: binary };
@@ -127,7 +138,7 @@ function claudeHook(home: string): Probe {
 		const missing = (["session-end"] as const).filter((name) => !hasWardenHook(settings, name));
 		return missing.length === 0
 			? { ok: true, detail: path }
-			: { ok: false, detail: `missing warden hook ${missing.join(", ")} — run \`warden install --claude\`` };
+			: needs(`missing warden hook ${missing.join(", ")}`, INSTALL_HINT);
 	});
 }
 
@@ -145,7 +156,7 @@ function codexHook(ctx: CommandContext): Probe {
 		);
 		return missing.length === 0
 			? { ok: true, detail: path }
-			: { ok: false, detail: `missing warden hook ${missing.join(", ")} — run \`warden install --codex\`` };
+			: needs(`missing warden hook ${missing.join(", ")}`, "run `warden install --codex`");
 	});
 }
 
@@ -154,23 +165,21 @@ const INSTALL_HINT = "run `warden install --claude`";
 /** The skill folder under `~/.claude/skills/warden`: every embedded file present and current. */
 function skillProbe(home: string): Probe {
 	const dir = join(home, ".claude", "skills", "warden");
-	if (!existsSync(join(dir, "SKILL.md"))) return { ok: false, detail: INSTALL_HINT };
+	if (!existsSync(join(dir, "SKILL.md"))) return { ok: false, detail: INSTALL_HINT, hint: INSTALL_HINT };
 	const { missing, outdated } = staleSkillFiles(dir);
 	if (missing.length === 0 && outdated.length === 0) return { ok: true, detail: dir };
 	const parts = [
 		...(missing.length > 0 ? [`missing ${missing.join(", ")}`] : []),
 		...(outdated.length > 0 ? [`outdated ${outdated.join(", ")}`] : []),
 	];
-	return { ok: false, detail: `${parts.join("; ")} — ${INSTALL_HINT}` };
+	return needs(parts.join("; "), INSTALL_HINT);
 }
 
 /** `~/.claude/rules/warden.md` matches the embedded rule. */
 function ruleProbe(home: string): Probe {
 	const path = join(home, ".claude", "rules", "warden.md");
-	if (!existsSync(path)) return { ok: false, detail: INSTALL_HINT };
-	return readFileSync(path, "utf8") === RULE_MD
-		? { ok: true, detail: path }
-		: { ok: false, detail: `outdated — ${INSTALL_HINT}` };
+	if (!existsSync(path)) return { ok: false, detail: INSTALL_HINT, hint: INSTALL_HINT };
+	return readFileSync(path, "utf8") === RULE_MD ? { ok: true, detail: path } : needs("outdated", INSTALL_HINT);
 }
 
 function staleLeases(ctx: CommandContext): Probe {
@@ -179,7 +188,7 @@ function staleLeases(ctx: CommandContext): Probe {
 		const leases = ctx.store().listLeases();
 		const stale = leases.filter((l) => !isLeaseAlive(l, now, processAlive)).length;
 		if (stale === 0) return { ok: true, detail: `${leases.length} active` };
-		return { ok: false, detail: `${stale} stale lease${stale === 1 ? "" : "s"} — run \`warden gc\`` };
+		return needs(`${stale} stale lease${stale === 1 ? "" : "s"}`, "run `warden gc`");
 	});
 }
 
@@ -205,21 +214,30 @@ export function ccacheProject(cwd: string): Probe {
 	});
 }
 
+const CCACHE_HINT = "`brew install ccache` to speed up native iOS cache-miss builds";
+
+const noAndroidTool = (path: string) => ({
+	detail: `${path} not found (set ANDROID_HOME) — Android disabled`,
+	hint: "set ANDROID_HOME",
+});
+
 export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHelperDeps()): Promise<DoctorCheck[]> {
 	const home = ctx.env.HOME ?? "";
 	const { adb, emulator } = androidTools(ctx.env);
-	const [simctl, adbProbe, emulatorProbe, ccache, simHelper, xcode, physical] = await Promise.all([
-		tool(ctx, ["xcrun", "simctl", "help"], "xcrun simctl not available (install Xcode) — iOS disabled"),
-		tool(ctx, [adb, "version"], `${adb} not found (set ANDROID_HOME) — Android disabled`),
-		tool(ctx, [emulator, "-version"], `${emulator} not found (set ANDROID_HOME) — Android disabled`),
+	const [simctl, adbProbe, emulatorProbe, ccache, simHelper, xcode, physical, sshd] = await Promise.all([
 		tool(
 			ctx,
-			["ccache", "--version"],
-			"ccache not on PATH — `brew install ccache` to speed up native iOS cache-miss builds"
+			["xcrun", "simctl", "help"],
+			{ detail: "xcrun simctl not available (install Xcode) — iOS disabled", hint: "install Xcode" },
+			"xcrun simctl available"
 		),
+		tool(ctx, [adb, "version"], noAndroidTool(adb)),
+		tool(ctx, [emulator, "-version"], noAndroidTool(emulator)),
+		tool(ctx, ["ccache", "--version"], { detail: `ccache not on PATH — ${CCACHE_HINT}`, hint: CCACHE_HINT }),
 		helperChecks(ctx, helper),
 		xcodeChecks(ctx.exec, ctx.env),
 		physicalChecks(ctx),
+		sshdChecks(ctx),
 	]);
 	return [
 		check("home", "core", homeWritable(wardenHome(ctx.env))),
@@ -244,21 +262,49 @@ export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHe
 		check("rule", "optional", ruleProbe(home)),
 		check("stale-leases", "optional", staleLeases(ctx)),
 		...physical,
+		...sshd,
 	];
 }
 
-const MARK: Record<CheckStatus, string> = SYMBOLS;
+/** The groups a person reads the rows in. `--json` keeps the order the checks run in. */
+const GROUPS: ReadonlyArray<{ title: string; names: readonly string[] }> = [
+	{ title: "Warden", names: ["home", "db", "install", "path", "stale-leases"] },
+	{
+		title: "iOS",
+		names: [
+			"simctl",
+			"xcode",
+			"xcode-mcp",
+			"sim-viewer",
+			"sim-helper",
+			"sim-helper-health",
+			"stream-publisher",
+			"ccache",
+			"ccache-project",
+			"ios-team",
+			"ios-devices",
+			"ios-runner",
+		],
+	},
+	{ title: "Android", names: ["adb", "emulator", "android-devices"] },
+	{ title: "Agents", names: ["claude-hook", "codex-hook", "skill", "rule"] },
+	{ title: "Remote access", names: [SSHD_STREAM_FORWARD] },
+];
 
-function mark(ctx: CommandContext, status: CheckStatus): string {
-	const { color } = ctx.ui;
-	switch (status) {
-		case "ok":
-			return color.green(MARK.ok);
-		case "warn":
-			return color.yellow(MARK.warn);
-		case "fail":
-			return color.red(MARK.fail);
-	}
+/** Checks under their group's title; one no group names is still shown, last. */
+export function groupChecks(checks: readonly DoctorCheck[]): DoctorGroup[] {
+	const known = new Set(GROUPS.flatMap((group) => group.names));
+	return [
+		...GROUPS.map(({ title, names }) => ({
+			title,
+			rows: names.flatMap((name) => checks.filter((check) => check.name === name)),
+		})),
+		{ title: "Other", rows: checks.filter((check) => !known.has(check.name)) },
+	].map(({ title, rows }) => ({ title, rows: rows.map(onePhonePerLine) }));
+}
+
+function onePhonePerLine(check: DoctorCheck): DoctorCheck {
+	return check.name === "ios-devices" ? { ...check, detail: check.detail.split(PHONE_SEPARATOR).join("\n") } : check;
 }
 
 /** Outside world for `warden doctor`, injectable for tests. */
@@ -338,7 +384,6 @@ async function doctor(
 	deps: DoctorDeps,
 	opts: { json: boolean; fetchHelper: boolean }
 ): Promise<number> {
-	const { color } = ctx.ui;
 	let fetched: HelperFetchReport | undefined;
 	if (opts.fetchHelper) {
 		const result = await fetchHelperFor(ctx, deps, opts.json);
@@ -348,22 +393,14 @@ async function doctor(
 		}
 		fetched = result.data;
 	}
-	const checks = await runChecks(ctx, deps.helper);
+	const checks = await whileChecking(ctx, opts.json, "checking this machine…", (c) => runChecks(c, deps.helper));
 	const ok = checks.every((c) => c.status !== "fail");
-	const width = Math.max(...checks.map((c) => c.name.length));
-	const text = checks
-		.map((c) => {
-			const detail = c.status === "ok" ? color.dim(c.detail) : c.detail;
-			return `${mark(ctx, c.status)} ${c.name.padEnd(width)}  ${detail}`;
-		})
-		.join("\n");
-	const count = (status: CheckStatus) => checks.filter((c) => c.status === status).length;
-	const detail = [
-		`${count("ok")} ok`,
-		...(count("warn") > 0 ? [plural(count("warn"), "warning")] : []),
-		...(count("fail") > 0 ? [`${count("fail")} failed`] : []),
-	].join(" · ");
-	emit(ctx, opts.json, { ok, checks, ...(fetched ? { helperFetch: fetched } : {}) }, text, { scope: "doctor", detail });
+	emitDoctor(ctx, {
+		json: opts.json,
+		data: { ok, os: ctx.os ?? process.platform, checks, ...(fetched ? { helperFetch: fetched } : {}) },
+		scope: "doctor",
+		groups: groupChecks(checks),
+	});
 	return ok ? 0 : 1;
 }
 

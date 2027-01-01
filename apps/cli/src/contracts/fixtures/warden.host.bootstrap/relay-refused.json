@@ -1,0 +1,5 @@
+{
+	"schemaVersion": 1,
+	"status": "relay-refused",
+	"message": "the relay refused this machine's credential (4401)"
+}

@@ -35,6 +35,24 @@ export type HostCap = (typeof HOST_CAPS)[number];
  */
 export const DIRECT_CAP = "direct";
 
+/**
+ * A runner that updates itself lists this in `hello.caps`. The relay sends `policy.autoUpdate` and `update-now` only to
+ * such a host. The host answers with `update-state` only once a `policy` carried `autoUpdate`: that relay knows the frame.
+ */
+export const UPDATE_CAP = "update";
+
+/**
+ * A runner that answers "how are you now" lists this in `hello.caps`. The relay sends `check-now` only to such a host,
+ * which measures afresh, sends what it found (`stat`, and `direct-ready` when it changed) and then `checked`.
+ */
+export const CHECK_CAP = "check";
+
+/**
+ * A Mac that keeps golden simulators lists this in `hello.caps`. The relay sends `golden-list` and `golden-build` only to
+ * such a host, which sends `golden-state` only once a `golden-list` came on this uplink: that relay knows the frame.
+ */
+export const GOLDEN_CAP = "golden";
+
 /** Limits both ends hold to. Exported only: later phases enforce them. */
 export const RELAY_LIMITS = {
 	/** largest frame, text or binary, in bytes (1 MiB) */
@@ -82,9 +100,55 @@ export type RelayOwner = { machineId: string; user: string; org?: string };
 /** `warden capacity`'s memory pressure, or `unknown` when it could not be read */
 export type StatPressure = MemoryPressure | "unknown";
 
+/** Most devices one `stat` lists; a host with more lists the first ones and its counts stay whole. */
+export const STAT_DEVICES_MAX = 64;
+
+/** What kind of session holds a device: a member through warden, someone's own ssh, or one on the runner itself. */
+export const STAT_HOLDERS = ["member", "ssh", "agent", "user", "ci"] as const;
+export type StatHolder = (typeof STAT_HOLDERS)[number];
+
+export const STAT_DEVICE_STATES = ["booted", "booting"] as const;
+export type StatDeviceState = (typeof STAT_DEVICE_STATES)[number];
+
+const STAT_MODEL = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const STAT_MODEL_MAX = 40;
+const STAT_OS = /^\d{1,3}(?:\.\d{1,3}){0,2}$/;
+
+/** A hardware model a `stat` may carry: a slug such as `iphone-17-pro`, at most 40 characters. */
+export function isStatModel(value: string): boolean {
+	return value.length <= STAT_MODEL_MAX && STAT_MODEL.test(value);
+}
+
+const STAT_USER = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** A warden user id a `stat` may carry: a lower-case UUID, so never a name or an email address. */
+export function isStatUser(value: string): boolean {
+	return STAT_USER.test(value);
+}
+
+/** An OS version a `stat` may carry: `26.5` (iOS) or `35` (Android's API level). */
+export function isStatOs(value: string): boolean {
+	return STAT_OS.test(value);
+}
+
+/**
+ * One running simulator or emulator: what it is, what kind of session holds it and, for a member's, whose. No device
+ * name or id, person's name, label, path or lease id.
+ */
+export type StatDevice = {
+	platform: "ios" | "android";
+	/** the hardware it simulates; null = not a known model (an emulator's own name is never sent) */
+	model: string | null;
+	os: string | null;
+	state: StatDeviceState;
+	/** `since` in epoch ms by the host's clock; `user` = the member's warden user id; null = nothing holds it */
+	held: { by: StatHolder; since: number; user?: string } | null;
+};
+
 /**
  * What a host reports every `STAT_INTERVAL_MS`: the `warden capacity --json` figures plus a queue summary.
- * Counts and enums only: there is no place for user names, labels, paths, pids, udids or lease ids.
+ * Counts, enums and device models only: there is no place for user names, labels, paths, pids, udids, device names or
+ * lease ids. A member holding a device is their opaque warden user id, which warden-api shows to owners and admins only.
  */
 export type RelayStat = {
 	t: "stat";
@@ -105,6 +169,10 @@ export type RelayStat = {
 	measured: { memUsedPct: number | null; cpuUsedPct: number | null };
 	/** a count of active owners on the host, an integer ≥ 0 */
 	activeOwners: number;
+	/** simulators and emulators that members hold here, what `policy.maxDevices` counts; left out by a warden before this key */
+	memberDevices?: number;
+	/** the simulators and emulators running now, at most `STAT_DEVICES_MAX`; left out by a warden before this key */
+	devices?: StatDevice[];
 };
 
 /** What the relay lets a host run. null = no limit. */
@@ -120,7 +188,66 @@ export type RelayPolicy = {
 	exclusive: boolean;
 	/** `tailnet` = laptops connect over Tailscale only; left out = through the relay */
 	network?: "tailnet";
+	/** install new releases when idle; left out = this relay does not manage updates */
+	autoUpdate?: boolean;
 };
+
+/**
+ * Where a runner's own update stands: `waiting` = a newer version is there and the runner is in use; `off-on-host` =
+ * turned off on the Mac itself, which the web app cannot override.
+ */
+export const UPDATE_STATES = ["current", "waiting", "installing", "failed", "unsupported", "off-on-host"] as const;
+export type UpdateState = (typeof UPDATE_STATES)[number];
+
+/** Why an update failed or cannot be done. Fixed words: never a path, a URL or a command's output. */
+export const UPDATE_REASONS = [
+	"registry-unreachable",
+	"integrity",
+	"preflight",
+	"install",
+	"not-writable",
+	"install-kind",
+	"rolled-back",
+] as const;
+export type UpdateReason = (typeof UPDATE_REASONS)[number];
+
+/** relay → host: update as soon as the commands and devices in use end. It names no version: the host picks it. */
+export type UpdateNow = { t: "update-now" };
+/** host → relay: on connect and on change. `latest` = the newest version it knows of for its channel, null = none yet */
+export type UpdateStateFrame = {
+	t: "update-state";
+	state: UpdateState;
+	latest: string | null;
+	reason: UpdateReason | null;
+};
+
+/** relay → host: measure and report now, not at the next beat. `id` is the relay's own number for the question. */
+export type CheckNow = { t: "check-now"; id: number };
+/**
+ * host → relay: everything the `check-now` with this `id` asked for has been sent. `fresh` is false when part of it could
+ * not be read just now, so the relay holds what was known before: the last figures, or the last address.
+ */
+export type Checked = { t: "checked"; id: number; fresh: boolean };
+
+/** relay → host: say which goldens there are now, and again as this uplink's own builds move on. Others need asking again */
+export type GoldenList = { t: "golden-list" };
+/** relay → host: build this model's golden, unless it is there. A profile slug and nothing else: the host decides how */
+export type GoldenBuild = { t: "golden-build"; profile: string };
+
+/** `waiting` = asked for, and another one is being built first. */
+export const GOLDEN_STATES = ["waiting", "creating", "created", "failed"] as const;
+export type GoldenBuildState = (typeof GOLDEN_STATES)[number];
+/** Why a build failed. Fixed words: never a path or a command's output. */
+export const GOLDEN_REASONS = ["unsupported", "disk-full", "timeout", "build"] as const;
+export type GoldenReason = (typeof GOLDEN_REASONS)[number];
+/** Most goldens, and most models, one `golden-state` lists; a host with more lists the first ones. */
+export const GOLDEN_LIST_MAX = 128;
+
+export type HostGolden = { profile: string; state: GoldenBuildState; reason: GoldenReason | null };
+/** A model the host can build: `name` is Apple's (`iPhone 17 Pro`), `os` the iOS version it would get. */
+export type HostGoldenModel = { profile: string; name: string; os: string };
+/** host → relay: every golden it has, builds or failed to build, and every model it can build */
+export type GoldenState = { t: "golden-state"; goldens: HostGolden[]; models: HostGoldenModel[] };
 
 /** host → relay: where laptops reach this host on its tailnet; null = Tailscale is down */
 export type DirectReady = { t: "direct-ready"; addr: string | null };
@@ -128,8 +255,8 @@ export type DirectReady = { t: "direct-ready"; addr: string | null };
 export type DirectCheck = { t: "direct-check"; id: number; ticket: string; word: string };
 /** relay → host: yes, as this owner (`org` always set) */
 export type DirectGrant = { t: "direct-grant"; id: number; owner: Required<RelayOwner> };
-/** relay → host: no */
-export type DirectDeny = { t: "direct-deny"; id: number; code: RelayErrorCode };
+/** relay → host: no; `message` = why, for the person who dialled (an older relay sends none) */
+export type DirectDeny = { t: "direct-deny"; id: number; code: RelayErrorCode; message?: string };
 /** relay → host: end a granted dial (access removed, paused, signed out) */
 export type DirectEnd = { t: "direct-end"; id: number; code: RelayErrorCode };
 /** host → relay: a granted dial is over; `exitCode` null = it was ended before the command finished */
@@ -197,11 +324,28 @@ export type RelayControl =
 	/** relay → host, on connect and on change (proto 2) */
 	| RelayPolicy
 	/** both ways on the uplink of a host with the `direct` cap */
-	| RelayDirect;
+	| RelayDirect
+	/** on the uplink of a host with the `update` cap */
+	| UpdateNow
+	| UpdateStateFrame
+	/** on the uplink of a host with the `check` cap */
+	| CheckNow
+	| Checked
+	/** on the uplink of a host with the `golden` cap */
+	| GoldenList
+	| GoldenBuild
+	| GoldenState;
 
 const TAILNET_ADDR = /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):([1-9]\d{0,4})$/;
 const DIRECT_TICKET = /^wdt_[A-Za-z0-9_-]{43}$/;
 const DIRECT_WORD = /^\S{1,64}$/;
+const UPDATE_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const UPDATE_VERSION_MAX = 64;
+
+/** A version an `update-state` may carry: `1.2.3` or `1.2.3-alpha.4`, at most 64 characters. */
+export function isUpdateVersion(value: string): boolean {
+	return value.length <= UPDATE_VERSION_MAX && UPDATE_VERSION.test(value);
+}
 
 /** `<ip>:<port>` with an IPv4 address in Tailscale's range (`100.64.0.0/10`), written plainly: no name, URL or zero padding. */
 export function isTailnetAddr(value: string): boolean {
@@ -211,6 +355,13 @@ export function isTailnetAddr(value: string): boolean {
 	if (octets.some((o) => String(Number(o)) !== o || Number(o) > 255)) return false;
 	const second = Number(m[1]);
 	return second >= 64 && second <= 127 && Number(m[4]) <= 65_535;
+}
+
+const MODEL_NAME = /^(?:iPhone|iPad)(?: [A-Za-z0-9 ().-]{1,56})?$/;
+
+/** A model name a `golden-state` may carry: `iPad Pro 11-inch (M5)`. Letters, digits, spaces and `().-`, so never a path, a URL or a command. */
+export function isModelName(value: string): boolean {
+	return MODEL_NAME.test(value);
 }
 
 const HEADER = 5;
@@ -228,11 +379,11 @@ function isStream(n: number): n is Stream {
 }
 
 /**
- * `payload` as data frames no larger than {@link RELAY_LIMITS}`.maxFrameBytes`: stdio is a byte stream, so where it
- * is cut does not matter, and a pipe read late hands over chunks of several MB.
+ * `payload` as data frames of at most `maxBytes` (a receiver takes {@link RELAY_LIMITS}`.maxFrameBytes`): stdio is a
+ * byte stream, so where it is cut does not matter, and a pipe read late hands over chunks of several MB.
  */
-export function dataFrames(stream: Stream, ch: number, payload: Uint8Array): Uint8Array[] {
-	const room = RELAY_LIMITS.maxFrameBytes - HEADER;
+export function dataFrames(stream: Stream, ch: number, payload: Uint8Array, maxBytes: number): Uint8Array[] {
+	const room = maxBytes - HEADER;
 	if (payload.length <= room) return [encodeData(stream, ch, payload)];
 	const frames: Uint8Array[] = [];
 	for (let at = 0; at < payload.length; at += room) {
@@ -432,6 +583,51 @@ function decodeStatQueue(o: object): RelayStat["queue"] | undefined {
 	return depth === undefined || !byReason ? undefined : { depth, byReason };
 }
 
+function oneOf<T extends string>(values: readonly T[], v: unknown): T | undefined {
+	return values.find((value) => value === v);
+}
+
+/** a string `ok` accepts, or null; anything else is undefined */
+function textOrNull(o: object, key: string, ok: (value: string) => boolean): string | null | undefined {
+	if (field(o, key) === null) return null;
+	const v = str(o, key);
+	return v !== undefined && ok(v) ? v : undefined;
+}
+
+function decodeHeld(o: object): StatDevice["held"] | undefined {
+	if (field(o, "held") === null) return null;
+	const heldO = obj(o, "held");
+	const by = heldO && oneOf(STAT_HOLDERS, field(heldO, "by"));
+	const since = heldO && count(heldO, "since");
+	if (!heldO || by === undefined || since === undefined) return undefined;
+	if (!("user" in heldO)) return { by, since };
+	const user = str(heldO, "user");
+	return user !== undefined && isStatUser(user) ? { by, since, user } : undefined;
+}
+
+function decodeStatDevice(o: unknown): StatDevice | undefined {
+	if (!isObject(o)) return undefined;
+	const platform = oneOf(["ios", "android"] as const, field(o, "platform"));
+	const model = textOrNull(o, "model", isStatModel);
+	const os = textOrNull(o, "os", isStatOs);
+	const state = oneOf(STAT_DEVICE_STATES, field(o, "state"));
+	const held = decodeHeld(o);
+	if (platform === undefined || model === undefined || os === undefined) return undefined;
+	if (state === undefined || held === undefined) return undefined;
+	return { platform, model, os, state, held };
+}
+
+function decodeStatDevices(v: unknown): StatDevice[] | undefined {
+	if (!Array.isArray(v) || v.length > STAT_DEVICES_MAX) return undefined;
+	const out: StatDevice[] = [];
+	for (const item of v) {
+		const device = decodeStatDevice(item);
+		if (device === undefined) return undefined;
+		out.push(device);
+	}
+	return out;
+}
+
 function decodeStat(o: object): RelayStat | undefined {
 	const enforced = bool(o, "enforced");
 	const hostO = obj(o, "host");
@@ -442,6 +638,10 @@ function decodeStat(o: object): RelayStat | undefined {
 	const measuredO = obj(o, "measured");
 	const pressure = field(o, "pressure");
 	const activeOwners = count(o, "activeOwners");
+	const memberDevices = count(o, "memberDevices");
+	if (memberDevices === undefined && "memberDevices" in o) return undefined;
+	const devices = decodeStatDevices(field(o, "devices"));
+	if (devices === undefined && "devices" in o) return undefined;
 	if (enforced === undefined || activeOwners === undefined || !isPressure(pressure)) return undefined;
 	if (!hostO || !budgetO || !usageO || !blockedO || !queueO || !measuredO) return undefined;
 	const host = decodeStatHost(hostO);
@@ -465,6 +665,8 @@ function decodeStat(o: object): RelayStat | undefined {
 		queue,
 		measured: { memUsedPct, cpuUsedPct },
 		activeOwners,
+		...(memberDevices === undefined ? {} : { memberDevices }),
+		...(devices === undefined ? {} : { devices }),
 	};
 }
 
@@ -478,7 +680,74 @@ function decodePolicy(o: object): RelayPolicy | undefined {
 	}
 	const network = field(o, "network");
 	if (network !== undefined && network !== "tailnet") return undefined;
-	return { t: "policy", maxDevices, maxMemPct, maxCpuPct, exclusive, ...(network === undefined ? {} : { network }) };
+	const autoUpdate = field(o, "autoUpdate");
+	if (autoUpdate !== undefined && typeof autoUpdate !== "boolean") return undefined;
+	return {
+		t: "policy",
+		maxDevices,
+		maxMemPct,
+		maxCpuPct,
+		exclusive,
+		...(network === undefined ? {} : { network }),
+		...(autoUpdate === undefined ? {} : { autoUpdate }),
+	};
+}
+
+function decodeUpdateState(o: object): UpdateStateFrame | undefined {
+	const state = UPDATE_STATES.find((s) => s === field(o, "state"));
+	const latest = field(o, "latest");
+	const rawReason = field(o, "reason");
+	const reason = rawReason === null ? null : UPDATE_REASONS.find((r) => r === rawReason);
+	if (state === undefined || reason === undefined) return undefined;
+	if (latest !== null && !(typeof latest === "string" && isUpdateVersion(latest))) return undefined;
+	return { t: "update-state", state, latest, reason };
+}
+
+/** Every item of the list at `key` through `decode`; one bad item, or too many, refuses the list */
+function decodeList<T>(o: object, key: string, decode: (item: object) => T | undefined): T[] | undefined {
+	const items = field(o, key);
+	if (!Array.isArray(items) || items.length > GOLDEN_LIST_MAX) return undefined;
+	const out: T[] = [];
+	for (const item of items) {
+		const decoded = isObject(item) ? decode(item) : undefined;
+		if (decoded === undefined) return undefined;
+		out.push(decoded);
+	}
+	return out;
+}
+
+/** a profile slug at `profile` */
+function profileOf(o: object): string | undefined {
+	const profile = str(o, "profile");
+	return profile !== undefined && isStatModel(profile) ? profile : undefined;
+}
+
+function decodeHostGolden(o: object): HostGolden | undefined {
+	const profile = profileOf(o);
+	const state = oneOf(GOLDEN_STATES, field(o, "state"));
+	const reason = field(o, "reason") === null ? null : oneOf(GOLDEN_REASONS, field(o, "reason"));
+	if (profile === undefined || state === undefined || reason === undefined) return undefined;
+	return (state === "failed") === (reason !== null) ? { profile, state, reason } : undefined;
+}
+
+function decodeGoldenModel(o: object): HostGoldenModel | undefined {
+	const profile = profileOf(o);
+	const name = str(o, "name");
+	const os = str(o, "os");
+	if (profile === undefined || name === undefined || os === undefined) return undefined;
+	return isModelName(name) && isStatOs(os) ? { profile, name, os } : undefined;
+}
+
+function decodeGolden(t: unknown, o: object): GoldenList | GoldenBuild | GoldenState | undefined {
+	if (t === "golden-list") return { t };
+	if (t === "golden-build") {
+		const profile = profileOf(o);
+		return profile === undefined ? undefined : { t, profile };
+	}
+	if (t !== "golden-state") return undefined;
+	const goldens = decodeList(o, "goldens", decodeHostGolden);
+	const models = decodeList(o, "models", decodeGoldenModel);
+	return goldens && models ? { t, goldens, models } : undefined;
 }
 
 function decodeDirectReady(o: object): DirectReady | undefined {
@@ -505,7 +774,12 @@ function decodeDirectGrant(o: object): DirectGrant | undefined {
 function decodeDirectRefusal(o: object, t: "direct-deny" | "direct-end"): DirectDeny | DirectEnd | undefined {
 	const id = count(o, "id");
 	const code = field(o, "code");
-	return id !== undefined && isErrorCode(code) ? { t, id, code } : undefined;
+	if (id === undefined || !isErrorCode(code)) return undefined;
+	const message = field(o, "message");
+	// a refusal stands whatever its message is: dropped, the laptop would wait out the deadline instead
+	return t === "direct-deny" && typeof message === "string" && message !== ""
+		? { t, id, code, message }
+		: { t, id, code };
 }
 
 function decodeDirectClosed(o: object): DirectClosed | undefined {
@@ -554,7 +828,19 @@ export function decodeControl(text: string): RelayControl | undefined {
 	if (t === "stat") return decodeStat(o);
 	if (t === "policy") return decodePolicy(o);
 	if (t === "error") return decodeError(o);
+	if (t === "update-now") return { t };
+	if (t === "update-state") return decodeUpdateState(o);
+	if (t === "check-now") {
+		const id = count(o, "id");
+		return id === undefined ? undefined : { t, id };
+	}
+	if (t === "checked") {
+		const id = count(o, "id");
+		const fresh = bool(o, "fresh");
+		return id === undefined || fresh === undefined ? undefined : { t, id, fresh };
+	}
 	if (typeof t === "string" && t.startsWith("direct-")) return decodeDirect(t, o);
+	if (typeof t === "string" && t.startsWith("golden-")) return decodeGolden(t, o);
 	const ch = channel(o);
 	if (ch === undefined) return undefined;
 	if (t === "eof") return { t, ...ch };
@@ -617,6 +903,21 @@ function wireShape(frame: RelayControl): RelayControl {
 				queue: { depth: queue.depth, byReason },
 				measured: { memUsedPct: measured.memUsedPct, cpuUsedPct: measured.cpuUsedPct },
 				activeOwners: frame.activeOwners,
+				...(frame.memberDevices === undefined ? {} : { memberDevices: frame.memberDevices }),
+				...(frame.devices === undefined
+					? {}
+					: {
+							devices: frame.devices.map(({ platform, model, os, state, held }) => ({
+								platform,
+								model,
+								os,
+								state,
+								held:
+									held === null
+										? null
+										: { by: held.by, since: held.since, ...(held.user === undefined ? {} : { user: held.user }) },
+							})),
+						}),
 			};
 		}
 		case "policy":
@@ -627,7 +928,26 @@ function wireShape(frame: RelayControl): RelayControl {
 				maxCpuPct: frame.maxCpuPct,
 				exclusive: frame.exclusive,
 				...(frame.network === undefined ? {} : { network: frame.network }),
+				...(frame.autoUpdate === undefined ? {} : { autoUpdate: frame.autoUpdate }),
 			};
+		case "golden-list":
+			return { t: "golden-list" };
+		case "golden-build":
+			return { t: "golden-build", profile: frame.profile };
+		case "golden-state":
+			return {
+				t: "golden-state",
+				goldens: frame.goldens.map(({ profile, state, reason }) => ({ profile, state, reason })),
+				models: frame.models.map(({ profile, name, os }) => ({ profile, name, os })),
+			};
+		case "update-now":
+			return { t: "update-now" };
+		case "update-state":
+			return { t: "update-state", state: frame.state, latest: frame.latest, reason: frame.reason };
+		case "check-now":
+			return { t: "check-now", id: frame.id };
+		case "checked":
+			return { t: "checked", id: frame.id, fresh: frame.fresh };
 		case "direct-ready":
 			return { t: "direct-ready", addr: frame.addr };
 		case "direct-check":
@@ -637,7 +957,12 @@ function wireShape(frame: RelayControl): RelayControl {
 			return { t: "direct-grant", id: frame.id, owner: { machineId, user, org } };
 		}
 		case "direct-deny":
-			return { t: "direct-deny", id: frame.id, code: frame.code };
+			return {
+				t: "direct-deny",
+				id: frame.id,
+				code: frame.code,
+				...(frame.message === undefined ? {} : { message: frame.message }),
+			};
 		case "direct-end":
 			return { t: "direct-end", id: frame.id, code: frame.code };
 		case "direct-closed":

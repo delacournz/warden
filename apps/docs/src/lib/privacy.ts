@@ -45,7 +45,7 @@ const MAIL = `[${CONTACT}](mailto:${CONTACT})`;
 const HISTORY = `https://github.com/${gitConfig.user}/${gitConfig.repo}/commits/${gitConfig.branch}/apps/docs/src/lib/privacy.ts`;
 
 export const PRIVACY = {
-	updated: "2026-12-20",
+	updated: "2026-12-31",
 	controller: "Delacour Limited",
 	contact: CONTACT,
 	title: "Privacy policy",
@@ -135,7 +135,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 			{
 				what: "A version check and, if you update, a download: your IP address and the package requested",
 				to: "npm, `registry.npmjs.org`, or whichever registry your package manager uses",
-				why: "`warden update` asks the registry for the latest version and downloads it. The check runs only when you run the command.",
+				why: "`warden update` asks the registry for the latest version and downloads it. The check runs only when you run the command, except on a Mac enrolled as an organization runner: its background service, when it can update itself, checks by itself (a minute after connecting, about every six hours, and when a member claims a device) and installs what it finds. `warden host auto-update off` on that Mac stops it.",
 			},
 			{
 				what: "A download of the simulator helper or the device viewer: your IP address and the release asset requested",
@@ -216,14 +216,19 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "To add the Mac to your organization and size how many devices it can run. The server answers with a host credential, saved on that Mac in `~/.warden/hosts/uplink.token`, readable by you only, and never printed. The code works once and expires after 15 minutes. `warden host unenroll` deletes the credential on the Mac; an organization admin removes the runner in the web app.",
 			},
 			{
-				what: "While an enrolled runner is connected (`warden host uplink`): one outbound connection from the Mac to the relay address it was enrolled with, authenticated with its host credential. When it connects it says the protocol version, the warden version, the operating system, the processor type and what it supports. Then it carries the commands your organization's members send to the runner and their output",
+				what: "While an enrolled runner is connected (`warden host uplink`): one outbound connection from the Mac to the relay address it was enrolled with, authenticated with its host credential. When it connects it says the protocol version, the warden version, the operating system, the processor type and what it supports. Then it carries the commands your organization's members send to the runner and their output, and, when it changes, where the runner's own updates stand: a state, the newest version it found and a fixed reason code when an update failed",
 				to: "Our relay server, hosted by Railway",
-				why: "So members of your organization can use the runner's simulators and emulators without any inbound access to the Mac. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The relay sends back your organization's limits for the runner (device cap, memory and processor ceilings, exclusive use), which the Mac stores and applies to members' claims. A live view's video goes directly between machines (or through the TURN relay above), not through this connection; the screenshot page and `warden ui` calls do go through it.",
+				why: "So members of your organization can use the runner's simulators and emulators without any inbound access to the Mac. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The relay sends back your organization's limits for the runner (device cap, memory and processor ceilings, exclusive use), which the Mac stores and applies to members' claims, and whether the runner may update itself. The Mac keeps the commands members ran, and who ran them, in `~/.warden/logs/host-activity.jsonl`, readable by its user only and never sent anywhere, so its owner can see them with `warden host logs`. A live view's video goes directly between machines (or through the TURN relay above), not through this connection; the screenshot page and `warden ui` calls do go through it.",
 			},
 			{
-				what: "Every 15 seconds (give or take 3) while an enrolled runner is connected, a status report of counts and states only: `enforced`, `host` (`totalMemGb`, `perfCores`, `effCores`), `budget` (`memMb`, `cpu`, `maxUnits`), `usage` (`memMb`, `units`, `ios.booted`, `android.booted`), `pressure`, `blocked` (`ios`, `android`), `queue` (`depth`, `byReason`), `measured` (`memUsedPct`, `cpuUsedPct`) and `activeOwners`. No user names, labels, paths, process ids, device ids or lease ids",
+				what: "Every 15 seconds (give or take 3) while an enrolled runner is connected, a status report of counts, states and device models only: `enforced`, `host` (`totalMemGb`, `perfCores`, `effCores`), `budget` (`memMb`, `cpu`, `maxUnits`), `usage` (`memMb`, `units`, `ios.booted`, `android.booted`), `pressure`, `blocked` (`ios`, `android`), `queue` (`depth`, `byReason`), `measured` (`memUsedPct`, `cpuUsedPct`), `activeOwners`, `memberDevices` and `devices` (for each running simulator or emulator: `platform`, `model`, `os`, `state`, and `held`, the kind of session holding it, since when and, when a member of your organization holds it through warden, their warden user id). Reports are kept for 7 days. From a Warden Mac's reports, each device a member held (platform, model, system version, when it started and ended, and the member) is also kept in your organization's session history. Only owners and admins of the organization, and that member, are shown which member holds or held a device. No user names, labels, paths, process ids, device ids or names, or lease ids",
 				to: "Our relay server, hosted by Railway",
 				why: "So your organization sees whether the runner is online, how busy it is and whether it has room for another device, and so warden can route members to a runner with room. It stops when the connection ends.",
+			},
+			{
+				what: "When our relay asks an enrolled Mac runner for its golden simulators, and as one it was asked to build moves on: the models it has one of, is building or failed to build, with a fixed reason code when a build failed, and the iPhone and iPad models its Xcode can make, by Apple's names, with their iOS version. No simulator ids, paths, logs or error text",
+				to: "Our relay server, hosted by Railway",
+				why: "So your organization can see which simulators the runner has ready and ask for another. `WARDEN_GOLDEN=0 warden host service start` on the runner turns it off.",
 			},
 			{
 				what: "When you use your organization's runners from a laptop (`warden host ls`, `warden claim --host`, `warden host run`): your session token, to list the runners you can use, and for each command you run on one, your session token, your organization, a random identifier warden made for this laptop (kept in `~/.warden`, not the machine identifier above), the command with its arguments, and what the command reads and writes, such as an app build you install and the driver calls of `warden ui`",
@@ -258,7 +263,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 		id: "how-long",
 		title: "How long it is kept",
 		body: [
-			"What stays on your device is there until you clear it. The CLI's usage events are kept on our server for 180 days, after which only daily totals remain, with no machine or project IDs in them. A warden cloud account is kept until you ask us to delete it, which also ends its hosted devices. Railway, PostHog, npm, GitHub, Cloudflare, Stripe, Revyl and Resend keep what they receive for the periods their own policies set, linked above.",
+			"What stays on your device is there until you clear it. The CLI's usage events are kept on our server for 180 days, after which only daily totals remain, with no machine or project IDs in them. A warden cloud account is kept until you ask us to delete it, which also ends its hosted devices. An organization's session history, including which member held which device on a Warden Mac, has no end date: it is kept for as long as the organization is, and a session loses its member's name when that member's account is deleted. Railway, PostHog, npm, GitHub, Cloudflare, Stripe, Revyl and Resend keep what they receive for the periods their own policies set, linked above.",
 		],
 	},
 	{

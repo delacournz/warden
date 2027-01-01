@@ -13,9 +13,9 @@ import type { InventoryDevice, Owner, Platform } from "@delacour/warden-core/typ
 import type { AsyncResult } from "@delacour/warden-types/result";
 import { resolveOwner } from "../claim-flags";
 import type { CommandContext } from "../context";
-import { emit, plural } from "../output";
+import { type DoctorGroup, type DoctorRow, emitDoctor, whileChecking } from "../doctor-report";
+import { plural } from "../output";
 import { providerFor } from "../providers";
-import { SYMBOLS } from "../ui";
 
 /** Outside world for `warden doctor --leases`, injectable for tests. */
 export type LeaseDoctorDeps = {
@@ -49,6 +49,35 @@ function viewFinding(f: LeaseFinding, view: OwnerView, queueOwners: ReadonlyMap<
 	return rest;
 }
 
+/** Findings by kind, the name the docs explain them under. Piped, each line says for itself what `--fix` did or can do. */
+function leaseGroups(rows: readonly Row[], skipped: readonly string[], rich: boolean): DoctorGroup[] {
+	const view = (r: Row): DoctorRow => {
+		const tail = r.fixed ? " (fixed)" : r.fixable && !rich ? " (fixable: --fix)" : "";
+		return {
+			status: r.fixed ? "ok" : r.severity === "drift" ? "fail" : "warn",
+			detail: `${r.message}${tail}`,
+		};
+	};
+	const kinds = [...new Set(rows.map((r) => r.kind))];
+	return [
+		...(rows.length === 0 ? [{ title: "Registry", rows: [{ status: "ok", detail: "no lease drift" } as const] }] : []),
+		...kinds.map((kind) => ({ title: kind, rows: rows.filter((r) => r.kind === kind).map(view) })),
+		{ title: "skipped", rows: skipped.map((detail) => ({ status: "warn", detail }) as const) },
+	];
+}
+
+/** `7 findings · 7 fixable: warden doctor --leases --fix`, and the platforms whose inventory could not be read. */
+function leaseClosing(rows: readonly Row[], fix: boolean, unread: readonly Platform[]): string {
+	const fixed = rows.filter((r) => r.fixed).length;
+	const fixable = rows.filter((r) => r.fixable && !r.fixed).length;
+	return [
+		plural(rows.length, "finding"),
+		...(fix ? [`${fixed} fixed`] : []),
+		...(fixable > 0 && !fix ? [`${fixable} fixable: warden doctor --leases --fix (deletes registry rows only)`] : []),
+		...(unread.length > 0 ? [`${unread.join(" and ")} not checked`] : []),
+	].join(" · ");
+}
+
 /**
  * `warden doctor --leases [--fix]`: drift between the registry and the machine (see `lease-doctor.ts`). Exit 0
  * when no drift is left, 1 when drift remains (info findings never fail the run). `--fix` deletes registry rows
@@ -62,12 +91,14 @@ export async function doctorLeases(
 	const store = ctx.store();
 	const inventories: Partial<Record<Platform, InventoryDevice[]>> = {};
 	const skipped: string[] = [];
-	await Promise.all(
-		PLATFORMS.map(async (platform) => {
-			const read = await deps.inventory(platform, ctx);
-			if (read.success) inventories[platform] = read.data;
-			else skipped.push(`${platform}: inventory unavailable (${read.error}) — its device checks were skipped`);
-		})
+	await whileChecking(ctx, opts.json, "checking leases…", (c) =>
+		Promise.all(
+			PLATFORMS.map(async (platform) => {
+				const read = await deps.inventory(platform, c);
+				if (read.success) inventories[platform] = read.data;
+				else skipped.push(`${platform}: inventory unavailable (${read.error}) — its device checks were skipped`);
+			})
+		)
 	);
 	const now = ctx.now();
 	const found = diagnoseLeases({
@@ -81,7 +112,7 @@ export async function doctorLeases(
 	const queueOwners = new Map(store.listQueue().map((e) => [e.id, e.owner]));
 	const outcome = opts.fix ? applyLeaseFixes(store, found, now, deps.pidAlive) : { fixed: [], unfixed: found };
 	const fixedSet = new Set<LeaseFinding>(outcome.fixed);
-	const view = ownerViewOf(ctx.env);
+	const view = ownerViewOf(ctx.env, ctx.store());
 	const rows: Row[] = found.map((f) => {
 		const shown = viewFinding(f, view, queueOwners);
 		return {
@@ -94,24 +125,16 @@ export async function doctorLeases(
 	});
 	const drift = rows.filter((r) => r.severity === "drift" && !r.fixed);
 	const ok = drift.length === 0;
-	const { color } = ctx.ui;
-	const line = (r: Row): string => {
-		const glyph = r.fixed
-			? color.green(SYMBOLS.ok)
-			: r.severity === "drift"
-				? color.red(SYMBOLS.fail)
-				: color.yellow(SYMBOLS.warn);
-		const tail = r.fixed ? color.dim(" (fixed)") : r.fixable ? color.dim(" (fixable: --fix)") : "";
-		return `${glyph} ${r.message}${tail}`;
-	};
-	const text = [
-		...(rows.length === 0 ? [`${color.green(SYMBOLS.ok)} no lease drift`] : rows.map(line)),
-		...skipped.map((s) => color.yellow(`${SYMBOLS.warn} ${s}`)),
-	].join("\n");
-	const detail = `${plural(rows.length, "finding")}${opts.fix ? ` · ${outcome.fixed.length} fixed` : ""}`;
-	emit(ctx, opts.json, { ok, findings: rows, fixed: outcome.fixed.length, skipped }, text, {
+	emitDoctor(ctx, {
+		json: opts.json,
+		data: { ok, findings: rows, fixed: outcome.fixed.length, skipped },
 		scope: "doctor --leases",
-		detail,
+		groups: leaseGroups(rows, skipped, ctx.ui.rich),
+		closing: leaseClosing(
+			rows,
+			opts.fix,
+			PLATFORMS.filter((platform) => inventories[platform] === undefined)
+		),
 	});
 	return ok ? 0 : 1;
 }

@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activeConditions, recordCondition } from "@delacour/warden-core/conditions/conditions";
 import type { Exec } from "@delacour/warden-core/exec";
+import { leaseEnding } from "@delacour/warden-core/lease-ending";
 import type { Lease, Owner } from "@delacour/warden-core/types";
-import { shutdownReleasedDevices } from "./device-shutdown";
+import { deletedOnShutdown, keepRunningReason, shutdownReleasedDevices } from "./device-shutdown";
 import { fakeSimctl } from "./simctl.testing";
 import { type TestContext, testContext } from "./testing";
 
@@ -32,6 +33,17 @@ function physicalLease(c: TestContext, id: string): Lease {
 		c.now()
 	);
 }
+
+describe("keepRunningReason", () => {
+	test("says why Shut down would leave a device on, and nothing for one it would stop", () => {
+		ctx = testContext([], { exec: fakeSimctl([], []) });
+		ctx.db.recordDevice({ platform: "ios", id: "W", name: "warden-iphone-17-1" }, 0);
+		expect(keepRunningReason(ctx, lease(ctx, "USERS"))).toBe("it was already running when leased");
+		expect(keepRunningReason(ctx, physicalLease(ctx, "P1"))).toBe("physical device: never shut down");
+		expect(keepRunningReason(ctx, lease(ctx, "BOOTED-BY-ME", true))).toBeUndefined();
+		expect(keepRunningReason(ctx, lease(ctx, "W"))).toBeUndefined();
+	});
+});
 
 describe("shutdownReleasedDevices", () => {
 	test("a physical device is never shut down, even booted by the owner and recorded; no provider call is made", async () => {
@@ -62,6 +74,39 @@ describe("shutdownReleasedDevices", () => {
 		expect(verbs.indexOf("location")).toBeLessThan(verbs.indexOf("shutdown"));
 		expect(result.shutdown).toEqual(["W"]);
 		expect(activeConditions(ctx.db, w.id)).toEqual([]);
+	});
+
+	test("the lease is marked as ending before its device goes down, so its live views know why their stream died", async () => {
+		const seen: boolean[] = [];
+		const simctl = fakeSimctl([], []);
+		const c = testContext([], {
+			exec: async (cmd, opts) => {
+				if (cmd.includes("shutdown")) seen.push(leaseEnding(c.db, w.id, c.now()));
+				return simctl(cmd, opts);
+			},
+		});
+		ctx = c;
+		c.db.recordDevice({ platform: "ios", id: "W", name: "warden-iphone-17-1" }, 0);
+		const w = lease(c, "W");
+		const f = lease(c, "USERS");
+		await shutdownReleasedDevices(c, [w, f], owner);
+		expect(seen).toEqual([true]);
+		expect(leaseEnding(c.db, w.id, c.now())).toBe(true);
+		expect(leaseEnding(c.db, f.id, c.now())).toBe(false);
+	});
+
+	test("a failed or vetoed shutdown leaves no ending mark: the device still runs", async () => {
+		const c = testContext([], {
+			exec: fakeSimctl([], [], [["xcrun simctl shutdown", { exitCode: 1, stderr: "nope" }]]),
+		});
+		ctx = c;
+		for (const id of ["W", "V"]) c.db.recordDevice({ platform: "ios", id, name: `warden-${id}` }, 0);
+		const w = lease(c, "W");
+		const v = lease(c, "V");
+		const result = await shutdownReleasedDevices(c, [w, v], owner, async (l) => (l.id === v.id ? "in use" : undefined));
+		expect(result.shutdown).toEqual([]);
+		expect(leaseEnding(c.db, w.id, c.now())).toBe(false);
+		expect(leaseEnding(c.db, v.id, c.now())).toBe(false);
 	});
 
 	test("a foreign device keeps its conditions untouched (never reset what warden doesn't shut down)", async () => {
@@ -204,6 +249,19 @@ describe("shutdownReleasedDevices: ephemeral sims", () => {
 		const v = verbs(calls);
 		expect(v.indexOf("delete W")).toBeGreaterThan(v.indexOf("shutdown W"));
 		expect(ctx.db.listDevices("ios")).toEqual([]);
+	});
+
+	test("deletedOnShutdown says beforehand what the shutdown then deletes, and nothing it keeps", () => {
+		ctx = testContext([], { exec: fakeSimctl([], []) });
+		sim(ctx, "W");
+		sim(ctx, "Q", { quarantined: true });
+		const w = lease(ctx, "W");
+		expect(deletedOnShutdown(ctx, w)).toBe(true);
+		expect(deletedOnShutdown(ctx, lease(ctx, "Q"))).toBe(false);
+		expect(deletedOnShutdown(ctx, lease(ctx, "MINE", true))).toBe(false);
+		expect(deletedOnShutdown(ctx, physicalLease(ctx, "P1"))).toBe(false);
+		ctx.env = { ...ctx.env, WARDEN_EPHEMERAL: "0" };
+		expect(deletedOnShutdown(ctx, w)).toBe(false);
 	});
 
 	test("WARDEN_EPHEMERAL=0 keeps the sim for the pool", async () => {

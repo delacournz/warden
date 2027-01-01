@@ -1,19 +1,20 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { DeviceConditions } from "../../../core/api/conditions.types.ts";
 import { DeviceError, type InputFrame, type ViewerInfo } from "../../../core/api/device.api.ts";
 import type { LiveInput } from "../../interaction/device-actions.ts";
 import type { Size } from "../../interaction/geometry.ts";
 import { type Answers, createAnswers } from "../../tools/answers.ts";
+import type { OnShutDown } from "../close-copy.ts";
 import type { SessionArgs, SessionUi } from "../session-ui.ts";
 import type { SessionHooks, StartSession } from "../stream-session.ts";
+import { useClosePrompt } from "../use-close-prompt.tsx";
 import { useDeviceStream } from "../use-device-stream.ts";
 import { createWardenDevice } from "./device.ts";
 import { decodedRate, hudLine } from "./hud.ts";
 import { createWardenPeer, type WardenPeer } from "./peer.ts";
 import { createScreenshotRequests, type ScreenshotRequests, screenshotName } from "./screenshot.ts";
 import { type Inbound, type PublisherStats, parseInbound } from "./signal.ts";
-import { saveRecording, saveScreenshot, signal, subscribe } from "./warden.api.ts";
+import { closeWindow, saveRecording, saveScreenshot, signal, subscribe } from "./warden.api.ts";
 
 const STATS_MS = 1000;
 
@@ -58,6 +59,7 @@ type Callbacks = {
 	setConditions: (c: DeviceConditions) => void;
 	answers: Answers;
 	setRefused: (refused: boolean) => void;
+	setEffect: (effect: OnShutDown) => void;
 };
 
 /** One line from the publisher (or `__device-stream`), on the window. */
@@ -83,6 +85,12 @@ function onLine(line: Inbound, cb: Callbacks) {
 		case "screen":
 			live.setScreen({ width: line.width, height: line.height });
 			return;
+		case "stays-running":
+			cb.setEffect({ kind: "stays", reason: line.reason });
+			return;
+		case "shutdown-deletes":
+			cb.setEffect({ kind: "deletes" });
+			return;
 		case "conditions":
 			cb.setRefused(false);
 			cb.setConditions(line.conditions);
@@ -104,8 +112,8 @@ function onLine(line: Inbound, cb: Callbacks) {
 /**
  * The `warden` kind's session: the webview answers `warden-stream`'s offer (signalling relayed by Rust from the CLI's
  * `__device-stream`), plays the track into the window's `<video>`, and sends input frames on the publisher's data
- * channels. The status tooltip in the titlebar shows the publisher's `stats` with this window's decoded frame rate. Closing the window ends the
- * stream; the lease stays the CLI's.
+ * channels. The status tooltip in the titlebar shows the publisher's `stats` with this window's decoded frame rate. Closing the window asks
+ * whether to keep the device running or shut it down; the CLI acts on the answer.
  */
 export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>): SessionUi {
 	const live = useRef<Live>({ peer: null, video: null, ...deferredScreen() }).current;
@@ -115,6 +123,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 	const [conditions, setConditions] = useState<DeviceConditions | null>(null);
 	const [answers] = useState(createAnswers);
 	const [refused, setRefused] = useState(false);
+	const [effect, setEffect] = useState<OnShutDown>();
 	const [screenshots] = useState(() =>
 		createScreenshotRequests({
 			send: async (id) => {
@@ -132,6 +141,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 		screenshots,
 		setConditions,
 		setRefused,
+		setEffect,
 		answers,
 	});
 	callbacks.current = {
@@ -142,6 +152,7 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 		screenshots,
 		setConditions,
 		setRefused,
+		setEffect,
 		answers,
 	};
 
@@ -244,7 +255,12 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 	);
 
 	const deviceScreen = useCallback(() => live.screen, [live]);
-	const requestClose = useCallback(() => void getCurrentWindow().close(), []);
+	const { requestClose, closing, overlay } = useClosePrompt({
+		asks: true,
+		close: closeWindow,
+		showNotice,
+		...(effect ? { effect } : {}),
+	});
 	const onTopUp = useCallback(() => undefined, []);
 
 	return {
@@ -256,8 +272,9 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 		lowBalance: false,
 		onTopUp,
 		requestClose,
+		closing,
 		statusDetail: stats && stream.status === "streaming" ? hudLine(stats, decoded) : null,
-		overlays: null,
+		overlays: overlay,
 		conditions,
 		conditionsRefused: refused,
 		answers,

@@ -42,6 +42,15 @@ describe("cloudRecord", () => {
 		});
 	});
 
+	test("whether it can be dialled right now is not recorded", () => {
+		const host: RelayHost = { id: "h9", name: "mini", status: "online", network: "tailnet", direct: "ready" };
+		expect(cloudRecord("mini", host, { apiUrl: "https://api" }, 5).relay).toEqual({
+			apiUrl: "https://api",
+			hostId: "h9",
+			network: "tailnet",
+		});
+	});
+
 	test("keeps the runner's relay URL (the dial goes there, never to the API)", () => {
 		const host: RelayHost = { id: "h9", name: "mini", status: "online", relayUrl: "wss://relay.test" };
 		expect(cloudRecord("mini", host, { apiUrl: "https://api" }, 5).relay).toEqual({
@@ -59,9 +68,10 @@ function stat(over: {
 	maxUnits?: number | null;
 	mem?: number | null;
 	blockedIos?: "ram-budget" | null;
+	enforced?: boolean;
 }): RelayHostCapacity {
 	return {
-		enforced: true,
+		enforced: over.enforced ?? true,
 		host: { totalMemGb: 32, perfCores: 8, effCores: 4 },
 		budget: { memMb: 20_000, cpu: over.cpu ?? 4.8, maxUnits: over.maxUnits ?? null },
 		usage: { memMb: 1000, units: over.units ?? 0, ios: { booted: over.booted ?? 0 }, android: { booted: 0 } },
@@ -104,6 +114,16 @@ describe("--host auto", () => {
 		expect(runnerFreeSlots(runner("a"))).toBeUndefined();
 	});
 
+	test("an iOS claim skips a runner that is not a Mac; one whose API names no OS counts as a Mac", () => {
+		const linux = runner("linux", { os: "linux", capacity: stat({}) });
+		const mac = runner("mac", { os: "darwin", capacity: stat({ units: 4 }) });
+		expect(unusableWhy(linux, "ios")).toBe("runs Android emulators only");
+		expect(unusableWhy(linux, "android")).toBeUndefined();
+		expect(unusableWhy(runner("older"), "ios")).toBeUndefined();
+		expect(pickAutoRunner([linux, mac], "ios")).toMatchObject({ kind: "picked", host: { name: "mac" } });
+		expect(pickAutoRunner([linux, mac], "android")).toMatchObject({ kind: "picked", host: { name: "linux" } });
+	});
+
 	test("online over offline; paused and blocked for the platform are skipped", () => {
 		const list = [
 			runner("off", { status: "offline", capacity: stat({}) }),
@@ -115,6 +135,49 @@ describe("--host auto", () => {
 		expect(picked.kind === "picked" && picked.host.name).toBe("ok");
 		const android = pickAutoRunner(list, "android");
 		expect(android.kind === "picked" && android.host.name).toBe("full");
+	});
+
+	test("a runner that does not enforce its budget is usable whatever it reports as blocked", () => {
+		const full = runner("full", { capacity: stat({ blockedIos: "ram-budget", enforced: false }) });
+		expect(unusableWhy(full, "ios")).toBeUndefined();
+		expect(pickAutoRunner([full], "ios")).toMatchObject({ kind: "picked", host: { name: "full" } });
+	});
+
+	test("a Tailscale only runner that cannot be reached is skipped, and says why", () => {
+		const free = stat({});
+		const list = [
+			runner("off-tailnet", { network: "tailnet", direct: "no_address", capacity: free }),
+			runner("silent", { network: "tailnet", direct: "update_required", capacity: free }),
+			runner("busy", { network: "tailnet", direct: "ready", capacity: stat({ units: 4 }) }),
+		];
+		const picked = pickAutoRunner(list, "ios");
+		expect(picked.kind === "picked" && picked.ranked.map((h) => h.name)).toEqual(["busy"]);
+		expect(pickAutoRunner(list.slice(0, 2), "ios")).toEqual({
+			kind: "none",
+			reasons: [
+				{ name: "off-tailnet", why: "has reported no Tailscale address (warden host doctor on it says why)" },
+				{ name: "silent", why: "has not reported Tailscale yet (if this lasts, update warden on it)" },
+			],
+		});
+	});
+
+	test("a runner past its organization's limit is skipped, however free it is, and says why", () => {
+		const list = [
+			runner("extra", { overLimit: true, capacity: stat({}) }),
+			runner("busy", { capacity: stat({ units: 4 }) }),
+		];
+		expect(pickAutoRunner(list, "ios")).toMatchObject({ kind: "picked", host: { name: "busy" } });
+		expect(pickAutoRunner(list.slice(0, 1), "android")).toEqual({
+			kind: "none",
+			reasons: [{ name: "extra", why: "over the runner limit without a Pro or Team plan" }],
+		});
+	});
+
+	test("direct says nothing about a relayed runner, one from an older API, or one that is offline", () => {
+		expect(unusableWhy(runner("relayed", { direct: "no_address" }), "ios")).toBeUndefined();
+		expect(unusableWhy(runner("older", { network: "tailnet" }), "ios")).toBeUndefined();
+		const off = runner("off", { status: "offline", network: "tailnet", direct: "no_address" });
+		expect(unusableWhy(off, "ios")).toBe("offline");
 	});
 
 	test("most free slots, then the lowest RAM %, then the name; no stat yet is usable but last", () => {

@@ -5,7 +5,7 @@
  * the screenshot page, so this module only reports why.
  */
 import type { CommandContext } from "../context";
-import { launchViewer, type ViewerEvent } from "./launch";
+import { type CloseChoice, closeChoice, launchViewer, type ViewerEvent } from "./launch";
 
 /** `__device-stream` as a child process (`Bun.spawn` with piped stdio fits). */
 export type StreamProc = {
@@ -25,14 +25,16 @@ export type SpawnStream = (argv: string[], env: Record<string, string | undefine
 export type Phases = { ready?: number; offer?: number; answer?: number; connected?: number; firstFrame?: number };
 
 export type WardenSessionResult =
-	/** the user closed the window */
-	| { kind: "closed"; phases: Phases }
+	/** the user closed the window; `choice` = the close prompt's answer (absent: a viewer without the prompt) */
+	| { kind: "closed"; choice?: CloseChoice; phases: Phases }
 	/** another `warden view` of the same device took the window over */
 	| { kind: "superseded"; phases: Phases }
 	/** the viewer exited without the user closing the window (a crash, an error, a host that went away) */
 	| { kind: "viewer_failed"; reason: string; phases: Phases }
 	| { kind: "stopped"; phases: Phases }
 	| { kind: "lease_gone"; phases: Phases }
+	/** the device already has every viewer it takes: say `reason`, and no screenshot page either */
+	| { kind: "refused"; reason: string; phases: Phases }
 	/** the stream never connected, or died: show the screenshot page instead, saying `reason` */
 	| { kind: "fallback"; reason: string; phases: Phases };
 
@@ -68,6 +70,8 @@ export const FIRST_CONNECT_TIMEOUT_MS = 15_000;
 export const START_TIMEOUT_MS = 60_000;
 /** A closed stream gets this long to exit before it is killed. */
 const STREAM_GRACE_MS = 3_000;
+/** An exited stream's stdout gets this long to be read to the end, in case something else holds the pipe open. */
+const STDOUT_DRAIN_MS = 1_000;
 
 /**
  * What the viewer's exit means. Only `closed: window` is the user closing it: exit 0 also covers a view taken over by
@@ -81,7 +85,10 @@ function viewerExit(code: number, events: readonly ViewerEvent[], phases: Phases
 	}
 	const closed = events.find((e) => e.event === "closed");
 	const reason = closed?.event === "closed" ? closed.reason : undefined;
-	if (reason === "window") return { kind: "closed", phases };
+	if (reason === "window") {
+		const choice = closeChoice(events);
+		return { kind: "closed", ...(choice ? { choice } : {}), phases };
+	}
 	if (reason === "superseded") return { kind: "superseded", phases };
 	return {
 		kind: "viewer_failed",
@@ -119,7 +126,7 @@ export const bunSpawnStream: SpawnStream = (argv, env) => {
 		}
 		if (rest) each(rest);
 	};
-	void read(proc.stdout, (line) => {
+	const drained = read(proc.stdout, (line) => {
 		for (const listener of listeners) listener(line);
 	}).catch(() => undefined);
 	void read(proc.stderr, (line) => {
@@ -144,7 +151,11 @@ export const bunSpawnStream: SpawnStream = (argv, env) => {
 		},
 		onLine: (listener) => void listeners.push(listener),
 		stderrTail: () => tail.join(" | "),
-		exited: proc.exited,
+		// the stream prints why it ends (`LEASE`) and exits at once: read that line before the exit is reported
+		exited: proc.exited.then(async (code) => {
+			await Promise.race([drained, Bun.sleep(STDOUT_DRAIN_MS)]);
+			return code;
+		}),
 		kill: () => proc.kill(),
 	};
 };
@@ -202,6 +213,10 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 		const message = tagged(line);
 		if (message === undefined) return;
 		if (message.t === "offer") mark("offer");
+		if (message.t === "error" && message.code === "VIEWERS") {
+			settle({ kind: "refused", reason: errorOf(message), phases });
+		}
+		if (message.t === "error" && message.code === "LEASE" && connected) settle({ kind: "lease_gone", phases });
 		if (message.t === "error" && !connected) fallback(errorOf(message));
 		if (message.t === "state" && message.state === "connected" && !connected) {
 			connected = true;
@@ -223,6 +238,8 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 	});
 	// Whatever ends first wins: a window close or Ctrl-C settles before the stream we then close exits.
 	void stream.exited.then((code) => {
+		// another viewer released the device: the stream dies with it, and a page would have nothing to show
+		if (connected && !input.leaseAlive()) return settle({ kind: "lease_gone", phases });
 		const why = stream.stderrTail();
 		const when = connected ? "ended" : "ended before it connected";
 		settle({

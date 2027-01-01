@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { HOST_OWNER_ENV } from "@delacour/warden-core/hosts/registry";
 import type { InventoryDevice, Owner, QueueEntry } from "@delacour/warden-core/types";
 import { err, ok } from "@delacour/warden-types/result";
-import { type TestContext, testContext } from "../testing";
+import { scriptedUi, type TestContext, testContext } from "../testing";
 import { createDoctorCommand } from "./doctor";
 import type { LeaseDoctorDeps } from "./doctor-leases";
 
@@ -160,6 +160,32 @@ describe("warden doctor --leases", () => {
 			expect(await command.run(c)).toBe(1);
 			expect(json(c).findings[0]).toMatchObject({ kind: "dead_queue_row", pid: 222 });
 		});
+	});
+
+	test("text: piped, each line says it is fixable; at a terminal findings sit under their kind and --fix is said once", async () => {
+		const lease = { resource: { kind: "device", platform: "ios", id: "GONE", name: "n" }, owner: OWNER } as const;
+		const piped = run(["--leases"], deps({ ios: [], android: [] }));
+		piped.c.db.insertLease({ ...lease, ttlMs: 60_000 }, piped.c.now());
+		expect(await piped.command.run(piped.c)).toBe(1);
+		expect(piped.c.stdout.join("\n")).toMatch(/^✗ lease .* no longer exists \(fixable: --fix\)$/);
+		expect(piped.c.stderr).toEqual([]);
+		piped.c.cleanup();
+		const { c, command } = run(["--leases"], deps({ ios: [], android: [] }));
+		c.ui = scriptedUi({ rich: true, columns: 120 });
+		c.db.insertLease({ ...lease, ttlMs: 60_000 }, c.now());
+		expect(await command.run(c)).toBe(1);
+		expect(c.stdout.join("\n")).toMatch(/^lease_missing_device\n {2}✗ lease /);
+		expect(c.stdout.join("\n")).not.toContain("--fix");
+		expect(c.stderr.at(-1)).toContain("1 finding · 1 fixable: warden doctor --leases --fix");
+	});
+
+	test("at a terminal: a spinner while the inventories are read; an unread platform is named in the last line", async () => {
+		const { c, command } = run(["--leases"], deps({ android: [] }));
+		const ui = scriptedUi({ rich: true, columns: 120 });
+		c.ui = ui;
+		expect(await command.run(c)).toBe(0);
+		expect(ui.events).toEqual(["spin: checking leases…", "stop"]);
+		expect(c.stderr.at(-1)).toBe("! 0 findings · ios not checked");
 	});
 
 	test("--fix without --leases is a usage error", async () => {

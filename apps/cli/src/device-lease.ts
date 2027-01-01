@@ -8,6 +8,7 @@ import {
 	type OwnerView,
 	ownerLocationFor,
 	ownerViewFor,
+	type TagSalts,
 } from "@delacour/warden-core/owner-view";
 import { type ReclaimMode, resolveReclaim } from "@delacour/warden-core/reclaim";
 import { ownerKey, type Store, wardenHome } from "@delacour/warden-core/store";
@@ -86,12 +87,12 @@ export function blockMessage(id: string, platform: Platform, owner: Owner, view:
 }
 
 /** Message for `device_busy`: who holds the device, the holding pid and the lease label. */
-export function busyMessage(lease: Lease): string {
+export function busyMessage(lease: Lease, salts: TagSalts): string {
 	const name = lease.resource.kind === "device" ? lease.resource.name : undefined;
 	const id = lease.resource.kind === "device" ? lease.resource.id : lease.id;
 	const holder = [`pid ${lease.pid}`, lease.label].filter((part): part is string => Boolean(part)).join(", ");
 	const device = name && name !== id ? `${name} (${id})` : id;
-	return `device ${device} is in use by ${describeOwnerFor(lease.owner, ownerViewFor(lease.owner))} (${holder}); re-run with --force to drive it anyway`;
+	return `device ${device} is in use by ${describeOwnerFor(lease.owner, ownerViewFor(lease.owner, salts))} (${holder}); re-run with --force to drive it anyway`;
 }
 
 /** An own lease another live process holds: its pid is set, is not the caller's liveness pid, and is alive. */
@@ -99,10 +100,19 @@ function heldByOtherProcess(lease: Lease, opts: EnsureLeaseOptions): boolean {
 	return lease.pid !== undefined && lease.pid !== opts.pid && opts.pidAlive(lease.pid);
 }
 
+/** Why nobody holds `id`: no lease, one that went stale, or the caller's own from before a restart. */
+function notLeasedMessage(salts: TagSalts, existing: Lease | undefined, id: string, caller: Owner): string {
+	if (existing === undefined) return `device ${id} is not leased`;
+	if (existing.endedByReboot && sameOwner(existing.owner, caller)) {
+		return `your lease on device ${id} ended when this machine restarted`;
+	}
+	return `device ${id} has a stale lease (${describeOwnerFor(existing.owner, ownerViewFor(caller, salts))})`;
+}
+
 /**
  * The one lease check for a caller using a device (`warden ui`), atomically:
  * own lease → heartbeat (with `exclusive`, one a live warden process holds → `device_busy`; a shared
- * `warden dev` lease → `attached`); another live owner → `device_foreign`; stale or missing → taken over when `claim`, else `device_not_leased`.
+ * `warden dev` lease → `attached`), unless it is from an earlier boot (then stale); another live owner → `device_foreign`; stale or missing → taken over when `claim`, else `device_not_leased`.
  * A takeover (`reclaimed` / `leased`) of an iOS device switches the Keychain ACL shim off: the lease it replaces ended
  * without a release (expired, or none), so nothing else did, and the new holder never inherits its prompts.
  */
@@ -116,17 +126,15 @@ export function ensureCallerLease(
 	const probe: DeviceResource = { kind: "device", platform, id, name: opts.name ?? id };
 	const result = store.transaction((): Result<CallerLease, DeviceLeaseError> => {
 		const existing = store.findLeaseByResource(probe);
-		if (existing && sameOwner(existing.owner, owner)) return ownLease(store, existing, opts);
+		if (existing && !existing.endedByReboot && sameOwner(existing.owner, owner)) return ownLease(store, existing, opts);
 		if (existing && isLeaseAlive(existing, opts.now, opts.pidAlive))
-			return foreignLease(existing, id, platform, owner, opts);
+			return foreignLease(store, existing, id, platform, owner, opts);
 		if (!opts.claim) {
 			return {
 				success: false,
 				error: {
 					code: "device_not_leased",
-					message: existing
-						? `device ${id} has a stale lease (${describeOwnerFor(existing.owner, ownerViewFor(owner))})`
-						: `device ${id} is not leased`,
+					message: notLeasedMessage(store, existing, id, owner),
 				},
 			};
 		}
@@ -146,13 +154,14 @@ export function ensureCallerLease(
  * local caller may borrow or is told the lease id; a remote caller (`__host-serve`) sees the holder as `other <hash>`.
  */
 function foreignLease(
+	store: Store,
 	existing: Lease,
 	id: string,
 	platform: Platform,
 	caller: Owner,
 	opts: EnsureLeaseOptions
 ): Result<CallerLease, DeviceLeaseError> {
-	const view = ownerViewFor(caller);
+	const view = ownerViewFor(caller, store);
 	const userHeld = existing.owner.kind === "user" && view.kind === "local";
 	if (userHeld && opts.borrow) return ok({ lease: existing, action: "borrowed" });
 	return {
@@ -173,7 +182,7 @@ function ownLease(store: Store, existing: Lease, opts: EnsureLeaseOptions): Resu
 	const held = heldByOtherProcess(existing, opts);
 	if (held && existing.shared) return ok({ lease: existing, action: "attached" });
 	if (opts.exclusive && held) {
-		return { success: false, error: { code: "device_busy", message: busyMessage(existing) } };
+		return { success: false, error: { code: "device_busy", message: busyMessage(existing, store) } };
 	}
 	store.heartbeat([existing.id], opts.now);
 	return ok({ lease: { ...existing, heartbeatAt: opts.now }, action: "own" });
@@ -235,6 +244,11 @@ export type ReleaseOptions = {
 	only?: (lease: Lease) => boolean;
 	/** a condition reset that failed (the release still goes ahead) */
 	onNote?: (note: string) => void;
+	/**
+	 * Nobody has asked the far side of a lease on a device elsewhere: record its release as owed, in the same
+	 * transaction as the delete. `shutdown: false` leaves a host's device up there.
+	 */
+	owe?: { shutdown: boolean };
 	/** what the lease history records: `released` (default), or `expired` for leases gc reclaims as stale */
 	end?: "released" | "expired";
 	/**
@@ -290,6 +304,12 @@ function switchOffKeychainAclFor(host: ReleaseHost, leaseIds: readonly string[],
 	}
 }
 
+/** `ReleaseOptions.owe`, for the leases being deleted (call inside the delete's transaction). */
+function oweFarSides(host: ReleaseHost, leases: readonly Lease[], owe: ReleaseOptions["owe"]): void {
+	if (owe === undefined) return;
+	for (const lease of leases) host.store().queueFarRelease(lease, host.now(), owe);
+}
+
 /**
  * The single CLI choke point for deleting leases (devices, ports …). A device lease with conditions set
  * (network, location …) has them undone first, while it is still held; without any, the delete happens
@@ -321,6 +341,7 @@ export async function releaseDevices(
 			found.map((l) => l.id),
 			{ type: opts.end ?? "released", now: host.now() }
 		);
+		oweFarSides(host, found, opts.owe);
 		if (opts.touch !== false) {
 			const now = host.now();
 			for (const l of found)

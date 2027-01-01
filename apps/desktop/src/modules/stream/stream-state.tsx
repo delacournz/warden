@@ -36,9 +36,9 @@ export function StreamState({ status, unreachable }: { status: StreamStatus; unr
 	return copy ? <StatusOverlay {...copy} /> : null;
 }
 
-/** Shown in place of the close prompt while Shut down stops the device. */
-export function ShuttingDown() {
-	return <StatusOverlay icon={<Spinner />} title="Shutting down" hint="Stopping the device and releasing the lease." />;
+/** Shown in place of the close prompt while Shut down stops (or only releases) the device. */
+export function EndingDevice({ title, hint }: Omit<Copy, "icon">) {
+	return <StatusOverlay icon={<Spinner />} title={title} hint={hint} />;
 }
 
 /**

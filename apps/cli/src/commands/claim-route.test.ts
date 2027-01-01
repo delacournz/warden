@@ -190,10 +190,40 @@ describe("claims that are never routed", () => {
 		const named = setup(["ios", "--host", "studio", "--json"], { hosts: [runner("mini"), runner("studio")] });
 		expect(await claimCommand.run(named.ctx)).toBe(0);
 		expect(named.dials()[0]?.join(" ")).toContain("h-studio");
-		const remote = setup(["ios", "--remote", "--json"], { hosts: [runner("mini")] });
+		const remote = setup(["ios", "--remote", "--json"], { hosts: [runner("mini", { status: "offline" })] });
 		expect(await claimCommand.run(remote.ctx)).toBe(0);
 		expect(remote.dials()).toEqual([]);
 		expect(remote.server.devices.size).toBe(1);
+	});
+});
+
+describe("a host that is not a Mac", () => {
+	test("refuses an iOS simulator another machine asked it for, before anything runs", async () => {
+		const { ctx, argvs, errText } = setup(["ios", "--json"]);
+		ctx.env.WARDEN_HOST_OWNER = JSON.stringify({ kind: "host", machineId: "m1", user: "dev" });
+		expect(await claimCommand.run(ctx)).toBe(7);
+		const { error } = JSON.parse(ctx.stdout.join(""));
+		expect(error).toMatchObject({ code: "NO_CAPACITY", capacityReason: "no-runner" });
+		expect(error.hint).toContain("use another runner");
+		expect(error.hint).not.toContain("retry");
+		expect(errText()).toContain("runs Android emulators only");
+		expect(argvs).toEqual([]);
+	});
+
+	test("a Warden Mac on the list is not a runner somebody enrolled: the ways to get a Mac are still offered", async () => {
+		const stopped = runner("warden-mac", { status: "offline", provider: "managed", managed: { state: "stopped" } });
+		for (const hosts of [[stopped], [stopped, runner("box", { os: "linux" })]]) {
+			const { ctx } = setup(["ios", "--json"], { hosts });
+			expect(await claimCommand.run(ctx)).toBe(7);
+			expect(JSON.parse(ctx.stdout.join("")).error.hint).toContain(ADD_RUNNER);
+		}
+	});
+
+	test("an organization with only Linux runners has no runner for iOS: the ways to get a Mac are offered", async () => {
+		const { ctx, dials } = setup(["ios", "--json"], { hosts: [runner("box", { os: "linux" })] });
+		expect(await claimCommand.run(ctx)).toBe(7);
+		expect(JSON.parse(ctx.stdout.join("")).error.hint).toContain(ADD_RUNNER);
+		expect(dials()).toEqual([]);
 	});
 });
 
@@ -260,6 +290,22 @@ describe("no runner set up", () => {
 		const why = "mini: paused by an organization admin";
 		expect(s.ui.events.filter((e) => e.startsWith("spin:") && e.includes(why))).toHaveLength(1);
 		expect(s.errText()).toContain(why);
+	});
+
+	test("set up a Mac: a Tailscale only runner is waited for until it can be reached", async () => {
+		const s = setup(["ios"], { ui: { select: ["setup"] } });
+		const states = ["update_required", "no_address", "ready"];
+		let polls = 0;
+		s.ctx.sleep = async () => {
+			expect(s.dials()).toEqual([]);
+			s.server.hosts = [runner("mini", { network: "tailnet", direct: states[polls++] })];
+		};
+		expect(await claimCommand.run(s.ctx)).toBe(0);
+		expect(polls).toBe(3);
+		expect(
+			s.ui.events.some((e) => e.startsWith("spin:") && e.includes("mini: has reported no Tailscale address"))
+		).toBe(true);
+		expect(s.dials()[0]?.join(" ")).toContain("h-mini");
 	});
 
 	test("set up a Mac: a session that ends stops the wait at once", async () => {

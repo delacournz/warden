@@ -35,6 +35,26 @@ describe("warden __host-recv", () => {
 		expect((await run(["--hash", hash, "--name", "A.app", "--check", "--json"])).out.present).toBe(true);
 	});
 
+	test("room for a receive is taken and given back under the store's transaction", async () => {
+		const src = mkdtempSync(join(tmpdir(), "warden-recv-"));
+		dirs.push(src);
+		writeFileSync(join(src, "a.apk"), "apk");
+		const hash = await treeHash(join(src, "a.apk"));
+		const tar = await packTree(join(src, "a.apk"), src);
+		const ctx = testContext(["--hash", hash, "--name", "a.apk", "--json"]);
+		ctxs.push(ctx);
+		const store = ctx.store();
+		const transaction = store.transaction.bind(store);
+		const inside: boolean[] = [];
+		store.transaction = (fn) =>
+			transaction(() => {
+				inside.push(store.db.inTransaction);
+				return fn();
+			});
+		expect(await createHostRecvCommand({ input: () => Bun.file(tar).stream() }).run(ctx)).toBe(0);
+		expect(inside).toEqual([true, true]);
+	});
+
 	test("a bad hash or name exits 1", async () => {
 		const ctx = testContext(["--hash", "nope", "--name", "../x", "--json"]);
 		ctxs.push(ctx);

@@ -24,7 +24,7 @@ npx @delacour/warden install     # or: bunx @delacour/warden install
 
 This copies the binary to `~/.local/bin/warden` and wires the hooks. It only puts `warden` on your `PATH` if `~/.local/bin` is already on it (macOS doesn't add it by default). If `warden` isn't found afterwards, use the global install above. To update a one-shot install, run `warden update`, which fetches it from npm, or re-run `npx @delacour/warden@latest install`.
 
-The npm package is a small node shim plus one prebuilt binary per platform (`@delacour/warden-{darwin,linux}-{arm64,x64}`, installed as an optional dependency). Windows isn't supported. Package managers that skip optional dependencies (`--omit=optional`) leave the shim without a binary, and it says so.
+The npm package is a small node shim plus one prebuilt binary per platform (`@delacour/warden-{darwin,linux}-{arm64,x64}`, installed as an optional dependency). There is no native Windows build: use the Linux one inside WSL2. Package managers that skip optional dependencies (`--omit=optional`) leave the shim without a binary, and it says so.
 
 From source:
 
@@ -83,10 +83,11 @@ Never edit `version` by hand. `bun run release <version>` is a break-glass for w
 warden claim ios --json                          # lease 1 sim (reuse → boot → create), booted + ready
 warden claim android --profile pixel-10 --count 2
 warden claim ios --count 2 --wait 10m --ttl 1h --label e2e
-warden claim ios --priority high --no-wait       # WARDEN_CAPACITY=on + host full → queue by priority (default --wait 30m); --no-wait fails fast
-warden capacity [--json]                         # host budget (RAM + perf cores), usage, what binds, whether limits are enforced (off by default)
-warden queue [--json]                            # claims waiting for a boot slot: position, priority, age
+warden claim ios --priority high --no-wait       # no free device at --max → waits (default --wait 30m); --no-wait fails fast
+warden capacity [--json]                         # host budget (RAM + perf cores), usage, what binds, says limits are not enforced (turned off in this version)
+warden queue [--json]                            # claims waiting for a device: position, priority, age
 warden release --mine [--label x] [--shutdown]   # or <leaseId…> | --udid X | --session S; --label = only --mine leases with that label; --shutdown = warden-created or self-booted sims
+warden release --all [--shutdown] [--json]        # every lease on the machine, whoever holds it: only for a machine with no other users (a runner at boot)
 warden release <leaseId> --bad [reason]          # release + quarantine the device (claims skip it); clear: warden sim unquarantine <udid>
 warden sim slim <udid> [--restore] [--except <ids>] # iOS sims warden creates are slim by default (--no-slim / WARDEN_SLIM=0 opts out); a plain `warden claim` no longer restores, --restore does
 warden sim profiles | warden sim measure [udid]     # slim categories for --except; a sim's real memory (also: warden devices --mem)

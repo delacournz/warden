@@ -1,3 +1,4 @@
+import { type ApiClient, type ApiFetch, createApiClient } from "@delacour/warden-api/client";
 import { type AsyncResult, ok, type Result } from "@delacour/warden-types/result";
 import { decodeControl } from "../hosts/relay-protocol";
 import type {
@@ -15,6 +16,7 @@ import type {
 	Organization,
 	RelayHost,
 	RelayHostCapacity,
+	RelayHostDirect,
 	RelayHostPolicy,
 	RelayHostStatus,
 	RemoteConnectionState,
@@ -22,20 +24,27 @@ import type {
 	RevylApproval,
 	RtcIce,
 	RtcIceServer,
-	SlugAvailability,
 	StopReason,
 	Topup,
 	TrialState,
 	ViewerScope,
 	ViewerToken,
 } from "./api.types";
+import {
+	MAC_STATES,
+	type MacAcquired,
+	type MacInstance,
+	type MacStartFailure,
+	type MacState,
+	type ManagedMac,
+} from "./api.types";
 
-export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+export type Fetch = ApiFetch;
 
 /** The OAuth client id warden-api's device-authorization plugin accepts for `warden login`. */
 export const WARDEN_CLI_CLIENT_ID = "warden-cli";
 
-const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code" as const;
 
 /** Everything the CLI asks warden-api. `token` unset = only the login endpoints work. */
 export type WardenApi = {
@@ -45,10 +54,6 @@ export type WardenApi = {
 	signOut: () => AsyncResult<void, ApiError>;
 	listOrganizations: () => AsyncResult<Organization[], ApiError>;
 	setActiveOrganization: (organizationId: string) => AsyncResult<void, ApiError>;
-	/** better-auth `check-slug`: `taken` is its `ORGANIZATION_SLUG_ALREADY_TAKEN`; any other failure is an error. */
-	checkOrganizationSlug: (slug: string) => AsyncResult<SlugAvailability, ApiError>;
-	/** Create an organization you own; better-auth makes it the session's active one. */
-	createOrganization: (input: { name: string; slug: string }) => AsyncResult<Organization, ApiError>;
 	/** `machine` = the hashed machine id, sent as `X-Warden-Machine` (it activates the free trial) */
 	createDevice: (request: CreateRemoteDevice, opts?: { machine?: string }) => AsyncResult<RemoteDevice, ApiError>;
 	getDevice: (id: string) => AsyncResult<RemoteDevice, ApiError>;
@@ -63,12 +68,18 @@ export type WardenApi = {
 	/** record this machine's hashed id against the user (after `warden login`) */
 	registerMachine: (hash: string) => AsyncResult<void, ApiError>;
 	getBilling: () => AsyncResult<Billing, ApiError>;
-	/** newest first */
-	listLedger: (opts?: { limit?: number; cursor?: string }) => AsyncResult<LedgerPage, ApiError>;
+	/** newest first; `before` = the last page's `nextBefore` */
+	listLedger: (opts?: { limit?: number; before?: string }) => AsyncResult<LedgerPage, ApiError>;
 	/** owner/admin only (403 `BILLING_ROLE` otherwise) */
 	createTopup: (amountUsd: number) => AsyncResult<Topup, ApiError>;
 	/** Macs reachable through the relay: self-hosted ones on `warden host serve --uplink`, and hosted ones */
 	listHosts: () => AsyncResult<RelayHost[], ApiError>;
+	getHost: (id: string) => AsyncResult<RelayHost, ApiError>;
+	/**
+	 * a Warden Mac to claim iOS simulators on, started when none has room. `machine` = hashed machine id, sent as
+	 * `X-Warden-Machine` as for `createDevice`
+	 */
+	acquireMac: (opts?: { machine?: string }) => AsyncResult<MacAcquired, ApiError>;
 	/** `machine` as on a relayed dial, so leases keep their owner whichever way the runner is reached */
 	createDirectTicket: (hostId: string, machine: string) => AsyncResult<DirectTicket, ApiError>;
 };
@@ -92,21 +103,33 @@ function httpError(status: number, body: unknown): ApiError {
 	const message = str(record.error) ?? str(record.message) ?? `HTTP ${status}`;
 	const code = str(record.code);
 	if (status === 401) return { kind: "unauthorized", message };
-	if (status === 403) return { kind: "forbidden", ...(code ? { code } : {}), message };
 	if (status === 404) return { kind: "not_found", message };
-	if (status === 402) {
+	if (status === 402 || status === 403) {
 		const billingUrl = str(record.billingUrl);
-		return { kind: "payment_required", ...(code ? { code } : {}), message, ...(billingUrl ? { billingUrl } : {}) };
+		const kind = status === 402 ? "payment_required" : "forbidden";
+		return { kind, ...(code ? { code } : {}), message, ...(billingUrl ? { billingUrl } : {}) };
 	}
 	return { kind: "http", status, ...(code ? { code } : {}), message };
 }
 
-/** better-auth's error code for a slug another organization has. */
-export const SLUG_TAKEN = "ORGANIZATION_SLUG_ALREADY_TAKEN";
-
 const STOP_REASONS: readonly StopReason[] = ["user", "idle", "credits_exhausted", "error"];
 const TRIAL_STATES: readonly TrialState[] = ["none", "held", "active", "revoked"];
-const LEDGER_KINDS: readonly LedgerKind[] = ["grant", "grant_revoked", "topup", "usage", "refund", "dispute", "adjust"];
+const LEDGER_KINDS: readonly LedgerKind[] = [
+	"grant",
+	"grant_revoked",
+	"topup",
+	"topup_bonus",
+	"subscription_grant",
+	"usage",
+	"hosted_usage",
+	"refund",
+	"dispute",
+	"adjust",
+];
+
+/** `revyl_direct` = `hosted_usage` from an older server. People are not shown who runs the hosted devices. */
+const ledgerKind = (v: unknown): LedgerKind | "other" =>
+	v === "revyl_direct" ? "hosted_usage" : (oneOf(LEDGER_KINDS, v) ?? "other");
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
@@ -130,6 +153,7 @@ function parseBilling(value: unknown): Billing | undefined {
 	const state = oneOf(TRIAL_STATES, value.trial.state);
 	const amountUsd = num(value.trial.amountUsd);
 	const billingUrl = str(value.billingUrl);
+	const macRatePerMinuteUsd = num(value.macRatePerMinuteUsd);
 	if (
 		balanceUsd === undefined ||
 		ratePerMinuteUsd === undefined ||
@@ -148,6 +172,7 @@ function parseBilling(value: unknown): Billing | undefined {
 		lowBalance: value.lowBalance,
 		trial: { state, amountUsd },
 		billingUrl,
+		...(macRatePerMinuteUsd !== undefined ? { macRatePerMinuteUsd } : {}),
 	};
 }
 
@@ -159,7 +184,7 @@ function parseLedgerEntry(value: unknown): LedgerEntry | undefined {
 	const micro = num(value.amountMicrousd);
 	const amountUsd = num(value.amountUsd) ?? (micro !== undefined ? micro / 1_000_000 : undefined);
 	if (!id || !createdAt || amountUsd === undefined) return undefined;
-	return { id, kind: oneOf(LEDGER_KINDS, value.kind) ?? "other", amountUsd, createdAt };
+	return { id, kind: ledgerKind(value.kind), amountUsd, createdAt };
 }
 
 function parseLedgerPage(value: unknown): LedgerPage | undefined {
@@ -171,8 +196,8 @@ function parseLedgerPage(value: unknown): LedgerPage | undefined {
 	if (!rows) return undefined;
 	const entries = rows.map(parseLedgerEntry);
 	if (!entries.every((e) => e !== undefined)) return undefined;
-	const nextCursor = isRecord(value) ? str(value.nextCursor) : undefined;
-	return { entries: entries.filter((e) => e !== undefined), ...(nextCursor ? { nextCursor } : {}) };
+	const nextBefore = isRecord(value) ? str(value.nextBefore) : undefined;
+	return { entries: entries.filter((e) => e !== undefined), ...(nextBefore ? { nextBefore } : {}) };
 }
 
 function parseDevice(value: unknown): RemoteDevice | undefined {
@@ -313,6 +338,7 @@ function parseDeviceCode(b: unknown): DeviceCode | undefined {
 }
 
 const RELAY_HOST_STATUSES: readonly RelayHostStatus[] = ["pending", "online", "offline", "paused"];
+const RELAY_HOST_DIRECT: readonly RelayHostDirect[] = ["ready", "update_required", "no_address"];
 
 /** The last `stat`, checked the way the relay codec checks the frame; anything malformed is "no stat yet". */
 function parseCapacity(value: unknown): RelayHostCapacity | undefined {
@@ -331,6 +357,38 @@ function parsePolicy(value: unknown): RelayHostPolicy | undefined {
 	return policy;
 }
 
+const macState = (v: unknown): MacState => oneOf(MAC_STATES, v) ?? "unknown";
+
+/** A failure this build cannot read is still a failure. */
+function parseStartFailure(value: unknown): MacStartFailure | undefined {
+	if (!isRecord(value)) return undefined;
+	const message = str(value.message)?.trim();
+	return { reason: value.reason === "boot_timeout" ? "boot_timeout" : "error", message: message ? message : null };
+}
+
+function parseManaged(value: unknown): ManagedMac | undefined {
+	const instanceId = isRecord(value) ? str(value.instanceId) : undefined;
+	if (!isRecord(value) || instanceId === undefined) return undefined;
+	const failure = parseStartFailure(value.failure);
+	return { instanceId, state: macState(value.state), ...(failure !== undefined ? { failure } : {}) };
+}
+
+function parseProvider(value: unknown): RelayHost["provider"] {
+	if (value === undefined || value === "self_hosted") return undefined;
+	return value === "managed" ? value : "unknown";
+}
+
+function parseAcquired(value: unknown, full: boolean): MacAcquired | undefined {
+	if (!isRecord(value) || !isRecord(value.instance)) return undefined;
+	const host = parseRelayHost(value.host);
+	const id = str(value.instance.id);
+	if (host === undefined || id === undefined) return undefined;
+	const readyEtaS = num(value.instance.readyEtaS);
+	const state = macState(value.instance.state);
+	const instance: MacInstance = { id, state, ...(readyEtaS !== undefined ? { readyEtaS } : {}) };
+	return { full, host, instance };
+}
+
 function parseRelayHost(value: unknown): RelayHost | undefined {
 	if (!isRecord(value)) return undefined;
 	const { id, name, expiresAt } = value;
@@ -339,8 +397,12 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 	if (expiresAt !== undefined && typeof expiresAt !== "number") return undefined;
 	const relayUrl = str(value.relayUrl);
 	const version = str(value.version);
+	const os = str(value.os);
 	const capacity = parseCapacity(value.capacity);
 	const policy = parsePolicy(value.policy);
+	const direct = oneOf(RELAY_HOST_DIRECT, value.direct);
+	const provider = parseProvider(value.provider);
+	const managed = parseManaged(value.managed);
 	return {
 		id,
 		name,
@@ -349,8 +411,13 @@ function parseRelayHost(value: unknown): RelayHost | undefined {
 		...(capacity !== undefined ? { capacity } : {}),
 		...(policy !== undefined ? { policy } : {}),
 		...(value.network === "tailnet" ? { network: value.network } : {}),
+		...(direct !== undefined ? { direct } : {}),
+		...(value.overLimit === true ? { overLimit: value.overLimit } : {}),
 		...(version !== undefined ? { version } : {}),
+		...(os !== undefined ? { os } : {}),
 		...(typeof expiresAt === "number" ? { expiresAt } : {}),
+		...(provider !== undefined ? { provider } : {}),
+		...(managed !== undefined ? { managed } : {}),
 	};
 }
 
@@ -362,55 +429,56 @@ function parseDirectTicket(value: unknown): DirectTicket | undefined {
 	return { ticket, expiresAt, directUrl };
 }
 
+/** Replies are read as text: a 2xx may be empty or not JSON, and what is in it is for the parsers to say. */
+const asText = { parseAs: "text" } as const;
+
+/** What the generated client resolves to: `data` is a 2xx's text, `error` another reply's JSON, or its text. */
+type Reply = { data?: string; error?: unknown; response: Response };
+
+function parseText(text: string | undefined): unknown {
+	try {
+		return text ? JSON.parse(text) : undefined;
+	} catch {
+		return text;
+	}
+}
+
+/** `asked` = `<method> <path>` */
+type Answer = { status: number; body: unknown; asked: string };
+
 export function createWardenApi(options: WardenApiOptions): WardenApi {
-	const baseUrl = options.baseUrl.replace(/\/+$/, "");
 	const doFetch: Fetch = options.fetch ?? ((input, init) => fetch(input, init));
 
-	/** One request → parsed JSON body (or `undefined` for an empty one) + status; network errors are ApiErrors. */
-	async function send(
-		method: string,
-		path: string,
-		body?: unknown,
-		extraHeaders: Record<string, string> = {}
-	): AsyncResult<{ status: number; body: unknown }, ApiError> {
-		const headers: Record<string, string> = { accept: "application/json", ...extraHeaders };
-		if (body !== undefined) headers["content-type"] = "application/json";
-		if (options.token) headers.authorization = `Bearer ${options.token}`;
-		if (options.token && options.organization) headers["x-warden-organization"] = options.organization;
-		let response: Response;
+	/** One request → its status, parsed body and `<method> <path>`; whatever the client throws is a network error. */
+	async function send(ask: (api: ApiClient) => Promise<Reply>): AsyncResult<Answer, ApiError> {
+		let asked = "";
+		const api = createApiClient({
+			...options,
+			fetch: (input, init) => {
+				const { pathname, search } = new URL(input);
+				asked = `${init?.method} ${pathname}${search}`;
+				return doFetch(input, init);
+			},
+		});
 		try {
-			response = await doFetch(`${baseUrl}${path}`, {
-				method,
-				headers,
-				...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-			});
+			const { data, error, response } = await ask(api);
+			return ok({ status: response.status, body: response.ok ? parseText(data) : error, asked });
 		} catch (e) {
 			return fail({ kind: "network", message: e instanceof Error ? e.message : String(e) });
 		}
-		const text = await response.text();
-		let parsed: unknown;
-		try {
-			parsed = text ? JSON.parse(text) : undefined;
-		} catch {
-			parsed = text;
-		}
-		return ok({ status: response.status, body: parsed });
 	}
 
 	async function call<T>(
-		method: string,
-		path: string,
 		parse: (body: unknown) => T | undefined,
-		body?: unknown,
-		headers?: Record<string, string>
+		ask: (api: ApiClient) => Promise<Reply>
 	): AsyncResult<T, ApiError> {
-		const r = await send(method, path, body, headers);
+		const r = await send(ask);
 		if (!r.success) return r;
-		const { status, body: data } = r.data;
-		if (status < 200 || status >= 300) return fail(httpError(status, data));
-		const value = parse(data);
+		const { status, body, asked } = r.data;
+		if (status < 200 || status >= 300) return fail(httpError(status, body));
+		const value = parse(body);
 		return value === undefined
-			? fail({ kind: "invalid_response", message: `unexpected response from ${method} ${path}` })
+			? fail({ kind: "invalid_response", message: `unexpected response from ${asked}` })
 			: ok(value);
 	}
 
@@ -418,14 +486,18 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 	const asVoid = (r: Result<true, ApiError>): Result<void, ApiError> => (r.success ? ok(undefined) : r);
 
 	return {
-		deviceCode: () => call("POST", "/api/auth/device/code", parseDeviceCode, { client_id: WARDEN_CLI_CLIENT_ID }),
+		deviceCode: () =>
+			call(parseDeviceCode, (api) =>
+				api.POST("/api/auth/device/code", { ...asText, body: { client_id: WARDEN_CLI_CLIENT_ID } })
+			),
 
 		deviceToken: async (deviceCode) => {
-			const r = await send("POST", "/api/auth/device/token", {
-				grant_type: DEVICE_GRANT,
-				device_code: deviceCode,
-				client_id: WARDEN_CLI_CLIENT_ID,
-			});
+			const r = await send((api) =>
+				api.POST("/api/auth/device/token", {
+					...asText,
+					body: { grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: WARDEN_CLI_CLIENT_ID },
+				})
+			);
 			if (!r.success) return r;
 			const { status, body } = r.data;
 			const record = isRecord(body) ? body : {};
@@ -445,67 +517,110 @@ export function createWardenApi(options: WardenApiOptions): WardenApi {
 			}
 		},
 
-		me: () => call("GET", "/v1/me", parseMe),
-		signOut: async () => asVoid(await call("POST", "/api/auth/sign-out", done, {})),
+		me: () => call(parseMe, (api) => api.GET("/v1/me", asText)),
+		signOut: async () => asVoid(await call(done, (api) => api.POST("/api/auth/sign-out", { ...asText, body: {} }))),
 		listOrganizations: () =>
-			call("GET", "/api/auth/organization/list", (b) => {
-				if (!Array.isArray(b)) return undefined;
-				const orgs = b.map(parseOrganization);
-				return orgs.every((o) => o !== undefined) ? orgs.filter((o) => o !== undefined) : undefined;
-			}),
+			call(
+				(b) => {
+					if (!Array.isArray(b)) return undefined;
+					const orgs = b.map(parseOrganization);
+					return orgs.every((o) => o !== undefined) ? orgs.filter((o) => o !== undefined) : undefined;
+				},
+				(api) => api.GET("/api/auth/organization/list", asText)
+			),
 		setActiveOrganization: async (organizationId) =>
-			asVoid(await call("POST", "/api/auth/organization/set-active", done, { organizationId })),
-		checkOrganizationSlug: async (slug) => {
-			const checked = await call("POST", "/api/auth/organization/check-slug", done, { slug });
-			if (checked.success) return ok("available");
-			return "code" in checked.error && checked.error.code === SLUG_TAKEN ? ok("taken") : checked;
-		},
-		createOrganization: (input) => call("POST", "/api/auth/organization/create", parseOrganization, input),
+			asVoid(
+				await call(done, (api) =>
+					api.POST("/api/auth/organization/set-active", { ...asText, body: { organizationId } })
+				)
+			),
 		createDevice: (request, opts) =>
-			call("POST", "/v1/devices", parseDevice, request, opts?.machine ? { "x-warden-machine": opts.machine } : {}),
-		getDevice: (id) => call("GET", `/v1/devices/${encodeURIComponent(id)}`, parseDevice),
+			call(parseDevice, (api) =>
+				api.POST("/v1/devices", {
+					...asText,
+					params: { header: opts?.machine ? { "x-warden-machine": opts.machine } : {} },
+					body: request,
+				})
+			),
+		getDevice: (id) => call(parseDevice, (api) => api.GET("/v1/devices/{id}", { ...asText, params: { path: { id } } })),
 		listHosts: () =>
-			call("GET", "/v1/hosts", (b) => {
-				if (!Array.isArray(b)) return undefined;
-				// a runner this build cannot read (a status it does not know) is left out, not the whole list
-				return b.map(parseRelayHost).filter((h) => h !== undefined);
-			}),
-		createDirectTicket: (hostId, machine) =>
-			call("POST", `/v1/hosts/${encodeURIComponent(hostId)}/direct-tickets`, parseDirectTicket, undefined, {
-				"x-warden-machine": machine,
-			}),
-		listDevices: () =>
-			call("GET", "/v1/devices", (b) => {
-				if (!Array.isArray(b)) return undefined;
-				const devices = b.map(parseDevice);
-				return devices.every((d) => d !== undefined) ? devices.filter((d) => d !== undefined) : undefined;
-			}),
-		heartbeatDevice: (id) => call("POST", `/v1/devices/${encodeURIComponent(id)}/heartbeat`, parseDevice, {}),
-		viewerToken: (id, scope, ttlS) =>
-			call("POST", `/v1/devices/${encodeURIComponent(id)}/viewer-token`, parseViewerToken, {
-				scope,
-				...(ttlS !== undefined ? { ttlS } : {}),
-			}),
-		iceServers: (ttlS) => call("POST", "/v1/rtc/ice", parseRtcIce, ttlS !== undefined ? { ttlS } : {}),
-		registerMachine: async (hash) => asVoid(await call("POST", "/v1/machines", done, { hash })),
-		getBilling: () => call("GET", "/v1/billing", parseBilling),
-		listLedger: (opts = {}) => {
-			const query = new URLSearchParams();
-			if (opts.limit !== undefined) query.set("limit", String(opts.limit));
-			if (opts.cursor) query.set("cursor", opts.cursor);
-			const qs = query.toString();
-			return call("GET", `/v1/billing/ledger${qs ? `?${qs}` : ""}`, parseLedgerPage);
+			call(
+				(b) => {
+					if (!Array.isArray(b)) return undefined;
+					// a runner this build cannot read (a status it does not know) is left out, not the whole list
+					return b.map(parseRelayHost).filter((h) => h !== undefined);
+				},
+				(api) => api.GET("/v1/hosts", asText)
+			),
+		getHost: (id) => call(parseRelayHost, (api) => api.GET("/v1/hosts/{id}", { ...asText, params: { path: { id } } })),
+		acquireMac: async (opts) => {
+			const r = await send((api) =>
+				api.POST("/v1/runners/acquire", {
+					...asText,
+					params: { header: opts?.machine ? { "x-warden-machine": opts.machine } : {} },
+					body: { platform: "ios" as const },
+				})
+			);
+			if (!r.success) return r;
+			const { status, body, asked } = r.data;
+			const answered = status >= 200 && status < 300;
+			// full, but with a Mac to queue on: an answer, not a refusal
+			const full = status === 429 && isRecord(body) && body.code === "POOL_AT_MAX";
+			const acquired = answered || full ? parseAcquired(body, full) : undefined;
+			if (acquired !== undefined) return ok(acquired);
+			return fail(
+				answered ? { kind: "invalid_response", message: `unexpected response from ${asked}` } : httpError(status, body)
+			);
 		},
+		createDirectTicket: (hostId, machine) =>
+			call(parseDirectTicket, (api) =>
+				api.POST("/v1/hosts/{id}/direct-tickets", {
+					...asText,
+					params: { path: { id: hostId }, header: { "x-warden-machine": machine } },
+				})
+			),
+		listDevices: () =>
+			call(
+				(b) => {
+					if (!Array.isArray(b)) return undefined;
+					const devices = b.map(parseDevice);
+					return devices.every((d) => d !== undefined) ? devices.filter((d) => d !== undefined) : undefined;
+				},
+				(api) => api.GET("/v1/devices", asText)
+			),
+		heartbeatDevice: (id) =>
+			call(parseDevice, (api) =>
+				api.POST("/v1/devices/{id}/heartbeat", { ...asText, params: { path: { id } }, body: {} })
+			),
+		viewerToken: (id, scope, ttlS) =>
+			call(parseViewerToken, (api) =>
+				api.POST("/v1/devices/{id}/viewer-token", {
+					...asText,
+					params: { path: { id } },
+					body: { scope, ...(ttlS !== undefined ? { ttlS } : {}) },
+				})
+			),
+		iceServers: (ttlS) =>
+			call(parseRtcIce, (api) => api.POST("/v1/rtc/ice", { ...asText, body: ttlS !== undefined ? { ttlS } : {} })),
+		registerMachine: async (hash) =>
+			asVoid(await call(done, (api) => api.POST("/v1/machines", { ...asText, body: { hash } }))),
+		getBilling: () => call(parseBilling, (api) => api.GET("/v1/billing", asText)),
+		listLedger: (opts = {}) =>
+			call(parseLedgerPage, (api) =>
+				api.GET("/v1/billing/ledger", {
+					...asText,
+					params: { query: { limit: opts.limit, ...(opts.before ? { before: opts.before } : {}) } },
+				})
+			),
 		createTopup: (amountUsd) =>
 			call(
-				"POST",
-				"/v1/billing/topups",
 				(b) => (isRecord(b) && typeof b.checkoutUrl === "string" ? { checkoutUrl: b.checkoutUrl } : undefined),
-				{ amountUsd }
+				(api) => api.POST("/v1/billing/topups", { ...asText, body: { amountUsd } })
 			),
 		stopDevice: (id) =>
-			call("DELETE", `/v1/devices/${encodeURIComponent(id)}`, (b) =>
-				isRecord(b) && typeof b.stopped === "boolean" ? { stopped: b.stopped } : undefined
+			call(
+				(b) => (isRecord(b) && typeof b.stopped === "boolean" ? { stopped: b.stopped } : undefined),
+				(api) => api.DELETE("/v1/devices/{id}", { ...asText, params: { path: { id } } })
 			),
 	};
 }

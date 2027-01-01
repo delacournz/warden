@@ -33,6 +33,11 @@ import {
 	treeHash,
 	UPLOAD_MAX_BYTES,
 	UPLOAD_MAX_ENTRIES,
+	UPLOAD_OWNER_BYTES,
+	UPLOAD_RESERVE_MS,
+	UPLOAD_TOTAL_BYTES,
+	UPLOAD_WAIT_MS,
+	type UploadBudget,
 	uploadToHost,
 } from "./upload";
 
@@ -110,6 +115,312 @@ describe("receiveUpload", () => {
 		expect(!r.success && r.error).toContain("does not match");
 		expect(existsSync(join(home, "uploads", wrong))).toBe(false);
 		expect(readdirSync(join(home, "uploads"))).toEqual([]);
+	});
+
+	describe("a caller's uploads, and all uploads, stay under a byte budget", () => {
+		const HOUR = 3_600_000;
+		/** a full-size build here: each test build is 200 kB, its tar a little more */
+		const LIMITS = { maxBytes: 210_000, maxEntries: 100 };
+		const build = async (body: string): Promise<{ hash: string; tar: string }> => {
+			const app = appBundle(tmp(), body);
+			return { hash: await treeHash(app), tar: await packTree(app, tmp()) };
+		};
+		const send = (home: string, b: { hash: string; tar: string }, owner: string, budget: UploadBudget, now: number) =>
+			receiveUpload(home, { hash: b.hash, name: "Example.app" }, Bun.file(b.tar).stream(), LIMITS, {
+				owner,
+				budget,
+				now,
+			});
+		const age = (home: string, hash: string, at: number) =>
+			utimesSync(join(home, "uploads", hash), new Date(at), new Date(at));
+
+		test("the oldest of a caller's uploads go first, once unused for an hour; another caller's stay", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const [a, b, c, other] = await Promise.all(
+				["a".repeat(200_000), "b".repeat(200_000), "c".repeat(200_000), "o"].map(build)
+			);
+			if (!(a && b && c && other)) throw new Error("no builds");
+			const budget: UploadBudget = { ownerBytes: 600_000, totalBytes: 1 << 30 };
+			expect((await send(home, other, "bob", budget, now)).success).toBe(true);
+			expect((await send(home, a, "ann", budget, now)).success).toBe(true);
+			expect((await send(home, b, "ann", budget, now)).success).toBe(true);
+			age(home, other.hash, now - 5 * HOUR);
+			age(home, a.hash, now - 3 * HOUR);
+			age(home, b.hash, now - 2 * HOUR);
+			expect((await send(home, c, "ann", budget, now)).success).toBe(true);
+			expect(
+				readdirSync(join(home, "uploads"))
+					.filter((e) => !e.startsWith("."))
+					.sort()
+			).toEqual([b.hash, c.hash, other.hash].sort());
+		});
+
+		test("with nothing old enough to remove, the upload is refused and nothing is removed", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const [a, b, c] = await Promise.all(["a".repeat(200_000), "b".repeat(200_000), "c".repeat(200_000)].map(build));
+			if (!(a && b && c)) throw new Error("no builds");
+			const budget: UploadBudget = { ownerBytes: 600_000, totalBytes: 1 << 30 };
+			expect((await send(home, a, "ann", budget, now)).success).toBe(true);
+			expect((await send(home, b, "ann", budget, now)).success).toBe(true);
+			const r = await send(home, c, "ann", budget, now);
+			expect(!r.success && r.error).toContain("this caller's uploads on the host are at their limit (600000 bytes)");
+			expect(existsSync(join(home, "uploads", a.hash))).toBe(true);
+			expect(existsSync(join(home, "uploads", b.hash))).toBe(true);
+			expect(existsSync(join(home, "uploads", c.hash))).toBe(false);
+			// another caller still has room
+			expect((await send(home, c, "bob", budget, now)).success).toBe(true);
+		});
+
+		test("the total budget counts every caller, and removes the oldest whoever sent it", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const [a, b, c] = await Promise.all(["a".repeat(200_000), "b".repeat(200_000), "c".repeat(200_000)].map(build));
+			if (!(a && b && c)) throw new Error("no builds");
+			const budget: UploadBudget = { ownerBytes: 1 << 30, totalBytes: 600_000 };
+			expect((await send(home, a, "ann", budget, now)).success).toBe(true);
+			expect((await send(home, b, "bob", budget, now)).success).toBe(true);
+			const full = await send(home, c, "cat", budget, now);
+			expect(!full.success && full.error).toContain("the host's uploads are at their limit (600000 bytes)");
+			age(home, a.hash, now - 2 * HOUR);
+			expect((await send(home, c, "cat", budget, now)).success).toBe(true);
+			expect(existsSync(join(home, "uploads", a.hash))).toBe(false);
+			expect(existsSync(join(home, "uploads", b.hash))).toBe(true);
+		});
+
+		test("an upload with no record (a host that just upgraded) counts by its size on disk, for the total", async () => {
+			const home = tmp();
+			const now = Date.now();
+			mkdirSync(join(home, "uploads", "f".repeat(64), "Old.app"), { recursive: true });
+			writeFileSync(join(home, "uploads", "f".repeat(64), "Old.app", "bin"), "x".repeat(2000));
+			const a = await build("a".repeat(200_000));
+			const r = await send(home, a, "ann", { ownerBytes: 1 << 30, totalBytes: 211_000 }, now);
+			expect(!r.success && r.error).toContain("the host's uploads are at their limit");
+		});
+
+		const held = (home: string): string[] =>
+			readdirSync(join(home, "uploads"))
+				.filter((e) => !e.startsWith("."))
+				.flatMap((hash) => readdirSync(join(home, "uploads", hash)).map((name) => `${hash.slice(0, 4)}/${name}`));
+
+		test("one build sent under several names counts once per copy", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const app = appBundle(tmp(), "a".repeat(200_000));
+			const hash = await treeHash(app);
+			const budget: UploadBudget = { ownerBytes: 600_000, totalBytes: 1 << 30 };
+			const results: boolean[] = [];
+			for (const name of ["A.app", "B.app", "C.app", "D.app", "E.app", "F.app"]) {
+				const tar = await packTree(app, tmp(), name);
+				const r = await receiveUpload(home, { hash, name }, Bun.file(tar).stream(), LIMITS, {
+					owner: "ann",
+					budget,
+					now,
+				});
+				results.push(r.success);
+				if (!r.success) expect(r.error).toContain("this caller's uploads on the host are at their limit");
+			}
+			expect(results).toEqual([true, true, false, false, false, false]);
+			expect(held(home).sort()).toEqual([`${hash.slice(0, 4)}/A.app`, `${hash.slice(0, 4)}/B.app`]);
+		});
+
+		test("a copy another caller adds to a build counts for that caller and for the host", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const app = appBundle(tmp(), "a".repeat(200_000));
+			const hash = await treeHash(app);
+			const named = async (name: string, owner: string, budget: UploadBudget) =>
+				receiveUpload(home, { hash, name }, Bun.file(await packTree(app, tmp(), name)).stream(), LIMITS, {
+					owner,
+					budget,
+					now,
+				});
+			const roomy: UploadBudget = { ownerBytes: 420_000, totalBytes: 1 << 30 };
+			expect((await named("A.app", "ann", roomy)).success).toBe(true);
+			expect((await named("B.app", "bob", roomy)).success).toBe(true);
+			expect((await named("C.app", "bob", roomy)).success).toBe(true);
+			// bob holds two copies and ann one: only ann has room for another
+			expect((await named("D.app", "bob", roomy)).success).toBe(false);
+			expect((await named("D.app", "ann", roomy)).success).toBe(true);
+			const full = await named("E.app", "cat", { ownerBytes: 1 << 30, totalBytes: 800_000 });
+			expect(!full.success && full.error).toContain("the host's uploads are at their limit");
+		});
+
+		test("a copy with no record counts by its size on disk, for the total", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const a = await build("a".repeat(200_000));
+			const budget: UploadBudget = { ownerBytes: 1 << 30, totalBytes: 600_000 };
+			expect((await send(home, a, "ann", budget, now)).success).toBe(true);
+			mkdirSync(join(home, "uploads", a.hash, "Stray.app"));
+			writeFileSync(join(home, "uploads", a.hash, "Stray.app", "bin"), "x".repeat(200_000));
+			const r = await send(home, await build("b".repeat(200_000)), "bob", budget, now);
+			expect(!r.success && r.error).toContain("the host's uploads are at their limit");
+		});
+
+		test("receives running at once cannot together pass a caller's budget", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const builds = await Promise.all(["a", "b", "c", "d", "e", "f", "g", "h"].map((c) => build(c.repeat(200_000))));
+			const budget: UploadBudget = { ownerBytes: 600_000, totalBytes: 1 << 30 };
+			const results = await Promise.all(builds.map((b) => send(home, b, "ann", budget, now)));
+			expect(results.filter((r) => r.success)).toHaveLength(2);
+			expect(held(home)).toHaveLength(2);
+			// nothing stays reserved once they ended: the next upload is judged on what is held
+			expect(
+				readdirSync(join(home, "uploads"))
+					.filter((e) => e.startsWith("."))
+					.sort()
+			).toEqual([".ledger"]);
+		});
+
+		test("receives running at once cannot together pass the host's budget", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const builds = await Promise.all(["a", "b", "c", "d", "e", "f"].map((c) => build(c.repeat(200_000))));
+			const budget: UploadBudget = { ownerBytes: 1 << 30, totalBytes: 600_000 };
+			const results = await Promise.all(builds.map((b, i) => send(home, b, `caller-${i}`, budget, now)));
+			expect(results.filter((r) => r.success)).toHaveLength(2);
+			expect(held(home)).toHaveLength(2);
+		});
+
+		test("more small uploads at once than the budget has full-size room for all land, taking turns", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const builds = await Promise.all(["a", "b", "c", "d", "e", "f"].map((c) => build(c.repeat(1000))));
+			// room for four full-size builds: the fifth and sixth wait for one of them to end
+			const budget: UploadBudget = { ownerBytes: 4 * LIMITS.maxBytes, totalBytes: 1 << 30 };
+			let most = 0;
+			let waits = 0;
+			const sleep = async () => {
+				waits++;
+				most = Math.max(most, readdirSync(join(home, "uploads", ".reserved")).length);
+				await Bun.sleep(1);
+			};
+			const results = await Promise.all(
+				builds.map((b) =>
+					receiveUpload(home, { hash: b.hash, name: "Example.app" }, Bun.file(b.tar).stream(), LIMITS, {
+						owner: "ann",
+						budget,
+						now,
+						sleep,
+					})
+				)
+			);
+			expect(results.map((r) => r.success)).toEqual([true, true, true, true, true, true]);
+			expect(waits).toBeGreaterThan(0);
+			expect(most).toBeLessThanOrEqual(4);
+			expect(held(home)).toHaveLength(6);
+		});
+
+		test("an upload that has to wait for uploads in progress removes no stored build", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const idle = await build("i".repeat(1000));
+			// room for the idle build and four full-size ones: the fifth receive waits, and removing the idle build
+			// would not let it start
+			const budget: UploadBudget = { ownerBytes: 4 * LIMITS.maxBytes + 5_000, totalBytes: 1 << 30 };
+			expect((await send(home, idle, "ann", budget, now)).success).toBe(true);
+			age(home, idle.hash, now - 2 * HOUR);
+			const builds = await Promise.all(["a", "b", "c", "d", "e"].map((c) => build(c.repeat(1000))));
+			let waits = 0;
+			const results = await Promise.all(
+				builds.map((b) =>
+					receiveUpload(home, { hash: b.hash, name: "Example.app" }, Bun.file(b.tar).stream(), LIMITS, {
+						owner: "ann",
+						budget,
+						now,
+						sleep: async () => {
+							waits++;
+							await Bun.sleep(1);
+						},
+					})
+				)
+			);
+			expect(results.map((r) => r.success)).toEqual([true, true, true, true, true]);
+			expect(waits).toBeGreaterThan(0);
+			expect(existsSync(join(home, "uploads", idle.hash, "Example.app"))).toBe(true);
+		});
+
+		test("an upload refused for the host's budget removes none of the caller's stored builds", async () => {
+			const home = tmp();
+			const now = Date.now();
+			const [a, b, c] = await Promise.all(["a".repeat(200_000), "b".repeat(200_000), "c".repeat(200_000)].map(build));
+			if (!(a && b && c)) throw new Error("no builds");
+			const roomy: UploadBudget = { ownerBytes: 1 << 30, totalBytes: 1 << 30 };
+			expect((await send(home, a, "ann", roomy, now)).success).toBe(true);
+			expect((await send(home, b, "bob", roomy, now)).success).toBe(true);
+			age(home, a.hash, now - 2 * HOUR);
+			// ann's budget has room once her idle build goes, the host's has none either way
+			const r = await send(home, c, "ann", { ownerBytes: 400_000, totalBytes: 200_000 }, now);
+			expect(!r.success && r.error).toContain("the host's uploads are at their limit");
+			expect(existsSync(join(home, "uploads", a.hash))).toBe(true);
+		});
+
+		describe("room held for a receive in progress", () => {
+			const reserve = (home: string, r: { owner: string; bytes: number; pid: number; atMs: number }) => {
+				mkdirSync(join(home, "uploads", ".reserved"), { recursive: true });
+				writeFileSync(join(home, "uploads", ".reserved", "left.json"), JSON.stringify(r));
+			};
+			const budget: UploadBudget = { ownerBytes: 400_000, totalBytes: 1 << 30 };
+			const slept = { ms: 0 };
+			const sendWith = (home: string, b: { hash: string; tar: string }, now: number, alive: boolean) =>
+				receiveUpload(home, { hash: b.hash, name: "Example.app" }, Bun.file(b.tar).stream(), LIMITS, {
+					owner: "ann",
+					budget,
+					now,
+					pidAlive: () => alive,
+					sleep: async (ms) => {
+						slept.ms += ms;
+					},
+				});
+
+			test("counts while its process lives: the next upload waits UPLOAD_WAIT_MS for it, then is refused", async () => {
+				const home = tmp();
+				const now = Date.now();
+				slept.ms = 0;
+				reserve(home, { owner: "ann", bytes: 210_000, pid: 4242, atMs: now - 60_000 });
+				const r = await sendWith(home, await build("a".repeat(200_000)), now, true);
+				expect(!r.success && r.error).toContain("this caller's uploads on the host are at their limit");
+				expect(!r.success && r.error).toContain("uploads in progress");
+				expect(slept.ms).toBe(UPLOAD_WAIT_MS);
+				expect(existsSync(join(home, "uploads", ".reserved", "left.json"))).toBe(true);
+			});
+
+			test("is given up once its process is gone", async () => {
+				const home = tmp();
+				const now = Date.now();
+				reserve(home, { owner: "ann", bytes: 210_000, pid: 4242, atMs: now - 60_000 });
+				expect((await sendWith(home, await build("a".repeat(200_000)), now, false)).success).toBe(true);
+				expect(existsSync(join(home, "uploads", ".reserved"))).toBe(false);
+			});
+
+			test("is given up after UPLOAD_RESERVE_MS even if its pid is in use again", async () => {
+				const home = tmp();
+				const now = Date.now();
+				reserve(home, { owner: "ann", bytes: 210_000, pid: 4242, atMs: now - UPLOAD_RESERVE_MS - 1 });
+				expect((await sendWith(home, await build("a".repeat(200_000)), now, true)).success).toBe(true);
+			});
+
+			test("an unreadable one is removed, and the prune leaves live ones alone", async () => {
+				const home = tmp();
+				const now = Date.now();
+				mkdirSync(join(home, "uploads", ".reserved"), { recursive: true });
+				writeFileSync(join(home, "uploads", ".reserved", "junk.json"), "{");
+				expect((await sendWith(home, await build("a".repeat(200_000)), now, true)).success).toBe(true);
+				reserve(home, { owner: "bob", bytes: 1, pid: 4242, atMs: now });
+				const old = new Date(now - 3 * HOUR);
+				utimesSync(join(home, "uploads", ".reserved"), old, old);
+				expect(pruneUploads(home, now)).toEqual([]);
+				expect(existsSync(join(home, "uploads", ".reserved", "left.json"))).toBe(true);
+			});
+		});
+
+		test("the budgets leave room for several full-size builds", () => {
+			expect(UPLOAD_OWNER_BYTES).toBe(4 * UPLOAD_MAX_BYTES);
+			expect(UPLOAD_TOTAL_BYTES).toBe(16 * UPLOAD_MAX_BYTES);
+		});
 	});
 
 	test("caps are bounded and sized for real builds", () => {
@@ -205,7 +516,7 @@ describe("an upload installs through the served driver's policy", () => {
 			const name = kind === "app" ? "Example.app" : "app-release.apk";
 			const got = await receiveUpload(home, { hash, name }, Bun.file(tar).stream());
 			if (!got.success) throw new Error(got.error);
-			const checked = checkArgs("app.install", [got.data], defaultPathRoots("SIM-1", { WARDEN_HOME: home }));
+			const checked = checkArgs("app.install", [got.data], defaultPathRoots("SIM-1", { WARDEN_HOME: home }), "ios");
 			expect(checked.success).toBe(true);
 		});
 	}
@@ -388,7 +699,12 @@ describe("uploadToHost with a name a host does not take", () => {
 						data: {
 							app: {
 								install: async (path: string) => {
-									const checked = checkArgs("app.install", [path], defaultPathRoots("SIM-1", { WARDEN_HOME: home }));
+									const checked = checkArgs(
+										"app.install",
+										[path],
+										defaultPathRoots("SIM-1", { WARDEN_HOME: home }),
+										"ios"
+									);
 									if (checked.success) installed.push(path);
 									return { success: true, data: undefined };
 								},

@@ -10,6 +10,7 @@ import {
 	readMemUsedPct,
 	rollingAverage,
 } from "./measure";
+import { STAT_INTERVAL_MS } from "./relay-protocol";
 
 /** `vm_stat` on an Apple silicon Mac (16 KiB pages), captured as is. */
 const VM_STAT_ARM = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
@@ -115,10 +116,21 @@ describe("readMemUsedPct", () => {
 		expect(calls).toEqual([["vm_stat"]]);
 	});
 
-	test("non-darwin, a failed run or a throwing exec → null, and nothing runs off darwin", async () => {
+	test("Linux: what MemAvailable leaves of MemTotal, from /proc/meminfo", async () => {
+		const calls: string[][] = [];
+		const meminfo = "MemTotal:       16000000 kB\nMemFree:         1000000 kB\nMemAvailable:   12000000 kB\n";
+		const read = (stdout: string) =>
+			readMemUsedPct({ exec: exec(stdout, 0, calls), platform: "linux", totalMem: ARM_TOTAL });
+		expect(await read(meminfo)).toBe(25);
+		expect(calls).toEqual([["cat", "/proc/meminfo"]]);
+		expect(await read("MemTotal: 16000000 kB\n")).toBeNull();
+		expect(await read("")).toBeNull();
+	});
+
+	test("an OS with no reading, a failed run or a throwing exec → null, and nothing runs there", async () => {
 		const calls: string[][] = [];
 		expect(
-			await readMemUsedPct({ exec: exec(VM_STAT_ARM, 0, calls), platform: "linux", totalMem: ARM_TOTAL })
+			await readMemUsedPct({ exec: exec(VM_STAT_ARM, 0, calls), platform: "win32", totalMem: ARM_TOTAL })
 		).toBeNull();
 		expect(calls).toEqual([]);
 		expect(await readMemUsedPct({ exec: exec(VM_STAT_ARM, 1), platform: "darwin", totalMem: ARM_TOTAL })).toBeNull();
@@ -188,14 +200,14 @@ describe("createCpuSampler", () => {
 		expect(sampler()).toBe(30);
 	});
 
-	test("off darwin it never reads", () => {
+	test("on an OS with no reading it never reads", () => {
 		let reads = 0;
 		const sampler = createCpuSampler({
 			cpus: () => {
 				reads++;
 				return [cpu(0, 0, 0)];
 			},
-			platform: "linux",
+			platform: "win32",
 		});
 		expect(sampler()).toBeNull();
 		expect(sampler()).toBeNull();
@@ -248,6 +260,7 @@ describe("createMeasurer", () => {
 			platform: "darwin",
 			totalMem: INTEL_TOTAL,
 			cpus: () => cpuReadings[i++] ?? [],
+			now: () => i * STAT_INTERVAL_MS,
 		});
 		const first = await measurer.sample();
 		expect(first.latest.cpuUsedPct).toBeNull();
@@ -259,5 +272,32 @@ describe("createMeasurer", () => {
 		expect(third.latest.cpuUsedPct).toBe(60);
 		expect(third.average.cpuUsedPct).toBe(40);
 		expect(third.average.memUsedPct).toBeCloseTo(INTEL_PCT, 6);
+	});
+
+	test("a reading asked for between beats has fresh RAM, and leaves the CPU span and the average alone", async () => {
+		const cpuReadings = [[cpu(0, 0, 0)], [cpu(20, 0, 80)], [cpu(80, 0, 120)]];
+		let i = 0;
+		let now = 0;
+		let stdout = VM_STAT_INTEL;
+		const measurer = createMeasurer({
+			exec: async () => ({ exitCode: 0, stdout, stderr: "" }),
+			platform: "darwin",
+			totalMem: INTEL_TOTAL,
+			cpus: () => cpuReadings[i++] ?? [],
+			now: () => now,
+		});
+		await measurer.sample();
+		now += STAT_INTERVAL_MS;
+		const beat = await measurer.sample();
+		stdout = VM_STAT_INTEL.replace("1203392", "0");
+		for (let asked = 0; asked < 5; asked++) {
+			now += 1_000;
+			const extra = await measurer.sample();
+			expect(extra.latest.memUsedPct).toBeLessThan(INTEL_PCT);
+			expect(extra.latest.cpuUsedPct).toBe(20);
+			expect(extra.average).toEqual(beat.average);
+		}
+		now += STAT_INTERVAL_MS;
+		expect((await measurer.sample()).latest.cpuUsedPct).toBe(60);
 	});
 });
