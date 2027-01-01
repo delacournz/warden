@@ -80,7 +80,11 @@ export function registerDeviceView(server: McpServer, options: DeviceViewOptions
 	const { ctx, views, page, hosts = APP_HOSTS } = options;
 	const hash = createHash("sha256").update(page).digest("hex").slice(0, 12);
 	const uri = `ui://warden/device-${hash}.html`;
-	const pageMeta = withHostMeta(hosts, "resourceMeta", { ui: { prefersBorder: false } });
+	// `fullscreen` opens the view in the side panel, beside the chat, without a click. An extension of `_meta.ui` that
+	// Claude reads (claude.com/docs/connectors/building/mcp-apps/display-modes); a host that does not know it skips it
+	const pageMeta = withHostMeta(hosts, "resourceMeta", {
+		ui: { prefersBorder: false, preferredDisplayMode: "fullscreen" },
+	});
 	const pageConfig = { mimeType: PAGE_MIME, description: "warden's live device view", _meta: pageMeta };
 	const read = (at: string) => ({ contents: [{ uri: at, mimeType: PAGE_MIME, text: page, _meta: pageMeta }] });
 	server.registerResource("device-view", uri, pageConfig, () => read(uri));

@@ -242,8 +242,9 @@ const setMode = (next: McpUiDisplayMode) => {
 	mode = next;
 	const full = next === "fullscreen";
 	document.documentElement.dataset.mode = next;
-	expand.setAttribute("aria-pressed", String(full));
-	expand.title = full ? "Leave full screen" : "Full screen";
+	// `fullscreen` is a side panel as well, in the apps that have one
+	expand.title = full ? "Back to the chat" : "Show outside the chat";
+	expand.setAttribute("aria-label", expand.title);
 };
 
 const onContext = (context: McpUiHostContext) => {

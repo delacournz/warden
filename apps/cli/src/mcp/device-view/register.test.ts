@@ -88,6 +88,13 @@ describe("what a host sees", () => {
 		}
 	});
 
+	test("the page asks to open beside the chat, where a host reads it: on the content itself", async () => {
+		const { client } = await serve();
+		const uri = (await client.listResources()).resources[0]?.uri ?? "";
+		const [content] = (await client.readResource({ uri })).contents;
+		expect(content?._meta).toMatchObject({ ui: { preferredDisplayMode: "fullscreen", prefersBorder: false } });
+	});
+
 	test("a host's own keys go beside the standard ones and never replace them", async () => {
 		const host: AppHost = { id: "x", toolMeta: { "x/ui": 1, ui: "mine" }, resourceMeta: { "x/ui": 2 } };
 		const { client } = await serve({}, [host]);

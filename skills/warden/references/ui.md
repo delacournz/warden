@@ -360,6 +360,7 @@ Every tool also takes `udid`, `platform`, `claim` (= `--claim`: claim a device w
 
 - Input: `udid` or `leaseId`, needed only when you hold several devices (without one the person picks from yours). A simulator or emulator on this machine that **your** session leases; it claims nothing, never shows another session's device, and refuses with `NOT_OWNER` / `NO_LEASE`.
 - The view is for the person, who shares the device with you: after they used it, `ui_snapshot` again before acting on old refs.
+- Claude's desktop app opens the view in its side panel, unless the panel shows something else or the person closed it in this conversation: then it stays in the chat, and its expand button moves it. Each `device_view` call draws a new view: don't call it again while one shows.
 - One live view per device, the newest wins. The older one says "Open in another view" and waits for the person to press "Show here".
 - An open, visible view heartbeats the lease; a hidden or closed one does not. The view says "Device released" when the lease ends: claim again and call `device_view` again.
 - "This view is out of date" = its token is unknown to this server (24 h after the lease ended, or a server with another `WARDEN_HOME` answers): call `device_view` again.
