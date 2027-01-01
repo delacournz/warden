@@ -23,6 +23,8 @@ export type GoldenBuilderDeps = {
 	abandon: () => Promise<void>;
 	/** warden is being replaced, which ends this process: a build started now would be cut off */
 	paused: () => boolean;
+	/** an update waits only for the build going on: it installs before the next one begins */
+	updateReady: () => boolean;
 	sleep: (ms: number) => Promise<void>;
 	/** this machine's own log: the relay never gets a build's error text */
 	log: (line: string) => void;
@@ -139,7 +141,7 @@ export function createGoldenBuilder(d: GoldenBuilderDeps): GoldenBuilder {
 		if (working) return;
 		working = true;
 		for (let profile = waiting[0]; profile !== undefined; profile = waiting[0]) {
-			if (d.paused()) {
+			if (d.paused() || d.updateReady()) {
 				await d.sleep(PAUSED_POLL_MS);
 				continue;
 			}

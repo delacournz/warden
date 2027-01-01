@@ -101,7 +101,8 @@ export function uplinkUpdater(
 			return registry.success ? newestForChannel(timedFetch(LOOKUP_TIMEOUT_MS), registry.data, current) : registry;
 		},
 		apply: (install, version) => installVersion(deps, install, version),
-		inUse: (who) => o.building() || macInUse(store, who, ctx.now(), processAlive),
+		inUse: (who) => macInUse(store, who, ctx.now(), processAlive),
+		building: o.building,
 		offHere: () => updatesOffHere(store),
 		read: () => readUpdateRecord(store),
 		save: (record) => saveUpdateRecord(store, record),

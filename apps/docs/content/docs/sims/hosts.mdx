@@ -177,7 +177,7 @@ The runner's [capacity budget](/docs/sims/capacity) holds no claims in this vers
 
 ## Updates
 
-A runner keeps its own warden up to date. It looks for a new release a minute after it connects, about every six hours, and when a member claims a device (at most once an hour). It installs one when nobody is using the Mac: no device held, no claim waiting, no command running. Then the service restarts, which takes the runner offline for a few seconds.
+A runner keeps its own warden up to date. It looks for a new release a minute after it connects, about every six hours, and when a member claims a device (at most once an hour). It installs one when nobody is using the Mac: no device held, no claim waiting, no command running. A golden simulator being built is finished first, and the next one waits until the update is installed. Then the service restarts, which takes the runner offline for a few seconds.
 
 It never ends a running command or takes a device from someone. If the runner has been in use for 24 hours since the new version was found, members' new claims wait, with `this runner is about to update warden`, until the devices already held are released. A claim still waiting when the service restarts ends with an offline error: run it again.
 
