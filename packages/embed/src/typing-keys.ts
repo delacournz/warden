@@ -1,4 +1,4 @@
-import type { DeviceKey } from "./device-actions.ts";
+import type { DeviceKey } from "./input-frame";
 
 /** Printable characters buffer this long before they are sent as one string. */
 export const TYPING_BUFFER_MS = 25;

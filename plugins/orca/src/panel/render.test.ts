@@ -86,7 +86,7 @@ describe("createPanel", () => {
 	test("a start keeps its row from click to failure, and keyboard focus stays in it", () => {
 		const start = (status: DeviceStart["status"]): DeviceStart[] => [{ platform: "ios", status }];
 		show(NOW);
-		expect(buttons()).toEqual(["Open", "Start iPhone", "Start Android"]);
+		expect(buttons()).toEqual(["Open", "Live view", "Start iPhone", "Start Android"]);
 		root.querySelector<HTMLButtonElement>('[data-key="start ios"]')?.focus();
 		show(NOW, {}, start({ kind: "starting", since: NOW - 5_000 }));
 		expect(document.activeElement?.textContent).toBe("Cancel");

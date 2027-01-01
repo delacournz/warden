@@ -303,7 +303,8 @@ export const COMMANDS: readonly CommandEntry[] = [
 	{
 		name: "hook",
 		group: "Setup",
-		summary: "Claude Code / Codex hook: on session end shut down what the session booted + release its leases",
+		summary:
+			"Claude Code / Codex hooks: name the session on warden's MCP calls; on session end shut down what it booted + release its leases",
 		load: async () => (await import("./hook")).hookCommand,
 	},
 	{
@@ -379,6 +380,12 @@ export const COMMANDS: readonly CommandEntry[] = [
 		group: "Devices",
 		summary: "watch and drive a leased device live in the desktop viewer: local, a host's, or hosted",
 		load: async () => (await import("./view")).viewCommand,
+	},
+	{
+		name: "stream",
+		group: "Devices",
+		summary: "stream your leased device to another app as H.264 NDJSON on stdout, input on stdin (for host apps)",
+		load: async () => (await import("./stream")).streamCommand,
 	},
 	{
 		name: "login",

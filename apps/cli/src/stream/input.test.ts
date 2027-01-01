@@ -54,6 +54,21 @@ describe("liveInput", () => {
 		expect(t.calls).toEqual(["down 10,20#0", "move 11,21#0", "up 12,22#0"]);
 	});
 
+	test("a turned screen is asked for at each press and stays the same until the finger is up", async () => {
+		const t = target();
+		let rotation: 0 | 90 | 180 | 270 = 90;
+		const upright = { width: 400, height: 900, scale: 2 };
+		const turned = () => ({ ...upright, rotation });
+		const screen = turned();
+		const input = liveInput({ driver: t.driver, live: t.live, screen, turned, log: () => undefined });
+		await input.apply('{"type":"touch","phase":"down","x":100,"y":300}');
+		rotation = 0;
+		await input.apply('{"type":"touch","phase":"move","x":100,"y":310}');
+		await input.apply('{"type":"touch","phase":"up","x":100,"y":310}');
+		await input.apply('{"type":"touch","phase":"down","x":100,"y":300}');
+		expect(t.calls).toEqual(["down 600,600#0", "move 620,600#0", "up 620,600#0", "down 200,600#0"]);
+	});
+
 	test("a finger refused because another viewer holds it stays that viewer's: no move, up or cancel from here", async () => {
 		const t = target();
 		const refused: string[] = [];

@@ -13,6 +13,7 @@
 		"test": "bun test"
 	},
 	"dependencies": {
+		"@delacour/warden-embed": "workspace:*",
 		"@delacour/warden-types": "workspace:*",
 		"zod": "^4.4.3"
 	},

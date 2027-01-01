@@ -39,6 +39,35 @@ describe("warden hook", () => {
 		expect(c.db.listLeases().map((l) => l.owner)).toEqual([other]);
 	});
 
+	test("mcp-session prints the updated input and nothing else, and opens no store", async () => {
+		const c = setup(["mcp-session"], {
+			session_id: "s1",
+			hook_event_name: "PreToolUse",
+			tool_name: "mcp__warden__ui_press",
+			tool_input: { target: "@e1" },
+		});
+		c.store = () => {
+			throw new Error("a per-call hook must not open the store");
+		};
+		expect(await hookCommand.run(c)).toBe(0);
+		expect(c.stdout.map((l) => JSON.parse(l))).toEqual([
+			{
+				hookSpecificOutput: {
+					hookEventName: "PreToolUse",
+					updatedInput: { target: "@e1", _warden_session: "s1" },
+				},
+			},
+		]);
+		expect(c.stderr).toEqual([]);
+	});
+
+	test("mcp-session with bad JSON allows the call untouched", async () => {
+		const c = setup(["mcp-session"], "{nope");
+		expect(await hookCommand.run(c)).toBe(0);
+		expect(c.stdout).toEqual([]);
+		expect(c.stderr.join("\n")).toContain("warden hook mcp-session");
+	});
+
 	test("unknown / missing subcommand → commander usage error, exit 1, nothing on stdout", async () => {
 		const missing = setup([], {});
 		expect(await hookCommand.run(missing)).toBe(1);

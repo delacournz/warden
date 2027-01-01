@@ -11,7 +11,7 @@ describe("runUiInProcess", () => {
 	test("runs the real `warden ui` verb and captures its one --json document, never the server's stdout", async () => {
 		const ctx = testContext([]);
 		contexts.push(ctx);
-		const { exitCode, stdout } = await runUiInProcess(ctx)(["snapshot", "-i", "--json"]);
+		const { exitCode, stdout } = await runUiInProcess(ctx)(["snapshot", "-i", "--json"], { kind: "unidentified" });
 		const doc = JSON.parse(stdout) as { ok: boolean; command: string; error?: { code: string } };
 		expect(doc.ok).toBe(false);
 		expect(doc.command).toBe("snapshot");

@@ -59,6 +59,16 @@ export async function queuePlace(
 	return typeof row.position === "number" ? { position: row.position } : {};
 }
 
+/**
+ * Whether this warden has the live views the panel shows, a folder's lease included. A warden without the command
+ * answers with its command list and exit code 0, so only the command's own help counts.
+ */
+export async function hasLiveViews(deps: Deps, warden: Warden): Promise<boolean> {
+	const options = { env: withDirOf(deps.env, warden.argv[0]), timeoutMs: TIMEOUT_MS };
+	const { code, stdout } = await deps.exec([...warden.argv, "stream", "--help"], options);
+	return code === 0 && stdout.includes("Usage: warden stream ") && /^\s+--force\b/m.test(stdout);
+}
+
 /** `childEnv` plus the agent the claim is for. warden would put a CI run before either, and a CI lease has no owner here. */
 export function claimEnv(env: Env, sessionId: string | undefined): Env {
 	const { CI: _ci, GITHUB_ACTIONS: _actions, ...rest } = env;

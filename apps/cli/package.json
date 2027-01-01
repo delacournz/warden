@@ -30,6 +30,7 @@
 		"@delacour/warden-api": "workspace:*",
 		"@delacour/warden-core": "workspace:*",
 		"@delacour/warden-e2e": "workspace:*",
+		"@delacour/warden-embed": "workspace:*",
 		"@delacour/warden-perf": "workspace:*",
 		"@delacour/warden-types": "workspace:*",
 		"@delacournz/cli-telemetry": "^0.1.0",

@@ -87,7 +87,10 @@ describe("cards", () => {
 				about: "iOS · checkout",
 				time: { text: "2 min 5 s left", urgent: false },
 				open: false,
-				actions: [{ kind: "open", target: "l_1", label: "Open", primary: true, disabled: false }],
+				actions: [
+					{ kind: "open", target: "l_1", label: "Open", primary: true, disabled: false },
+					{ kind: "live", target: "l_1", label: "Live view", primary: false, disabled: false },
+				],
 			},
 		]);
 	});
@@ -98,24 +101,28 @@ describe("cards", () => {
 			status: { tone: "good", text: "Open in the Mobile Emulator tab." },
 			actions: [
 				{ kind: "show", label: "Show", primary: true },
+				{ kind: "live", label: "Live view", primary: false },
 				{ kind: "close", label: "Detach", primary: false },
 			],
 		});
 	});
 
-	test("held by Device Hub: view only, what to do, and the same buttons", () => {
+	test("held by Device Hub: the live view is the way in, and nobody is told to quit anything", () => {
 		const [shown] = cards(ready([card({ tab: { kind: "open", input: "device-hub" } })]));
 		expect(shown?.status?.tone).toBe("warning");
-		expect(shown?.status?.text).toStartWith("View only:");
-		expect(shown?.status?.text).toContain("Quit Device Hub");
-		expect(shown?.status?.text).toContain("shut");
-		expect(shown?.actions.map((action) => `${action.kind} ${action.label}`)).toEqual(["show Show", "close Detach"]);
+		expect(shown?.status?.text).toContain("They work in the live view.");
+		expect(shown?.status?.text).not.toMatch(/quit/i);
+		expect(shown?.actions).toMatchObject([
+			{ kind: "live", label: "Switch to live view", primary: true },
+			{ kind: "show", label: "Show", primary: false },
+			{ kind: "close", label: "Detach", primary: false },
+		]);
 	});
 
 	test("with one open, the others say they replace it", () => {
 		const two = [card({ tab: { kind: "open", input: "ready" } }), card({ leaseId: "l_2", name: "pixel" })];
 		const shown = view(ready(two));
-		expect(shown.cards[1]?.actions).toMatchObject([{ kind: "open", label: "Open instead", disabled: false }]);
+		expect(shown.cards[1]?.actions[0]).toMatchObject({ kind: "open", label: "Open instead", disabled: false });
 		expect(shown.notice).toBe(
 			"A workspace shows one device at a time. Opening another replaces warden-iphone-17-1 in the Mobile Emulator tab."
 		);
@@ -157,11 +164,23 @@ describe("cards", () => {
 				c.about,
 				...c.actions.map((action) => action.label),
 			])[0];
-		expect(labels({})).toEqual(["iOS · started here", "Open", "Stop"]);
-		expect(labels({ tab: { kind: "open", input: "ready" } })).toEqual(["iOS · started here", "Show", "Detach", "Stop"]);
+		expect(labels({})).toEqual(["iOS · started here", "Open", "Live view", "Stop"]);
+		expect(labels({ tab: { kind: "open", input: "ready" } })).toEqual([
+			"iOS · started here",
+			"Show",
+			"Live view",
+			"Detach",
+			"Stop",
+		]);
 		expect(labels({ tab: { kind: "down", open: false } })).toEqual(["iOS · started here", "Stop"]);
 		expect(labels({ matchedBy: "started" })).toEqual(["iOS · started here", "Open", "Stop"]);
-		expect(cards(ready([card()]))[0]?.actions.map((action) => action.label)).toEqual(["Open"]);
+		expect(labels({ matchedBy: "started", tab: { kind: "open", input: "device-hub" } })).toEqual([
+			"iOS · started here",
+			"Show",
+			"Detach",
+			"Stop",
+		]);
+		expect(cards(ready([card()]))[0]?.actions.map((action) => action.label)).toEqual(["Open", "Live view"]);
 	});
 
 	test("while one request runs every button waits, and a refusal stays on its card", () => {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ExecResult } from "../exec";
 import { fakeExec } from "./testing";
-import { claimEnv, heartbeat, queuePlace, releaseAndShutDown } from "./warden-commands";
+import { claimEnv, hasLiveViews, heartbeat, queuePlace, releaseAndShutDown } from "./warden-commands";
 
 const warden = { argv: ["/bin/warden"], version: "1" };
 const deps = (answers: Record<string, Partial<ExecResult>>, calls: string[] = []) => ({
@@ -41,4 +41,13 @@ test("a claim carries the agent's id, or none, and is never taken for a CI run",
 	const env = { HOME: "/h", CI: "1", GITHUB_ACTIONS: "true" };
 	expect(claimEnv(env, "s1")).toEqual({ HOME: "/h", WARDEN_SESSION_ID: "s1" });
 	expect(claimEnv(env, undefined)).toEqual({ HOME: "/h" });
+});
+
+test("a warden has live views when its own help says so: an older one shows its command list and ends well", async () => {
+	const says = (stdout: string, code = 0) => hasLiveViews(deps({ "stream --help": { stdout, code } }), warden);
+	const usage = "Usage: warden stream [options] <leaseId>\n\nOptions:\n";
+	expect(await says(`${usage}  --watch  read-only\n  --force  also open a lease a user holds`)).toBe(true);
+	expect(await says(`${usage}  --watch  read-only`)).toBe(false);
+	expect(await says("Usage: warden [options] [command]\n\n  release  --force")).toBe(false);
+	expect(await says(`${usage}  --force`, 1)).toBe(false);
 });

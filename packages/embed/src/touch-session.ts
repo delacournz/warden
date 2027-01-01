@@ -1,6 +1,18 @@
-import type { DeviceActions, FingerTouch, PinchScale, TouchGesture } from "./device-actions.ts";
-import type { Point } from "./geometry.ts";
-import { zoomDirection } from "./geometry.ts";
+import { type Point, zoomDirection } from "./geometry";
+import type { FingerTouch, PinchGesture, TouchGesture } from "./input-frame";
+
+/** Where a press goes: frames for a live device (`frame-actions.ts`), or a host's own device calls. */
+export type TouchActions = {
+	touchDown: (point: Point) => void;
+	touchMove: (point: Point) => void;
+	touchUp: (release: Point & { durationMs: number; gesture: TouchGesture }) => void;
+};
+
+export type MultiTouchActions = {
+	multiTouchDown: (press: { touches: FingerTouch[] }) => void;
+	multiTouchMove: (press: { touches: FingerTouch[] }) => void;
+	multiTouchUp: (release: { touches: FingerTouch[]; gesture: PinchGesture }) => void;
+};
 
 export const MOVE_THROTTLE_MS = 8;
 export const DRAG_DISTANCE_PX = 12;
@@ -25,7 +37,7 @@ export type TouchSession = {
  * the device calls), one final touchMove at the release position, then touchUp with the gesture.
  * Travel is the farthest the pointer got from the press, so a drag that returns is still a drag.
  */
-export function createTouchSession(actions: DeviceActions): TouchSession {
+export function createTouchSession(actions: TouchActions): TouchSession {
 	let start: { client: Point; t: number } | null = null;
 	let last: { device: Point; client: Point } | null = null;
 	let lastSent = Number.NEGATIVE_INFINITY;
@@ -67,13 +79,13 @@ export function createTouchSession(actions: DeviceActions): TouchSession {
 export type MultiTouchSession = {
 	down: (touches: FingerTouch[], centreDistance: number, t: number) => void;
 	move: (touches: FingerTouch[], centreDistance: number, t: number) => void;
-	up: (touches: FingerTouch[], centreDistance: number) => PinchScale | null;
+	up: (touches: FingerTouch[], centreDistance: number) => PinchGesture | null;
 	/** As the single-finger session's `lift`, for both fingers. */
 	lift: () => void;
 };
 
 /** The Alt two-finger press: throttled moves, and on release zoom_in or zoom_out by centre distance. */
-export function createMultiTouchSession(actions: DeviceActions): MultiTouchSession {
+export function createMultiTouchSession(actions: MultiTouchActions): MultiTouchSession {
 	let startDistance: number | null = null;
 	let last: { touches: FingerTouch[]; centreDistance: number } | null = null;
 	let lastSent = Number.NEGATIVE_INFINITY;

@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { ok, type Result } from "@delacour/warden-types/result";
+import type { LiveOffer } from "../live-protocol";
 import type { TabInput } from "../protocol";
 import type { ClaimedDevice } from "./claim-runner";
 import { createDevices, type Devices, type DevicesDeps, type Workspace } from "./devices";
 import type { AgentLease } from "./leases";
+import type { LiveViewing } from "./live/views";
 import { EMPTY_STATE, type SavedState } from "./saved-state";
 import { lease, NOW } from "./testing";
 
@@ -25,6 +27,13 @@ let world: {
 	/** Pids of claim processes that still run. */
 	pids: number[];
 	releaseFails: boolean;
+	/** The live views on screen or on their way there. */
+	views: LiveViewing[];
+	/** The installed warden has live views. */
+	streams: boolean;
+	/** Whether a page is on screen to take a started device, and what happens right before it does. */
+	page: { onScreen: boolean; before?: () => void | Promise<void> };
+	offers: LiveOffer[];
 	claims: { workspace: string; platform: string; label: string; sessionId: string | undefined; told: string[] }[];
 	/** Ends the newest claim. */
 	finish: (result: Result<ClaimedDevice>) => void;
@@ -74,6 +83,13 @@ const deps: DevicesDeps = {
 	log: () => {},
 	startable: ["ios", "android"],
 	focusedWorkspace: async () => world.focused,
+	viewing: () => world.views,
+	hasLiveViews: async () => world.streams,
+	offerLive: async (offer, claim) => {
+		world.offers.push(offer);
+		await world.page.before?.();
+		return world.page.onScreen && claim();
+	},
 	running: async () => ({ down: new Set(world.down), names: new Map([["UDID-X", "Stray iPhone"]]) }),
 	pidAlive: (pid) => world.pids.includes(pid),
 	newLabel: () => `orca-${world.claims.length + 1}`,
@@ -127,6 +143,10 @@ beforeEach(() => {
 		down: [],
 		pids: [],
 		releaseFails: false,
+		views: [],
+		streams: true,
+		page: { onScreen: true },
+		offers: [],
 		claims: [],
 		finish: () => {},
 	};
@@ -273,6 +293,17 @@ describe("open", () => {
 		await open("l_3");
 		expect(await tabs()).toEqual(["l_1 closed", "l_2 closed", "l_3 open"]);
 		expect(world.saved?.open.map((device) => device.leaseId)).toEqual(["l_2", "l_3"]);
+	});
+
+	test("asked to, leaves the tab alone while Device Hub holds the input", async () => {
+		const input = { leaseId: "l_1", workspaceId: "a", unlessHeld: true };
+		world.input = "device-hub";
+		expect(await devices.open(input)).toEqual({ success: true, data: { input: "device-hub", attached: false } });
+		expect(world.calls).toEqual([]);
+		expect(await tabs()).toEqual(["l_1 closed"]);
+		world.input = "ready";
+		expect(await devices.open(input)).toEqual({ success: true, data: { input: "ready" } });
+		expect(await tabs()).toEqual(["l_1 open"]);
 	});
 
 	test("a refused attach whose outcome cannot be read stays watched", async () => {
@@ -646,6 +677,106 @@ describe("starting a device", () => {
 		expect(await tabs()).toEqual(["l_1 open", "l_9 closed", "l_10 closed"]);
 	});
 
+	describe("while Device Hub holds its input", () => {
+		const view = (over: Partial<LiveViewing> = {}): LiveViewing => ({
+			workspaceId: "a",
+			leaseId: "l_1",
+			since: world.now,
+			shown: true,
+			...over,
+		});
+		const land = async () => {
+			await start();
+			await boot();
+			await finish();
+		};
+		beforeEach(() => {
+			world.input = "device-hub";
+		});
+
+		test("it lands in the live view, not in the tab", async () => {
+			await land();
+			expect(world.offers).toEqual([{ ...input, name: started.name }]);
+			expect(world.calls).toEqual([]);
+			expect(await tabs()).toEqual(["l_9 closed"]);
+			expect(world.saved).toMatchObject({ open: [], started: [{ leaseId: "l_9" }] });
+		});
+
+		test("the tab takes it when no page is on screen, or warden has no live view", async () => {
+			world.page.onScreen = false;
+			await land();
+			expect(world.offers).toHaveLength(1);
+			expect(world.calls).toEqual(["attach UDID-9 /w/a focus"]);
+
+			world.calls = [];
+			world.offers = [];
+			world.leases = [];
+			world.streams = false;
+			await land();
+			expect(world.offers).toEqual([]);
+			expect(world.calls).toEqual(["attach UDID-9 /w/a focus"]);
+		});
+
+		test("in a workspace the person has left it goes to the tab, without coming to the front", async () => {
+			await start();
+			await boot();
+			world.focused = "b";
+			await finish();
+			expect(world.offers).toEqual([]);
+			expect(world.calls).toEqual(["attach UDID-9 /w/a"]);
+		});
+
+		test("the person leaves while it is offered: the tab, without coming to the front", async () => {
+			world.page = {
+				onScreen: false,
+				before: () => {
+					world.focused = "b";
+				},
+			};
+			await land();
+			expect(world.calls).toEqual(["attach UDID-9 /w/a"]);
+		});
+
+		test("a device opened while it is offered stays, wherever it was opened", async () => {
+			world.leases = [lease()];
+			world.page.before = () => {
+				world.now += 1_000;
+				world.views = [view({ shown: false })];
+			};
+			await land();
+			expect(world.offers).toHaveLength(1);
+			expect(world.calls).toEqual([]);
+		});
+
+		test("one that can take input keeps the tab", async () => {
+			for (const answer of ["ready", undefined] as const) {
+				world.input = answer;
+				world.leases = [];
+				world.calls = [];
+				await land();
+				expect(world.offers).toEqual([]);
+				expect(world.calls).toEqual(["attach UDID-9 /w/a focus"]);
+			}
+		});
+	});
+
+	test("it does not replace a live view opened meanwhile, also one that is closed again; only one from before", async () => {
+		world.leases = [lease()];
+		await start();
+		world.now += 1_000;
+		await devices.viewed({ leaseId: "l_1", workspaceId: "a" });
+		await boot();
+		await finish();
+		expect(world.calls).toEqual([]);
+
+		world.leases = [lease()];
+		world.now += 1_000;
+		await start();
+		await boot();
+		await finish();
+		expect(world.calls).toEqual(["attach UDID-9 /w/a focus"]);
+	});
+
 	test("it stays listed, with its Stop, when its agent is gone", async () => {
 		await start();
 		await boot({ kind: "session", sessionId: "s1" });
@@ -805,9 +936,42 @@ describe("starting a device", () => {
 			expect(await beats(11)).toEqual([]);
 		});
 
-		test("never for a device an agent claimed", async () => {
+		test("also while its live view shows, at once when that opens, and not after", async () => {
+			world.input = "device-hub";
+			await start();
+			await boot();
+			await finish();
+			expect(await beats(11)).toEqual([]);
+			world.views = [{ ...input, since: world.now, shown: false }];
+			expect(await beats(11)).toEqual([]);
+			world.views = [{ ...input, since: world.now, shown: true }];
+			await devices.viewed(input);
+			expect(world.calls).toEqual(["heartbeat l_9"]);
+			expect(await beats(11)).toEqual(["heartbeat l_9", "heartbeat l_9"]);
+			world.views = [];
+			expect(await beats(11)).toEqual([]);
+		});
+
+		test("once, not twice, when the tab and a live view both show it", async () => {
+			await start();
+			await boot();
+			await finish();
+			world.views = [{ ...input, since: world.now, shown: true }];
+			expect(await beats(5)).toEqual(["heartbeat l_9"]);
+		});
+
+		test("never for a device an agent claimed, nor for a started one shown as another workspace's", async () => {
 			world.leases = [lease()];
 			await open();
+			world.views = [{ leaseId: "l_1", workspaceId: "a", since: world.now, shown: true }];
+			await devices.viewed({ leaseId: "l_1", workspaceId: "a" });
+			expect(await beats(11)).toEqual([]);
+
+			world.input = "device-hub";
+			await start();
+			await boot();
+			await finish();
+			world.views = [{ leaseId: "l_9", workspaceId: "b", since: world.now, shown: true }];
 			expect(await beats(11)).toEqual([]);
 		});
 	});

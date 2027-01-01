@@ -149,6 +149,11 @@ export function ensureCallerLease(
 	return result;
 }
 
+/** Whether `caller` may borrow another owner's lease: only one a user's shell holds, and never a caller on another Mac. */
+export function isBorrowable(lease: Lease, caller: Owner): boolean {
+	return lease.owner.kind === "user" && caller.kind !== "host";
+}
+
 /**
  * A live lease another owner holds: borrowed when a user holds it and `borrow` is set, else `device_foreign`. Only a
  * local caller may borrow or is told the lease id; a remote caller (`__host-serve`) sees the holder as `other <hash>`.
@@ -162,7 +167,7 @@ function foreignLease(
 	opts: EnsureLeaseOptions
 ): Result<CallerLease, DeviceLeaseError> {
 	const view = ownerViewFor(caller, store);
-	const userHeld = existing.owner.kind === "user" && view.kind === "local";
+	const userHeld = isBorrowable(existing, caller);
 	if (userHeld && opts.borrow) return ok({ lease: existing, action: "borrowed" });
 	return {
 		success: false,

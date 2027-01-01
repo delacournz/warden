@@ -15,6 +15,7 @@ export async function buildPlugin(outdir: string): Promise<void> {
 		copy("orca-plugin.json", "orca-plugin.json"),
 		copy("src/panel/panel.html", "panel.html"),
 		copy("src/panel/panel.css", "panel.css"),
+		copy("src/panel/live/live.css", "live.css"),
 	]);
 }
 

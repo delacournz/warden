@@ -8,13 +8,16 @@ import type {
 	Platform,
 	Snapshot,
 	SnapshotProblem,
+	TabInput,
 } from "../protocol";
+import { hasLiveView } from "../protocol";
 
-type DeviceAction = "open" | "show" | "close" | "stop";
+/** `live`: warden's own picture in this panel, instead of Orca's emulator tab. */
+type DeviceAction = "open" | "show" | "live" | "close" | "stop";
 type StartAction = "start" | "cancel" | "dismiss";
 export type ActionKind = DeviceAction | StartAction;
 /** `target`: the lease id a device action is for, or the platform of a start. */
-export type Busy = { target: string; kind: ActionKind };
+export type Busy = { target: string; kind: Exclude<ActionKind, "live"> };
 export type ViewState = {
 	/** Undefined until the worker first answers. */
 	snapshot: Snapshot | undefined;
@@ -61,8 +64,7 @@ export type View = {
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-const DEVICE_HUB =
-	"View only: Xcode's Device Hub is holding this simulator's input, so taps in the emulator tab do nothing. Quit Device Hub to use it. Quitting it can shut the simulator down while an agent is using it.";
+const DEVICE_HUB = "Xcode's Device Hub holds this simulator's input, so taps in the emulator tab do nothing.";
 
 export function timeLeft(expiry: Expiry, now: number): CardView["time"] {
 	if (expiry.kind === "held") {
@@ -110,14 +112,14 @@ function about(card: DeviceCard): string {
 		.join(" · ");
 }
 
-function statusOf({ tab, host, platform }: DeviceCard, error: string | undefined): Status | undefined {
+function statusOf({ tab, host, platform, matchedBy }: DeviceCard, error: string | undefined): Status | undefined {
 	if (error) return { tone: "bad", text: error };
 	switch (tab.kind) {
 		case "closed":
 			return undefined;
 		case "open":
 			return tab.input === "device-hub"
-				? { tone: "warning", text: DEVICE_HUB }
+				? { tone: "warning", text: hasLiveView(matchedBy) ? `${DEVICE_HUB} They work in the live view.` : DEVICE_HUB }
 				: { tone: "good", text: "Open in the Mobile Emulator tab." };
 		case "down": {
 			const device = platform === "ios" ? "simulator" : "emulator";
@@ -146,18 +148,26 @@ function actionsOf(card: DeviceCard, someOpen: boolean, busy: Busy | undefined):
 		primary,
 		disabled: busy !== undefined,
 	});
+	const live = (label: string, primary = false) =>
+		hasLiveView(card.matchedBy) ? [action("live", label, label, primary)] : [];
 	const detach = action("close", "Detach", "Detaching…");
+	const whenOpen = (input: TabInput): Action[] => {
+		// Anything but detaching needs a lease that is still this workspace's.
+		if (card.matchedBy === "opened") return [detach];
+		const switchTo = input === "device-hub" ? live("Switch to live view", true) : [];
+		const show = action("show", "Show", "Showing…", switchTo.length === 0);
+		return [...switchTo, show, ...(input === "device-hub" ? [] : live("Live view")), detach];
+	};
 	const inTab = (): Action[] => {
 		switch (tab.kind) {
 			case "unsupported":
 				return [];
 			case "closed":
-				return [action("open", someOpen ? "Open instead" : "Open", "Opening…", true)];
+				return [action("open", someOpen ? "Open instead" : "Open", "Opening…", true), ...live("Live view")];
 			case "down":
 				return tab.open ? [detach] : [];
 			case "open":
-				// Showing it again needs a lease that is still this workspace's.
-				return card.matchedBy === "opened" ? [detach] : [action("show", "Show", "Showing…", true), detach];
+				return whenOpen(tab.input);
 		}
 	};
 	return startedHere ? [...inTab(), action("stop", "Stop", "Stopping…")] : inTab();

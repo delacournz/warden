@@ -26,6 +26,7 @@
 		"@delacour/warden-perf",
 		"@delacour/warden-api",
 		"@delacour/warden-desktop",
+		"@delacour/warden-embed",
 		"@delacour/warden-orca-plugin"
 	]
 }

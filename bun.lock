@@ -29,6 +29,7 @@
         "@delacour/warden-api": "workspace:*",
         "@delacour/warden-core": "workspace:*",
         "@delacour/warden-e2e": "workspace:*",
+        "@delacour/warden-embed": "workspace:*",
         "@delacour/warden-perf": "workspace:*",
         "@delacour/warden-types": "workspace:*",
         "@delacournz/cli-telemetry": "^0.1.0",
@@ -48,6 +49,7 @@
       "name": "@delacour/warden-desktop",
       "version": "0.0.0",
       "dependencies": {
+        "@delacour/warden-embed": "workspace:*",
         "@phosphor-icons/react": "^2.1.10",
         "@tanstack/react-router": "1.171.0",
         "@tauri-apps/api": "^2",
@@ -217,6 +219,17 @@
         "typescript": "^5.9.3",
       },
     },
+    "packages/embed": {
+      "name": "@delacour/warden-embed",
+      "version": "0.1.0",
+      "dependencies": {
+        "@delacour/warden-types": "workspace:*",
+      },
+      "devDependencies": {
+        "@delacour/warden-tsconfig": "workspace:*",
+        "typescript": "^5.9.3",
+      },
+    },
     "packages/perf": {
       "name": "@delacour/warden-perf",
       "version": "0.1.0",
@@ -259,6 +272,7 @@
       "name": "@delacour/warden-orca-plugin",
       "version": "0.1.0",
       "dependencies": {
+        "@delacour/warden-embed": "workspace:*",
         "@delacour/warden-types": "workspace:*",
         "zod": "^4.4.3",
       },
@@ -589,6 +603,8 @@
     "@delacour/warden-e2e": ["@delacour/warden-e2e@workspace:packages/e2e"],
 
     "@delacour/warden-e2e-bench": ["@delacour/warden-e2e-bench@workspace:packages/e2e-bench"],
+
+    "@delacour/warden-embed": ["@delacour/warden-embed@workspace:packages/embed"],
 
     "@delacour/warden-example": ["@delacour/warden-example@workspace:apps/example"],
 

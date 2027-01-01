@@ -107,6 +107,8 @@ type InputDeps = {
 	reply?: (line: ScreenshotLine) => void;
 	live: LiveTouch | undefined;
 	screen: TouchScreen;
+	/** `screen` as it is turned now, where it can turn: asked at a press, then kept until the last finger is up. */
+	turned?: () => TouchScreen;
 	log: (line: string) => void;
 	/**
 	 * A frame that was not applied, back to the viewer (`__device-stream` writes an `input-error` line). `message`
@@ -120,6 +122,8 @@ type InputDeps = {
 	conditions?: ViewerConditions;
 	/** `warden view --watch`: every frame is refused (moves quietly) */
 	watch?: boolean;
+	/** what a watch refusal says (default: names `warden view --watch`) */
+	watchReason?: string;
 };
 
 /** The viewer's keys (`DeviceKey`) as driver keys. */
@@ -178,13 +182,19 @@ function callFor(driver: InputDriver, type: string, frame: unknown): Call {
  * logged the same way. A driver without live touch refuses touches (once). `watch` refuses everything.
  */
 export function liveInput(deps: InputDeps): LiveInput {
-	const { live, screen, log } = deps;
+	const { live, log } = deps;
+	const watchOnly = deps.watchReason ?? WATCH_ONLY;
 	const refuse = (type: string, message: string) => {
 		log(`input: ${type} not applied: ${message}`);
 		deps.refuse?.(type, message);
 	};
 	/** pointers down on the device, as far as this side knows */
 	const held = new Set<TouchPointer>();
+	let current: TouchScreen | undefined;
+	const screenNow = (): TouchScreen => {
+		if (current === undefined || held.size === 0) current = deps.turned?.() ?? deps.screen;
+		return current;
+	};
 	let warnedNoTouch = false;
 	const applyTouch = async (ops: readonly TouchOp[]) => {
 		if (live === undefined) {
@@ -250,17 +260,17 @@ export function liveInput(deps: InputDeps): LiveInput {
 			void applyScreenshot(frame).catch((error: unknown) => log(`input: screenshot threw: ${String(error)}`));
 			return;
 		}
-		if (deps.watch) return refuse(type, WATCH_ONLY);
+		if (deps.watch) return refuse(type, watchOnly);
 		return applyOther(type, frame);
 	};
 	return {
 		async apply(data) {
 			const frame = frameOf(data);
-			const touch = viewerFrameToTouch(frame, screen);
+			const touch = viewerFrameToTouch(frame, screenNow());
 			if (touch.kind === "invalid") return refuse("invalid", touch.reason);
 			if (touch.kind === "other") return applyFrame(touch.type, frame);
 			if (!deps.watch) return applyTouch(touch.ops);
-			if (!touch.ops.every((op) => op.op === "move")) refuse("touch", WATCH_ONLY);
+			if (!touch.ops.every((op) => op.op === "move")) refuse("touch", watchOnly);
 		},
 		async end() {
 			if (held.size === 0 || live === undefined) return;

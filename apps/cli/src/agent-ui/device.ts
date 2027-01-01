@@ -311,8 +311,8 @@ async function unlockPhysicalIosForClaim(
 }
 
 /** A user's shell holds the device: a person is told `--force` borrows it; an agent only when the user asked. */
-function borrowHint(error: DeviceLeaseError, platform: Platform, caller: Owner): string {
-	const release = error.leaseId === undefined ? "warden release <leaseId>" : `warden release ${error.leaseId}`;
+export function borrowHint(leaseId: string | undefined, platform: Platform, caller: Owner): string {
+	const release = leaseId === undefined ? "warden release <leaseId>" : `warden release ${leaseId}`;
 	return caller.kind === "user"
 		? `you hold it from another shell: re-run with --force to drive it beside that holder, or ${release} first`
 		: `a user's shell holds it: add --force only if the user asked you to drive their device, else run warden claim ${platform} --json`;
@@ -325,7 +325,7 @@ function borrowHint(error: DeviceLeaseError, platform: Platform, caller: Owner):
 function leaseError(error: DeviceLeaseError, platform: Platform, caller: Owner): UiError {
 	const { code, message } = error;
 	if (code === "device_foreign" && error.borrowable)
-		return uiError(code, message, { hint: borrowHint(error, platform, caller) });
+		return uiError(code, message, { hint: borrowHint(error.leaseId, platform, caller) });
 	return code === "device_foreign" || code === "device_busy"
 		? uiError(code, message)
 		: uiError(code, message, { hint: `add --claim, or run warden claim ${platform} --json` });

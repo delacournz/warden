@@ -16,6 +16,9 @@ export type Expiry =
  */
 export type MatchedBy = "session" | "cwd" | "started" | "opened";
 
+/** The live view runs in the lease owner's name, so the owner must be this workspace's now, not only once. */
+export const hasLiveView = (matchedBy: MatchedBy): boolean => matchedBy === "session" || matchedBy === "cwd";
+
 /** Whether taps in Orca's tab reach the device. `device-hub`: Xcode's Device Hub holds the simulator's input. */
 export type TabInput = "ready" | "device-hub";
 
@@ -106,7 +109,10 @@ export type DeviceError = {
 
 export type SnapshotInput = { workspaceId?: string };
 export type DeviceInput = { workspaceId: string; leaseId: string };
-export type OpenResult = Result<{ input: TabInput }, DeviceError>;
+/** `unlessHeld`: leave the tab alone when it could only show the device, not pass taps on. */
+export type OpenInput = DeviceInput & { unlessHeld?: boolean };
+/** `attached: false`: left alone, as asked. */
+export type OpenResult = Result<{ input: TabInput; attached?: false }, DeviceError>;
 export type CloseResult = Result<null, DeviceError>;
 export type StartInput = { workspaceId: string; platform: Platform };
 /** Of a start, a cancel and a dismiss: each returns at once, and the snapshot tells how it goes. */

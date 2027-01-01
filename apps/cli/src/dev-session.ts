@@ -62,11 +62,15 @@ export function parseDevSession(value: unknown): DevSessionRecord | undefined {
 	};
 }
 
-export type DevSessionErrorCode = "no_dev_session" | "ambiguous_dev_session" | "dev_session_io";
+export type DevSessionErrorCode = "no_dev_session" | "ambiguous_dev_session" | "dev_session_io" | "device_foreign";
 
 export type DevSessionError = { code: DevSessionErrorCode; message: string; hint?: string };
 
-export type DevSessionDeps = { isAlive: (pid: number) => boolean };
+export type DevSessionDeps = {
+	isAlive: (pid: number) => boolean;
+	/** false = the caller may not use this session: never listed, `device_foreign` when named (unset = every one) */
+	visible?: (session: DevSessionRecord) => boolean;
+};
 
 export type DevSessionQuery = {
 	/** a session's device id, or its lease id (the only thing that tells two hosts' `emulator-5554` apart) */
@@ -130,16 +134,22 @@ export function removeDevSession(env: Env, leaseId: string): void {
 	}
 }
 
-/** Live sessions, newest first. Unreadable, invalid and dead-pid records are skipped. */
+/** Live sessions the caller may use (`deps.visible`), newest first. Unreadable, invalid and dead-pid records are skipped. */
 export function listDevSessions(
 	env: Env,
 	deps: DevSessionDeps = defaultDeps
 ): Result<DevSessionRecord[], DevSessionError> {
+	const live = liveDevSessions(env, deps);
+	return ok(deps.visible === undefined ? live : live.filter(deps.visible));
+}
+
+/** Every live session, whoever holds it. */
+function liveDevSessions(env: Env, deps: DevSessionDeps): DevSessionRecord[] {
 	let names: string[];
 	try {
 		names = readdirSync(devSessionsDir(env));
 	} catch {
-		return ok([]);
+		return [];
 	}
 	const sessions: DevSessionRecord[] = [];
 	for (const name of names) {
@@ -147,7 +157,7 @@ export function listDevSessions(
 		if (record !== undefined && deps.isAlive(record.pid)) sessions.push(record);
 	}
 	sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-	return ok(sessions);
+	return sessions;
 }
 
 /** Merges `patch` into the stored record (e.g. the broker adds `brokerSocket`). */
@@ -180,30 +190,53 @@ export function hostBrokerMissing(host: string): { message: string; hint: string
 }
 
 /**
+ * For a caller whose own session may be the hidden one: `warden mcp` without Claude Code's hook keeps the id it was
+ * started with, so after `/clear` it takes the new session's `warden dev` for another's.
+ */
+const OWN_SESSION_HINT =
+	"If the running one is yours: `warden doctor` shows whether the Claude Code hook that names your session is missing (`warden install --claude` adds it); one started before /clear has to be restarted";
+
+/**
  * The one live session matching `query` (`udid` = device id, `projectRoot` compared resolved). No match is
- * `no_dev_session`; more than one is `ambiguous_dev_session`, naming each so the caller can pass `--udid`.
+ * `no_dev_session`; more than one is `ambiguous_dev_session`, naming each so the caller can pass `--udid`; a named one
+ * the caller may not use is `device_foreign`.
  */
 export function findDevSession(
 	env: Env,
 	query: DevSessionQuery,
 	deps: DevSessionDeps = defaultDeps
 ): Result<DevSessionRecord, DevSessionError> {
-	const listed = listDevSessions(env, deps);
-	if (!listed.success) return listed;
 	const root = query.projectRoot === undefined ? undefined : resolve(query.projectRoot);
-	const matching = listed.data.filter(
+	const named = liveDevSessions(env, deps).filter(
 		(s) =>
 			(query.udid === undefined || s.deviceId === query.udid || s.leaseId === query.udid) &&
 			(root === undefined || resolve(s.projectRoot) === root)
 	);
+	const matching = deps.visible === undefined ? named : named.filter(deps.visible);
 	const byName = query.preferLocal || query.udid !== undefined;
 	const local = byName ? matching.filter((s) => s.host === undefined) : [];
 	const matches = local.length > 0 ? local : matching;
 	const [first, ...rest] = matches;
+	if (first === undefined && query.udid !== undefined && named.length > 0) {
+		return {
+			success: false,
+			error: sessionError(
+				"device_foreign",
+				`the \`warden dev\` session on ${query.udid} belongs to another agent session`,
+				`use a device this session claimed. ${OWN_SESSION_HINT}`
+			),
+		};
+	}
 	if (first === undefined) {
 		return {
 			success: false,
-			error: sessionError("no_dev_session", "no running `warden dev` session matches", "start one with `warden dev`"),
+			error: sessionError(
+				"no_dev_session",
+				named.length > 0
+					? "no running `warden dev` session of yours: the running one belongs to another agent session (after /clear, the one you left running does)"
+					: "no running `warden dev` session matches",
+				named.length > 0 ? OWN_SESSION_HINT : "start `warden dev`"
+			),
 		};
 	}
 	if (rest.length > 0) {

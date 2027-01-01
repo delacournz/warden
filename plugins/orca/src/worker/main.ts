@@ -3,11 +3,13 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { type AsyncResult, ok } from "@delacour/warden-types/result";
 import { z } from "zod";
 import { nodeExec as exec, withDirOf } from "../exec";
+import { FRAMES_EVENT, OFFER_EVENT } from "../live-protocol";
 import type { JsonValue, OrcaWorker } from "../orca-api";
 import {
 	CHANGED_EVENT,
 	type CloseResult,
 	type DeviceInput,
+	type OpenInput,
 	type OpenResult,
 	REQUESTS,
 	type Snapshot,
@@ -20,10 +22,15 @@ import { createDevices, type DevicesDeps, type Workspace } from "./devices";
 import { findWarden, type Warden } from "./find-warden";
 import { createLeaseReader } from "./lease-reader";
 import { childEnv, listLeases, type PidAlive } from "./leases";
+import { createOffers } from "./live/offers";
+import { handleLive } from "./live/requests";
+import { readShape } from "./live/shape";
+import { openStream } from "./live/stream-process";
+import { createLiveViews } from "./live/views";
 import { createOrcaCli, findOrca } from "./orca-cli";
 import { portRefused, readRunning } from "./running";
 import { parseSavedState } from "./saved-state";
-import { claimEnv, heartbeat, queuePlace, releaseAndShutDown } from "./warden-commands";
+import { claimEnv, hasLiveViews, heartbeat, queuePlace, releaseAndShutDown } from "./warden-commands";
 
 /** While a device is open its lease is checked this often, so a released one leaves the tab within seconds. */
 const WATCH_MS = 1_000;
@@ -41,6 +48,7 @@ type Settings = z.infer<typeof settingsSchema>;
 
 const snapshotInput = z.object({ workspaceId: z.string().optional() }).catch({});
 const deviceInput = z.object({ workspaceId: z.string(), leaseId: z.string() });
+const openInput = deviceInput.extend({ unlessHeld: z.boolean().optional() });
 const startInput = z.object({ workspaceId: z.string(), platform: z.enum(["ios", "android"]) });
 const badInput = {
 	success: false,
@@ -113,6 +121,12 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 
 	const focusedId = async () => (await orca.host.call("workspace.readContext", {}))?.workspaceId;
 
+	const timers = {
+		setTimer: (run: () => void, ms: number): unknown => setTimeout(run, ms),
+		clearTimer: (timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+	};
+	const offers = createOffers({ ...timers, post: (offer) => orca.panels.post(OFFER_EVENT, offer) });
+
 	const devices = createDevices({
 		now: Date.now,
 		workspaces,
@@ -126,6 +140,12 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 		}),
 		readInput: (lease) => readTabInput({ exec, env: process.env }, lease),
 		running: (asked) => readRunning({ exec, env: process.env, refused: portRefused }, asked),
+		viewing: () => live.viewing(),
+		hasLiveViews: async () => {
+			const has = await withWarden(hasLiveViews);
+			return has.success && has.data;
+		},
+		offerLive: offers.make,
 		startable: process.platform === "darwin" ? ["ios", "android"] : ["android"],
 		focusedWorkspace: focusedId,
 		newLabel: () => `orca-${randomBytes(4).toString("hex")}`,
@@ -154,6 +174,19 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 		},
 		log: orca.log,
 	});
+
+	const live = createLiveViews({
+		leaseFor: devices.leaseFor,
+		warden: leases.warden,
+		env,
+		openStream,
+		readShape: (deviceId) => readShape({ exec, env: process.env }, deviceId),
+		onShown: (device) => void guard(devices.viewed(device)),
+		post: (panel, post) => orca.panels.post(FRAMES_EVENT, post, { panel }),
+		now: Date.now,
+		...timers,
+	});
+	handleLive(orca.panels, live, offers);
 
 	let shown: number | undefined;
 	async function showCount(snapshot: Snapshot): Promise<void> {
@@ -203,7 +236,7 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 			const parsed = schema.safeParse(input);
 			return parsed.success ? run(parsed.data) : badInput;
 		});
-	handle<DeviceInput, OpenResult>(REQUESTS.open, deviceInput, devices.open);
+	handle<OpenInput, OpenResult>(REQUESTS.open, openInput, devices.open);
 	handle<DeviceInput, CloseResult>(REQUESTS.close, deviceInput, devices.close);
 	handle<DeviceInput, CloseResult>(REQUESTS.stop, deviceInput, devices.stop);
 	handle<StartInput, StartResult>(REQUESTS.start, startInput, devices.start);
@@ -224,7 +257,7 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 	stop = async () => {
 		stopped = true;
 		clearTimeout(timer);
-		await guard(devices.letGo());
+		await Promise.all([guard(devices.letGo()), guard(live.stop())]);
 	};
 	// The first turn also ends what a previous worker left attached.
 	void turn();

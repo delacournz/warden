@@ -26,17 +26,33 @@ export function frameUnit(unit: AccessUnit): Uint8Array {
 	return out;
 }
 
-/** Framed units back out of a byte stream that arrives in arbitrary chunks (tests and stream readers). */
+/** No encoder here makes a unit this big (20 Mbit/s for 6 s): a longer length means the framing was lost. */
+const MAX_UNIT_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Framed units back out of a byte stream that arrives in arbitrary chunks (tests and stream readers). A length over
+ * `maxUnitBytes` sets `oversize` and ends the reader: it answers nothing more, and the caller closes the socket.
+ */
 export class AuReader {
 	private pending: Uint8Array = new Uint8Array(0);
+	/** the refused length, once there was one */
+	oversize: number | undefined;
+
+	constructor(private readonly maxUnitBytes: number = MAX_UNIT_BYTES) {}
 
 	push(chunk: Uint8Array): AccessUnit[] {
+		if (this.oversize !== undefined) return [];
 		this.pending = concat(this.pending, chunk);
 		const units: AccessUnit[] = [];
 		let offset = 0;
 		while (this.pending.length - offset >= AU_HEADER_LENGTH) {
 			const view = new DataView(this.pending.buffer, this.pending.byteOffset + offset);
 			const length = view.getUint32(0);
+			if (length > this.maxUnitBytes) {
+				this.oversize = length;
+				this.pending = new Uint8Array(0);
+				return units;
+			}
 			if (this.pending.length - offset < AU_HEADER_LENGTH + length) break;
 			units.push({
 				data: this.pending.slice(offset + AU_HEADER_LENGTH, offset + AU_HEADER_LENGTH + length),

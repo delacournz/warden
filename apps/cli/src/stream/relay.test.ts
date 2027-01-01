@@ -65,7 +65,7 @@ function fakeStream() {
 	};
 }
 
-function harness(publisherOpts: { exitOnStdinEnd?: number } = { exitOnStdinEnd: 0 }) {
+function harness(publisherOpts: { exitOnStdinEnd?: number } = { exitOnStdinEnd: 0 }, encoder?: "device" | "own") {
 	const publisher = fakePublisher(publisherOpts);
 	const stdin = pipe();
 	const written: string[] = [];
@@ -77,6 +77,7 @@ function harness(publisherOpts: { exitOnStdinEnd?: number } = { exitOnStdinEnd: 
 		write: (bytes) => written.push(dec.decode(bytes)),
 		publisher: publisher.proc,
 		stream,
+		...(encoder === undefined ? {} : { encoder }),
 		onInput: async (data) => {
 			inputs.push(data);
 			await Bun.sleep(1);
@@ -158,5 +159,31 @@ describe("relayStream", () => {
 		expect(failed.written).toEqual(['{"t":"error","code":"SOURCE","message":"socket"}\n']);
 		expect(failed.stream.calls).toEqual(["stop"]);
 		expect(failed.events).toEqual(["end"]);
+	});
+
+	test("a device's shared encoder is not stopped once the device closed the stream: a newer viewer has it", async () => {
+		const sourceGone = async (encoder: "device" | "own") => {
+			const h = harness({}, encoder);
+			h.publisher.out.push('{"t":"error","code":"SOURCE","message":"the stream socket closed"}\n');
+			h.publisher.exit(1);
+			expect(await h.run).toBe(1);
+			expect(h.events).toEqual(["end"]);
+			return h.stream.calls;
+		};
+		expect(await sourceGone("device")).toEqual([]);
+		expect(await sourceGone("own")).toEqual(["stop"]);
+	});
+
+	test("a shared encoder still stops when the viewer goes or its connection fails", async () => {
+		const left = harness({ exitOnStdinEnd: 0 }, "device");
+		left.stdin.end();
+		await left.run;
+		expect(left.stream.calls).toEqual(["stop"]);
+
+		const failed = harness({}, "device");
+		failed.publisher.out.push('{"t":"error","code":"RTC","message":"ice"}\n');
+		failed.publisher.exit(1);
+		await failed.run;
+		expect(failed.stream.calls).toEqual(["stop"]);
 	});
 });

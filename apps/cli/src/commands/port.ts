@@ -30,7 +30,7 @@ import { emit, plural, reportError, table, warn } from "../output";
 
 const DEFAULT_FROM = 8091;
 
-/** The caller: agent session (WARDEN_SESSION_ID / CLAUDE_* env), CI, or the invoking shell. */
+/** The caller: agent session (`SESSION_ENV`), CI, or the invoking shell. */
 function callerOwner(ctx: CommandContext): Owner {
 	const input: OwnerContext = { env: ctx.env, pid: process.pid, ppid: process.ppid, cwd: ctx.cwd };
 	const git = readGitInfo(ctx.cwd, { cache: ctx.git });

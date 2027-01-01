@@ -1,5 +1,5 @@
+import type { DisplayOrientation } from "@delacour/warden-embed/geometry";
 import type { CSSProperties } from "react";
-import type { DisplayOrientation } from "../interaction/geometry.ts";
 
 /** The screen area around the screen box: a size container, so `screenBoxStyle` can fit the box inside it. */
 export const SCREEN_AREA_STYLE: CSSProperties = { containerType: "size" };

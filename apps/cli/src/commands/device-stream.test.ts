@@ -698,3 +698,27 @@ describe("warden __device-stream: the relay", () => {
 		]);
 	});
 });
+
+describe("warden __device-stream: a newer viewer took the device's stream", () => {
+	const SOURCE_GONE = '{"t":"error","code":"SOURCE","message":"the stream socket closed"}';
+
+	test.each([
+		["device", 0],
+		["own", 1],
+	] as const)("its %s encoder is stopped %d times", async (encoder, stops) => {
+		const ctx = context();
+		ctx.argv = ["--lease", leaseFor(ctx).id];
+		const w = wire([SOURCE_GONE]);
+		const openStream: DeviceStreamDeps["openStream"] = async (...args) => {
+			const opened = await w.deps.openStream?.(...args);
+			if (opened === undefined || !opened.success) throw new Error("no fake stream");
+			return ok({ ...opened.data, encoder });
+		};
+		const run = createDeviceStreamCommand({ ...w.deps, openStream }).run(ctx);
+		for (let i = 0; i < 100 && !w.stdout.join("").includes("SOURCE"); i++) await Bun.sleep(5);
+		w.stdin.end();
+		await run;
+		expect(w.ops.filter((op) => op === "stop")).toHaveLength(stops);
+		expect(w.ops).toContain("close-client");
+	});
+});

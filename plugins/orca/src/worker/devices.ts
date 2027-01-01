@@ -1,23 +1,27 @@
 import { type AsyncResult, ok, type Result } from "@delacour/warden-types/result";
-import type {
-	CloseResult,
-	DeviceCard,
-	DeviceError,
-	DeviceInput,
-	DeviceTab,
-	EndedDevice,
-	EndReason,
-	ForeignDevice,
-	OpenResult,
-	Platform,
-	Snapshot,
-	SnapshotProblem,
-	StartInput,
-	StartResult,
-	TabInput,
+import type { LiveOffer } from "../live-protocol";
+import {
+	type CloseResult,
+	type DeviceCard,
+	type DeviceError,
+	type DeviceInput,
+	type DeviceTab,
+	type EndedDevice,
+	type EndReason,
+	type ForeignDevice,
+	hasLiveView,
+	type OpenInput,
+	type OpenResult,
+	type Platform,
+	type Snapshot,
+	type SnapshotProblem,
+	type StartInput,
+	type StartResult,
+	type TabInput,
 } from "../protocol";
-import type { ClaimRun } from "./claim-runner";
+import type { ClaimedDevice, ClaimRun } from "./claim-runner";
 import type { AgentLease } from "./leases";
+import type { LiveViewing } from "./live/views";
 import { type MatchedLease, matchLeases } from "./match";
 import type { OrcaCli } from "./orca-cli";
 import { isPlaceholder, type LocalDevice, type RunningDevices } from "./running";
@@ -39,6 +43,12 @@ export type DevicesDeps = {
 	/** Undefined when the device gave no answer. */
 	readInput: (device: LocalDevice) => Promise<TabInput | undefined>;
 	running: (devices: readonly LocalDevice[]) => Promise<RunningDevices>;
+	/** The live views that are not over. */
+	viewing: () => readonly LiveViewing[];
+	/** Whether the installed warden has live views at all. */
+	hasLiveViews: () => Promise<boolean>;
+	/** Offers a started device to a page on screen; `claim` has the last word. False when none took it. */
+	offerLive: (offer: LiveOffer, claim: () => boolean) => Promise<boolean>;
 	/** What this machine can start. */
 	startable: Platform[];
 	/** The workspace the person is in. */
@@ -60,7 +70,11 @@ export type DevicesDeps = {
 export type Devices = {
 	snapshot(workspaceId: string | undefined): Promise<Snapshot>;
 	/** For a click: opens the device, or shows it again, with its tab in front. */
-	open(input: DeviceInput): Promise<OpenResult>;
+	open(input: OpenInput): Promise<OpenResult>;
+	/** A live view of the device came up. */
+	viewed(input: DeviceInput): Promise<void>;
+	/** The lease as warden has it now, only if it is this workspace's. */
+	leaseFor(input: DeviceInput): AsyncResult<{ lease: MatchedLease }, DeviceError>;
 	close(input: DeviceInput): Promise<CloseResult>;
 	start(input: StartInput): Promise<StartResult>;
 	cancelStart(input: StartInput): Promise<StartResult>;
@@ -108,7 +122,7 @@ export function createDevices(deps: DevicesDeps): Devices {
 	let tabsCheckedAt = 0;
 	/** Lease ids whose device is not in the tab: closed in Orca, or its attach went unanswered. Still watched: it can appear by itself. */
 	const closedInOrca = new Set<string>();
-	/** When the person last opened a device, or a start did, per workspace. */
+	/** When the person last opened a device, in the tab or live, or a start did, per workspace. */
 	const openedAt = new Map<string, number>();
 	const beatAt = new Map<string, number>();
 	/** What Orca's tab showed a moment ago, per workspace. */
@@ -304,11 +318,18 @@ export function createDevices(deps: DevicesDeps): Devices {
 		}
 	}
 
-	/** Keeps a started device for as long as it is open in the tab; after that its lease runs out like any other. */
+	/** Whether a started device is in front of someone: in its workspace's tab, or in a live view there. */
+	function inUse({ leaseId, workspaceId }: StartedDevice): boolean {
+		const isIt = (other: DeviceInput) => other.leaseId === leaseId && other.workspaceId === workspaceId;
+		if (deps.viewing().some((view) => view.shown && isIt(view))) return true;
+		return !closedInOrca.has(leaseId) && state.open.some((device) => !device.ending && isIt(device));
+	}
+
+	/** Keeps a started device for as long as it is in use; after that its lease runs out like any other. */
 	async function extendStarted(): Promise<void> {
-		for (const device of [...state.open]) {
-			const { leaseId, workspaceId } = device;
-			if (device.ending || closedInOrca.has(leaseId) || !startedAs(leaseId, workspaceId)) continue;
+		for (const device of [...state.started]) {
+			if (!inUse(device)) continue;
+			const { leaseId } = device;
 			if (deps.now() - (beatAt.get(leaseId) ?? Number.NEGATIVE_INFINITY) < HEARTBEAT_MS) continue;
 			beatAt.set(leaseId, deps.now());
 			const beat = await deps.heartbeat(leaseId);
@@ -377,7 +398,7 @@ export function createDevices(deps: DevicesDeps): Devices {
 		await update({ ...state, open: [...rest, device] });
 	}
 
-	async function open(input: DeviceInput, { focus }: { focus: boolean }): Promise<OpenResult> {
+	async function open(input: OpenInput, { focus }: { focus: boolean }): Promise<OpenResult> {
 		const found = await leaseFor(input);
 		if (!found.success) return found;
 		const { lease, workspace } = found.data;
@@ -388,6 +409,9 @@ export function createDevices(deps: DevicesDeps): Devices {
 		// Orca would boot it, and nobody asked for that.
 		if ((await deps.running([lease])).down.has(lease.deviceId)) {
 			return fail("not-running", "This device is not running, so there is nothing to show.");
+		}
+		if (input.unlessHeld && hasLiveView(lease.matchedBy) && (await deps.readInput(lease)) === "device-hub") {
+			return ok({ input: "device-hub", attached: false });
 		}
 
 		const before = state.open;
@@ -450,6 +474,43 @@ export function createDevices(deps: DevicesDeps): Devices {
 		return ok(null);
 	}
 
+	/** Whether a device was opened in the workspace after `since`, by the person or by a start. */
+	const openedAfter = (workspaceId: string, since: number): boolean =>
+		(openedAt.get(workspaceId) ?? Number.NEGATIVE_INFINITY) > since ||
+		deps.viewing().some((view) => view.workspaceId === workspaceId && view.since > since);
+
+	/**
+	 * Opens a started device unless another was opened meanwhile: in the tab, or live while Device Hub holds its input.
+	 * Live only where the person can see it, so a page on screen has to take it; else the tab has it after all.
+	 */
+	async function land({ workspace, since }: StartRequest, { leaseId, name }: ClaimedDevice): Promise<void> {
+		const input: DeviceInput = { leaseId, workspaceId: workspace.id };
+		const inTab = (unlessHeld: boolean) =>
+			exclusive(async () => {
+				if (openedAfter(workspace.id, since)) return undefined;
+				const focus = (await deps.focusedWorkspace().catch(() => undefined)) === workspace.id;
+				const opened = await open({ ...input, unlessHeld: unlessHeld && focus }, { focus });
+				if (!opened.success) deps.log(`could not open ${name}: ${opened.error.message}`);
+				return opened;
+			});
+		const claim = () => {
+			if (openedAfter(workspace.id, since)) return false;
+			openedAt.set(workspace.id, deps.now());
+			return true;
+		};
+		const opened = await inTab(true);
+		if (!opened?.success || opened.data.attached !== false) return;
+		// Not in line: the page's live view asks for the lease, which is.
+		if ((await deps.hasLiveViews()) && (await deps.offerLive({ ...input, name }, claim))) return;
+		await inTab(false);
+	}
+
+	async function viewed({ leaseId, workspaceId }: DeviceInput): Promise<void> {
+		openedAt.set(workspaceId, deps.now());
+		// At once: with nothing in the tab the next look may come after a lease that was about to end.
+		if (startedAs(leaseId, workspaceId)) await exclusive(check);
+	}
+
 	const starts = createStarts({
 		now: deps.now,
 		newLabel: deps.newLabel,
@@ -473,13 +534,8 @@ export function createDevices(deps: DevicesDeps): Devices {
 				starting: state.starting.filter((claim) => claim.label !== label),
 			}),
 		undone: () => exclusive(check),
-		show: ({ workspace, since }, { leaseId, name }) =>
-			exclusive(async () => {
-				if ((openedAt.get(workspace.id) ?? Number.NEGATIVE_INFINITY) > since) return;
-				const focus = (await deps.focusedWorkspace().catch(() => undefined)) === workspace.id;
-				const opened = await open({ leaseId, workspaceId: workspace.id }, { focus });
-				if (!opened.success) deps.log(`could not open ${name}: ${opened.error.message}`);
-			}).catch((error) => deps.log(`could not open ${name}: ${messageOf(error)}`)),
+		show: (request, device) =>
+			land(request, device).catch((error) => deps.log(`could not open ${device.name}: ${messageOf(error)}`)),
 	});
 
 	async function start({ workspaceId, platform }: StartInput): Promise<StartResult> {
@@ -543,6 +599,8 @@ export function createDevices(deps: DevicesDeps): Devices {
 	return {
 		snapshot,
 		open: (input) => exclusive(() => open(input, { focus: true })),
+		viewed,
+		leaseFor: (input) => exclusive(() => leaseFor(input)),
 		close: (input) => exclusive(() => close(input)),
 		stop: (input) => exclusive(() => stop(input)),
 		// Not in line with the rest: opening a device can take a minute, and these answer at once.

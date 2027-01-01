@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { classifyTypingKey, TYPING_BUFFER_MS } from "./typing-keys.ts";
+import { classifyTypingKey, TYPING_BUFFER_MS } from "./typing-keys";
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean }> = {}) => ({
 	key: k,

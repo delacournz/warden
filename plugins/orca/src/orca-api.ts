@@ -28,13 +28,17 @@ type HostCall = <K extends keyof HostMethods>(
 type OrcaEvents = { "workspace.changed": { context: WorkspaceContext } };
 type OnEvent = <E extends keyof OrcaEvents>(event: E, handler: (payload: OrcaEvents[E]) => void) => Disposable;
 
+/** Which page asks. `signal` aborts when it closes or the request times out. */
+export type PanelRequest = { panel: { id: string }; signal: AbortSignal };
+
 /** What `activate(orca)` receives. */
 export type OrcaWorker = {
 	host: { call: HostCall };
 	events: { on: OnEvent };
 	panels: {
-		handle(name: string, handler: (input: JsonValue | undefined) => unknown): Disposable;
-		post(event: string, payload?: JsonValue): void;
+		handle(name: string, handler: (input: JsonValue | undefined, context: PanelRequest) => unknown): Disposable;
+		/** To every open page of this plugin, or to one. */
+		post(event: string, payload?: JsonValue, options?: { panel?: string }): void;
 	};
 	storage: { get(key: string): Promise<JsonValue | null>; set(key: string, value: JsonValue): Promise<void> };
 	settings: {

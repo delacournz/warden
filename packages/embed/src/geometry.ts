@@ -1,4 +1,4 @@
-/** Pure geometry for the interaction layer: letterbox fit, device points, multi-touch mirror. */
+/** Pure geometry between a picture on screen and the device: letterbox fit, device points, multi-touch mirror. */
 
 export type Rect = { left: number; top: number; width: number; height: number };
 export type Size = { width: number; height: number };
