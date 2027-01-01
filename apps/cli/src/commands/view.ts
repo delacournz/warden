@@ -261,6 +261,17 @@ async function releaseClosed(
 		: `released ${lease.id}; WARDEN_RECLAIM=${reclaim} applies to ${lease.resource.name}`;
 }
 
+/** The flags a suggested `--browser` command repeats, so the page is as read-only and releases no more than asked. */
+function closeFlags(opts: ViewOpts): string {
+	const given = [
+		opts.watch ? "--watch" : undefined,
+		opts.keep ? "--keep" : undefined,
+		opts.release ? "--release" : undefined,
+		opts.shutdown === false ? "--no-shutdown" : undefined,
+	];
+	return given.flatMap((flag) => (flag ? [` ${flag}`] : [])).join("");
+}
+
 /**
  * A leased device in the desktop viewer. Local and host leases stream live over WebRTC (`viewer/view-live.ts`); no
  * viewer for this OS, or no direct path within 5 s, is an error (exit 1, the lease is kept) that names `--browser`:
@@ -323,7 +334,7 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 		}
 		if (stop.signal.aborted) return 0;
 		const tried = live.noViewer ? "" : ` (tried: ${triedFor(ice.data, triedPaths)})`;
-		const instead = `Screenshots in a browser instead: warden view ${lease.id} --browser`;
+		const instead = `Screenshots in a browser instead: warden view ${lease.id} --browser${closeFlags(opts)}`;
 		reportError(ctx, "view", `${live.reason}${tried}; lease ${lease.id} is kept. ${instead}`);
 		return 1;
 	};

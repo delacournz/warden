@@ -253,6 +253,12 @@ describe("warden view: live", () => {
 		expect(h.released).toEqual([]);
 	});
 
+	test("the suggested --browser command repeats the flags that decide input and release", async () => {
+		const h = harness(["--keep", "--watch", "--no-shutdown"], "fallback");
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		expect(h.ctx.stderr.join("\n")).toContain(`warden view ${h.lease.id} --browser --watch --keep --no-shutdown`);
+	});
+
 	test("no viewer here: exit 1 saying so, no path was tried; only --browser opens the page", async () => {
 		const a = harness([], "no-viewer");
 		expect(await a.cmd.run(a.ctx)).toBe(1);

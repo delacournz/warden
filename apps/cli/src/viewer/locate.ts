@@ -41,14 +41,16 @@ export function locateViewer(input: LocateViewerInput): string | undefined {
 	return existsSync(binary) ? binary : undefined;
 }
 
-/** The newest downloaded viewer of any version that has its executable. `undefined` = none. */
-export function newestViewer(input: LocateViewerInput): string | undefined {
+/** The newest downloaded viewer that has its executable and is not older than `input.version`. `undefined` = none. */
+export function newestViewer(input: LocateViewerInput): { binary: string; version: string } | undefined {
 	const root = dirname(viewerDir(input));
 	const versions = existsSync(root) ? readdirSync(root) : [];
-	return versions
-		.sort((a, b) => compareVersions(b, a))
-		.map((version) => locateViewer({ ...input, version }))
-		.find((binary) => binary !== undefined);
+	for (const version of versions.sort((a, b) => compareVersions(b, a))) {
+		if (compareVersions(version, input.version) < 0) return undefined;
+		const binary = locateViewer({ ...input, version });
+		if (binary !== undefined) return { binary, version };
+	}
+	return undefined;
 }
 
 export type FetchViewerInput = LocateViewerInput & { fetch: Fetch; extract: (target: ViewerTarget) => ExtractAsset };

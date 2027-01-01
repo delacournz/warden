@@ -4,17 +4,9 @@
  * stdin; the viewer's `signal` lines go to the stream's stdin. When no direct path connects this module
  * only reports why; the caller tells the user.
  */
-import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 import { parseRelayFailureLine, type RelayFailureKind } from "../hosts/relay-dial";
-import {
-	type CloseChoice,
-	closeChoice,
-	type LaunchedViewer,
-	type LaunchViewerInput,
-	launchViewer,
-	type ViewerEvent,
-} from "./launch";
+import { type CloseChoice, closeChoice, launchViewer, type ViewerEvent } from "./launch";
 
 /** `__device-stream` as a child process (`Bun.spawn` with piped stdio fits). */
 export type StreamProc = {
@@ -173,15 +165,6 @@ export const bunSpawnStream: SpawnStream = (argv, env) => {
 	};
 };
 
-/** `launchViewer`, with a binary that cannot be started (missing, not executable) as an error. */
-function tryLaunch(ctx: CommandContext, input: LaunchViewerInput): Result<LaunchedViewer> {
-	try {
-		return ok(launchViewer(ctx, input));
-	} catch (error) {
-		return err(error instanceof Error ? error.message : String(error));
-	}
-}
-
 /** Run one live view until the window closes, Ctrl-C, the lease ends, or the stream never connects. */
 export async function runWardenSession(ctx: CommandContext, input: WardenSessionInput): Promise<WardenSessionResult> {
 	const started = performance.now();
@@ -207,14 +190,14 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 		input.startTimeoutMs ?? START_TIMEOUT_MS
 	);
 
-	const noViewer = (why: string): WardenSessionResult => ({
+	const noViewer = (reason: string): WardenSessionResult => ({
 		kind: "fallback",
-		reason: `the viewer could not open: ${why}`,
+		reason,
 		noViewer: true,
 		phases,
 	});
 	const closeViewer = new AbortController();
-	const launched = tryLaunch(ctx, {
+	const launched = launchViewer(ctx, {
 		binary: input.binary,
 		firstLine: JSON.stringify(input.firstLine),
 		detach: false,
@@ -267,7 +250,7 @@ export async function runWardenSession(ctx: CommandContext, input: WardenSession
 
 	void viewer.exited.then((code) => {
 		const error = viewer.events.find((e) => e.event === "error");
-		if (error?.event === "error" && !connected) settle(noViewer(error.message));
+		if (error?.event === "error" && !connected) settle(noViewer(`the viewer could not open: ${error.message}`));
 		settle(viewerExit(code, viewer.events, phases));
 	});
 	// Whatever ends first wins: a window close or Ctrl-C settles before the stream we then close exits.

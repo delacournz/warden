@@ -5,7 +5,8 @@ import {
 	bunSpawnViewer,
 	CLOSE_GRACE_MS,
 	closeChoice,
-	launchViewer,
+	type LaunchViewerInput,
+	launchViewer as launchViewerResult,
 	parseViewerEvent,
 	parseViewerSignal,
 } from "./launch";
@@ -23,6 +24,13 @@ function setup(sleep: CommandContext["sleep"] = () => new Promise(() => undefine
 	const viewer = fakeViewer();
 	ctx = testContext([], { spawn: viewer.spawn, sleep });
 	return { ctx, viewer };
+}
+
+/** `launchViewer` of a viewer that starts. */
+function launchViewer(c: CommandContext, input: LaunchViewerInput) {
+	const launched = launchViewerResult(c, input);
+	if (!launched.success) throw new Error(launched.error);
+	return launched.data;
 }
 
 describe("parseViewerSignal", () => {
@@ -86,6 +94,17 @@ describe("launchViewer", () => {
 		expect(launched.isOpen()).toBe(false);
 		expect(launched.events).toEqual([{ event: "ready" }, { event: "close", release: true }]);
 		expect(closeChoice(launched.events)).toBe("shutdown");
+	});
+
+	test("a binary that cannot be started is an error, not a throw", () => {
+		const { ctx: c } = setup();
+		c.spawn = () => {
+			throw new Error("ENOENT: posix_spawn '/v'");
+		};
+		expect(launchViewerResult(c, { binary: "/v", firstLine: FIRST, detach: false })).toEqual({
+			success: false,
+			error: "the viewer could not open: ENOENT: posix_spawn '/v'",
+		});
 	});
 
 	test("a later line goes to the same stdin", async () => {

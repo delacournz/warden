@@ -8,6 +8,7 @@ import { selfCommand } from "../self-command";
 import { withSpinner } from "../spinner-context";
 import { type BuildInfo, currentBuild } from "../update/build-info";
 import type { Fetch } from "../update/npm-registry";
+import { compareVersions } from "../update/version";
 import { readDesktopRecord, recordRunnable, toolEnv, writeDesktopRecord } from "./desktop-record";
 import { fetchViewer, locateViewer, newestViewer, tarExtractViewer } from "./locate";
 
@@ -42,8 +43,13 @@ function record(ctx: CommandContext, version: string, self: () => string[]): voi
 	} catch {}
 }
 
-/** The viewer executable, and whether it was downloaded just now (its first launch: give it longer to connect). */
-export type ViewerBinary = { path: string; fresh: boolean };
+export type ViewerBinary = {
+	path: string;
+	/** downloaded just now (its first launch: give it longer to connect) */
+	fresh: boolean;
+	/** the version it was downloaded for, when that is newer than this warden's (only from source) */
+	version?: string;
+};
 
 function readOsRelease(): string {
 	try {
@@ -73,8 +79,9 @@ export async function wslViewerRoot(ctx: CommandContext): Promise<string | undef
 /**
  * The viewer executable for this Mac / PC: `WARDEN_VIEWER_PATH`, the copy already downloaded, or a download of this
  * warden version's release asset under a spinner. Under WSL (x64) that is the Windows viewer, kept on the Windows
- * drive. A warden run from source takes the newest copy downloaded by any version first: its own version is the last
- * release's, whose viewer can be older than the code. An error: no build for this OS, offline, no release.
+ * drive. A warden run from source first takes the newest copy a later version downloaded, before an installed app too:
+ * its own version is the last release's, whose viewer can be older than the code. An error: no build for this OS,
+ * offline, no release.
  */
 export async function ensureViewer(ctx: CommandContext, deps: EnsureViewerDeps = {}): AsyncResult<ViewerBinary> {
 	const platform = ctx.os ?? process.platform;
@@ -91,10 +98,15 @@ export async function ensureViewer(ctx: CommandContext, deps: EnsureViewerDeps =
 		...(viewerRoot !== undefined ? { viewerRoot } : {}),
 	};
 	const self = deps.self ?? (() => selfCommand());
+	const fromSource = (deps.channel ?? currentBuild().channel) === "dev";
+	const newest = fromSource && !ctx.env.WARDEN_VIEWER_PATH ? newestViewer(input) : undefined;
+	if (newest && compareVersions(newest.version, input.version) > 0) {
+		record(ctx, input.version, self);
+		return { success: true, data: { path: newest.binary, fresh: false, version: newest.version } };
+	}
 	const installed =
 		!ctx.env.WARDEN_VIEWER_PATH && platform === "darwin" ? installedApp(ctx.env, input.version) : undefined;
-	const fromSource = (deps.channel ?? currentBuild().channel) === "dev";
-	const found = installed ?? (fromSource ? newestViewer(input) : undefined) ?? locateViewer(input);
+	const found = installed ?? locateViewer(input);
 	if (found) {
 		record(ctx, input.version, self);
 		return { success: true, data: { path: found, fresh: false } };

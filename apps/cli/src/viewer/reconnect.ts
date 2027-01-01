@@ -10,7 +10,7 @@ export const RECONNECT_DELAYS_MS: readonly number[] = [2_000, 3_000, 5_000, 5_00
 /** A probe with no answer in this long counts as the runner still being away. */
 const PROBE_TIMEOUT_MS = 10_000;
 
-/** What waiting came to: `back` = reopen the stream, `gave_up` = show the page instead. */
+/** What waiting came to: `back` = reopen the stream, `gave_up` = the view fails with its reason. */
 export type RunnerWait = "back" | "gave_up" | "stopped" | "lease_gone";
 
 export type WaitForRunnerInput = {
