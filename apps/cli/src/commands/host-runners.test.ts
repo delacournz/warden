@@ -116,6 +116,53 @@ describe("warden host ls", () => {
 	});
 });
 
+describe("warden host ls with a Warden Mac", () => {
+	const ENDS = 1_000_000 + 9 * 60_000;
+	const MAC = {
+		id: "h-mac",
+		name: "warden-mac",
+		status: "online",
+		provider: "managed",
+		os: "darwin",
+		managed: { instanceId: "i1", state: "draining" },
+		expiresAt: ENDS,
+		relayUrl: "wss://relay.warden.test",
+	};
+
+	test("shows where the Mac is and the time it has left", async () => {
+		const { ctx, server } = setup(["ls"]);
+		server.hosts = [...RUNNERS, MAC];
+		expect(await hostCommand.run(ctx)).toBe(0);
+		const text = ctx.stdout.join("\n");
+		expect(text).toMatch(/MAC\s+ENDS IN/);
+		expect(text).toMatch(/warden-mac\s+relayed\s+online\s+-\s+-\s+draining\s+9m/);
+		expect(text).toMatch(/mini\s+relayed\s+online\s+1\.2\.0\s+-\s+-\s+-/);
+	});
+
+	test("with none, the two columns are left out", async () => {
+		const { ctx } = setup(["ls"]);
+		await hostCommand.run(ctx);
+		expect(ctx.stdout.join("\n")).not.toContain("ENDS IN");
+	});
+
+	test("--json adds state and endsAt to its row only", async () => {
+		const { ctx, server } = setup(["ls", "--json"]);
+		server.hosts = [...RUNNERS, MAC];
+		await hostCommand.run(ctx);
+		const { runners } = JSON.parse(ctx.stdout.join(""));
+		expect(runners.at(-1)).toEqual({
+			id: "h-mac",
+			name: "warden-mac",
+			status: "online",
+			relayed: true,
+			version: null,
+			state: "draining",
+			endsAt: ENDS,
+		});
+		expect(Object.keys(runners[0])).not.toContain("state");
+	});
+});
+
 describe("a Tailscale-only runner", () => {
 	const TICKET = `wdt_${"s".repeat(43)}`;
 	const relay = { apiUrl: "https://api.warden.test", hostId: "h-mini", network: "tailnet" as const };

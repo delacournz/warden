@@ -64,7 +64,7 @@ warden host service restart  # the same command: start restarts a running servic
 warden host doctor           # no name: this runner
 ```
 
-`warden host doctor` with no name checks the enrollment and the credential file's mode, the uplink (when it last sent a status report: more than 60 seconds ago fails, since the relay then shows the runner offline; none yet is a warning), and that the background service is running. Any of those failing exits 1. A service that is not installed is only a warning, because a runner enrolled with `--no-service` runs `warden host uplink` by hand. It says where the runner's own [updates](#updates) stand, and warns, without failing, when the last one failed. It also warns about what takes a runner offline unseen. On a Mac: it goes to sleep, automatic login is off (after a restart nobody is logged in, so the service cannot start), and Remote Login is on (an enrolled runner needs no inbound ssh). On Linux and in WSL2: the Android emulator is missing or cannot use KVM, the service does not start at boot, and, in WSL2, nothing keeps the distro running.
+`warden host doctor` with no name checks the enrollment and the credential file's mode, the uplink (when it last sent a status report: more than 60 seconds ago fails, since the relay then shows the runner offline; none yet is a warning), and that the background service is running. Any of those failing exits 1. A service that is not installed is only a warning, because a runner enrolled with `--no-service` runs `warden host uplink` by hand. It says where the runner's own [updates](#updates) stand, and warns, without failing, when the last one failed. It also warns about what takes a runner offline unseen. On a Mac: it goes to sleep, automatic login is off (after a restart nobody is logged in, so the service cannot start), and Remote Login is on (an enrolled runner needs no inbound ssh). On Linux and in WSL2: the Android emulator is missing or cannot use KVM, the service does not start at boot, and, in WSL2, nothing keeps the distro running. It also lists what live video would capture with, as information that never fails it.
 
 To take the machine out, run `warden host unenroll` on it. That stops and removes the service and deletes the credential and the enrollment record, **on this machine only**: the runner stays listed in the web app until an owner or admin removes it there.
 
@@ -78,7 +78,7 @@ A Linux runner runs Android emulators only. It needs:
   sudo usermod -aG kvm $USER
   ```
 
-- **The Android SDK**, with the emulator, platform-tools and a system image installed, and `ANDROID_HOME` set in the shell you enroll from. The service keeps that shell's `ANDROID_HOME` and `PATH`: after changing either, run `warden host service start`.
+- **The Android SDK**, with the emulator, platform-tools and a system image installed, and `ANDROID_HOME` set in the shell you enroll from. The service keeps that shell's `ANDROID_HOME`, `ANDROID_AVD_HOME` (for AVDs outside `~/.android`) and `PATH`: after changing one, run `warden host service start`.
 - **A systemd user session.** Log in as the runner's user directly or over ssh, not with `su` or `sudo`. `warden host enroll` checks this before it uses your code.
 
 `warden host enroll` turns on lingering for the user, so the service starts at boot and keeps running after you log out. When that needs an administrator, it prints the command to run:
@@ -155,7 +155,7 @@ With `--json` or without a terminal it never asks: it exits 15 (not signed in) o
 
 `--view` claims one device and opens it straight away, the same as [`warden view`](#drive-and-view-the-device). Closing the window asks whether to keep the device running or shut it down; Ctrl-C releases the lease, here and on the runner. It takes one device only and no `--json`; for an agent, claim with `--json` and run `warden view <leaseId>` when a person wants to watch.
 
-`warden host ls` lists your local hosts, then a second table of your organization's runners with the columns `RUNNER`, `VIA` (`relayed`, or `tailscale` for a runner set to Tailscale only), `STATUS`, `WARDEN` (its version) and `HERE AS`. A status is `pending` (enrolled, never connected), `online`, `offline` or `paused`. `HERE AS` is the local name this laptop recorded it under. `--json` gives `{ hosts, runners: [{ id, name, status, relayed, version, local? }] }`, never a relay address or a token. Logged out or with the API down, it lists local hosts only and still exits 0.
+`warden host ls` lists your local hosts, then a second table of your organization's runners with the columns `RUNNER`, `VIA` (`relayed`, or `tailscale` for a runner set to Tailscale only), `STATUS`, `WARDEN` (its version) and `HERE AS`. A status is `pending` (enrolled, never connected), `online`, `offline` or `paused`. `HERE AS` is the local name this laptop recorded it under. With a [Warden Mac](/docs/sims/remote#warden-macs) in the list, `MAC` shows its state (such as `booting`, `online` or `draining`) and `ENDS IN` the time left once it is stopping. `--json` gives `{ hosts, runners: [{ id, name, status, relayed, version, local?, state?, endsAt? }] }`, never a relay address or a token. Logged out or with the API down, it lists local hosts only and still exits 0.
 
 `warden dev --host` does not work through a runner yet: Metro needs a port forward, which only ssh carries. For a dev client, [add the Mac over ssh](#add-a-host-over-ssh).
 
@@ -434,7 +434,7 @@ Ctrl-C doesn't ask, and neither does the screenshot page. It stops viewing and r
 
 `--ice auto` (the default) also asks Cloudflare's public STUN server for your public address, so two machines on different networks can find each other, and while you are signed in it adds warden cloud's TURN servers as a fallback path; `--ice lan` makes no outside request. A runner set to Tailscale only always streams over your tailnet, with no outside request, and refuses `--ice turn`. You can also bring your own TURN server with `WARDEN_STREAM_ICE_SERVERS`.
 
-If no direct path connects within 5 seconds (15 seconds on a viewer's first launch after its download), there is no viewer for your OS, or the host is a Linux or Windows machine, `warden view` says why and opens the screenshot page instead: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
+If no direct path connects within 5 seconds (15 seconds on a viewer's first launch after its download), the stream connects but sends no video within 5 seconds, there is no viewer for your OS, or the host is a Linux or Windows machine, `warden view` says why and opens the screenshot page instead: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
 
 ### Run a suite on a host
 

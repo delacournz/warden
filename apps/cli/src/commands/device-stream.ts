@@ -141,6 +141,12 @@ function defaultLocatePublisher(ctx: CommandContext): Result<PublisherLocation, 
 	return locateStreamPublisher({
 		env: ctx.env,
 		exists: existsSync,
+		platform: ctx.os ?? process.platform,
+		arch: process.arch,
+		execPath: process.execPath,
+		wardenHome: wardenHome(ctx.env),
+		version: currentBuild().version,
+		realpath: realpathSync,
 		helper: () => {
 			const helper = locateHelper({
 				env: ctx.env,

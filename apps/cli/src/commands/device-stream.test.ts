@@ -218,7 +218,7 @@ describe("warden __device-stream: refusals (one error line on stdout)", () => {
 		const w = wire();
 		w.deps.locatePublisher = () => ({
 			success: false,
-			error: { code: "UNSUPPORTED", message: "no warden-stream; warden doctor --fetch-helper" },
+			error: { code: "UNSUPPORTED", reason: "missing", message: "no warden-stream; warden doctor --fetch-helper" },
 		});
 		expect(await createDeviceStreamCommand(w.deps).run(ctx)).toBe(2);
 		expect(lines(w.stdout)[0]?.code).toBe("UNSUPPORTED");
@@ -276,6 +276,42 @@ describe("warden __device-stream: the lease warden view names (WARDEN_VIEW_LEASE
 		expect(await createDeviceStreamCommand(w2.deps).run(hosted.ctx)).toBe(2);
 		expect(lines(w2.stdout)[0]?.code).toBe("LEASE");
 	});
+});
+
+describe("warden __device-stream on a Linux host with no warden-stream", () => {
+	const text = "live video is not available on a Linux host yet";
+
+	test.each([
+		["--check", ["--check"]],
+		["a stream", ["--lease", "LEASE"]],
+	])("%s refuses with one plain UNSUPPORTED line", async (_what, argv) => {
+		const ctx = context();
+		ctx.os = "linux";
+		const lease = leaseFor(ctx, { platform: "android", id: "emulator-5554" });
+		ctx.argv = argv.map((a) => (a === "LEASE" ? lease.id : a));
+		const stdout: string[] = [];
+		const command = createDeviceStreamCommand({
+			write: (bytes) => void stdout.push(dec.decode(bytes)),
+			input: () => new ReadableStream(),
+			config: async () => undefined,
+		});
+		expect(await command.run(ctx)).toBe(2);
+		expect(stdout.map((line) => JSON.parse(line))).toEqual([{ t: "error", code: "UNSUPPORTED", message: text }]);
+	});
+});
+
+test("warden __device-stream --check on a Linux host names a WARDEN_STREAM_PATH publisher", async () => {
+	const ctx = context(["--check"]);
+	ctx.os = "linux";
+	const path = `${ctx.cwd}/warden-stream`;
+	await Bun.write(path, "");
+	ctx.env.WARDEN_STREAM_PATH = path;
+	const stdout: string[] = [];
+	const command = createDeviceStreamCommand({ write: (bytes) => void stdout.push(dec.decode(bytes)) });
+	expect(await command.run(ctx)).toBe(0);
+	expect(stdout.map((line) => JSON.parse(line))).toEqual([
+		{ t: "check", publisher: path, source: "WARDEN_STREAM_PATH" },
+	]);
 });
 
 describe("warden __device-stream --check", () => {

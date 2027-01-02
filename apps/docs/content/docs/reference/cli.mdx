@@ -896,7 +896,7 @@ Commands are kept in `$WARDEN_HOME/logs/host-activity.jsonl`, readable by your u
 
 ### `warden host ls`
 
-Local hosts, then, when signed in, your organization's runners (`RUNNER`, `VIA` `relayed|tailscale`, `STATUS` `pending|online|offline|paused`, `WARDEN`, `HERE AS`). `--json`: `{ hosts, runners, runnersUnavailable? }`. Logged out or the API down: local hosts only, exit 0.
+Local hosts, then, when signed in, your organization's runners (`RUNNER`, `VIA` `relayed|tailscale`, `STATUS` `pending|online|offline|paused`, `WARDEN`, `HERE AS`). With a [Warden Mac](/docs/sims/remote#warden-macs) among them, `MAC` (its state) and `ENDS IN` (once it is stopping) are added. `--json`: `{ hosts, runners, runnersUnavailable? }`, a Warden Mac's row with `state` and `endsAt?`. Logged out or the API down: local hosts only, exit 0.
 
 ### `warden host add <name> --cloud [--host-id <id>]`
 
@@ -904,7 +904,7 @@ On a laptop, signed in: record one of your organization's runners under a local 
 
 ### `warden host doctor [name]`
 
-With a name: check that host (reachable, key accepted, same warden version for a host you reach over ssh, lease drift there, its `ios` and `android` tools: a missing one warns, without failing; for a runner set to Tailscale only, whether the path is direct or through a DERP relay). An organization runner updates itself, so another version there passes and both are shown. A runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns), Tailscale (fails only on a runner set to Tailscale only that laptops cannot reach) and the background service running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for an update that failed or a warden that cannot [update itself](/docs/sims/hosts#updates), and for what takes it offline unseen: on a Mac, sleep, automatic login off and Remote Login on; on Linux, no Android emulator or KVM, a service that does not start at boot and, in WSL2, no task keeping the distro running. `--json`.
+With a name: check that host (reachable, key accepted, same warden version for a host you reach over ssh, lease drift there, its `ios` and `android` tools: a missing one, or an unusable `/dev/kvm` on a Linux host, warns, without failing; for a runner set to Tailscale only, whether the path is direct or through a DERP relay). An organization runner updates itself, so another version there passes and both are shown. A runner that cannot be reached exits as `claim --host` does (15 no access, 13 session, 12 offline, paused or unreachable). With no name, on a runner: the enrollment and the credential file's mode, the uplink's last status report (older than 60 s fails; none yet warns), Tailscale (fails only on a runner set to Tailscale only that laptops cannot reach) and the background service running (any failing exits 1; not installed only warns, for a runner enrolled with `--no-service`), plus warnings for an update that failed or a warden that cannot [update itself](/docs/sims/hosts#updates), and for what takes it offline unseen: on a Mac, sleep, automatic login off and Remote Login on; on Linux, no Android emulator or KVM, a service that does not start at boot and, in WSL2, no task keeping the distro running. It also lists what live video captures with (on Linux also the stream publisher) as information: screenshots in use never fails it. `--json`.
 
 ## Setup
 
@@ -930,7 +930,7 @@ The SessionEnd hook entrypoint: shuts down what the session booted and releases 
 
 ### `warden doctor`
 
-Check home, db, device tools, the iOS simulator helper, install method (and its upgrade command), `PATH`, Claude/Codex hooks + skill, rule, and stale leases. `--leases` checks the lease registry for drift instead (`--fix` deletes the rows that are safe to). `--fetch-helper` first downloads `warden-simd` for this version into `$WARDEN_HOME/simd/<version>/`. See [iOS driver helper](/docs/reference/e2e-driver).
+Check home, db, device tools (on Linux also that `/dev/kvm` is usable), the iOS simulator helper, live video (the stream publisher and what it captures with; a Linux host without one uses screenshots, which is not a failure), install method (and its upgrade command), `PATH`, Claude/Codex hooks + skill, rule, and stale leases. `--leases` checks the lease registry for drift instead (`--fix` deletes the rows that are safe to). `--fetch-helper` first downloads `warden-simd` for this version into `$WARDEN_HOME/simd/<version>/`. See [iOS driver helper](/docs/reference/e2e-driver).
 
 Every doctor (`warden doctor`, `warden host doctor`, `warden perf doctor`) prints the same way. `✓` passed, `!` is a warning, `✗` failed (exit 1), `·` was skipped. At a terminal, checks are grouped, what to do about a problem follows `→` on its own line, and the last line counts the results and names what failed. Piped, each check is one unwrapped line. With `--json`, a check that has a known fix carries it as `hint`.
 

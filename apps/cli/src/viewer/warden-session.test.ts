@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { type TestContext, testContext } from "../testing";
 import { fakeViewer } from "./launch.testing";
-import { bunSpawnStream, runWardenSession, type SpawnStream, type WardenSessionInput } from "./warden-session";
+import {
+	bunSpawnStream,
+	CONNECT_TIMEOUT_MS,
+	FIRST_FRAME_TIMEOUT_MS,
+	runWardenSession,
+	type SpawnStream,
+	type WardenSessionInput,
+} from "./warden-session";
 
 let ctx: TestContext | undefined;
 afterEach(() => {
@@ -282,6 +289,66 @@ describe("runWardenSession", () => {
 		b.stream.say({ t: "state", state: "connected" });
 		b.endLease();
 		expect((await run2).kind).toBe("lease_gone");
+	});
+});
+
+describe("runWardenSession: a publisher that connects and sends no video", () => {
+	async function connected(over: Partial<WardenSessionInput> = {}) {
+		const t = setup({ firstFrameTimeoutMs: 40, ...over });
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		t.viewer.say({ event: "signal", data: { t: "answer", sdp: "a" } });
+		t.stream.say({ t: "state", state: "connected" });
+		return { ...t, run };
+	}
+
+	test("falls back once the timeout passes, naming where it ran", async () => {
+		const t = await connected({ where: "tux" });
+		t.stream.say({ t: "stats", unitsSent: 0 });
+		const result = await t.run;
+		expect(result.kind).toBe("fallback");
+		expect(result.kind === "fallback" && result.reason).toBe("no video from tux in 0.04 s");
+	});
+
+	test.each([
+		[
+			"the publisher's stats count a unit",
+			(t: Awaited<ReturnType<typeof connected>>) => {
+				t.stream.say({ t: "stats", unitsSent: 1 });
+			},
+		],
+		[
+			"the viewer is playing",
+			(t: Awaited<ReturnType<typeof connected>>) => {
+				t.viewer.say({ event: "streaming" });
+			},
+		],
+	])("%s: the view stays live past the timeout", async (_what, frame) => {
+		const stop = new AbortController();
+		const t = await connected({ signal: stop.signal });
+		frame(t);
+		await tick(80);
+		stop.abort();
+		expect((await t.run).kind).toBe("stopped");
+	});
+
+	test("the wait is as long as the connect wait", () => {
+		expect(FIRST_FRAME_TIMEOUT_MS).toBe(CONNECT_TIMEOUT_MS);
+	});
+});
+
+describe("runWardenSession: the stream's error code", () => {
+	test("an error line before it connected carries its code", async () => {
+		const t = setup();
+		const run = runWardenSession(t.ctx, t.input);
+		await tick();
+		t.stream.say({ t: "error", code: "UNSUPPORTED", message: "live video is not available on a Linux host yet" });
+		t.stream.exit(2);
+		expect(await run).toMatchObject({
+			kind: "fallback",
+			code: "UNSUPPORTED",
+			reason: "live video is not available on a Linux host yet",
+		});
 	});
 });
 

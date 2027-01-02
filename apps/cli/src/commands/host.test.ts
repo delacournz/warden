@@ -352,6 +352,21 @@ describe("warden host doctor", () => {
 		expect(checkNamed(mac.ctx, "ios")?.warning).toBe(true);
 	});
 
+	test.each<[ToolStatus, boolean]>([
+		["warn", true],
+		["ok", false],
+	])("a Linux host's kvm row %p warns on android: %p", async (status, warns) => {
+		const report = toolReport("ok", "ok", "ok");
+		const doc: { checks: unknown[] } = JSON.parse(report.stdout);
+		doc.checks.push({ name: "kvm", level: "optional", status, detail: "/dev/kvm is missing" });
+		const { ctx, code } = await toolDoctor({ exitCode: 0, stdout: JSON.stringify(doc) });
+		expect(code).toBe(0);
+		expect(checkNamed(ctx, "android")?.warning).toBe(warns ? true : undefined);
+		if (warns) {
+			expect(checkNamed(ctx, "android")?.detail).toBe("/dev/kvm is missing — Android claims will fail");
+		}
+	});
+
 	test("missing tools print warn lines in text mode", async () => {
 		const { ctx, code } = await toolDoctor(toolReport("ok", "warn", "ok"), ["doctor", "mac"]);
 		expect(code).toBe(0);

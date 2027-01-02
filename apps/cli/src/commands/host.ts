@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Option } from "@commander-js/extra-typings";
+import { formatDuration } from "@delacour/warden-core/duration";
 import {
 	deleteHost,
 	getHost,
@@ -21,7 +22,7 @@ import { AUTO_HOST, CLOUD_HOST, type RelayPin } from "../hosts/cloud";
 import { directTarget } from "../hosts/direct-dial";
 import { dropTicket, lastDirectUrl } from "../hosts/direct-tickets";
 import { type HostCheck, warning as hostWarning } from "../hosts/doctor-check";
-import type { EnrollDeps, EnrollFlags, ServiceAction } from "../hosts/enroll";
+import type { EnrollFlags, ServiceAction } from "../hosts/enroll";
 import type { FetchSpawn } from "../hosts/evidence";
 import { grantKey, revokeKey } from "../hosts/grant";
 import { saveHostEnv } from "../hosts/host-env";
@@ -38,11 +39,13 @@ import {
 	wardenArgv,
 	wardenJson,
 } from "../hosts/remote";
+import type { LocalDoctorDeps } from "../hosts/service-doctor";
 import { ensureLaptopKey, laptopKeyPath, setupHost, type UploadFile } from "../hosts/setup";
 import { formatSshTarget, hostKnownHosts, parseSshTarget } from "../hosts/ssh";
 import { tailnetPath } from "../hosts/tailscale";
 import { emit, note, reportError, success, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
+import type { RelayHost } from "../remote/api.types";
 import type { AuthPin } from "../remote/context";
 import { currentBuild } from "../update/build-info";
 import { SSHD_STREAM_FORWARD } from "./doctor-sshd";
@@ -53,7 +56,7 @@ export type HostDeps = {
 	passthrough?: PassthroughSpawn;
 	fetch?: FetchSpawn;
 	/** `host enroll` / `unenroll` / `service` / local `doctor`: hidden prompt, uid, the argv the background service runs */
-	enroll?: EnrollDeps;
+	enroll?: LocalDoctorDeps;
 	bootstrap?: BootstrapDeps;
 };
 
@@ -225,7 +228,41 @@ function hostRows(hosts: readonly HostRecord[]): string[][] {
  * A runner in `host ls --json`: no address, no credential; `local` = the local host record that dials it. `relayed`
  * false = over Tailscale only.
  */
-type RunnerRow = { id: string; name: string; status: string; relayed: boolean; version: string | null; local?: string };
+type RunnerRow = {
+	id: string;
+	name: string;
+	status: string;
+	relayed: boolean;
+	version: string | null;
+	local?: string;
+	/** the two below: Warden Macs only */
+	state?: string;
+	/** when a Mac that is stopping ends at the latest (epoch ms) */
+	endsAt?: number;
+};
+
+function macColumns(r: RelayHost): Pick<RunnerRow, "state" | "endsAt"> {
+	if (r.provider !== "managed") return {};
+	return { state: r.managed?.state ?? "unknown", ...(r.expiresAt !== undefined ? { endsAt: r.expiresAt } : {}) };
+}
+
+/** The organization's runners as a table; the last two columns only when one of them is a Warden Mac. */
+function runnerTable(ctx: CommandContext, runners: readonly RunnerRow[]): string {
+	const macs = runners.some((r) => r.state !== undefined);
+	const left = (at: number | undefined) => (at === undefined ? "-" : formatDuration(Math.max(0, at - ctx.now())));
+	return table(
+		ctx,
+		["RUNNER", "VIA", "STATUS", "WARDEN", "HERE AS", ...(macs ? ["MAC", "ENDS IN"] : [])],
+		runners.map((r) => [
+			r.name,
+			viaOf(r.relayed ? undefined : "tailnet"),
+			r.status,
+			r.version ?? "-",
+			r.local ?? "-",
+			...(macs ? [r.state ?? "-", left(r.endsAt)] : []),
+		])
+	);
+}
 
 const RUNNERS_TIMEOUT_MS = 5000;
 
@@ -256,6 +293,7 @@ async function orgRunners(
 			relayed: r.network !== "tailnet",
 			version: r.version ?? null,
 			...(local !== undefined ? { local } : {}),
+			...macColumns(r),
 		};
 	});
 	return { runners, signedIn: true };
@@ -269,20 +307,7 @@ async function ls(ctx: CommandContext, opts: { json?: true }): Promise<number> {
 		hosts.length === 0
 			? "no hosts (warden host add <name> --ssh user@host)"
 			: table(ctx, ["NAME", "SSH", "WARDEN", "SET UP", "VIA"], hostRows(hosts));
-	const org =
-		runners.length === 0
-			? ""
-			: `\n${table(
-					ctx,
-					["RUNNER", "VIA", "STATUS", "WARDEN", "HERE AS"],
-					runners.map((r) => [
-						r.name,
-						viaOf(r.relayed ? undefined : "tailnet"),
-						r.status,
-						r.version ?? "-",
-						r.local ?? "-",
-					])
-				)}`;
+	const org = runners.length === 0 ? "" : `\n${runnerTable(ctx, runners)}`;
 	// a signed-in member (WARDEN_TOKEN or warden login) is told why the runners are missing; logged out, ls stays local
 	if (unavailable !== undefined && !opts.json && signedIn) note(ctx, unavailable);
 	emit(
@@ -384,6 +409,18 @@ function runsNoIos(json: unknown): boolean {
 	return typeof os === "string" && os !== "darwin";
 }
 
+/** A Linux host's failing `kvm` row: its emulator cannot boot. Only Linux hosts have the row. */
+function kvmProblem(json: unknown): string | undefined {
+	const rows: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "checks") : undefined;
+	if (!Array.isArray(rows)) return undefined;
+	const row: unknown = rows.find(
+		(r: unknown) => typeof r === "object" && r !== null && Reflect.get(r, "name") === "kvm"
+	);
+	if (typeof row !== "object" || row === null || Reflect.get(row, "status") === "ok") return undefined;
+	const detail: unknown = Reflect.get(row, "detail");
+	return typeof detail === "string" ? detail : "KVM is not usable there";
+}
+
 /** Why the host's tool report cannot be used, when it cannot. */
 function unreadable(ran: Awaited<ReturnType<typeof wardenJson>>): string | undefined {
 	if (!ran.success) return ran.error;
@@ -406,6 +443,8 @@ function toolChecks(ran: Awaited<ReturnType<typeof wardenJson>>): HostCheck[] {
 			const detail = `${missing.join(" and ")} not found on the host (${fix}) — ${platform} claims will fail`;
 			return hostWarning(name, detail, fix);
 		}
+		const kvm = name === "android" ? kvmProblem(json) : undefined;
+		if (kvm !== undefined) return hostWarning(name, `${kvm} — ${platform} claims will fail`);
 		if (rows.some((r) => r.status === "unread")) {
 			const reason = why ?? "its doctor --json has no such row";
 			return hostWarning(name, `could not read the host's tools: ${reason}`);

@@ -40,9 +40,12 @@ export type ViewLiveDeps = {
 
 /**
  * `done`: the view ended with `code`; `choice` = what the user answered when closing the window, or `keep` when another
- * view took the device over (never release on it). `fallback`: the stream never connected; show the page and say `reason`.
+ * view took the device over (never release on it). `fallback`: the stream never connected or sent no video; show the page and say `reason`
+ * (`code`: the stream's own error code).
  */
-export type LiveOutcome = { kind: "done"; code: number; choice?: CloseChoice } | { kind: "fallback"; reason: string };
+export type LiveOutcome =
+	| { kind: "done"; code: number; choice?: CloseChoice }
+	| { kind: "fallback"; reason: string; code?: string };
 
 /** What the ICE policy tried, for the fallback message. */
 export function triedPaths(ice: ResolvedIce): string {
@@ -69,7 +72,7 @@ const seconds = (ms: number | undefined) => (ms === undefined ? "?" : (ms / 1000
 
 /**
  * The live view: the desktop viewer playing `__device-stream`'s WebRTC stream of `lease`. Holds until the window
- * closes, Ctrl-C or the lease ends (exit 11); the caller acts on `choice`, no lease is released here. No viewer for this OS, or no connection,
+ * closes, Ctrl-C or the lease ends (exit 11); the caller acts on `choice`, no lease is released here. No viewer for this OS, no connection or no video,
  * is a `fallback` for the caller to turn into the screenshot page.
  */
 export async function viewLive(
@@ -145,7 +148,9 @@ function outcome(
 	opts: ViewLiveOptions,
 	result: WardenSessionResult
 ): LiveOutcome {
-	if (result.kind === "fallback") return { kind: "fallback", reason: result.reason };
+	if (result.kind === "fallback") {
+		return { kind: "fallback", reason: result.reason, ...(result.code !== undefined ? { code: result.code } : {}) };
+	}
 	if (result.kind === "viewer_failed" || result.kind === "refused") {
 		reportError(ctx, "view", `${result.reason}; lease ${lease.id} is kept`);
 		return { kind: "done", code: 1 };

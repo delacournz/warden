@@ -96,6 +96,14 @@ describe("servicePlist", () => {
 		expect(of()).not.toContain("WARDEN_EPHEMERAL");
 	});
 
+	test("carries ANDROID_AVD_HOME when it is set, so AVDs outside ~/.android are found", () => {
+		const s = env();
+		const of = (value?: string) =>
+			servicePlist({ self: SELF, paths: servicePaths(s.env), env: { ...s.env, ANDROID_AVD_HOME: value } });
+		expect(of("/data/avd")).toContain("<key>ANDROID_AVD_HOME</key>\n\t\t<string>/data/avd</string>");
+		expect(of()).not.toContain("ANDROID_AVD_HOME");
+	});
+
 	test("carries WARDEN_GOLDEN when it is set, so a runner can be told to make no golden simulators", () => {
 		const s = env();
 		const of = (value?: string) =>

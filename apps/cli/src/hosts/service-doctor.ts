@@ -1,7 +1,10 @@
 import { existsSync, statSync } from "node:fs";
 import type { ExecResult } from "@delacour/warden-core/exec";
+import { wardenHome } from "@delacour/warden-core/store";
+import { type HelperDeps, realHelperDeps } from "../commands/doctor-helper";
 import type { CommandContext } from "../context";
 import { emitDoctor, hostRow, whileChecking } from "../doctor-report";
+import { streamReport } from "../stream/report";
 import { currentBuild } from "../update/build-info";
 import { backgroundService, thisMachine } from "./background-service";
 import type { DirectState } from "./direct-listen";
@@ -20,8 +23,12 @@ import { describeUpdates } from "./update-run";
  * `warden host doctor` with no name, on an enrolled runner: the enrollment, the uplink (its last stat) and
  * its background service (any failing = exit 1; not installed is only a warning: `enroll --no-service`), plus warnings for what takes a runner offline unseen (the Mac sleeps; no auto-login, so a
  * restart leaves no GUI session for the LaunchAgent) and for Remote Login left on (an enrolled runner needs no
- * inbound ssh). Linux and WSL2 have their own (`linux-doctor.ts`). Warnings never fail the doctor.
+ * inbound ssh). Linux and WSL2 have their own (`linux-doctor.ts`). Warnings never fail the doctor, and
+ * neither do the live video rows: screenshots work without video.
  */
+
+/** What the local doctor reaches beyond the service; tests inject the live video lookup. */
+export type LocalDoctorDeps = EnrollDeps & { stream?: () => HelperDeps };
 
 const NO_SLEEP = "System Settings → Energy → Prevent automatic sleeping (or sudo pmset -a sleep 0)";
 const AUTO_LOGIN = "System Settings → Users & Groups → Automatically log in as; FileVault must be off for it";
@@ -139,10 +146,16 @@ function serviceCheck(state: ServiceState): HostCheck {
 
 type Enrollment = ReturnType<typeof readEnrollment>;
 
+/** What live video would use here, as information. */
+function liveVideoChecks(ctx: CommandContext, os: NodeJS.Platform, helper: HelperDeps): HostCheck[] {
+	const rows = streamReport({ ...helper, platform: os, env: ctx.env, wardenHome: wardenHome(ctx.env) });
+	return rows.map(({ name, status, detail }) => (status === "ok" ? { name, ok: true, detail } : warning(name, detail)));
+}
+
 /** What keeps the runner reachable, and what takes this machine offline unseen. */
 type LocalChecks = { runner: HostCheck[]; machine: HostCheck[] };
 
-async function localChecks(ctx: CommandContext, enrollment: Enrollment, deps: EnrollDeps): Promise<LocalChecks> {
+async function localChecks(ctx: CommandContext, enrollment: Enrollment, deps: LocalDoctorDeps): Promise<LocalChecks> {
 	const checks: HostCheck[] = [];
 	const machine: HostCheck[] = [];
 	const os = ctx.os ?? process.platform;
@@ -180,13 +193,14 @@ async function localChecks(ctx: CommandContext, enrollment: Enrollment, deps: En
 		]);
 		machine.push(sleepCheck(pmset), autoLoginCheck(autoLogin), remoteLoginCheck(disabled));
 	}
+	machine.push(...liveVideoChecks(ctx, os, (deps.stream ?? realHelperDeps)()));
 	return { runner: checks, machine };
 }
 
 export async function hostLocalDoctor(
 	ctx: CommandContext,
 	flags: { json?: true },
-	deps: EnrollDeps = {}
+	deps: LocalDoctorDeps = {}
 ): Promise<number> {
 	const json = flags.json === true;
 	const here = thisMachine(ctx.os ?? process.platform);

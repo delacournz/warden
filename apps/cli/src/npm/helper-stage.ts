@@ -10,7 +10,10 @@ import {
 	HELPER_RESOURCES,
 	HELPER_STREAM,
 	parseHelperManifest,
+	STREAM_DIST_PATHS,
 	type StagedHelper,
+	type StreamTarget,
+	streamTarget,
 } from "./helper";
 
 /** Names of the `*.framework` directories directly inside `dir`, sorted. */
@@ -89,4 +92,30 @@ export function stageHelper(input: {
 	}
 	chmodSync(join(binDir, HELPER_BINARY), 0o755);
 	return ok({ ...info.data, frameworks, inject, emud, stream });
+}
+
+export type StagedStream =
+	| { kind: "staged"; target: StreamTarget; path: string }
+	| { kind: "not-available"; message: string };
+
+/** Copy `os`/`arch`'s own `warden-stream` into a platform package's `bin/`. None for it is said, never an error. */
+export function stageStreamHelper(input: {
+	distDir: string;
+	binDir: string;
+	platform: string;
+	arch: string;
+}): StagedStream {
+	const target = streamTarget(input.platform, input.arch);
+	if (target === undefined) {
+		return { kind: "not-available", message: `no ${HELPER_STREAM} for ${input.platform}-${input.arch}` };
+	}
+	const from = join(input.distDir, STREAM_DIST_PATHS[target]);
+	if (!existsSync(from)) {
+		return { kind: "not-available", message: `no ${HELPER_STREAM} for ${target}: ${from} is not built` };
+	}
+	const path = join(input.binDir, HELPER_STREAM);
+	mkdirSync(input.binDir, { recursive: true });
+	cpSync(from, path);
+	chmodSync(path, 0o755);
+	return { kind: "staged", target, path };
 }

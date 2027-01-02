@@ -58,12 +58,13 @@ export function servicePaths(env: Record<string, string | undefined>): ServicePa
 
 /**
  * The environment the agent gets. launchd starts agents with a bare `PATH`, so the enrolling shell's `PATH` (xcrun,
- * adb, the Android SDK) and the few settings that locate tools or warden's own home are copied, and `WARDEN_EPHEMERAL`
+ * adb, the Android SDK) and the few settings that locate tools, AVDs or warden's own home are copied, and `WARDEN_EPHEMERAL`
  * and `WARDEN_GOLDEN`: members' commands run with the agent's environment, so only there can a runner keep its simulators
  * or do without golden ones. Never a token.
  */
 const SERVICE_ENV_KEYS = [
 	...TOOL_ENV,
+	"ANDROID_AVD_HOME",
 	"WARDEN_HOME",
 	DIRECT_PORT_ENV,
 	"WARDEN_NPM_REGISTRY",

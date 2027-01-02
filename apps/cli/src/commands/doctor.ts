@@ -12,9 +12,11 @@ import { codexDetected } from "../hooks/agents";
 import { hasWardenHook } from "../hooks/claude-settings";
 import { codexConfigPath, codexHooksPath, codexTomlHasWardenHook } from "../hooks/codex-hooks";
 import { errorMessage } from "../hooks/json";
+import { type KvmState, kvmReport, kvmState } from "../hosts/kvm";
 import { NPM_PACKAGE } from "../npm/platforms";
 import { reportError, warn } from "../output";
 import { RULE_MD, staleSkillFiles } from "../skill";
+import { streamReport } from "../stream/report";
 import { type BuildInfo, currentBuild } from "../update/build-info";
 import { type FetchedHelper, fetchHelper, tarExtractHelper } from "../update/fetch-helper";
 import { type InstallOrigin, installOrigin } from "../update/install-origin";
@@ -221,7 +223,11 @@ const noAndroidTool = (path: string) => ({
 	hint: "set ANDROID_HOME",
 });
 
-export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHelperDeps()): Promise<DoctorCheck[]> {
+export async function runChecks(
+	ctx: CommandContext,
+	helper: HelperDeps = realHelperDeps(),
+	kvm: () => KvmState = kvmState
+): Promise<DoctorCheck[]> {
 	const home = ctx.env.HOME ?? "";
 	const { adb, emulator } = androidTools(ctx.env);
 	const [simctl, adbProbe, emulatorProbe, ccache, simHelper, xcode, physical, sshd] = await Promise.all([
@@ -246,6 +252,7 @@ export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHe
 		...xcode,
 		check("adb", "optional", adbProbe),
 		check("emulator", "optional", emulatorProbe),
+		...(helper.platform === "linux" ? [check("kvm", "optional", kvmReport(kvm()))] : []),
 		check(
 			"install",
 			"optional",
@@ -255,6 +262,7 @@ export async function runChecks(ctx: CommandContext, helper: HelperDeps = realHe
 		check("ccache-project", "optional", ccacheProject(ctx.cwd)),
 		...simHelper,
 		...streamPublisherChecks(ctx, helper),
+		...streamReport({ ...helper, env: ctx.env, wardenHome: wardenHome(ctx.env) }),
 		check("path", "optional", onPath(ctx, home)),
 		check("claude-hook", "optional", claudeHook(home)),
 		check("codex-hook", "optional", codexHook(ctx)),
@@ -279,6 +287,7 @@ const GROUPS: ReadonlyArray<{ title: string; names: readonly string[] }> = [
 			"sim-helper",
 			"sim-helper-health",
 			"stream-publisher",
+			"stream-capture",
 			"ccache",
 			"ccache-project",
 			"ios-team",
@@ -286,7 +295,7 @@ const GROUPS: ReadonlyArray<{ title: string; names: readonly string[] }> = [
 			"ios-runner",
 		],
 	},
-	{ title: "Android", names: ["adb", "emulator", "android-devices"] },
+	{ title: "Android", names: ["adb", "emulator", "kvm", "android-devices"] },
 	{ title: "Agents", names: ["claude-hook", "codex-hook", "skill", "rule"] },
 	{ title: "Remote access", names: [SSHD_STREAM_FORWARD] },
 ];
@@ -310,6 +319,8 @@ function onePhonePerLine(check: DoctorCheck): DoctorCheck {
 /** Outside world for `warden doctor`, injectable for tests. */
 export type DoctorDeps = {
 	helper: HelperDeps;
+	/** whether this user can use `/dev/kvm` (asked on Linux only; default: look) */
+	kvm?: () => KvmState;
 	/** `--fetch-helper` downloads from GitHub releases (or `WARDEN_HELPER_URL`) */
 	fetch: Fetch;
 	/** `--leases` inventory / pid / filesystem (default: the real ones) */
@@ -393,7 +404,9 @@ async function doctor(
 		}
 		fetched = result.data;
 	}
-	const checks = await whileChecking(ctx, opts.json, "checking this machine…", (c) => runChecks(c, deps.helper));
+	const checks = await whileChecking(ctx, opts.json, "checking this machine…", (c) =>
+		runChecks(c, deps.helper, deps.kvm)
+	);
 	const ok = checks.every((c) => c.status !== "fail");
 	emitDoctor(ctx, {
 		json: opts.json,

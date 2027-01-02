@@ -8,6 +8,7 @@ import { MIGRATIONS } from "@delacour/warden-core/store";
 import { Chalk } from "chalk";
 import { mergeClaudeSettings } from "../hooks/claude-settings";
 import { mergeCodexHooks } from "../hooks/codex-hooks";
+import type { KvmState } from "../hosts/kvm";
 import { fakeHelperDist } from "../npm/helper.testing";
 import { packHelper } from "../npm/helper-asset";
 import { RULE_MD, SKILL_FILES, SKILL_PATHS } from "../skill";
@@ -367,6 +368,46 @@ describe("installProbe", () => {
 		expect(installProbe({ channel: "dev", version: "0.3.0", sourceDir: "/repo" }, "/bin/bun").detail).toBe(
 			"running from source /repo — `warden update` builds ~/.local/bin/warden"
 		);
+	});
+});
+
+describe("warden doctor on Linux", () => {
+	const linux: HelperDeps = {
+		platform: "linux",
+		arch: "x64",
+		execPath: "/nowhere/warden",
+		importDir: "/",
+		version: "0.3.0",
+		exists: () => false,
+		realpath: (path) => path,
+		readFile: () => undefined,
+	};
+	const run = async (helper: HelperDeps, kvm: KvmState) => {
+		const c = setup(["--json"]);
+		const command = createDoctorCommand({ helper, kvm: () => kvm, fetch: async () => new Response(null) });
+		return { code: await command.run(c), rows: byName(c) };
+	};
+
+	test("an unusable KVM is a warning naming the fix: this machine may only drive hosts", async () => {
+		const { code, rows } = await run(linux, "denied");
+		expect(code).toBe(0);
+		expect(rows.kvm).toMatchObject({ level: "optional", status: "warn" });
+		expect(rows.kvm?.detail).toContain("kvm group");
+	});
+
+	test("no stream publisher is information: both live video rows ok, exit 0", async () => {
+		const { code, rows } = await run(linux, "ok");
+		expect(code).toBe(0);
+		expect(rows["stream-publisher"]).toMatchObject({ level: "optional", status: "ok" });
+		expect(rows["stream-publisher"]?.detail).toBe(
+			"live video is not available on a Linux host yet; screenshots in use"
+		);
+		expect(rows["stream-capture"]).toMatchObject({ level: "optional", status: "ok" });
+	});
+
+	test("a usable KVM is ok, and macOS has no kvm row", async () => {
+		expect((await run(linux, "ok")).rows.kvm?.status).toBe("ok");
+		expect((await run({ ...linux, platform: "darwin" }, "missing")).rows.kvm).toBeUndefined();
 	});
 });
 

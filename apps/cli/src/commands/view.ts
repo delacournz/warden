@@ -263,7 +263,7 @@ async function releaseClosed(
 
 /**
  * A leased device in the desktop viewer. Local and host leases stream live over WebRTC (`viewer/view-live.ts`); no
- * viewer for this OS, or no direct path within 5 s, falls back to the screenshot page in a browser tab
+ * viewer for this OS, no direct path or no video within 5 s, or a stream that refuses or dies, falls back to the screenshot page in a browser tab
  * (`hosts/view-run.ts`), as does `--browser`. Holds until the window closes, Ctrl-C, or the lease ends (exit 11).
  * Closing the window asks, as it does for a hosted device: Keep running leaves the device and its lease, Shut down stops
  * the device and releases the lease. The flags decide only when nobody was asked (Ctrl-C, the screenshot page, a viewer
@@ -318,8 +318,9 @@ async function view(ctx: CommandContext, deps: ViewDeps, arg: string | undefined
 			return live.code;
 		}
 		if (stop.signal.aborted) return 0;
-		const tried = triedFor(ice.data, triedPaths);
-		warn(ctx, `${live.reason} (tried: ${tried}); showing screenshots instead`);
+		// UNSUPPORTED: nothing streamed there, so no path was ever tried
+		const tried = live.code === "UNSUPPORTED" ? "" : ` (tried: ${triedFor(ice.data, triedPaths)})`;
+		warn(ctx, `${live.reason}${tried}; showing screenshots instead`);
 		return await page(
 			ctx,
 			lease,
