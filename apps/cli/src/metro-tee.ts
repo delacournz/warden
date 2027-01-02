@@ -21,17 +21,22 @@ function pump(stream: ReadableStream<Uint8Array>, sinks: readonly ((chunk: Uint8
 /** As much of `process.stdout` / `process.stderr` as {@link safeWriter} uses. */
 type Output = { write(chunk: Uint8Array): unknown; on(event: "error", listener: (error: Error) => void): unknown };
 
+/** One writer per stream: each adds a listener, and Metro can be restarted any number of times. */
+const writers = new WeakMap<Output, (chunk: Uint8Array) => void>();
+
 /**
  * Writes to `out` until its reader is gone (`warden dev --json | head -1`), then drops the rest: a closed pipe must
  * end neither the session nor the reading of Metro's own pipes, which would fill up and stop it.
  */
 export function safeWriter(out: Output): (chunk: Uint8Array) => void {
+	const known = writers.get(out);
+	if (known !== undefined) return known;
 	let gone = false;
 	const stop = () => {
 		gone = true;
 	};
 	out.on("error", stop);
-	return (chunk) => {
+	const write = (chunk: Uint8Array) => {
 		if (gone) return;
 		try {
 			out.write(chunk);
@@ -39,6 +44,8 @@ export function safeWriter(out: Output): (chunk: Uint8Array) => void {
 			stop();
 		}
 	};
+	writers.set(out, write);
+	return write;
 }
 
 /**

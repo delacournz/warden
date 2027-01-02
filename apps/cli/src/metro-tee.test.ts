@@ -83,6 +83,18 @@ describe("safeWriter", () => {
 		expect(writes).toBe(1);
 	});
 
+	test("a stream is listened to once, however often Metro is restarted", () => {
+		let listeners = 0;
+		const out = {
+			on: () => {
+				listeners += 1;
+			},
+			write: () => undefined,
+		};
+		expect(safeWriter(out)).toBe(safeWriter(out));
+		expect(listeners).toBe(1);
+	});
+
 	test("an error event does the same", () => {
 		let fail: (error: Error) => void = () => undefined;
 		let writes = 0;
