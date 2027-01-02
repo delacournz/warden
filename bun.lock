@@ -255,6 +255,19 @@
         "typescript": "^5.9.3",
       },
     },
+    "plugins/orca": {
+      "name": "@delacour/warden-orca-plugin",
+      "version": "0.1.0",
+      "dependencies": {
+        "@delacour/warden-types": "workspace:*",
+        "zod": "^4.4.3",
+      },
+      "devDependencies": {
+        "@delacour/warden-tsconfig": "workspace:*",
+        "happy-dom": "^21.0.4",
+        "typescript": "^5.9.3",
+      },
+    },
     "scripts/ax-witness": {
       "name": "@delacour/warden-ax-witness",
       "version": "0.1.0",
@@ -580,6 +593,8 @@
     "@delacour/warden-example": ["@delacour/warden-example@workspace:apps/example"],
 
     "@delacour/warden-host-matrix": ["@delacour/warden-host-matrix@workspace:scripts/host-matrix"],
+
+    "@delacour/warden-orca-plugin": ["@delacour/warden-orca-plugin@workspace:plugins/orca"],
 
     "@delacour/warden-perf": ["@delacour/warden-perf@workspace:packages/perf"],
 
