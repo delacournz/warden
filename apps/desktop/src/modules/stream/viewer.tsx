@@ -11,6 +11,8 @@ import { Titlebar } from "../toolbar/titlebar.tsx";
 import { useRecorder } from "../toolbar/use-recorder.ts";
 import { useToolsBridge } from "../tools/use-tools-bridge.ts";
 import { DemoOrbHint } from "./demo-orb-hint.tsx";
+import { DecoderPrompt } from "./native/decoder-prompt.tsx";
+import { useDecoder } from "./native/use-decoder.ts";
 import { useNativePlace } from "./native/use-native-place.ts";
 import { PICTURE_CONTAINER_STYLE, pictureStyle, SCREEN_AREA_STYLE, screenBoxStyle } from "./picture-style.ts";
 import type { UseSessionUi } from "./session-ui.ts";
@@ -76,7 +78,7 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 	const [notice, setNotice] = useState<string | null>(null);
 	const showNotice = useCallback((text: string) => setNotice(text), []);
 	const session = useSession({ info, showNotice });
-	const { demo, native, videoRef, canvasRef, status, size, error } = session.stream;
+	const { demo, native, videoRef, canvasRef, status, size, error, noDecoder } = session.stream;
 	const { device, live, deviceScreen } = session;
 	const [driving, setDriving] = useState(info.scope === "drive");
 	const [pinned, setPinned] = useState(false);
@@ -84,6 +86,7 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 	const fitted = useRef<number | null>(null);
 	const [orientation, setOrientation] = useState<Orientation>("portrait");
 	const [deviceSize, setDeviceSize] = useState<Size | undefined>(undefined);
+	const decoder = useDecoder(native, noDecoder);
 	const canDrive = info.scope === "drive" && driving && status === "streaming";
 
 	const actions = useMemo(() => createDeviceActions({ device, onError: showNotice, live }), [device, showNotice, live]);
@@ -186,7 +189,7 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 			<div className="min-h-0 flex-1" style={{ padding: screenPadding() }}>
 				<div className="flex h-full w-full items-center justify-center" style={SCREEN_AREA_STYLE}>
 					<InteractionLayer
-						enabled={canDrive && !session.closing}
+						enabled={canDrive && !session.closing && decoder.state.t === "ready"}
 						deviceSize={deviceSize}
 						orientation={orientation}
 						actions={actions}
@@ -216,6 +219,9 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 						)}
 						{demo && size && <DemoOrbHint size={size} />}
 						<StreamState status={status} unreachable={unreachable} />
+						{decoder.state.t === "missing" && (
+							<DecoderPrompt state={decoder.state} onInstall={decoder.install} onCheck={decoder.check} />
+						)}
 						{session.overlays}
 						{notice && (
 							<p

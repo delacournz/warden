@@ -46,8 +46,11 @@ libc = "0.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 # The publisher's ICE setup and, in tests, the publisher.
 warden-stream = { path = "../../../crates/warden-stream" }
-# Builds Cisco's OpenH264 from source; on x86 it needs `nasm`, without which it silently decodes several times slower.
-openh264 = "=0.9.10"
+# The system's H.264 decoder (src/native_view/codec.rs). The versions that share Tauri's glib; no feature newer than
+# the release build's Ubuntu 22.04 has (1.20).
+gst = { package = "gstreamer", version = "0.21", features = ["v1_20"] }
+gst-app = { package = "gstreamer-app", version = "0.21", features = ["v1_20"] }
+gst-video = { package = "gstreamer-video", version = "0.21", features = ["v1_20"] }
 yuv = "0.8"
 # The version Tauri links.
 gtk = "0.18"

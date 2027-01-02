@@ -197,13 +197,13 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.triple }}
 
-      # Tauri's build dependencies, and nasm: without it OpenH264 builds without its assembly, too slow for live
-      # video, and says nothing. An older Ubuntu than the other jobs: the binary runs on its glibc and newer.
-      - name: Install WebKitGTK and nasm (Linux)
+      # Tauri's build dependencies, and GStreamer's headers for the video: the app calls the decoder of the system it
+      # runs on and ships none. An older Ubuntu than the other jobs: the binary runs on its glibc and newer.
+      - name: Install WebKitGTK and GStreamer (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev nasm
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 
       # apps/desktop depends on `@delacournz/apogee` (GitHub Packages): NPM_READ_TOKEN when set, else the job
       # token (`packages: read`; the package grants this repo Actions read access).

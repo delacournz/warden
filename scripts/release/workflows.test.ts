@@ -326,8 +326,14 @@ describe("alpha.yml viewer", () => {
 		expect(runs(publish)).toContain("for target in darwin-arm64 darwin-x64 win32-x64 linux-x64");
 	});
 
-	test("the Linux viewer is built with nasm: without it its video decoder is silently slow", async () => {
-		for (const file of ["alpha.yml", "release.yml"]) expect(runs((await jobsOf(file)).viewer)).toContain(" nasm");
+	test("the Linux viewer calls the system's H.264 decoder: none is built in or installed for its build", async () => {
+		for (const file of ["alpha.yml", "release.yml"]) {
+			const run = runs((await jobsOf(file)).viewer);
+			expect(run).toContain(" libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev");
+			expect(run).not.toContain("gstreamer1.0-libav");
+		}
+		const manifest = await Bun.file(join(WORKFLOWS, "../../apps/desktop/src-tauri/Cargo.toml")).text();
+		expect(manifest).not.toContain("openh264");
 	});
 });
 

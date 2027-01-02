@@ -221,6 +221,7 @@ New session asks where to run the device:
 
 - On Windows, run `warden desktop` in a WSL2 shell. It opens the Windows app, which runs this warden through `wsl.exe`.
 - On Linux the app needs WebKitGTK 4.1 (Debian / Ubuntu `libwebkit2gtk-4.1-0`, Fedora `webkit2gtk4.1`). Device windows play live video as on a Mac, without screen recording. There is no build for Linux on arm64 yet.
+- On Linux the video is decoded by your system's H.264 decoder, through GStreamer; the app includes none. When there is none, the device window offers **Install** (your system asks for your password) and shows the command: `gstreamer1.0-libav` on Debian / Ubuntu, `gstreamer1-plugin-openh264` on Fedora, `gst-libav` on Arch, `gstreamer-plugins-bad` on openSUSE. After installing one in a terminal, press **Check again**.
 - Live video is sent by the Mac a device is on. For an Android emulator on your own Linux or Windows PC, View opens the screenshot page in your browser (`warden view --browser`) instead.
 - `--install` (macOS only): copies `Warden.app` into `~/Applications`, so Spotlight, Launchpad and the Dock can open it. `warden view` then uses that copy while it is from the same warden version, and `warden desktop` refreshes it after an update.
 - `--json`: `{ "schemaVersion": 1, "app": "<path>", "installed": boolean }` ([`warden.desktop`](/schemas/warden.desktop/1.json)).

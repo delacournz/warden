@@ -21,7 +21,7 @@ export function useDeviceStream(enabled: boolean, start: StartSession) {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const live = useVideoSession(videoRef, NATIVE, enabled && DEMO === null, start);
 	const demo = useDemoStream(canvasRef, enabled && DEMO !== null, DEMO_SIZE);
-	const stream = DEMO !== null ? demo : live;
+	const stream = DEMO !== null ? { ...demo, noDecoder: 0 } : live;
 	return { demo: DEMO !== null, native: NATIVE, videoRef, canvasRef, ...stream };
 }
 

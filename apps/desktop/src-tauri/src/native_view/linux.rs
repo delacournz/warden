@@ -1,8 +1,9 @@
 //! Each window's `Screen`, the commands the page calls, and the wiring into the app.
 
+use super::install::{self, DecoderState};
 use super::picture::Place;
-use super::screen::{Picture, Screen};
-use super::{peer, surface};
+use super::screen::{PageEvent, Screen};
+use super::{codec, peer, surface};
 use crate::commands::{ApiError, CmdResult};
 use crate::provider::local_publish::Outlet;
 use std::collections::HashMap;
@@ -15,6 +16,8 @@ crate::commands::command_set!(
     linux_commands::native_view_watch,
     linux_commands::native_view_place,
     linux_commands::native_view_decoded,
+    linux_commands::native_view_decoder,
+    linux_commands::native_view_install_decoder,
     peer_commands::native_peer_open,
     peer_commands::native_peer_answer,
     peer_commands::native_peer_candidate,
@@ -96,14 +99,15 @@ pub fn forget(window: &tauri::Window) {
     }
 }
 
-/// Tell this page the picture's size when a stream's first frame is there, and whenever it changes.
+/// Tell this page the picture's size when a stream's first frame is there and whenever it changes, and when nothing on
+/// this system can decode it.
 #[tauri::command]
 pub fn native_view_watch(
-    on_picture: Channel<Picture>,
+    on_event: Channel<PageEvent>,
     window: tauri::WebviewWindow,
     screens: State<'_, Arc<Screens>>,
 ) -> CmdResult<()> {
-    screens.get(window.label())?.watch(on_picture);
+    screens.get(window.label())?.watch(on_event);
     Ok(())
 }
 
@@ -128,4 +132,42 @@ pub fn native_view_decoded(
     screens: State<'_, Arc<Screens>>,
 ) -> CmdResult<u64> {
     Ok(screens.get(window.label())?.decoded())
+}
+
+/// Whether the system can decode the video. `retry`: a window that gave up tries again if there is a decoder now; should
+/// that one not work either, the page hears `no-decoder` again.
+#[tauri::command]
+pub async fn native_view_decoder(
+    retry: bool,
+    window: tauri::WebviewWindow,
+    screens: State<'_, Arc<Screens>>,
+) -> CmdResult<DecoderState> {
+    let screen = screens.get(window.label())?;
+    // the first look reads every plugin on the system
+    blocking(move || {
+        let ready = codec::available() && (retry || !screen.is_stuck());
+        if ready && retry {
+            screen.retry();
+        }
+        Ok(DecoderState::now(ready))
+    })
+    .await
+}
+
+/// Install a decoder with the system's package manager, behind its password prompt: the page's Install button.
+#[tauri::command]
+pub async fn native_view_install_decoder(
+    window: tauri::WebviewWindow,
+    screens: State<'_, Arc<Screens>>,
+) -> CmdResult<()> {
+    screens.get(window.label())?;
+    blocking(|| install::run().map_err(|e| ApiError::new("INSTALL", e))).await
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> CmdResult<T> + Send + 'static,
+) -> CmdResult<T> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| ApiError::new("FAILED", e.to_string()))?
 }

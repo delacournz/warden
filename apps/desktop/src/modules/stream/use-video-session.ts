@@ -21,12 +21,17 @@ function videoTarget(video: HTMLVideoElement, onSize: (size: VideoSize) => void)
 	};
 }
 
-function nativeTarget(onSize: (size: VideoSize) => void, onError: (error: StreamError) => void): Opened {
+function nativeTarget(
+	onSize: (size: VideoSize) => void,
+	onError: (error: StreamError) => void,
+	onNoDecoder: () => void
+): Opened {
 	const listeners = new Set<() => void>();
 	let closed = false;
-	watchPicture((size) => {
+	watchPicture((event) => {
 		if (closed) return;
-		onSize(size);
+		if (event.t === "no-decoder") return onNoDecoder();
+		onSize({ width: event.width, height: event.height });
 		for (const showing of listeners) showing();
 	}).catch((e: unknown) => {
 		if (!closed) onError({ code: "NATIVE_VIEW", message: e instanceof Error ? e.message : String(e) });
@@ -47,7 +52,8 @@ function nativeTarget(onSize: (size: VideoSize) => void, onError: (error: Stream
 
 /**
  * Run a stream session (the kind's `start`) while `enabled`, into `videoRef` or, when `native`, the picture the app
- * draws under the page, and report status, picture size and the last error. Turning `enabled` off closes the stream.
+ * draws under the page, and report status, picture size and the last error. `noDecoder` counts the times the app found no
+ * working decoder (Linux). Turning `enabled` off closes the stream.
  */
 export function useVideoSession(
 	videoRef: RefObject<HTMLVideoElement | null>,
@@ -58,15 +64,20 @@ export function useVideoSession(
 	status: StreamStatus;
 	size: VideoSize | null;
 	error: StreamError | null;
+	noDecoder: number;
 } {
 	const [status, setStatus] = useState<StreamStatus>("connecting");
 	const [size, setSize] = useState<VideoSize | null>(null);
 	const [error, setError] = useState<StreamError | null>(null);
+	const [noDecoder, setNoDecoder] = useState(0);
 
 	useEffect(() => {
 		const video = videoRef.current;
 		if (!enabled || !(native || video)) return;
-		const { target, close } = native || !video ? nativeTarget(setSize, setError) : videoTarget(video, setSize);
+		const { target, close } =
+			native || !video
+				? nativeTarget(setSize, setError, () => setNoDecoder((n) => n + 1))
+				: videoTarget(video, setSize);
 		const stop = start(target, { onStatus: setStatus, onError: setError });
 		return () => {
 			close();
@@ -74,5 +85,5 @@ export function useVideoSession(
 		};
 	}, [videoRef, native, enabled, start]);
 
-	return { status, size, error };
+	return { status, size, error, noDecoder };
 }

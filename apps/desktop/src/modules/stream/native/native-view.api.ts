@@ -7,12 +7,20 @@ import type { VideoSize } from "../stream-session.ts";
 /** The screen box in CSS pixels; `turned` as in `pictureStyle`'s landscape. */
 export type Place = { x: number; y: number; width: number; height: number; turned: boolean };
 
-/** `onPicture` gets the picture's size when a stream's first frame is up, and when the size changes. */
-export function watchPicture(onPicture: (size: VideoSize) => void): Promise<void> {
-	const channel = new Channel<VideoSize>();
-	channel.onmessage = onPicture;
-	return call<void>("native_view_watch", { onPicture: channel });
+/** `picture`: a stream's first frame is up, or its size changed. `no-decoder`: nothing on this system can decode it. */
+export type PictureEvent = ({ t: "picture" } & VideoSize) | { t: "no-decoder" };
+
+export function watchPicture(onEvent: (event: PictureEvent) => void): Promise<void> {
+	const channel = new Channel<PictureEvent>();
+	channel.onmessage = onEvent;
+	return call<void>("native_view_watch", { onEvent: channel });
 }
+
+/** `command`: what installs a decoder on this distribution, when known. `automatic`: the app can run it itself. */
+export type DecoderState = { ready: boolean; command: string | null; automatic: boolean };
+
+export const decoderState = (retry: boolean) => call<DecoderState>("native_view_decoder", { retry });
+export const installDecoder = () => call<void>("native_view_install_decoder");
 
 export const placePicture = (place: Place | null) => call<void>("native_view_place", { place });
 export const decodedFrames = () => call<number>("native_view_decoded");

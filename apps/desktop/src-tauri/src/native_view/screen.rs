@@ -1,10 +1,8 @@
 //! One window's picture: access units in, decoded frames out to the surface, a word to the page when the first
 //! frame of a stream (or one of another size) is there.
 
+use super::codec::Codec;
 use super::picture::{Place, Queue};
-use openh264::decoder::{DecodedYUV, Decoder, DecoderConfig};
-use openh264::formats::YUVSource;
-use openh264::OpenH264API;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -12,12 +10,13 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use warden_rtc::h264::AccessUnit;
-use yuv::{yuv420_to_bgra, YuvPlanarImage, YuvRange, YuvStandardMatrix};
 
 /// Units waiting for the decoder (a second's worth) past which it has fallen behind for good: start again from a
 /// keyframe rather than trail the device.
 const MAX_BACKLOG: usize = 60;
 const KEY_EVERY: Duration = Duration::from_millis(500);
+/// Units between two log lines about the decoder.
+const REPORT_EVERY: u64 = 600;
 
 /// BGRA, rows packed.
 pub struct Frame {
@@ -31,6 +30,15 @@ pub struct Frame {
 pub struct Picture {
     width: usize,
     height: usize,
+}
+
+/// What the page is told about the picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "t", rename_all = "kebab-case")]
+pub enum PageEvent {
+    Picture(Picture),
+    /// nothing on this system decodes the video
+    NoDecoder,
 }
 
 enum Job {
@@ -49,10 +57,12 @@ pub struct Screen {
     /// nothing can be decoded until the next keyframe
     needs_key: AtomicBool,
     asked_key: Mutex<Option<Instant>>,
+    /// this system has no decoder: units are dropped and no keyframe asked for, until `retry`
+    stuck: AtomicBool,
     queue: Mutex<Queue<Frame>>,
     current: Mutex<Option<Arc<Frame>>>,
     place: Mutex<Option<Place>>,
-    page: Mutex<Option<Channel<Picture>>>,
+    page: Mutex<Option<Channel<PageEvent>>>,
     told: Mutex<Option<Picture>>,
     decoded: AtomicU64,
     /// the surface is redrawing on the monitor's clock; it stops when no frames come
@@ -61,7 +71,10 @@ pub struct Screen {
 
 impl Screen {
     /// `wake` starts the surface's redraws; called from the decoder thread when a frame is ready and it is idle.
-    pub fn start(label: &str, wake: impl Fn(&str) + Send + 'static) -> std::io::Result<Arc<Self>> {
+    pub fn start(
+        label: &str,
+        wake: impl Fn(&str) + Send + Sync + 'static,
+    ) -> std::io::Result<Arc<Self>> {
         let (jobs, rx) = channel();
         let screen = Arc::new(Self {
             label: label.to_owned(),
@@ -69,6 +82,7 @@ impl Screen {
             backlog: AtomicUsize::new(0),
             needs_key: AtomicBool::new(true),
             asked_key: Mutex::default(),
+            stuck: AtomicBool::new(false),
             queue: Mutex::default(),
             current: Mutex::default(),
             place: Mutex::default(),
@@ -81,12 +95,15 @@ impl Screen {
         let weak = Arc::downgrade(&screen);
         std::thread::Builder::new()
             .name("warden-decode".into())
-            .spawn(move || decode(&rx, &weak, wake))?;
+            .spawn(move || decode(&rx, &weak, &(Arc::new(wake) as Wake)))?;
         Ok(screen)
     }
 
     /// Take the next access unit. True when a keyframe should be asked for (at most every `KEY_EVERY`).
     pub fn push(&self, unit: AccessUnit) -> bool {
+        if self.is_stuck() {
+            return false;
+        }
         if unit.key {
             self.needs_key.store(false, Ordering::Release);
         } else if self.backlog.load(Ordering::Acquire) >= MAX_BACKLOG {
@@ -105,6 +122,25 @@ impl Screen {
         false
     }
 
+    pub fn is_stuck(&self) -> bool {
+        self.stuck.load(Ordering::Acquire)
+    }
+
+    fn give_up(&self) {
+        self.stuck.store(true, Ordering::Release);
+        if let Some(page) = lock(&self.page).as_ref() {
+            let _ = page.send(PageEvent::NoDecoder);
+        }
+    }
+
+    /// A decoder was installed: start from the next keyframe.
+    pub fn retry(&self) {
+        if self.stuck.swap(false, Ordering::AcqRel) {
+            self.needs_key.store(true, Ordering::Release);
+            *lock(&self.asked_key) = None;
+        }
+    }
+
     /// Another stream starts: forget this one's picture and wait for a keyframe.
     pub fn reset(&self) {
         self.needs_key.store(true, Ordering::Release);
@@ -113,8 +149,11 @@ impl Screen {
     }
 
     /// The page to tell about the picture, replacing any earlier one (a reload).
-    pub fn watch(&self, page: Channel<Picture>) {
+    pub fn watch(&self, page: Channel<PageEvent>) {
         *lock(&self.told) = None;
+        if self.is_stuck() {
+            let _ = page.send(PageEvent::NoDecoder);
+        }
         *lock(&self.page) = Some(page);
     }
 
@@ -158,89 +197,90 @@ impl Screen {
             return;
         }
         if let Some(page) = lock(&self.page).as_ref() {
-            if page.send(picture).is_ok() {
+            if page.send(PageEvent::Picture(picture)).is_ok() {
                 *told = Some(picture);
             }
         }
     }
 }
 
-fn decoder() -> Option<Decoder> {
-    Decoder::with_api_config(OpenH264API::from_source(), DecoderConfig::new())
-        .map_err(|e| log::error!("native view: no decoder: {e}"))
-        .ok()
-}
+type Wake = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// warden's encoders write BT.709, limited range, and do not say so in the stream.
-fn to_bgra(f: &DecodedYUV<'_>) -> Option<Frame> {
-    let (width, height) = f.dimensions();
-    let (y, u, v) = f.strides();
-    let image = YuvPlanarImage {
-        y_plane: f.y(),
-        y_stride: y as u32,
-        u_plane: f.u(),
-        u_stride: u as u32,
-        v_plane: f.v(),
-        v_stride: v as u32,
-        width: width as u32,
-        height: height as u32,
-    };
-    let mut data = vec![0; width * height * 4];
-    yuv420_to_bgra(
-        &image,
-        &mut data,
-        (width * 4) as u32,
-        YuvRange::Limited,
-        YuvStandardMatrix::Bt709,
+/// A decoder that shows its frames on `screen`; `None` when the system has none that is not `broken`.
+fn open(screen: &Weak<Screen>, wake: &Wake, broken: &[String]) -> Option<Codec> {
+    let (counted, shown, wake) = (screen.clone(), screen.clone(), wake.clone());
+    Codec::open(
+        broken,
+        move || {
+            if let Some(screen) = counted.upgrade() {
+                screen.decoded.fetch_add(1, Ordering::Relaxed);
+            }
+        },
+        move |frame| {
+            let Some(screen) = shown.upgrade() else {
+                return;
+            };
+            screen.show(frame);
+            if !screen.ticking.swap(true, Ordering::AcqRel) {
+                wake(&screen.label);
+            }
+        },
     )
-    .map_err(|e| log::warn!("native view: {e}"))
-    .ok()?;
-    Some(Frame {
-        width,
-        height,
-        data,
-    })
 }
 
-fn decode(jobs: &Receiver<Job>, screen: &Weak<Screen>, wake: impl Fn(&str)) {
-    let mut codec = decoder();
+fn decode(jobs: &Receiver<Job>, weak: &Weak<Screen>, wake: &Wake) {
+    let mut codec: Option<Codec> = None;
+    let mut broken: Vec<String> = Vec::new();
+    let mut units = 0;
     for job in jobs {
-        let Some(screen) = screen.upgrade() else {
+        let Some(screen) = weak.upgrade() else {
             return;
         };
         let unit = match job {
             Job::Reset => {
-                codec = decoder();
+                codec = None;
                 lock(&screen.queue).clear();
                 *lock(&screen.told) = None;
                 continue;
             }
             Job::Unit(unit) => unit,
         };
-        let behind = screen.backlog.fetch_sub(1, Ordering::AcqRel) > 1;
-        let Some(codec) = codec.as_mut() else {
+        screen.backlog.fetch_sub(1, Ordering::AcqRel);
+        if codec.is_none() {
+            if !unit.key {
+                continue;
+            }
+            codec = open(weak, wake, &broken);
+            if codec.is_none() {
+                log::warn!("native view: this system has no working H.264 decoder");
+                broken.clear();
+                screen.give_up();
+                continue;
+            }
+        }
+        let Some(running) = codec.as_mut() else {
             continue;
         };
-        match codec.decode(&unit.data) {
-            Ok(Some(yuv)) => {
-                screen.decoded.fetch_add(1, Ordering::Relaxed);
-                // every unit must be decoded, but one with more behind it would only be skipped on screen
-                if behind && screen.has_waiting() {
-                    continue;
-                }
-                let Some(frame) = to_bgra(&yuv) else {
-                    continue;
-                };
-                screen.show(frame);
-                if !screen.ticking.swap(true, Ordering::AcqRel) {
-                    wake(&screen.label);
-                }
+        if !running.push(unit) {
+            if running.is_useless() {
+                log::warn!(
+                    "native view: {} shows nothing, trying another",
+                    running.name()
+                );
+                broken.push(running.name().to_owned());
             }
-            Ok(None) => {}
-            Err(e) => {
-                log::warn!("native view: decode: {e}");
-                screen.needs_key.store(true, Ordering::Release);
-            }
+            codec = None;
+            screen.needs_key.store(true, Ordering::Release);
+            continue;
+        }
+        units += 1;
+        if units % REPORT_EVERY == 0 {
+            log::info!(
+                "native view: {} takes up to {} ms a frame, {} waiting",
+                running.name(),
+                running.slowest().as_millis(),
+                screen.backlog.load(Ordering::Acquire)
+            );
         }
     }
 }
@@ -318,15 +358,49 @@ mod tests {
         assert!(screen.push(units.next().unwrap()));
     }
 
+    /// A decoder that holds frames back (to reorder them, or to decode several at once) would show every touch late,
+    /// at a full frame rate.
     #[test]
-    fn a_damaged_unit_asks_for_a_keyframe() {
+    fn every_frame_comes_out_without_the_next_one_going_in() {
         let screen = Screen::start("dev-1", |_| {}).unwrap();
-        screen.push(AccessUnit {
-            timestamp: 0,
-            key: true,
-            data: vec![0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff, 0xff],
+        for (i, unit) in units().into_iter().take(20).enumerate() {
+            screen.push(unit);
+            wait("its own frame", || screen.decoded() == i as u64 + 1);
+        }
+    }
+
+    #[test]
+    fn a_decoder_that_shows_nothing_is_replaced_from_the_next_keyframe() {
+        let screen = Screen::start("dev-1", |_| {}).unwrap();
+        for i in 0..40 {
+            screen.push(AccessUnit {
+                timestamp: i,
+                key: true,
+                data: vec![0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff, 0xff],
+            });
+        }
+        wait("giving up", || {
+            screen.needs_key.load(Ordering::Acquire) || screen.stuck.load(Ordering::Acquire)
         });
-        wait("the error", || screen.needs_key.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn without_a_decoder_nothing_is_asked_for_until_one_is_installed() {
+        let screen = Screen::start("dev-1", |_| {}).unwrap();
+        let (tx, rx) = channel();
+        screen.watch(Channel::new(move |body| {
+            let _ = tx.send(format!("{body:?}"));
+            Ok(())
+        }));
+        screen.give_up();
+        assert!(rx.try_recv().unwrap().contains("no-decoder"));
+        let mut units = units().into_iter();
+        let key = units.next().unwrap();
+        assert!(!screen.push(units.next().unwrap()));
+        screen.retry();
+        assert!(screen.push(units.next().unwrap()));
+        assert!(!screen.push(key));
+        wait("the keyframe", || screen.decoded() == 1);
     }
 
     #[test]

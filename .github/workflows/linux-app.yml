@@ -38,10 +38,14 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri -> target
 
-      - name: Install WebKitGTK and nasm
+      - name: Install WebKitGTK and GStreamer
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev nasm
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+
+      # users install this themselves (the app asks them to); the tests decode a recorded stream
+      - name: Install an H.264 decoder for the tests
+        run: sudo apt-get install -y gstreamer1.0-libav
 
       - name: Empty page for Tauri to embed
         run: mkdir -p apps/desktop/dist && echo '<!doctype html>' > apps/desktop/dist/index.html
