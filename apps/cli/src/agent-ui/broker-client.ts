@@ -221,14 +221,15 @@ export function queryNetwork(
 	});
 }
 
-/** One recorded `fetch` call by id, searching the broker's whole ring; undefined when it is not there. */
+/** One recorded `fetch` call by id (credentials masked unless `showSecrets`), searching the broker's whole ring; undefined when it is not there. */
 export function networkEntryById(
 	target: BrokerTarget,
-	id: number,
+	query: { id: number } & Pick<NetworkQuery, "showSecrets">,
 	deps: BrokerClientDeps = {}
 ): Promise<Result<EntriesResult["entries"][number] | undefined, UiError>> {
+	const { id, ...rest } = query;
 	return viaBroker(target, deps, async (handle) => {
-		const reply = await handle.call("network.query", { limit: NETWORK_RING });
+		const reply = await handle.call("network.query", { limit: NETWORK_RING, ...rest });
 		return reply.success ? ok(reply.data.entries.find((entry) => entry.id === id)) : reply;
 	});
 }

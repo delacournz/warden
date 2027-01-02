@@ -1,6 +1,6 @@
 import type { Command as Commander } from "@commander-js/extra-typings";
 import type { CommandContext } from "../context";
-import { DEFAULT_TAIL, withSince } from "./devtools-register";
+import { DEFAULT_TAIL, withShowSecrets, withSince } from "./devtools-register";
 import type { UiDeps } from "./driver";
 import { withUiOptions } from "./ui-options";
 
@@ -11,7 +11,7 @@ const withLogOptions = <
 >(
 	cmd: Commander<Args, Opts, Globals>
 ) =>
-	cmd
+	withShowSecrets(cmd)
 		.option("--include <parts>", "headers,body")
 		.option("--id <id>", "one entry in full")
 		.option("--grep <text>", "only URLs containing text (case-insensitive)")

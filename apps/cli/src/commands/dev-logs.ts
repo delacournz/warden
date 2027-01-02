@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import type { Command as Commander } from "@commander-js/extra-typings";
 import { parseDuration } from "@delacour/warden-core/duration";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
@@ -26,6 +25,7 @@ export type DevLogsOpts = {
 	grep?: string;
 	kind?: string;
 	follow?: boolean;
+	showSecrets?: boolean;
 	json?: boolean;
 };
 
@@ -125,6 +125,7 @@ function parseLogsOpts(opts: DevLogsOpts, now: number): Result<ParsedLogsOpts, M
 			...(sinceMs === undefined ? {} : { sinceMs }),
 			...(opts.grep === undefined ? {} : { grep: opts.grep }),
 			...(kinds === undefined ? {} : { kinds }),
+			...(opts.showSecrets === true ? { showSecrets: true } : {}),
 		},
 		...(tail === undefined ? {} : { tail }),
 	});
@@ -186,30 +187,4 @@ export async function devLogs(
 	if (!initial.success) return fail(ctx, json, initial.error);
 	for (const entry of initial.data) ctx.out(render(ctx, json, entry));
 	return opts.follow === true ? follow(ctx, json, logDir, parsed.data.filters, deps) : 0;
-}
-
-/** Wires `logs` onto `warden dev`; `deps` is the test seam. */
-export function registerDevLogs(
-	cmd: Commander,
-	ctx: CommandContext,
-	done: (code: number) => void,
-	deps: DevLogsDeps = defaultDeps
-): void {
-	cmd
-		.command("logs")
-		.description("Metro output of a running `warden dev` session, classified (bundle errors, HMR, warnings)")
-		.option(
-			"--udid <udid>",
-			"the session on this device, or with this lease id (a `dev --host` one whose id is also used here)"
-		)
-		.option(
-			"--since <when>",
-			"30s | 5m | ISO time: entries seen since (metro.log has no per-line times, so this only skips a log not written since, and filters followed entries)"
-		)
-		.option("--tail <n>", "only the last N matching entries")
-		.option("--grep <regexp>", "entries whose text matches (case-insensitive)")
-		.option("--kind <kinds>", "comma list of bundle_start,bundle_done,bundle_failed,hmr,error,warn,info")
-		.option("--follow", "keep printing new entries until interrupted")
-		.option("--json", "one JSON object per line")
-		.action(async (opts) => done(await devLogs(ctx, opts, deps)));
 }

@@ -11,6 +11,7 @@ import type {
 } from "@delacour/warden-e2e/devtools/devtools.types";
 import { type OpenDevtoolsFacetOptions, openDevtoolsFacet } from "@delacour/warden-e2e/devtools/facet";
 import { findMetro, type MetroProbe } from "@delacour/warden-e2e/devtools/metro";
+import { REDACTED, redactConsoleLine, redactNetworkEntry } from "@delacour/warden-e2e/devtools/redact";
 import { readRoute } from "@delacour/warden-e2e/devtools/route";
 import { formatTree } from "@delacour/warden-e2e/devtools/tree";
 import { ok, type Result } from "@delacour/warden-types/result";
@@ -51,6 +52,7 @@ const COLLECT_HINT = "run `warden ui logs start` first";
 export const CONSOLE_FILE = "console.jsonl";
 export const NETWORK_FILE = "network.jsonl";
 const COLLECTOR_LOG = "collector.log";
+const MASKED_AT_WRITE = "masked when written; restart with `ui logs start --show-secrets`";
 
 /** Everything impure about the devtools subcommands; tests replace it. */
 export type DevtoolsDeps = {
@@ -387,8 +389,23 @@ function consoleLine(line: ConsoleLine): string {
 	return `${clock(line.ts)} ${mark} ${sanitizeEntry(line.text)}`;
 }
 
-/** The filter flags `logs`, `exceptions` and `network` share. */
-type FilterOptionValues = { since?: string; level?: string; grep?: string; limit?: string; status?: string };
+/** The filter flags `logs`, `exceptions` and `network` share, and the opt-out of masking. */
+type FilterOptionValues = {
+	since?: string;
+	level?: string;
+	grep?: string;
+	limit?: string;
+	status?: string;
+	showSecrets?: true;
+};
+
+/** The broker query field of `--show-secrets`; absent otherwise, so the broker's default (masked) applies. */
+const secretsQuery = (opts: FilterOptionValues): { showSecrets?: true } =>
+	opts.showSecrets === true ? { showSecrets: true } : {};
+
+/** `--show-secrets` on rows a masking collector wrote: the values are gone from the file, so say how to record them. */
+const maskedWarnings = (opts: FilterOptionValues, rows: readonly unknown[]): string[] =>
+	opts.showSecrets === true && JSON.stringify(rows).includes(REDACTED) ? [MASKED_AT_WRITE] : [];
 
 type LogsOptionValues = DevtoolsOptionValues & FilterOptionValues & { bodies?: true };
 
@@ -459,10 +476,14 @@ async function startCollector(
 		state.collector &&
 		mayBeRecorded(d.collector, state.collector.pid, collectorMarks(ctx, device.udid, state.collector))
 	) {
+		const masking = opts.showSecrets === true && state.collector.showSecrets !== true;
 		return ok({
 			device: infoOf(device),
 			result: { action: "logs", state: "collecting", pid: state.collector.pid, already: true },
 			text: `already collecting (pid ${state.collector.pid})`,
+			...(masking
+				? { warnings: ["the running collector masks credentials: `ui logs stop`, then `ui logs start --show-secrets`"] }
+				: {}),
 		});
 	}
 	const metro = await metroFor(ctx, d, device, opts.metro);
@@ -479,9 +500,13 @@ async function startCollector(
 		...(state.app === undefined ? [] : ["--app-id", state.app]),
 		...(device.platform === "ios" && device.name ? ["--device-name", device.name] : []),
 		...(opts.bodies === true ? ["--include-bodies"] : []),
+		...(opts.showSecrets === true ? ["--show-secrets"] : []),
 	];
 	const { pid } = d.collector.spawnDetached({ cmd, logPath: join(out, COLLECTOR_LOG) });
-	updateState(ctx, device.udid, (current) => ({ ...current, collector: { pid, startedAt: ctx.now(), out } }));
+	updateState(ctx, device.udid, (current) => ({
+		...current,
+		collector: { pid, startedAt: ctx.now(), out, ...(opts.showSecrets === true ? { showSecrets: true as const } : {}) },
+	}));
 	return ok({
 		device: infoOf(device),
 		result: { action: "logs", state: "collecting", pid, metroUrl: metro.data, out },
@@ -520,9 +545,10 @@ function stopCollector(ctx: CommandContext, deps: UiDeps, device: UiDevice) {
 }
 
 /**
- * `warden ui logs [n] | start [--bodies] | stop | mark <label> | clear`. `start` runs a detached collector
+ * `warden ui logs [n] | start [--bodies] [--show-secrets] | stop | mark <label> | clear`. `start` runs a detached collector
  * (`warden ui-collect`) that appends the app's console and network to `$WARDEN_HOME/ui/<udid>/{console,network}.jsonl`;
  * the other forms read or edit those files, so they work after the collector has ended too.
+ * Credentials are masked in the files and again on read, unless `--show-secrets`.
  */
 export function uiLogs(ctx: CommandContext, deps: UiDeps, words: string[], opts: LogsOptionValues): Promise<number> {
 	return runUi(ctx, deps, "logs", opts, async (device, env) => {
@@ -581,37 +607,40 @@ async function logsTail(
 	if (!filter.success) return filter;
 	const { limit, ...query } = filter.data;
 	const via = await tryBroker(ctx, deps, device, opts, (target) =>
-		queryConsole(target, { ...query, limit }, devtoolsDeps(deps).broker)
+		queryConsole(target, { ...query, limit, ...secretsQuery(opts) }, devtoolsDeps(deps).broker)
 	);
 	if (via !== undefined) return via.success ? linesPayload(device, via.data) : via;
-	return linesFromFile(ctx, device, filter.data);
+	return linesFromFile(ctx, device, filter.data, opts);
 }
 
 type LinesData = { file: string; total: number; lines: ConsoleLine[] };
 
-const linesPayload = (device: UiDevice, data: LinesData): Result<UiPayload, UiError> =>
+const linesPayload = (device: UiDevice, data: LinesData, warnings: string[] = []): Result<UiPayload, UiError> =>
 	ok({
 		device: infoOf(device),
 		result: { file: data.file, total: data.total, lines: data.lines },
 		text: data.lines.map(consoleLine).join("\n"),
+		...(warnings.length === 0 ? {} : { warnings }),
 	});
 
-/** The collector's console file through `filter`. */
+/** The collector's console file, masked (an older warden wrote it as it came) and then through `filter`. */
 function linesFromFile(
 	ctx: CommandContext,
 	device: UiDevice,
 	filter: LineFilter,
+	opts: FilterOptionValues,
 	keep: (line: ConsoleLine) => boolean = () => true
 ): Result<UiPayload, UiError> {
 	const file = join(uiDir(ctx, device.udid), CONSOLE_FILE);
 	if (!existsSync(file)) {
 		return { success: false, error: uiError("usage", "no console log yet", { hint: COLLECT_HINT }) };
 	}
-	const { total, lines } = filterLines(readJsonl<ConsoleLine>(file).filter(keep), filter);
-	return linesPayload(device, { file, total, lines });
+	const kept = readJsonl<ConsoleLine>(file).filter(keep);
+	const { total, lines } = filterLines(opts.showSecrets === true ? kept : kept.map(redactConsoleLine), filter);
+	return linesPayload(device, { file, total, lines }, maskedWarnings(opts, lines));
 }
 
-type ExceptionsOptionValues = UiOptionValues & Pick<FilterOptionValues, "since" | "limit">;
+type ExceptionsOptionValues = UiOptionValues & Pick<FilterOptionValues, "since" | "limit" | "showSecrets">;
 
 /** `warden ui exceptions [--since] [--limit]`: the app's uncaught exceptions (broker, else the collector's file). */
 export function uiExceptions(ctx: CommandContext, deps: UiDeps, opts: ExceptionsOptionValues): Promise<number> {
@@ -620,11 +649,15 @@ export function uiExceptions(ctx: CommandContext, deps: UiDeps, opts: Exceptions
 		if (!filter.success) return filter;
 		const { limit, since } = filter.data;
 		const via = await tryBroker(ctx, deps, device, {}, (target) =>
-			queryExceptions(target, { limit, ...(since === undefined ? {} : { since }) }, devtoolsDeps(deps).broker)
+			queryExceptions(
+				target,
+				{ limit, ...(since === undefined ? {} : { since }), ...secretsQuery(opts) },
+				devtoolsDeps(deps).broker
+			)
 		);
 		if (via !== undefined) return via.success ? linesPayload(device, via.data) : via;
 		const { isAppException } = await import("../dev-broker/exceptions");
-		return linesFromFile(ctx, device, filter.data, isAppException);
+		return linesFromFile(ctx, device, filter.data, opts, isAppException);
 	});
 }
 
@@ -740,11 +773,14 @@ async function networkViaBroker(
 	ctx: CommandContext,
 	id: number | undefined,
 	filter: NetworkFilter,
-	include: ReadonlySet<string>
+	include: ReadonlySet<string>,
+	opts: NetworkOptionValues
 ): Promise<Result<UiPayload, UiError> | undefined> {
 	const brokerDeps = devtoolsDeps(deps).broker;
 	if (id !== undefined) {
-		const via = await tryBroker(ctx, deps, device, {}, (target) => networkEntryById(target, id, brokerDeps));
+		const via = await tryBroker(ctx, deps, device, {}, (target) =>
+			networkEntryById(target, { id, ...secretsQuery(opts) }, brokerDeps)
+		);
 		return via === undefined ? undefined : via.success ? networkEntry(device, via.data, id) : via;
 	}
 	const { limit, since, urlGrep, status } = filter;
@@ -753,6 +789,7 @@ async function networkViaBroker(
 		...(since === undefined ? {} : { since }),
 		...(urlGrep === undefined ? {} : { urlGrep }),
 		...(status === undefined ? {} : { status }),
+		...secretsQuery(opts),
 	};
 	const via = await tryBroker(ctx, deps, device, {}, (target) => queryNetwork(target, query, brokerDeps));
 	return via === undefined ? undefined : via.success ? networkPayload(device, via.data, include) : via;
@@ -769,21 +806,21 @@ export function uiNetwork(
 		const args = parseNetworkArgs(ctx, countArg, opts);
 		if (!args.success) return args;
 		const { include, id, filter } = args.data;
-		const via = await networkViaBroker(deps, device, ctx, id, filter, include);
+		const via = await networkViaBroker(deps, device, ctx, id, filter, include, opts);
 		if (via !== undefined) return via;
 		const file = join(uiDir(ctx, device.udid), NETWORK_FILE);
 		if (!existsSync(file)) {
 			return { success: false, error: uiError("usage", "no network log yet", { hint: COLLECT_HINT }) };
 		}
-		const all = readJsonl<NetworkEntry>(file);
-		if (id !== undefined)
-			return networkEntry(
-				device,
-				all.find((entry) => entry.id === id),
-				id
-			);
+		const rows = readJsonl<NetworkEntry>(file);
+		const all = opts.showSecrets === true ? rows : rows.map(redactNetworkEntry);
+		if (id !== undefined) {
+			const found = all.find((entry) => entry.id === id);
+			return networkEntry(device, found, id, maskedWarnings(opts, [found]));
+		}
 		const matched = all.filter((entry) => networkMatches(entry, filter));
-		return networkPayload(device, { file, total: matched.length, entries: matched.slice(-filter.limit) }, include);
+		const entries = matched.slice(-filter.limit);
+		return networkPayload(device, { file, total: matched.length, entries }, include, maskedWarnings(opts, entries));
 	});
 }
 
@@ -838,22 +875,34 @@ function networkMatches(entry: NetworkEntry, f: NetworkFilter): boolean {
 function networkPayload(
 	device: UiDevice,
 	data: { file: string; total: number; entries: NetworkEntry[] },
-	include: ReadonlySet<string>
+	include: ReadonlySet<string>,
+	warnings: string[] = []
 ): Result<UiPayload, UiError> {
 	return ok({
 		device: infoOf(device),
 		result: { file: data.file, total: data.total, entries: data.entries },
 		text: data.entries.map((entry) => networkDetail(entry, include)).join("\n"),
+		...(warnings.length === 0 ? {} : { warnings }),
 	});
 }
 
 /** `warden ui network --id <id>`: one entry with headers and bodies. */
-function networkEntry(device: UiDevice, entry: NetworkEntry | undefined, id: number): Result<UiPayload, UiError> {
+function networkEntry(
+	device: UiDevice,
+	entry: NetworkEntry | undefined,
+	id: number,
+	warnings: string[] = []
+): Result<UiPayload, UiError> {
 	if (!entry) {
 		return {
 			success: false,
 			error: uiError("target_not_found", `no network entry #${id}`, { hint: "`warden ui network` lists ids" }),
 		};
 	}
-	return ok({ device: infoOf(device), result: { entry }, text: networkDetail(entry, new Set(INCLUDES)) });
+	return ok({
+		device: infoOf(device),
+		result: { entry },
+		text: networkDetail(entry, new Set(INCLUDES)),
+		...(warnings.length === 0 ? {} : { warnings }),
+	});
 }

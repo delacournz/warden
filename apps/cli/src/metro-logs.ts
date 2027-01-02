@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { redactLines } from "@delacour/warden-e2e/devtools/redact";
 import { type AsyncResult, ok, type Result } from "@delacour/warden-types/result";
 import { type DevSessionDeps, type DevSessionError, findDevSession } from "./dev-session";
 import { METRO_LOG_KINDS, type MetroLogEntry, type MetroLogKind, parseMetroLog } from "./dev-tui/metro-log";
@@ -23,6 +24,8 @@ export type MetroLogQuery = {
 	/** regexp source, matched case-insensitively against each entry's text */
 	grep?: string;
 	kinds?: readonly MetroLogKind[];
+	/** the entries as Metro printed them (default: credentials masked) */
+	showSecrets?: boolean;
 };
 
 export type MetroLogDeps = DevSessionDeps;
@@ -56,7 +59,18 @@ export function readMetroLogText(path: string): { text: string; size: number; mt
 	}
 }
 
-/** Narrow entries by kind, grep, time and tail. A bad `grep` is an `invalid_query` error. */
+/** `entry` with the credentials in each of its strings masked; `metro.log` itself keeps what Metro printed. */
+function redactEntry(entry: MetroLogEntry): MetroLogEntry {
+	const masked = Object.entries(entry).map(([key, value]: [string, unknown]) => {
+		if (key === "kind") return [key, value];
+		if (typeof value === "string") return [key, redactLines(value)];
+		if (Array.isArray(value)) return [key, value.map((row) => (typeof row === "string" ? redactLines(row) : row))];
+		return [key, value];
+	});
+	return Object.fromEntries(masked) as MetroLogEntry;
+}
+
+/** Mask credentials (unless `showSecrets`), then narrow by kind, grep, time and tail. A bad `grep` is an `invalid_query` error. */
 export function filterMetroLogs(
 	entries: readonly MetroLogEntry[],
 	query: Omit<MetroLogQuery, "udid" | "projectRoot">
@@ -70,7 +84,8 @@ export function filterMetroLogs(
 		}
 	}
 	const { kinds, sinceMs, tail } = query;
-	const kept = entries.filter(
+	const readable = query.showSecrets === true ? entries : entries.map(redactEntry);
+	const kept = readable.filter(
 		(e) =>
 			(kinds === undefined || kinds.length === 0 || kinds.includes(e.kind)) &&
 			(pattern === undefined || pattern.test(e.text)) &&

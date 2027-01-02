@@ -141,6 +141,65 @@ describe("warden dev logs", () => {
 	});
 });
 
+describe("credentials in Metro output", () => {
+	const SECRET = "fake-password-0001";
+	const LEAK = [
+		` LOG  login password=${SECRET}`,
+		` ERROR  Error: bad token: ${SECRET}`,
+		`> 12 | const password = "${SECRET}";`,
+		"SyntaxError: /app/src/auth.ts: Unexpected token (12:20)",
+		"",
+	].join("\n");
+
+	for (const json of [false, true]) {
+		test(`masked in every field, and real with --show-secrets (json: ${json})`, async () => {
+			const c = withSession(LEAK);
+			expect(await devLogs(c, { json }, deps())).toBe(0);
+			const masked = c.stdout.join("\n");
+			expect(masked).not.toContain(SECRET);
+			expect(masked).toContain("password=[redacted]");
+			expect(masked).toContain("/app/src/auth.ts: Unexpected token (12:20)");
+			c.stdout.length = 0;
+			expect(await devLogs(c, { json, showSecrets: true }, deps())).toBe(0);
+			expect(c.stdout.join("\n")).toContain(SECRET);
+		});
+	}
+
+	test("--grep for a secret matches nothing unless it is shown", async () => {
+		const c = withSession(LEAK);
+		await devLogs(c, { grep: SECRET }, deps());
+		expect(c.stdout).toEqual([]);
+		await devLogs(c, { grep: SECRET, showSecrets: true }, deps());
+		expect(c.stdout.length).toBeGreaterThan(0);
+	});
+
+	test("--follow masks the entries it streams", async () => {
+		const c = withSession(BUNDLE_OK);
+		let abort: () => void = () => {};
+		let ticks = 0;
+		const follow = deps({
+			interrupt: (fn) => {
+				abort = fn;
+				return () => {};
+			},
+			sleep: async () => {
+				ticks++;
+				if (ticks === 1) appendFileSync(join(home(c), "dev", "L1", "metro.log"), LEAK);
+				if (ticks === 3) abort();
+			},
+		});
+		expect(await devLogs(c, { follow: true, tail: "0" }, follow)).toBe(0);
+		expect(c.stdout.join("\n")).toContain("password=[redacted]");
+		expect(c.stdout.join("\n")).not.toContain(SECRET);
+	});
+
+	test("the flag reaches it from the command line", async () => {
+		const c = withSession(LEAK, ["logs", "--show-secrets"]);
+		expect(await createDevCommand(defaultDevDeps).run(c)).toBe(0);
+		expect(c.stdout.join("\n")).toContain(SECRET);
+	});
+});
+
 describe("warden dev logs routing", () => {
 	test("`dev logs` runs the subcommand and parses its flags", async () => {
 		const c = withSession(BUNDLE_OK + BUNDLE_SYNTAX_ERROR, [

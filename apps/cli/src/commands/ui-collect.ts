@@ -15,6 +15,7 @@ type CollectOptionValues = {
 	logicalDeviceId?: string;
 	appId?: string;
 	includeBodies?: true;
+	showSecrets?: true;
 };
 
 /** The flags back in the form `runCollector` parses. */
@@ -30,6 +31,7 @@ function collectorArgv(opts: CollectOptionValues): string[] {
 	return [
 		...pairs.flatMap(([flag, value]) => (value === undefined ? [] : [flag, value])),
 		...(opts.includeBodies === true ? ["--include-bodies"] : []),
+		...(opts.showSecrets === true ? ["--show-secrets"] : []),
 	];
 }
 
@@ -51,9 +53,10 @@ function collect(ctx: CommandContext, deps: UiCollectDeps, opts: CollectOptionVa
 }
 
 /**
- * `warden ui-collect --metro <url> --out <dir> [--idle-ms n] [--device-name s] [--app-id s] [--include-bodies]`:
+ * `warden ui-collect --metro <url> --out <dir> [--idle-ms n] [--device-name s] [--app-id s] [--include-bodies]
+ * [--show-secrets]`:
  * the detached worker behind `warden ui logs start`. Appends the app's console and network to
- * `<dir>/console.jsonl` and `<dir>/network.jsonl` until the app has been quiet for `--idle-ms` (default 60 s), it
+ * `<dir>/console.jsonl` and `<dir>/network.jsonl`, credentials masked unless `--show-secrets`, until the app has been quiet for `--idle-ms` (default 60 s), it
  * gets SIGTERM, or the app is gone. Exit 0 ended · 1 bad arguments · 3 no dev client.
  */
 export function createUiCollectCommand(deps: UiCollectDeps = {}) {
@@ -70,6 +73,7 @@ export function createUiCollectCommand(deps: UiCollectDeps = {}) {
 				.option("--logical-device-id <id>")
 				.option("--app-id <id>")
 				.option("--include-bodies")
+				.option("--show-secrets")
 				.action(async (opts) => done(await collect(ctx, deps, opts)));
 		},
 	});

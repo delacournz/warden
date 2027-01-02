@@ -6,6 +6,7 @@ import { ok } from "@delacour/warden-types/result";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
+import { FAKE_SECRETS, secretsIn, startLeakyBroker } from "../dev-broker/broker.testing";
 import { brokerErr } from "../dev-broker/broker.types";
 import { serveBroker } from "../dev-broker/ipc";
 import { writeDevSession } from "../dev-session";
@@ -324,5 +325,61 @@ describe("warden mcp over the dev session's broker", () => {
 			value: 42,
 		});
 		expect(text(await client.callTool({ name: "app_route", arguments: {} }))).toEqual({ route: "(tabs)/home" });
+	});
+});
+
+describe("warden mcp masks credentials", () => {
+	const NOW = 1_700_000_000_000;
+
+	/** A live dev session on a real broker that captured credentials, and a metro.log that holds one. */
+	async function leaky(): Promise<Record<string, string>> {
+		const env = home();
+		const logDir = join(env.WARDEN_HOME as string, "dev", "lease-1");
+		const broker = await startLeakyBroker(NOW, logDir);
+		closers.push(broker.close);
+		writeFileSync(join(logDir, "metro.log"), ` LOG  login password=${FAKE_SECRETS.password}\n`);
+		writeDevSession(env, {
+			version: 1,
+			leaseId: "lease-1",
+			pid: process.pid,
+			platform: "ios",
+			deviceId: "UDID-1",
+			port: 8081,
+			metroUrl: broker.metroUrl,
+			logDir,
+			projectRoot: "/app",
+			startedAt: new Date(0).toISOString(),
+			brokerSocket: broker.socketPath,
+		});
+		return env;
+	}
+
+	const TOOLS = ["app_console", "app_exceptions", "app_network", "logpoint_hits", "metro_logs"];
+
+	test("in every tool that returns app output, and a passed showSecrets changes nothing", async () => {
+		const client = await connect(await leaky(), wardenTools({ now: () => NOW }));
+		for (const name of TOOLS) {
+			for (const args of [{}, { showSecrets: true }, { "show-secrets": true }]) {
+				const result = await client.callTool({ name, arguments: args });
+				const reply = JSON.stringify(result);
+				expect({ name, args, leaked: secretsIn(reply) }).toEqual({ name, args, leaked: [] });
+				expect(reply).toContain("[redacted]");
+			}
+		}
+	});
+
+	test("no tool offers an opt-out", () => {
+		for (const def of wardenTools()) {
+			expect(Object.keys(def.input).filter((key) => /secret/i.test(key))).toEqual([]);
+		}
+	});
+
+	test("grepping for a secret finds nothing", async () => {
+		const client = await connect(await leaky(), wardenTools({ now: () => NOW }));
+		const ask = async (name: string, args: Record<string, unknown>) =>
+			text(await client.callTool({ name, arguments: args }));
+		expect(await ask("app_console", { grep: FAKE_SECRETS.password })).toMatchObject({ total: 0 });
+		expect(await ask("app_network", { urlGrep: FAKE_SECRETS.password })).toMatchObject({ total: 0 });
+		expect(await ask("metro_logs", { grep: FAKE_SECRETS.password })).toEqual([]);
 	});
 });

@@ -5,6 +5,9 @@ const consoleLevelSchema = z.enum(["log", "info", "warn", "error", "debug"]);
 /** `status` is a code (`404`) or a class (`4xx`). */
 const statusFilterSchema = z.union([z.number().int(), z.string().regex(/^[1-5]xx$/)]);
 
+/** answer with credentials as the app wrote them; by default they are masked before any text filter runs */
+const showSecrets = z.boolean().optional();
+
 export const consoleQuerySchema = z.strictObject({
 	/** epoch ms: only lines at or after it */
 	since: z.number().optional(),
@@ -14,11 +17,13 @@ export const consoleQuerySchema = z.strictObject({
 	/** the newest n matches (default 200) */
 	limit: z.number().int().positive().optional(),
 	kind: z.enum(["console", "exception", "note"]).optional(),
+	showSecrets,
 });
 
 export const exceptionsQuerySchema = z.strictObject({
 	since: z.number().optional(),
 	limit: z.number().int().positive().optional(),
+	showSecrets,
 });
 
 export const networkQuerySchema = z.strictObject({
@@ -27,6 +32,7 @@ export const networkQuerySchema = z.strictObject({
 	urlGrep: z.string().optional(),
 	status: statusFilterSchema.optional(),
 	limit: z.number().int().positive().optional(),
+	showSecrets,
 });
 
 export const evalParamsSchema = z.strictObject({

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakePage, startFakeMetro } from "@delacour/warden-e2e/devtools/devtools.testing";
+import { fakePage, page as request, startFakeMetro } from "@delacour/warden-e2e/devtools/devtools.testing";
 import { runLazyProgram } from "../command";
 import { type TestContext, testContext } from "../testing";
 import { COMMANDS } from "./registry";
@@ -34,6 +34,36 @@ describe("warden ui-collect", () => {
 		expect(readFileSync(join(dir, "network.jsonl"), "utf8")).toBe("");
 		expect(ctx.stderr.join("\n")).toContain("ended (idle)");
 	});
+
+	for (const show of [false, true]) {
+		test(`credentials are ${show ? "written as they are with --show-secrets" : "masked on disk"}`, async () => {
+			const page = fakePage();
+			const fake = startFakeMetro({ respond: page.respond });
+			cleanup.push(() => fake.stop());
+			const controller = new AbortController();
+			const dir = out();
+			const flags = show ? ["--show-secrets"] : [];
+			ctx = testContext(["--metro", fake.url, "--out", dir, "--idle-ms", "60000", ...flags]);
+			const running = createUiCollectCommand({ signal: controller.signal }).run(ctx);
+			const read = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "");
+			const until = async (check: () => boolean) => {
+				for (let i = 0; i < 600 && !check(); i++) await Bun.sleep(5);
+			};
+			await until(() => page.state.installed);
+			const args = [{ type: "string", value: "login password=fake-password-0001" }];
+			fake.emit("Runtime.consoleAPICalled", { type: "log", args, timestamp: 1 });
+			page.state.queue.push(
+				request("https://api.test/me", { requestHeaders: { Authorization: "Bearer fake-bearer-0001" } })
+			);
+			await until(() => read("console.jsonl").includes("login") && read("network.jsonl").includes("api.test"));
+			controller.abort();
+			expect(await running).toBe(0);
+			expect(read("console.jsonl")).toContain(show ? "password=fake-password-0001" : "password=[redacted]");
+			expect(JSON.parse(read("network.jsonl")).requestHeaders).toEqual({
+				Authorization: show ? "Bearer fake-bearer-0001" : "[redacted]",
+			});
+		});
+	}
 
 	test("an abort ends it with 0", async () => {
 		const fake = startFakeMetro();

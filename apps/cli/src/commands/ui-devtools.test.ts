@@ -358,6 +358,22 @@ describe("warden ui logs", () => {
 		expect(result(h.json()).already).toBe(true);
 	});
 
+	test("start --show-secrets asks the collector for real values; a masking one already running is named", async () => {
+		const h = harness();
+		const start = ["logs", "start", "--metro", h.fake.url, "--json"];
+		await h.run(...start);
+		expect(h.spawned[0]?.cmd).not.toContain("--show-secrets");
+		expect(await h.run(...start, "--show-secrets")).toBe(0);
+		expect(h.spawned).toHaveLength(1);
+		expect((h.json().warnings as string[] | undefined)?.[0]).toContain("masks credentials");
+		await h.run("logs", "stop");
+		await h.run(...start, "--show-secrets");
+		expect(h.spawned[1]?.cmd).toContain("--show-secrets");
+		expect(readState(h.c, UDID).collector?.showSecrets).toBe(true);
+		await h.run(...start, "--show-secrets");
+		expect(h.json().warnings ?? []).toEqual([]);
+	});
+
 	test("start with no Metro is devtools_unavailable and spawns nothing", async () => {
 		const h = harness();
 		expect(await h.run("logs", "start")).toBe(3);

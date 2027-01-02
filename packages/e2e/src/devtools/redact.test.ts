@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ConsoleLine, NetworkEntry } from "./devtools.types";
-import { REDACTED, redactConsoleLine, redactNetworkEntry, redactText } from "./redact";
+import { REDACTED, redactConsoleLine, redactLines, redactNetworkEntry, redactText } from "./redact";
 
 const entry = (over: Partial<NetworkEntry>): NetworkEntry => ({
 	id: 1,
@@ -72,6 +72,13 @@ describe("redactNetworkEntry", () => {
 	});
 });
 
+describe("redactNetworkEntry error", () => {
+	test("a failed request's error is masked too", () => {
+		const out = redactNetworkEntry(entry({ status: 0, error: "cannot reach https://api.test/?access_token=fake-abc" }));
+		expect(out.error).toBe(`cannot reach https://api.test/?access_token=${REDACTED}`);
+	});
+});
+
 describe("redactText", () => {
 	test("bearer tokens, basic credentials and JWTs are masked wherever they stand", () => {
 		const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl";
@@ -94,6 +101,76 @@ describe("redactText", () => {
 	test("ordinary text is unchanged", () => {
 		const text = 'render Home {"items":3,"author":"ada","keyboard":"shown"} in 12ms';
 		expect(redactText(text)).toBe(text);
+	});
+});
+
+describe("redactText on source locations", () => {
+	test("a source file named like a credential is not a label: its position and message stay", () => {
+		for (const text of [
+			"SyntaxError: /app/src/auth.ts: Unexpected token (12:20)",
+			"    at signIn (src/auth.ts:12:5)",
+			"    at read (/app/src/password-input.test.tsx:7:1)",
+			"    at com.acme.AuthManager.refresh(AuthManager.java:123)",
+			"AuthClient.swift:44 started",
+		]) {
+			expect(redactText(text)).toBe(text);
+		}
+	});
+
+	test("a credential beside one, or under a dotted name, is still masked", () => {
+		expect(redactText("src/auth.ts:12:5 token=fake-abc")).toBe(`src/auth.ts:12:5 token=${REDACTED}`);
+		expect(redactText("auth.token: fake-abc")).toBe(`auth.token: ${REDACTED}`);
+		expect(redactText("auth.ts=fake-abc")).toBe(`auth.ts=${REDACTED}`);
+	});
+});
+
+describe("redactText on JSON inside a string", () => {
+	test("a field whose quotes are escaped is masked, the text around it stays", () => {
+		const inner = JSON.stringify({ password: "fake-abc", n: 1, access_token: "fake-def" });
+		expect(redactText(`{body: ${JSON.stringify(inner)}}`)).toBe(
+			`{body: ${JSON.stringify(JSON.stringify({ password: REDACTED, n: 1, access_token: REDACTED }))}}`
+		);
+		const twice = JSON.stringify(JSON.stringify(inner));
+		expect(redactText(twice)).not.toContain("fake-");
+	});
+
+	test("a pair with an escaped quoted value is masked whole", () => {
+		expect(redactText('"token: \\"fake-abc def\\" end"')).toBe(`"token: \\"${REDACTED}\\" end"`);
+	});
+});
+
+describe("redactText on long runs", () => {
+	test("a megabyte of backslashes takes linear time", () => {
+		const text = "\\".repeat(1_000_000);
+		const began = performance.now();
+		expect(redactText(text)).toBe(text);
+		expect(redactText(`token=\\"fake-abc${text}`)).not.toContain("fake-abc");
+		// quadratic matching takes minutes here
+		expect(performance.now() - began).toBeLessThan(2_000);
+	}, 10_000);
+});
+
+describe("redactLines", () => {
+	test("masks each line on its own: an unclosed quote does not swallow the lines after it", () => {
+		expect(redactLines('a token: "fake-abc\nsecond "line"\npassword=fake-def')).toBe(
+			`a token: "${REDACTED}\nsecond "line"\npassword=${REDACTED}`
+		);
+	});
+});
+
+describe("masking twice", () => {
+	test("gives the same text as masking once", () => {
+		for (const text of [
+			"Authorization: Bearer fake-abcdefgh",
+			'{"token":"fake-abc","otp": 123456}',
+			"password=fake-abc&x=1",
+			"https://me:fake-pass@api.test/",
+			"token: 'fake-abc' end",
+			'token: "fake-abc" end',
+			"sent Bearer fake-abcdefgh",
+		]) {
+			expect(redactText(redactText(text))).toBe(redactText(text));
+		}
 	});
 });
 
@@ -169,5 +246,70 @@ describe("redactConsoleLine", () => {
 			args: ["render", "Home", "3"],
 		};
 		expect(redactConsoleLine(line)).toEqual(line);
+	});
+});
+
+describe("text that only reads like a credential", () => {
+	test("an error's name is not a field, and its message stays readable", () => {
+		for (const text of [
+			"AuthApiError: Invalid login credentials",
+			"[AuthApiError: Invalid login credentials]",
+			"AuthSessionMissingError: Auth session missing!",
+			"TokenExpiredException: expired at noon",
+		])
+			expect(redactText(text)).toBe(text);
+	});
+
+	test("a flag or an unset value is not a secret", () => {
+		for (const text of [
+			"isAuthenticated: false",
+			"isAuthenticated=true&next=home",
+			"{ isAuthenticated: false, token: null }",
+			"(token: undefined)",
+			'{"isAuthenticated":false,"token":null,"hasPassword": true}',
+		])
+			expect(redactText(text)).toBe(text);
+	});
+
+	test("a real credential beside them, or one that starts like them, is still masked", () => {
+		expect(redactText("AuthApiError: bad token=fake-0001")).toBe(`AuthApiError: bad token=${REDACTED}`);
+		expect(redactText("AuthApiError: Bearer fake-bearer-0001")).toBe(`AuthApiError: Bearer ${REDACTED}`);
+		expect(redactText("password=true-story")).toBe(`password=${REDACTED}`);
+		expect(redactText("token: nullable0001")).toBe(`token: ${REDACTED}`);
+		expect(redactText('{"token":false0001}')).toBe(`{"token":"${REDACTED}"}`);
+		expect(redactText("isAuthenticated: false, password: fake-0001")).toBe(
+			`isAuthenticated: false, password: ${REDACTED}`
+		);
+	});
+
+	test("the same holds for console arguments", () => {
+		const line = (args: string[]): ConsoleLine => ({
+			ts: 1,
+			level: "log",
+			kind: "console",
+			text: args.join(" "),
+			args,
+		});
+		for (const args of [
+			["AuthApiError:", "Invalid login credentials"],
+			["isAuthenticated:", "false"],
+			["token:", "undefined"],
+		])
+			expect(redactConsoleLine(line(args))).toEqual(line(args));
+		expect(redactConsoleLine(line(["token:", "false0001"])).args).toEqual(["token:", REDACTED]);
+	});
+});
+
+describe("coloured text", () => {
+	const green = (text: string) => `\u001b[32m${text}\u001b[39m`;
+
+	test("a colour code between a name and its value does not uncover the value", () => {
+		expect(redactLines(`token: ${green("'fake-0001'")}`)).toBe(`token: '${REDACTED}'`);
+		expect(redactText(`${green("password")}=${green("fake-0001")}`)).toBe(`password=${REDACTED}`);
+	});
+
+	test("lines with nothing to mask keep their colours", () => {
+		const text = `${green("LOG")} ready\ntoken: ${green("fake-0001")}`;
+		expect(redactLines(text)).toBe(`${green("LOG")} ready\ntoken: ${REDACTED}`);
 	});
 });

@@ -310,6 +310,111 @@ describe("capture and queries", () => {
 	});
 });
 
+describe("credentials in captured output", () => {
+	const JWT = "eyJmYWtl.eyJmYWtl.ZmFrZQ";
+	const BEARER = "fake-bearer-0001";
+	const PASSWORD = "fake-password-0001";
+	const SECRETS = [JWT, BEARER, PASSWORD];
+
+	/** A broker that saw a log line, an exception and a request, each carrying a credential. */
+	async function leaky(): Promise<Started> {
+		const s = await start({ includeBodies: true });
+		await attached(s);
+		s.metro.emit("Runtime.consoleAPICalled", consoleEvent(`login password=${PASSWORD}`, 1000));
+		s.metro.emit("Runtime.exceptionThrown", exceptionEvent(`Error: rejected ${JWT}`, 2000));
+		s.app.net.state.queue.push(
+			page(`https://api.test/me?access_token=${PASSWORD}`, {
+				ts: 5,
+				requestHeaders: { Authorization: `Bearer ${BEARER}`, accept: "json" },
+				responseBody: JSON.stringify({ id: 7, value: JWT }),
+			})
+		);
+		await until(async () => {
+			const { console: lines, network } = await status(s);
+			return lines.total === 2 && network.total === 1;
+		}, "everything captured");
+		return s;
+	}
+
+	const ask = async (
+		s: Started,
+		method: "console.query" | "exceptions.query" | "network.query",
+		params: object = {}
+	) => {
+		const result = await callBroker(s.broker.socketPath, { method, params });
+		if (!result.success) throw new Error(result.error.message);
+		return result.data;
+	};
+
+	test("queries mask them by default and keep everything else", async () => {
+		const s = await leaky();
+		const replies = [await ask(s, "console.query"), await ask(s, "exceptions.query"), await ask(s, "network.query")];
+		for (const secret of SECRETS) expect(JSON.stringify(replies)).not.toContain(secret);
+		expect(await consoleTexts(s)).toEqual(["login password=[redacted]", "Error: rejected [redacted]"]);
+		expect(replies[2]).toMatchObject({
+			total: 1,
+			entries: [
+				{
+					url: "https://api.test/me?access_token=[redacted]",
+					requestHeaders: { Authorization: "[redacted]", accept: "json" },
+					responseBody: '{"id":7,"value":"[redacted]"}',
+				},
+			],
+		});
+	});
+
+	test("showSecrets answers the real values", async () => {
+		const s = await leaky();
+		const show = { showSecrets: true };
+		expect(await consoleTexts(s, show)).toEqual([`login password=${PASSWORD}`, `Error: rejected ${JWT}`]);
+		expect(JSON.stringify(await ask(s, "exceptions.query", show))).toContain(JWT);
+		const network = JSON.stringify(await ask(s, "network.query", show));
+		for (const secret of SECRETS) expect(network).toContain(secret);
+	});
+
+	test("a filter cannot probe a masked value: it matches only with showSecrets", async () => {
+		const s = await leaky();
+		expect(await ask(s, "console.query", { grep: PASSWORD })).toMatchObject({ total: 0 });
+		expect(await ask(s, "network.query", { urlGrep: PASSWORD })).toMatchObject({ total: 0 });
+		expect(await ask(s, "console.query", { grep: PASSWORD, showSecrets: true })).toMatchObject({ total: 1 });
+		expect(await ask(s, "network.query", { urlGrep: PASSWORD, showSecrets: true })).toMatchObject({ total: 1 });
+	});
+
+	test("the files on disk are masked, also after a showSecrets query", async () => {
+		const s = await leaky();
+		await ask(s, "console.query", { showSecrets: true });
+		await s.broker.close();
+		const written = ["console.jsonl", "network.jsonl"].map((name) => readFileSync(join(s.logDir, name), "utf8"));
+		expect(written[0]).toContain("login password=[redacted]");
+		expect(written[1]).toContain("https://api.test/me");
+		for (const secret of SECRETS) expect(written.join("")).not.toContain(secret);
+	});
+
+	test("line processors see the masked line", async () => {
+		const s = await leaky();
+		const seen: string[] = [];
+		s.broker.addLineProcessor((line) => {
+			seen.push(line.text);
+			return line;
+		});
+		await ask(s, "console.query");
+		expect(seen).toEqual(["login password=[redacted]", "Error: rejected [redacted]"]);
+	});
+
+	test("a code frame a processor adds is masked too, its colours included, unless showSecrets", async () => {
+		const s = await leaky();
+		// as Metro sends it: it always colours its code frames
+		const codeFrame = `> 1 | login()\n  2 | const password = \u001b[32m"${PASSWORD}"\u001b[39m;`;
+		s.broker.addLineProcessor((line) => (line.kind === "exception" ? { ...line, codeFrame } : line));
+		const frames = async (params?: object) => {
+			const { lines } = (await ask(s, "exceptions.query", params)) as { lines: { codeFrame?: string }[] };
+			return lines.map((line) => line.codeFrame);
+		};
+		expect(await frames()).toEqual(['> 1 | login()\n  2 | const password = "[redacted]";']);
+		expect(await frames({ showSecrets: true })).toEqual([codeFrame]);
+	});
+});
+
 describe("attach lifecycle", () => {
 	test("does not fail when Metro has no page yet, and attaches when one appears", async () => {
 		const s = await start({}, { targets: [] });

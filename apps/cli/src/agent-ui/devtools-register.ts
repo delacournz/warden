@@ -23,6 +23,15 @@ export const withSince = <
 	cmd: Commander<Args, Opts, Globals>
 ) => cmd.option("--since <when>", "only entries from the last <dur> (30s, 5m, 2h) or after an ISO time");
 
+/** The opt-out of masking on the verbs that print what the app logged or requested. */
+export const withShowSecrets = <
+	Args extends unknown[],
+	Opts extends Record<string, unknown>,
+	Globals extends Record<string, unknown>,
+>(
+	cmd: Commander<Args, Opts, Globals>
+) => cmd.option("--show-secrets", "print passwords, tokens and keys as they are (default: [redacted])");
+
 /**
  * The devtools subcommands of `warden ui`: eval, tree, logs, exceptions, route, reload, devtools. One call from `commands/ui.ts`.
  * Only the commander wiring lives here; `devtools-cli.ts` (Metro, the e2e devtools facet) is imported by the
@@ -61,11 +70,13 @@ export function registerDevtoolsCommands(
 	});
 	withMetro(
 		withUiOptions(
-			withSince(
-				cmd
-					.command("logs")
-					.description("app console: logs [n] | start | stop | mark <label> | clear")
-					.argument("[args...]", "n, or start | stop | mark <label> | clear")
+			withShowSecrets(
+				withSince(
+					cmd
+						.command("logs")
+						.description("app console: logs [n] | start | stop | mark <label> | clear")
+						.argument("[args...]", "n, or start | stop | mark <label> | clear")
+				)
 			)
 				.option("--bodies", "with start: also record request and response bodies")
 				.option("--level <level>", "at least this level: debug | log | info | warn | error")
@@ -81,7 +92,7 @@ export function registerDevtoolsCommands(
 		done(await uiReload(ctx, deps, opts));
 	});
 	withUiOptions(
-		withSince(cmd.command("exceptions").description("the app's uncaught exceptions")).option(
+		withShowSecrets(withSince(cmd.command("exceptions").description("the app's uncaught exceptions"))).option(
 			"--limit <n>",
 			"at most the last n exceptions"
 		)

@@ -307,7 +307,9 @@ A session started by an older warden has no control socket: restart `warden dev`
 | `logpoint add <file:line[:col]> '<expr>' [--id x] [--hits n]` | logs `<expr>` each time the line runs, never pauses; needs `warden dev` with devtools on, Fusebox |
 | `logpoint hits [id] [--since]` · `logpoint list` · `logpoint rm <id>` · `logpoint clear` | values logged; logpoints die with the session, re-arm across reloads |
 | `devtools status` · `devtools resume` | broker state (`attached`, `yielded`, `lost`); `resume` after it yielded to Chrome DevTools |
-| `logs start [--bodies]` · `logs mark <label>` · `logs clear` · `logs stop` | collector, only without a broker (a no-op `via: broker` with devtools on) |
+| `logs start [--bodies] [--show-secrets]` · `logs mark <label>` · `logs clear` · `logs stop` | collector, only without a broker (a no-op `via: broker` with devtools on) |
+
+Credentials print as `[redacted]` in `logs`, `exceptions`, `network log`, `logpoint hits`, `warden dev logs`, the files they come from (except `metro.log`), the MCP tools, and what `warden dev` passes on from Metro with `--json` or when stdout is not a terminal (`--host` too). On a terminal (dashboard, `--no-tui`) Metro prints as it is. Masking runs before `--grep`, so grepping for a secret matches nothing. `--show-secrets` on those verbs and on `warden dev` prints real values: only when the task needs one, and never paste it on. MCP has no such option. A collector masks as it writes: "masked when written" means `logs stop`, `logs start --show-secrets`, reproduce. It goes by patterns (headers, field names like `password` / `token`, `Bearer`, JWTs): a secret under an ordinary name or a bare logpoint value still shows, and `eval` returns what you ask for.
 
 Bundler output is not in CDP: `warden dev logs [--kind bundle_failed,error] [--since 5m] [--grep x] [--follow] [--json]` reads Metro's output, classified (`bundle_start|bundle_done|bundle_failed|hmr|error|warn|info`, errors with file/line/code frame). Recorded by the dashboard (a terminal), and by `dev --host` with `--json` or without a terminal; a local `--json`/`--no-tui` run returns `metro_log_unavailable`.
 
