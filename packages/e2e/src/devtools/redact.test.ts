@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ConsoleLine, NetworkEntry } from "./devtools.types";
-import { REDACTED, redactConsoleLine, redactNetworkEntry, redactText } from "./redact";
+import { REDACTED, redactConsoleLine, redactLines, redactNetworkEntry, redactText } from "./redact";
 
 const entry = (over: Partial<NetworkEntry>): NetworkEntry => ({
 	id: 1,
@@ -72,6 +72,13 @@ describe("redactNetworkEntry", () => {
 	});
 });
 
+describe("redactNetworkEntry error", () => {
+	test("a failed request's error is masked too", () => {
+		const out = redactNetworkEntry(entry({ status: 0, error: "cannot reach https://api.test/?access_token=fake-abc" }));
+		expect(out.error).toBe(`cannot reach https://api.test/?access_token=${REDACTED}`);
+	});
+});
+
 describe("redactText", () => {
 	test("bearer tokens, basic credentials and JWTs are masked wherever they stand", () => {
 		const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl";
@@ -94,6 +101,65 @@ describe("redactText", () => {
 	test("ordinary text is unchanged", () => {
 		const text = 'render Home {"items":3,"author":"ada","keyboard":"shown"} in 12ms';
 		expect(redactText(text)).toBe(text);
+	});
+});
+
+describe("redactText on source locations", () => {
+	test("a source file named like a credential is not a label: its position and message stay", () => {
+		for (const text of [
+			"SyntaxError: /app/src/auth.ts: Unexpected token (12:20)",
+			"    at signIn (src/auth.ts:12:5)",
+			"    at read (/app/src/password-input.test.tsx:7:1)",
+			"    at com.acme.AuthManager.refresh(AuthManager.java:123)",
+			"AuthClient.swift:44 started",
+		]) {
+			expect(redactText(text)).toBe(text);
+		}
+	});
+
+	test("a credential beside one, or under a dotted name, is still masked", () => {
+		expect(redactText("src/auth.ts:12:5 token=fake-abc")).toBe(`src/auth.ts:12:5 token=${REDACTED}`);
+		expect(redactText("auth.token: fake-abc")).toBe(`auth.token: ${REDACTED}`);
+		expect(redactText("auth.ts=fake-abc")).toBe(`auth.ts=${REDACTED}`);
+	});
+});
+
+describe("redactText on JSON inside a string", () => {
+	test("a field whose quotes are escaped is masked, the text around it stays", () => {
+		const inner = JSON.stringify({ password: "fake-abc", n: 1, access_token: "fake-def" });
+		expect(redactText(`{body: ${JSON.stringify(inner)}}`)).toBe(
+			`{body: ${JSON.stringify(JSON.stringify({ password: REDACTED, n: 1, access_token: REDACTED }))}}`
+		);
+		const twice = JSON.stringify(JSON.stringify(inner));
+		expect(redactText(twice)).not.toContain("fake-");
+	});
+
+	test("a pair with an escaped quoted value is masked whole", () => {
+		expect(redactText('"token: \\"fake-abc def\\" end"')).toBe(`"token: \\"${REDACTED}\\" end"`);
+	});
+});
+
+describe("redactLines", () => {
+	test("masks each line on its own: an unclosed quote does not swallow the lines after it", () => {
+		expect(redactLines('a token: "fake-abc\nsecond "line"\npassword=fake-def')).toBe(
+			`a token: "${REDACTED}\nsecond "line"\npassword=${REDACTED}`
+		);
+	});
+});
+
+describe("masking twice", () => {
+	test("gives the same text as masking once", () => {
+		for (const text of [
+			"Authorization: Bearer fake-abcdefgh",
+			'{"token":"fake-abc","otp": 123456}',
+			"password=fake-abc&x=1",
+			"https://me:fake-pass@api.test/",
+			"token: 'fake-abc' end",
+			'token: "fake-abc" end',
+			"sent Bearer fake-abcdefgh",
+		]) {
+			expect(redactText(redactText(text))).toBe(redactText(text));
+		}
 	});
 });
 

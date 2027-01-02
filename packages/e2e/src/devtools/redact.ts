@@ -16,12 +16,22 @@ const JSON_SCALAR_FIELD = new RegExp(
 	`("(?=[^"\\\\]*${SECRET_NAME})[^"\\\\]*"\\s*:\\s*)(?!["\\s{\\[])[^,}\\]\\s]+`,
 	"gi"
 );
+/** `\"password\":\"…\"`: the same field in JSON that was itself put in a string, its quotes escaped. */
+const ESCAPED_JSON_FIELD = new RegExp(
+	`(\\\\+"(?=[^"\\\\]*${SECRET_NAME})[^"\\\\]*\\\\+"\\s*:\\s*\\\\+")(?:[^"\\\\]|\\\\+[^"\\\\])*`,
+	"gi"
+);
 /** A `Cookie:` / `Authorization:` line as a log prints it: the whole value, to the end of the line. */
 const HEADER_LINE =
 	/((?<![A-Za-z0-9_.])(?:(?:set-)?cookie|(?:proxy-)?authorization)\s*[:=][ \t]*)(?![ \t])[^\r\n"']+/gi;
+/**
+ * Not a name: a source file called like a credential, before its position or an error (`src/auth.ts:12:5`,
+ * `/app/auth.ts: Unexpected token`, `AuthManager.java:123`).
+ */
+const SOURCE_FILE = "(?![A-Za-z0-9_.-]*\\.(?:[cm]?[jt]sx?:|(?:java|kt|swift|mm?|bundle):\\d))";
 /** `password=…` in a form body or a query string, `token: '…'` in a log line. A quoted value is masked whole. */
 const PAIR = new RegExp(
-	`((?<![A-Za-z0-9_.-])(?=[A-Za-z0-9_.-]*${SECRET_NAME})[A-Za-z0-9_.-]+\\s*[=:]\\s*)(?:"(?:[^"\\\\]|\\\\.)*|'[^']*|(?:(?:Bearer|Basic|Digest)\\s+)?[^\\s&"',;}]+)`,
+	`((?<![A-Za-z0-9_.-])${SOURCE_FILE}(?=[A-Za-z0-9_.-]*${SECRET_NAME})[A-Za-z0-9_.-]+\\s*[=:]\\s*)(?:\\\\+"(?:[^"\\\\]|\\\\+[^"\\\\])*|"(?:[^"\\\\]|\\\\.)*|'[^']*|(?:(?:Bearer|Basic|Digest)\\s+)?[^\\s&"',;}]+)`,
 	"gi"
 );
 const BEARER = /\b(Bearer|Basic|Digest)\s+[A-Za-z0-9._~+/=-]{8,}/g;
@@ -30,7 +40,7 @@ const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g;
 const URL_PASSWORD = /(\/\/[^/\s:@]+:)[^/\s@]+@/g;
 
 /** The quote a masked value opened with, kept so the text around it still reads. */
-const opener = (value: string): string => (value.startsWith('"') || value.startsWith("'") ? value.charAt(0) : "");
+const opener = (value: string): string => /^(?:\\*"|')/.exec(value)?.[0] ?? "";
 
 /**
  * Mask what looks like a credential in app-written text (a request or response body, a URL, a console line): the
@@ -43,6 +53,7 @@ export function redactText(text: string): string {
 		.replace(URL_PASSWORD, `$1${REDACTED}@`)
 		.replace(JSON_STRING_FIELD, `$1${REDACTED}`)
 		.replace(JSON_SCALAR_FIELD, `$1"${REDACTED}"`)
+		.replace(ESCAPED_JSON_FIELD, `$1${REDACTED}`)
 		.replace(HEADER_LINE, `$1${REDACTED}`)
 		.replace(PAIR, (match: string, head: string) => {
 			const value = match.slice(head.length);
@@ -51,13 +62,16 @@ export function redactText(text: string): string {
 		.replace(BEARER, `$1 ${REDACTED}`);
 }
 
+/** {@link redactText} on each line of `text` alone, so a quote one line leaves open cannot swallow the next ones. */
+export const redactLines = (text: string): string => text.split("\n").map(redactText).join("\n");
+
 function redactHeaders(headers: Record<string, string>): Record<string, string> {
 	return Object.fromEntries(
 		Object.entries(headers).map(([name, value]) => [name, SECRET_HEADER.test(name) ? REDACTED : redactText(value)])
 	);
 }
 
-/** `entry` as it is written to `network.jsonl`: credential headers masked, bodies and the URL through {@link redactText}. */
+/** `entry` as it is written to `network.jsonl`: credential headers masked, bodies, the URL and the error through {@link redactText}. */
 export function redactNetworkEntry(entry: NetworkEntry): NetworkEntry {
 	const out: NetworkEntry = {
 		...entry,
@@ -67,6 +81,7 @@ export function redactNetworkEntry(entry: NetworkEntry): NetworkEntry {
 	};
 	if (entry.requestBody !== undefined) out.requestBody = redactText(entry.requestBody);
 	if (entry.responseBody !== undefined) out.responseBody = redactText(entry.responseBody);
+	if (entry.error !== undefined) out.error = redactText(entry.error);
 	return out;
 }
 
