@@ -314,7 +314,7 @@ app_exceptions  uncaught errors, symbolicated
 app_network     requests, status and timing
 app_tree        the React component tree
 profile_start   a CPU or React profile
-# claiming devices and running specs stay on the CLI`;
+# ui_open can claim a device; running specs stays on the CLI`;
 
 const KEEP_SAMPLE = `import { expect, test } from "@delacour/warden-e2e";
 

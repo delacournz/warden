@@ -503,7 +503,7 @@ describe("what it never says", () => {
 		expect(tools).toContain("claim a device when you hold none");
 		const copy = plainText(JSON.stringify(LANDING));
 		expect(copy).not.toMatch(
-			/MCP covers debugging|MCP for debugging|Yes, for debugging|Claiming devices and running specs stay on the CLI/
+			/MCP covers debugging|MCP for debugging|Yes, for debugging|claiming devices and running specs stay on the CLI/i
 		);
 		expect(copy).toMatch(/ui_press/);
 	});
