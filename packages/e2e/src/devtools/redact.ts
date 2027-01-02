@@ -18,7 +18,7 @@ const JSON_SCALAR_FIELD = new RegExp(
 );
 /** `\"password\":\"…\"`: the same field in JSON that was itself put in a string, its quotes escaped. */
 const ESCAPED_JSON_FIELD = new RegExp(
-	`(\\\\+"(?=[^"\\\\]*${SECRET_NAME})[^"\\\\]*\\\\+"\\s*:\\s*\\\\+")(?:[^"\\\\]|\\\\+[^"\\\\])*`,
+	`((?<!\\\\)\\\\+"(?=[^"\\\\]*${SECRET_NAME})[^"\\\\]*\\\\+"\\s*:\\s*\\\\+")(?:[^"\\\\]|\\\\+[^"\\\\])*`,
 	"gi"
 );
 /** A `Cookie:` / `Authorization:` line as a log prints it: the whole value, to the end of the line. */

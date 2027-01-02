@@ -139,6 +139,17 @@ describe("redactText on JSON inside a string", () => {
 	});
 });
 
+describe("redactText on long runs", () => {
+	test("a megabyte of backslashes takes linear time", () => {
+		const text = "\\".repeat(1_000_000);
+		const began = performance.now();
+		expect(redactText(text)).toBe(text);
+		expect(redactText(`token=\\"fake-abc${text}`)).not.toContain("fake-abc");
+		// quadratic matching takes minutes here
+		expect(performance.now() - began).toBeLessThan(2_000);
+	}, 10_000);
+});
+
 describe("redactLines", () => {
 	test("masks each line on its own: an unclosed quote does not swallow the lines after it", () => {
 		expect(redactLines('a token: "fake-abc\nsecond "line"\npassword=fake-def')).toBe(
