@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { processAlive } from "@delacour/warden-core/liveness";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type {
 	BrokerError,
@@ -14,7 +15,14 @@ import type {
 	ResponseOf,
 } from "../dev-broker/broker.types";
 import type { CallOptions } from "../dev-broker/ipc";
-import { type DevSessionRecord, findDevSession, hostBrokerMissing, listDevSessions } from "../dev-session";
+import {
+	type DevSessionDeps,
+	type DevSessionError,
+	type DevSessionRecord,
+	findDevSession,
+	hostBrokerMissing,
+	listDevSessions,
+} from "../dev-session";
 import { type UiError, uiError } from "./output";
 
 /**
@@ -34,6 +42,8 @@ export type BrokerCall = <R extends BrokerRequest>(
 export type BrokerClientDeps = {
 	/** pid liveness for the session registry (default: a signal-0 probe) */
 	isAlive?: (pid: number) => boolean;
+	/** which dev sessions the caller may use (default: every one) */
+	visible?: (session: DevSessionRecord) => boolean;
 	/** one request to a socket (default: `callBroker`) */
 	call?: BrokerCall;
 };
@@ -81,7 +91,10 @@ async function probe(session: DevSessionRecord, deps: BrokerClientDeps): Promise
 	return status.success ? handle : undefined;
 }
 
-const sessionDeps = (deps: BrokerClientDeps) => (deps.isAlive === undefined ? undefined : { isAlive: deps.isAlive });
+const sessionDeps = (deps: BrokerClientDeps): DevSessionDeps => ({
+	isAlive: deps.isAlive ?? processAlive,
+	...(deps.visible === undefined ? {} : { visible: deps.visible }),
+});
 
 /**
  * The broker of the live `warden dev` session on device `udid`, only when the session recorded a socket and the
@@ -114,6 +127,20 @@ export function brokerUiError(error: BrokerError): UiError {
 /** True when `error` says the broker socket vanished mid-call (the caller may fall back to a direct connection). */
 export const brokerGone = (error: UiError): boolean => error.details?.broker === "broker_unreachable";
 
+/** A failed session lookup as a `warden ui` error. */
+function lookupError({ code, message, hint }: DevSessionError): UiError {
+	switch (code) {
+		case "ambiguous_dev_session":
+			return uiError("ambiguous_device", message, { hint: hint ?? "pass a udid" });
+		case "device_foreign":
+			return uiError("device_foreign", message, hint === undefined ? {} : { hint });
+		case "no_dev_session":
+			return uiError("devtools_unavailable", message, { hint: hint ?? START_HINT, details: { reason: code } });
+		case "dev_session_io":
+			return uiError("failed", message, { hint: hint ?? START_HINT, details: { reason: code } });
+	}
+}
+
 /** The broker for `target`: its handle, the session of `udid`, or the only live one (several: an error listing them). */
 export async function resolveBroker(
 	target: BrokerTarget,
@@ -126,18 +153,7 @@ export async function resolveBroker(
 		sessionDeps(deps)
 	);
 	if (!found.success) {
-		const { code, message, hint } = found.error;
-		if (code === "ambiguous_dev_session") {
-			return { success: false, error: uiError("ambiguous_device", message, { hint: hint ?? "pass a udid" }) };
-		}
-		const gone = code === "no_dev_session";
-		return {
-			success: false,
-			error: uiError(gone ? "devtools_unavailable" : "failed", message, {
-				hint: gone ? START_HINT : (hint ?? START_HINT),
-				details: { reason: code },
-			}),
-		};
+		return { success: false, error: lookupError(found.error) };
 	}
 	if (found.data.host !== undefined) {
 		const { message, hint } = hostBrokerMissing(found.data.host);

@@ -309,7 +309,8 @@ export const COMMANDS: readonly CommandEntry[] = [
 	{
 		name: "hook",
 		group: "Setup",
-		summary: "Claude Code / Codex hook: on session end shut down what the session booted + release its leases",
+		summary:
+			"Claude Code / Codex hooks: name the session on warden's MCP calls; on session end shut down what it booted + release its leases",
 		load: async () => (await import("./hook")).hookCommand,
 	},
 	{

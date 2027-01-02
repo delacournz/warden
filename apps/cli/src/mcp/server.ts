@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { capValue, type Keep, MAX_RESPONSE_CHARS } from "./cap";
 import { createMcpLifecycle, type LifecycleProcess } from "./lifecycle";
+import { CODEX_SANDBOX_STATE, envForOwner, liftSessionArg, requestOwner } from "./request-owner";
 import type { ToolDef, ToolError, ToolResult } from "./tools";
 
 type Env = Record<string, string | undefined>;
@@ -65,15 +66,44 @@ export function toResponse(result: ToolResult, cap: ResponseCap = {}): ToolRespo
 }
 
 /**
+ * `transport` with every incoming message passed through `liftSessionArg`. The SDK's `connect` sets its
+ * handler on the transport it is given, and this proxy wraps that handler as it is set.
+ */
+function liftingTransport(transport: Transport): Transport {
+	return new Proxy(transport, {
+		get: (target, key) => {
+			const value: unknown = Reflect.get(target, key, target);
+			return typeof value === "function" && key !== "onmessage" ? value.bind(target) : value;
+		},
+		set: (target, key, value) => {
+			if (key !== "onmessage" || typeof value !== "function") return Reflect.set(target, key, value, target);
+			const handler = value as NonNullable<Transport["onmessage"]>;
+			target.onmessage = (message, extra) => handler(liftSessionArg(message) as typeof message, extra);
+			return true;
+		},
+	});
+}
+
+/**
  * The `warden mcp` server: every tool of `tools` registered over the SDK, each answering with its function's Result.
- * A throw inside a tool becomes an `internal` error reply, never a dropped connection.
+ * A throw inside a tool becomes an `internal` error reply, never a dropped connection. Each call runs with its own
+ * `RequestOwner` and its own copy of `env`, so sessions sharing this process stay different owners.
  */
 export function createWardenMcp(env: Env, tools: readonly ToolDef[], version: string): McpServer {
-	const server = new McpServer({ name: "warden", version }, { instructions: MCP_INSTRUCTIONS });
+	const server = new McpServer(
+		{ name: "warden", version },
+		{
+			capabilities: { experimental: { [CODEX_SANDBOX_STATE]: {} } },
+			instructions: MCP_INSTRUCTIONS,
+		}
+	);
+	const connect = server.connect.bind(server);
+	server.connect = (transport) => connect(liftingTransport(transport));
 	for (const def of tools) {
-		server.registerTool(def.name, { description: def.description, inputSchema: def.input }, async (args) => {
+		server.registerTool(def.name, { description: def.description, inputSchema: def.input }, async (args, extra) => {
 			try {
-				return toResponse(await def.run(env, args), def);
+				const owner = requestOwner(env, extra._meta);
+				return toResponse(await def.run(envForOwner(env, owner), args, owner), def);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				return toResponse({ success: false, error: { code: "internal", message } });

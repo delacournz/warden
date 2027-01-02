@@ -22,10 +22,13 @@ pub struct Record {
 }
 
 /// Env the host may have inherited from whoever started it (an agent's shell, CI) that would make
-/// the CLI file the dashboard's leases under that owner instead of this app.
+/// the CLI file the dashboard's leases under that owner instead of this app. Holds every name in
+/// `SESSION_ENV` (packages/core `src/owner.ts`); `repo-rules.test.ts` checks it.
 pub const OWNER_ENV: &[&str] = &[
     "WARDEN_HOST_OWNER",
     "WARDEN_SESSION_ID",
+    "CODEX_SESSION_ID",
+    "CODEX_THREAD_ID",
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_SESSION_ID",
     "CI",

@@ -3,7 +3,7 @@
 An AI agent toolkit for React Native, Expo and native iOS and Android apps: your agent drives, debugs, profiles and E2E tests the app on its own simulator. **End-to-end (E2E) testing for Expo (React Native) apps, written and run by AI coding agents:** specs are TypeScript (`*.e2e.ts`, `@delacour/warden-e2e`) and `warden e2e` runs them in parallel on iOS simulators and Android emulators. Underneath, warden leases **iOS simulators, Android emulators, ports and native app builds** machine-wide for agents, Orca worktrees, repos and humans sharing one Mac. A device or port leased by one owner is never handed to another. `warden e2e` needs an Expo app; a bare React Native app can use `warden dev` and `warden ui` today. To add E2E tests to an existing Expo app, see [Add E2E tests to an existing Expo app](https://warden.co.nz/docs/e2e/add-to-existing-app).
 
 - **Leases** live in one sqlite db (`~/.warden/warden.db`, WAL). Claims run under `BEGIN IMMEDIATE`, which serialises them across processes.
-- **Owners**: a Claude session (hook stdin, `CLAUDE_CODE_SESSION_ID`, `WARDEN_SESSION_ID`), CI (`CI`, `GITHUB_RUN_ID`), or a user shell (parent pid). The repo and worktree are recorded for messages.
+- **Owners**: a Claude Code or Codex session (hook stdin, `WARDEN_SESSION_ID`, an MCP call's own session, `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`), CI (`CI`, `GITHUB_RUN_ID`), or a user shell (parent pid). The repo and worktree are recorded for messages.
 - **Liveness**: a lease stays alive while its pid is alive or its heartbeat is within the TTL (default 30 min; a bare `warden claim` by an agent gets 5 min and prints a hint, so only wrappers or `warden heartbeat` hold a device longer). Stale leases are reclaimed on every claim and by `warden gc`. Leases of a `warden run` / `dev` / `batch` / `e2e` that died go stale after three missed heartbeats (90 s).
 - **Devices**: warden creates and reuses its own `warden-<profile>-N` simulators and launches `-read-only` emulators. It never allocates, shuts down or erases a device it didn't create, unless you pass `--adopt`.
 - **Builds**: Expo fingerprint → installed → local cache → EAS → local build. All worktrees of a repo share one cache.
@@ -32,7 +32,7 @@ From source:
 bun install
 bun run --cwd apps/cli install:global   # local build of this checkout → ~/.local/bin/warden
 warden install                           # binary + hooks for every detected agent (Claude Code / Codex); shows diff, asks first
-warden install --claude                  # force Claude Code only: skill + SessionEnd hook
+warden install --claude                  # force Claude Code only: skill + rule + hooks
 warden install --codex                   # force Codex only: hooks in $CODEX_HOME/hooks.json
 warden doctor
 ```
@@ -264,6 +264,7 @@ To create an e2e spec, drive the journey between `warden ui record start <id>` a
 `warden install --claude` adds:
 
 - a **SessionEnd** hook, which **shuts down the session's sims** and releases its leases, so nothing is left running. Only sims warden created, or that the session booted itself (they were off when it first touched them), are shut down. A sim that was already running when the agent picked it up, such as your own Simulator.app one, is released but left on. On `/clear` (reason `clear`) sims keep running: the conversation restarts, the work usually continues, and the new session re-claims the sim with its next `warden claim`. Leases a still-running `warden e2e` / `batch` / `run` / `dev` holds are kept too; a run whose leases are released under it stops and says so.
+- an **MCP session** hook (`warden hook mcp-session`), which adds the session's id to each `warden mcp` call, so MCP calls and the session's shell share leases and another session's device is refused. It never allows or denies a call.
 - **Sessions that die without SessionEnd** (killed or terminal closed): their leases go stale after their TTL (30 min; 5 min for a bare agent claim). `warden gc` then shuts those sims down under the same rule, but only 10+ min after the lease went stale and never while a non-Apple app is running on the sim. gc runs automatically in the background at most every 10 min, triggered by `claim`/`run` (`WARDEN_AUTO_GC=0` turns this off), as well as on demand.
 - the skill folder (`SKILL.md` + `references/`), written by warden itself to `~/.claude/skills/warden` (no other program runs; a link there to a shared `~/.agents/skills/warden` is kept and the files updated in it), and the rule `~/.claude/rules/warden.md`. `warden skill install` (other agents) runs the `skills` CLI at one pinned version. A leftover `~/.claude/rules/agent-device.md` or `argent.md` from the retired setup is reported but never deleted.
 

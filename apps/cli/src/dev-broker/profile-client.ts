@@ -54,7 +54,8 @@ export type ProfileClientDeps = {
 	sessions?: DevSessionDeps;
 };
 
-const defaultDeps: ProfileClientDeps = {
+/** The real socket client. */
+export const profileClientDeps: ProfileClientDeps = {
 	call: async (socketPath, request) => (await import("./ipc")).callBroker(socketPath, request),
 };
 
@@ -62,7 +63,7 @@ export type ProfileClientQuery = { udid?: string };
 
 function lookupError(error: DevSessionError): BrokerError {
 	return {
-		code: "broker_unreachable",
+		code: error.code === "device_foreign" ? "device_foreign" : "broker_unreachable",
 		message: error.message,
 		...(error.hint === undefined ? {} : { hint: error.hint }),
 	};
@@ -72,7 +73,7 @@ function lookupError(error: DevSessionError): BrokerError {
 export function brokerSocketFor(
 	env: Env,
 	query: ProfileClientQuery,
-	deps: ProfileClientDeps = defaultDeps
+	deps: ProfileClientDeps = profileClientDeps
 ): BrokerResult<string> {
 	const found = findDevSession(
 		env,
@@ -113,7 +114,7 @@ async function callProfile<T>(
 export function startProfile(
 	env: Env,
 	params: ProfileClientQuery & ProfileStartParams,
-	deps: ProfileClientDeps = defaultDeps
+	deps: ProfileClientDeps = profileClientDeps
 ): Promise<BrokerResult<ProfileStartData>> {
 	const { udid, ...rest } = params;
 	return callProfile(env, { ...(udid === undefined ? {} : { udid }) }, { method: "profile.start", params: rest }, deps);
@@ -123,7 +124,7 @@ export function startProfile(
 export function stopProfile(
 	env: Env,
 	params: ProfileClientQuery & ProfileStopParams,
-	deps: ProfileClientDeps = defaultDeps
+	deps: ProfileClientDeps = profileClientDeps
 ): Promise<BrokerResult<ProfileStopData>> {
 	const { udid, kind } = params;
 	return callProfile(
@@ -138,7 +139,7 @@ export function stopProfile(
 export function profileStatus(
 	env: Env,
 	params: ProfileClientQuery = {},
-	deps: ProfileClientDeps = defaultDeps
+	deps: ProfileClientDeps = profileClientDeps
 ): Promise<BrokerResult<ProfileStatusData>> {
 	return callProfile(env, params, { method: "profile.status", params: {} }, deps);
 }
@@ -150,7 +151,7 @@ export function profileStatus(
 export async function resumeBroker(
 	env: Env,
 	query: ProfileClientQuery,
-	deps: ProfileClientDeps = defaultDeps
+	deps: ProfileClientDeps = profileClientDeps
 ): Promise<boolean> {
 	const reply = await callProfile(env, query, { method: "resume", params: {} }, deps);
 	return reply.success;
