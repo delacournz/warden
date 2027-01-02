@@ -73,10 +73,40 @@ describe("warden host ls", () => {
 		const doc = JSON.parse(ctx.stdout.join(""));
 		expect(doc.hosts.map((h: { name: string }) => h.name)).toEqual(["lab", "mini"]);
 		expect(doc.runners).toEqual([
-			{ id: "h-mini", name: "mini", status: "online", relayed: true, version: "1.2.0", local: "mini" },
-			{ id: "h-studio", name: "studio", status: "paused", relayed: true, version: null },
+			{
+				id: "h-mini",
+				name: "mini",
+				status: "online",
+				relayed: true,
+				version: "1.2.0",
+				managed: false,
+				unusable: {},
+				local: "mini",
+			},
+			{
+				id: "h-studio",
+				name: "studio",
+				status: "paused",
+				relayed: true,
+				version: null,
+				managed: false,
+				unusable: { ios: "paused by an organization admin", android: "paused by an organization admin" },
+			},
 		]);
 		expect(JSON.stringify(doc)).not.toContain(server.token);
+	});
+
+	test("--json says which platform a runner cannot take, and which ones are Warden Macs", async () => {
+		const { ctx, server } = setup(["ls", "--json"]);
+		server.hosts = [
+			{ ...RUNNERS[0], os: "linux" },
+			{ ...RUNNERS[0], id: "h-mac", name: "warden-mac-1", os: "darwin", provider: "managed" },
+		];
+		expect(await hostCommand.run(ctx)).toBe(0);
+		const [linux, mac] = JSON.parse(ctx.stdout.join("")).runners;
+		expect(linux).toMatchObject({ managed: false, unusable: { ios: "runs Android emulators only" } });
+		expect(linux.unusable.android).toBeUndefined();
+		expect(mac).toMatchObject({ managed: true, unusable: { android: "has no Android emulators" } });
 	});
 
 	test("logged out: local hosts only, exit 0, and how to see the runners", async () => {

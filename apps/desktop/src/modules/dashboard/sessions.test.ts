@@ -3,6 +3,7 @@ import { formatAge, isWatchEnded, ownerLabel, parseSessions } from "./sessions.t
 
 const NOW = 1_000_000_000;
 const APP_PID = 4242;
+const APP = { pid: APP_PID, session: null };
 
 const ls = {
 	leases: [
@@ -47,7 +48,7 @@ const ls = {
 
 describe("parseSessions", () => {
 	test("device leases only, newest first, with who holds them and whether the dashboard does", () => {
-		expect(parseSessions(ls, APP_PID, NOW)).toEqual([
+		expect(parseSessions(ls, APP, NOW)).toEqual([
 			{
 				id: "l_mine",
 				platform: "ios",
@@ -71,18 +72,52 @@ describe("parseSessions", () => {
 		]);
 	});
 
+	test("a hosted device is a session too, marked as one", () => {
+		const hosted = {
+			id: "l_cloud",
+			resource: { kind: "remote-device", platform: "android", id: "D1", name: "Pixel 8" },
+			owner: { kind: "user", pid: APP_PID, cwd: "/" },
+			acquiredAt: NOW,
+			state: "alive",
+		};
+		expect(parseSessions({ leases: [hosted] }, APP, NOW)[0]).toMatchObject({
+			device: "Pixel 8",
+			hosted: true,
+			mine: true,
+		});
+	});
+
+	test("where the CLI runs in WSL, the app's leases are the ones under its session id, never a same-numbered pid's", () => {
+		const lease = (id: string, owner: unknown) => ({
+			id,
+			resource: { kind: "device", platform: "android", id, name: id },
+			owner,
+			acquiredAt: NOW,
+			state: "alive",
+		});
+		const leases = [
+			lease("a", { kind: "agent", sessionId: "warden-desktop-4242", cwd: "/" }),
+			lease("b", { kind: "user", pid: APP_PID, cwd: "/" }),
+		];
+		const wsl = { pid: APP_PID, session: "warden-desktop-4242" };
+		expect(parseSessions({ leases }, wsl, NOW).map((s) => [s.owner, s.mine])).toEqual([
+			["this app", true],
+			["terminal (pid 4242)", false],
+		]);
+	});
+
 	test("anything that is not ls JSON is no sessions", () => {
-		expect(parseSessions(null, APP_PID, NOW)).toEqual([]);
-		expect(parseSessions({ leases: "x" }, APP_PID, NOW)).toEqual([]);
+		expect(parseSessions(null, APP, NOW)).toEqual([]);
+		expect(parseSessions({ leases: "x" }, APP, NOW)).toEqual([]);
 	});
 });
 
 describe("ownerLabel", () => {
 	test("names each kind of owner", () => {
-		expect(ownerLabel({ kind: "user", pid: 7, cwd: "/" }, APP_PID)).toBe("terminal (pid 7)");
-		expect(ownerLabel({ kind: "user", pid: 7, cwd: "/", tty: "/dev/ttys003" }, APP_PID)).toBe("terminal ttys003");
-		expect(ownerLabel({ kind: "ci", runId: "12" }, APP_PID)).toBe("CI run 12");
-		expect(ownerLabel({ kind: "host", machineId: "m", user: "sam" }, APP_PID)).toBe("sam's laptop (warden host)");
+		expect(ownerLabel({ kind: "user", pid: 7, cwd: "/" }, APP)).toBe("terminal (pid 7)");
+		expect(ownerLabel({ kind: "user", pid: 7, cwd: "/", tty: "/dev/ttys003" }, APP)).toBe("terminal ttys003");
+		expect(ownerLabel({ kind: "ci", runId: "12" }, APP)).toBe("CI run 12");
+		expect(ownerLabel({ kind: "host", machineId: "m", user: "sam" }, APP)).toBe("sam's laptop (warden host)");
 	});
 });
 

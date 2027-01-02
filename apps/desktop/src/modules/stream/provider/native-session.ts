@@ -1,6 +1,6 @@
 import { Channel } from "@tauri-apps/api/core";
 import { DeviceError } from "../../../core/api/device.api.ts";
-import type { SessionHooks, StreamError } from "../stream-session.ts";
+import { onShowing, type PictureTarget, type SessionHooks, type StreamError } from "../stream-session.ts";
 import { localStreamAnswer, nativeStreamStart, nativeStreamStop } from "./provider.api.ts";
 import { backoffDelay, iceGatheringComplete } from "./whep.ts";
 import { watchDiagnostics } from "./whep-diagnostics.ts";
@@ -23,13 +23,13 @@ function playImmediately(receiver: RTCRtpReceiver) {
 }
 
 /**
- * The native stream into `video`. Rust receives Revyl's WebRTC stream (WebKit's own receiver
+ * The native stream into `target`. Rust receives Revyl's WebRTC stream (WebKit's own receiver
  * cannot assemble it), rebuilds spec-compliant H264 and re-publishes it on a loopback peer
  * connection that this webview receives like any WebRTC stream. Upstream connection state comes
  * on a Channel. Either leg failing, or the upstream one staying disconnected, rebuilds both with
- * backoff. Returns `stop`.
+ * backoff. On Linux there is no second leg: the app decodes what it receives and draws it itself. Returns `stop`.
  */
-export function startNativeSession(video: HTMLVideoElement, hooks: SessionHooks): () => void {
+export function startNativeSession(target: PictureTarget, hooks: SessionHooks): () => void {
 	let stopped = false;
 	let attempt = 0;
 	let generation = 0;
@@ -94,7 +94,7 @@ export function startNativeSession(video: HTMLVideoElement, hooks: SessionHooks)
 		nativeStreamStart(channel).catch(fail(mine));
 	};
 
-	const startLocal = async (mine: number) => {
+	const startLocal = async (mine: number, video: HTMLVideoElement) => {
 		const conn = new RTCPeerConnection({ iceServers: [] });
 		pc = conn;
 		const { receiver } = conn.addTransceiver("video", { direction: "recvonly" });
@@ -123,11 +123,10 @@ export function startNativeSession(video: HTMLVideoElement, hooks: SessionHooks)
 		const mine = ++generation;
 		closeLocal();
 		startUpstream(mine);
-		startLocal(mine).catch(fail(mine));
+		if (target.kind === "video") startLocal(mine, target.video).catch(fail(mine));
 	};
 
-	const onPlaying = () => hooks.onStatus("streaming");
-	video.addEventListener("playing", onPlaying);
+	const stopListening = onShowing(target, () => hooks.onStatus("streaming"));
 	connect();
 
 	return () => {
@@ -135,8 +134,8 @@ export function startNativeSession(video: HTMLVideoElement, hooks: SessionHooks)
 		generation += 1;
 		clearTimeout(retryTimer);
 		clearTimeout(graceTimer);
-		video.removeEventListener("playing", onPlaying);
-		video.srcObject = null;
+		stopListening();
+		if (target.kind === "video") target.video.srcObject = null;
 		closeLocal();
 		void nativeStreamStop().catch(() => undefined);
 	};

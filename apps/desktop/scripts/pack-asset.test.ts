@@ -6,6 +6,7 @@ describe("rustTriple", () => {
 		expect(rustTriple("darwin-arm64")).toBe("aarch64-apple-darwin");
 		expect(rustTriple("darwin-x64")).toBe("x86_64-apple-darwin");
 		expect(rustTriple("win32-x64")).toBe("x86_64-pc-windows-msvc");
+		expect(rustTriple("linux-x64")).toBe("x86_64-unknown-linux-gnu");
 	});
 });
 
@@ -20,6 +21,7 @@ describe("stagedEntry", () => {
 		expect(stagedEntry("darwin-arm64")).toBe("Warden.app");
 		expect(stagedEntry("darwin-x64")).toBe("Warden.app");
 		expect(stagedEntry("win32-x64")).toBe("warden-viewer.exe");
+		expect(stagedEntry("linux-x64")).toBe("warden-viewer");
 	});
 });
 
@@ -36,6 +38,12 @@ describe("bundleCandidates", () => {
 			"src-tauri/target/x86_64-pc-windows-msvc/release/warden-viewer.exe",
 			"src-tauri/target/release/warden-viewer.exe",
 		]);
+	});
+
+	test("linux points at the bare executable", () => {
+		expect(bundleCandidates("linux-x64", "release")[0]).toBe(
+			"src-tauri/target/x86_64-unknown-linux-gnu/release/warden-viewer"
+		);
 	});
 
 	test("honours the profile", () => {

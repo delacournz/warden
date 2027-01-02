@@ -1,7 +1,7 @@
 import { err, ok, type Result } from "@delacour/warden-types/result";
 
-/** Targets the `warden-viewer` desktop app ships for (WebKitGTK has no WebRTC, so no linux yet). */
-export const VIEWER_TARGETS = ["darwin-arm64", "darwin-x64", "win32-x64"] as const;
+/** Targets the Warden desktop app (`warden view`, `warden desktop`) ships for. */
+export const VIEWER_TARGETS = ["darwin-arm64", "darwin-x64", "win32-x64", "linux-x64"] as const;
 export type ViewerTarget = (typeof VIEWER_TARGETS)[number];
 
 /**
@@ -12,6 +12,7 @@ export const VIEWER_BINARY: Record<ViewerTarget, string> = {
 	"darwin-arm64": "Warden.app/Contents/MacOS/warden-viewer",
 	"darwin-x64": "Warden.app/Contents/MacOS/warden-viewer",
 	"win32-x64": "warden-viewer.exe",
+	"linux-x64": "warden-viewer",
 };
 
 /** GitHub release asset for a target: a tarball with the layout of `VIEWER_BINARY`, listed in `SHA256SUMS`. */
@@ -42,10 +43,7 @@ export function viewerTarget(platform: string, arch: string, wsl = false): Resul
 	if (wsl && platform === "linux" && arch === "x64") return ok("win32-x64");
 	const target = `${platform}-${arch}`;
 	if (isViewerTarget(target)) return ok(target);
-	if (platform === "linux") {
-		return err(
-			`warden view isn't available on linux yet (viewer builds: ${VIEWER_TARGETS.join(", ")}; under WSL2 on x64 warden uses the Windows viewer)`
-		);
-	}
-	return err(`warden view isn't available on ${platform}-${arch} yet (viewer builds: ${VIEWER_TARGETS.join(", ")})`);
+	return err(
+		`the Warden desktop app isn't available on ${platform}-${arch} yet (builds: ${VIEWER_TARGETS.join(", ")})`
+	);
 }

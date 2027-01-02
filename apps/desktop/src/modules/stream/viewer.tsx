@@ -11,6 +11,9 @@ import { Titlebar } from "../toolbar/titlebar.tsx";
 import { useRecorder } from "../toolbar/use-recorder.ts";
 import { useToolsBridge } from "../tools/use-tools-bridge.ts";
 import { DemoOrbHint } from "./demo-orb-hint.tsx";
+import { DecoderPrompt } from "./native/decoder-prompt.tsx";
+import { useDecoder } from "./native/use-decoder.ts";
+import { useNativePlace } from "./native/use-native-place.ts";
 import { PICTURE_CONTAINER_STYLE, pictureStyle, SCREEN_AREA_STYLE, screenBoxStyle } from "./picture-style.ts";
 import type { UseSessionUi } from "./session-ui.ts";
 import { StreamState } from "./stream-state.tsx";
@@ -20,6 +23,21 @@ const NOTICE_VISIBLE_MS = 4000;
 
 /** Screen corner radius that echoes the platform's hardware. */
 const SCREEN_RADIUS = { ios: "rounded-[26px]", android: "rounded-[16px]" } as const;
+
+/**
+ * The app draws the picture under the page (Linux), so the page is see-through where the screen is: the screen box
+ * casts the window's background around itself, which the window clips to its own corners, in place of painting one.
+ */
+const HOLE = {
+	drive: "shadow-[0_0_0_1px_color-mix(in_oklab,var(--primary)_50%,transparent),0_0_0_100vmax_var(--background)]",
+	watch: "shadow-[0_0_0_1px_var(--border),0_0_0_100vmax_var(--background)]",
+} as const;
+
+/** The window's and the screen box's classes: a hole over the app's own picture, else a black screen on the page. */
+function surfaces(native: boolean, canDrive: boolean): { window: string; screen: string } {
+	if (native) return { window: "overflow-hidden", screen: canDrive ? HOLE.drive : HOLE.watch };
+	return { window: "bg-background", screen: `bg-black ring-1 ${canDrive ? "ring-primary/50" : "ring-border"}` };
+}
 
 /**
  * Cmd/Ctrl+W closes and Cmd/Ctrl+M minimizes, since an undecorated window has no native menu; Cmd/Ctrl+I shows or
@@ -60,7 +78,7 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 	const [notice, setNotice] = useState<string | null>(null);
 	const showNotice = useCallback((text: string) => setNotice(text), []);
 	const session = useSession({ info, showNotice });
-	const { demo, videoRef, canvasRef, status, size, error } = session.stream;
+	const { demo, native, videoRef, canvasRef, status, size, error, noDecoder } = session.stream;
 	const { device, live, deviceScreen } = session;
 	const [driving, setDriving] = useState(info.scope === "drive");
 	const [pinned, setPinned] = useState(false);
@@ -68,6 +86,7 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 	const fitted = useRef<number | null>(null);
 	const [orientation, setOrientation] = useState<Orientation>("portrait");
 	const [deviceSize, setDeviceSize] = useState<Size | undefined>(undefined);
+	const decoder = useDecoder(native, noDecoder);
 	const canDrive = info.scope === "drive" && driving && status === "streaming";
 
 	const actions = useMemo(() => createDeviceActions({ device, onError: showNotice, live }), [device, showNotice, live]);
@@ -132,9 +151,13 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 	const recorder = useRecorder({
 		deviceId: info.deviceId,
 		stream: pictureStream,
+		...(native ? { blocked: "Recording isn't available on Linux yet." } : {}),
 		save: session.saveRecording,
 		onNotice: showNotice,
 	});
+
+	const showsNative = native && size !== null;
+	useNativePlace(canvasRef, showsNative, orientation);
 
 	useWindowShortcuts(close, minimize, tools.toggle);
 
@@ -145,10 +168,13 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 		void run(getCurrentWindow().setAlwaysOnTop(next));
 	};
 
-	const ring = canDrive ? "ring-1 ring-primary/50" : "ring-1 ring-border";
+	const surface = surfaces(showsNative, canDrive);
 
 	return (
-		<div className="group/window flex h-svh flex-col rounded-[14px] bg-background text-foreground">
+		<div
+			data-picture-hole={showsNative || undefined}
+			className={`group/window flex h-svh flex-col rounded-[14px] text-foreground ${surface.window}`}
+		>
 			<Titlebar
 				title={info.title}
 				status={status}
@@ -163,20 +189,21 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 			<div className="min-h-0 flex-1" style={{ padding: screenPadding() }}>
 				<div className="flex h-full w-full items-center justify-center" style={SCREEN_AREA_STYLE}>
 					<InteractionLayer
-						enabled={canDrive && !session.closing}
+						enabled={canDrive && !session.closing && decoder.state.t === "ready"}
 						deviceSize={deviceSize}
 						orientation={orientation}
 						actions={actions}
-						className={`relative overflow-hidden bg-black ${SCREEN_RADIUS[info.platform]} ${ring}`}
+						className={`relative overflow-hidden ${SCREEN_RADIUS[info.platform]} ${surface.screen}`}
 						style={{
 							...PICTURE_CONTAINER_STYLE,
 							...screenBoxStyle(size ? effectiveAspect(size, orientation) : undefined),
 							cursor: canDrive ? "pointer" : "default",
 						}}
 					>
-						{demo ? (
+						{demo || native ? (
 							<canvas
 								ref={canvasRef}
+								{...(native && size ? size : {})}
 								className="h-full w-full touch-none select-none object-contain"
 								style={pictureStyle(orientation)}
 							/>
@@ -192,6 +219,9 @@ export function Viewer<I extends core.ViewerInfo>({ info, useSession }: { info: 
 						)}
 						{demo && size && <DemoOrbHint size={size} />}
 						<StreamState status={status} unreachable={unreachable} />
+						{decoder.state.t === "missing" && (
+							<DecoderPrompt state={decoder.state} onInstall={decoder.install} onCheck={decoder.check} />
+						)}
 						{session.overlays}
 						{notice && (
 							<p

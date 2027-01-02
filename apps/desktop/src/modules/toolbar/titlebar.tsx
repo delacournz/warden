@@ -51,7 +51,7 @@ export function Titlebar({
 	return (
 		<header
 			data-tauri-drag-region
-			className="flex shrink-0 cursor-grab select-none items-center gap-1 pr-1.5 pl-3 active:cursor-grabbing"
+			className="relative z-10 flex shrink-0 cursor-grab select-none items-center gap-1 pr-1.5 pl-3 active:cursor-grabbing"
 			style={{ height: TITLEBAR_HEIGHT }}
 		>
 			<h1 className="pointer-events-none min-w-0 flex-1 truncate text-xs font-medium text-foreground/90" title={title}>

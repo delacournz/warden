@@ -102,7 +102,7 @@ export function Dock({
 		<HintSideContext.Provider value="top">
 			<footer
 				data-tauri-drag-region
-				className="flex shrink-0 cursor-grab select-none items-start justify-center px-2 active:cursor-grabbing"
+				className="relative z-10 flex shrink-0 cursor-grab select-none items-start justify-center px-2 active:cursor-grabbing"
 				style={{ height: ACTIONBAR_HEIGHT, paddingTop: DOCK_PADDING.top, paddingBottom: DOCK_PADDING.bottom }}
 			>
 				<div

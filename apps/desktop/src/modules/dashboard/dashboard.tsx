@@ -16,6 +16,8 @@ import { AndroidLogo, AppleLogo } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import type { Platform } from "../../core/api/device.api.ts";
 import { onViewFailed, releaseSession, startSession, viewSession } from "./dashboard.api.ts";
+import { NewSessionDialog } from "./new-session-dialog.tsx";
+import type { Place } from "./places.ts";
 import { formatAge, type Session } from "./sessions.ts";
 import { type SessionsState, useSessions } from "./use-sessions.hook.ts";
 
@@ -44,6 +46,7 @@ function SessionRow({ session, busy, onView, onRelease }: RowProps) {
 					<PlatformIcon platform={session.platform} />
 					<span className="font-medium">{session.device}</span>
 					{session.host ? <Badge variant="outline">{session.host}</Badge> : null}
+					{session.hosted ? <Badge variant="outline">Warden cloud</Badge> : null}
 				</div>
 			</TableCell>
 			<TableCell className="text-muted-foreground">{session.owner}</TableCell>
@@ -90,7 +93,11 @@ function Body({
 			<Empty>
 				<EmptyHeader>
 					<EmptyTitle>warden isn't set up for this app yet</EmptyTitle>
-					<EmptyDescription>Install the warden CLI, then run warden desktop once in a terminal.</EmptyDescription>
+					<EmptyDescription>
+						{state.os === "windows"
+							? "Install the warden CLI in WSL, then run warden desktop once in that shell."
+							: "Install the warden CLI, then run warden desktop once in a terminal."}
+					</EmptyDescription>
 				</EmptyHeader>
 			</Empty>
 		);
@@ -140,7 +147,7 @@ function Body({
 
 /**
  * The Warden dashboard (window `dashboard`): every device lease on this machine, live, whoever took it. New
- * session claims a device and opens its window (closing that window asks to keep it running or shut it down); View opens any lease's window;
+ * session asks where to run it (`NewSessionDialog`), claims the device and opens its window (closing that window asks to keep it running or shut it down); View opens any lease's window;
  * Release ends a lease, asking first when this app did not take it.
  */
 export function Dashboard() {
@@ -148,6 +155,8 @@ export function Dashboard() {
 	const [busy, setBusy] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [confirm, setConfirm] = useState<Session | null>(null);
+	const [asking, setAsking] = useState<Platform | null>(null);
+	const [progress, setProgress] = useState<string | null>(null);
 
 	useEffect(() => {
 		const off = onViewFailed(setNotice);
@@ -167,8 +176,13 @@ export function Dashboard() {
 		}
 	};
 
-	const start = (platform: Platform) => run(`new-${platform}`, () => startSession(platform));
-	const view = (s: Session) => run(s.id, () => viewSession(s.id, s.mine));
+	const start = async (platform: Platform, place: Place) => {
+		setAsking(null);
+		setProgress("Starting the session…");
+		await run(`new-${platform}`, () => startSession(platform, place, setProgress));
+		setProgress(null);
+	};
+	const view = (s: Session) => void run(s.id, () => viewSession(s));
 	const release = (s: Session) => run(s.id, () => releaseSession(s.id));
 	const askRelease = (s: Session) => (s.mine ? void release(s) : setConfirm(s));
 	const canStart = state.kind === "ready";
@@ -186,7 +200,7 @@ export function Dashboard() {
 					</p>
 				</div>
 				<div className="flex gap-2">
-					<Button disabled={!canStart || busy !== null} loading={busy === "new-ios"} onClick={() => void start("ios")}>
+					<Button disabled={!canStart || busy !== null} loading={busy === "new-ios"} onClick={() => setAsking("ios")}>
 						<AppleLogo weight="fill" />
 						New iOS session
 					</Button>
@@ -194,13 +208,19 @@ export function Dashboard() {
 						variant="outline"
 						disabled={!canStart || busy !== null}
 						loading={busy === "new-android"}
-						onClick={() => void start("android")}
+						onClick={() => setAsking("android")}
 					>
 						<AndroidLogo weight="fill" />
 						New Android session
 					</Button>
 				</div>
 			</header>
+			{progress ? (
+				<p role="status" className="flex items-center gap-2 border-b px-6 py-2 text-muted-foreground text-sm">
+					<Spinner />
+					<span className="truncate">{progress}</span>
+				</p>
+			) : null}
 			{notice ? (
 				<p role="alert" className="border-b bg-destructive/10 px-6 py-2 text-destructive text-sm">
 					{notice}
@@ -209,6 +229,12 @@ export function Dashboard() {
 			<main className="flex flex-1 flex-col overflow-auto px-6 py-4">
 				<Body state={state} busy={busy} onView={view} onRelease={askRelease} />
 			</main>
+			<NewSessionDialog
+				platform={asking}
+				os={state.kind === "ready" ? state.os : "macos"}
+				onClose={() => setAsking(null)}
+				onStart={(platform, place) => void start(platform, place)}
+			/>
 			<AlertDialog open={confirm !== null} onOpenChange={(open) => (open ? undefined : setConfirm(null))}>
 				<AlertDialogPopup>
 					<AlertDialogHeader>

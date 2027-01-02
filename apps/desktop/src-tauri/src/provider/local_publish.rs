@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use warden_rtc::codec;
+use warden_rtc::h264::AccessUnit;
 use warden_rtc::packetize::Packetizer;
 use webrtc::media_stream::track_local::static_rtp::TrackLocalStaticRTP;
 use webrtc::media_stream::track_local::TrackLocal;
@@ -74,15 +75,38 @@ impl LocalPublisher {
     }
 }
 
-/// Where the native receiver hands its access units: the window's current publisher, if any, and
-/// whether a fresh keyframe is wanted upstream (a webview just connected and needs one to start).
+/// Takes access units in the app itself (`native_view`, where the webview has no WebRTC). True asks for a keyframe.
+pub type UnitSink = Arc<dyn Fn(AccessUnit) -> bool + Send + Sync>;
+
+/// Where the native receiver hands its access units: the app's own decoder when it has one, else the window's
+/// current publisher, if any. And whether a fresh keyframe is wanted upstream (a webview just connected and needs
+/// one to start).
 #[derive(Default)]
 pub struct Outlet {
+    sink: Mutex<Option<UnitSink>>,
     publisher: Mutex<Option<Arc<LocalPublisher>>>,
     want_key: AtomicBool,
 }
 
 impl Outlet {
+    /// Hand every unit to `sink` from now on, none to a publisher.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn set_sink(&self, sink: UnitSink) {
+        *self.sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    }
+
+    /// One access unit on its way to the picture.
+    pub async fn write(&self, unit: AccessUnit) {
+        let sink = self.sink.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(sink) = sink {
+            if sink(unit) {
+                self.request_keyframe();
+            }
+        } else if let Some(publisher) = self.publisher() {
+            publisher.write(unit.timestamp, &unit.data).await;
+        }
+    }
+
     pub fn publisher(&self) -> Option<Arc<LocalPublisher>> {
         self.publisher
             .lock()
@@ -239,5 +263,26 @@ mod tests {
         outlet.request_keyframe();
         assert!(outlet.take_keyframe_request());
         assert!(!outlet.take_keyframe_request());
+    }
+
+    #[tokio::test]
+    async fn a_sink_takes_the_units_and_can_ask_for_a_keyframe() {
+        let outlet = Outlet::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        outlet.set_sink(Arc::new(move |unit| {
+            log.lock().unwrap().push(unit.timestamp);
+            !unit.key
+        }));
+        let unit = |timestamp, key| AccessUnit {
+            timestamp,
+            key,
+            data: vec![],
+        };
+        outlet.write(unit(1, true)).await;
+        assert!(!outlet.take_keyframe_request());
+        outlet.write(unit(2, false)).await;
+        assert!(outlet.take_keyframe_request());
+        assert_eq!(*seen.lock().unwrap(), [1, 2]);
     }
 }

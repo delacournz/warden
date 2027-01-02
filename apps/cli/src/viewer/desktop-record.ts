@@ -18,6 +18,12 @@ export type DesktopRecord = {
 	env?: Record<string, string>;
 	/** `warden desktop --install`: the copy in `~/Applications` and the version it came from */
 	installed?: { app: string; version: string };
+	/**
+	 * This warden lives in a WSL distro: the Windows app runs it with `wsl.exe -d <distro>`, and every path above is a
+	 * Linux one. `viewer` is the app's own executable as that distro sees it. Such a record is written to the Windows
+	 * user folder (`%USERPROFILE%\.warden`), where the app looks.
+	 */
+	wsl?: { distro: string; viewer: string };
 };
 
 /** What the CLI needs to find its tools. Nothing that names a session, owner or secret. */
@@ -53,6 +59,11 @@ function parse(raw: unknown): DesktopRecord | undefined {
 	if (typeof i === "object" && i !== null) {
 		const { app, version } = i as Record<string, unknown>;
 		if (typeof app === "string" && typeof version === "string") record.installed = { app, version };
+	}
+	const w = r.wsl;
+	if (typeof w === "object" && w !== null) {
+		const { distro, viewer } = w as Record<string, unknown>;
+		if (typeof distro === "string" && typeof viewer === "string") record.wsl = { distro, viewer };
 	}
 	return record;
 }

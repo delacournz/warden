@@ -1,5 +1,5 @@
 import { DeviceError } from "../../../core/api/device.api.ts";
-import type { SessionHooks, StreamError } from "../stream-session.ts";
+import type { PictureTarget, SessionHooks, StreamError } from "../stream-session.ts";
 import { streamIceServers, whepClose, whepOffer } from "./provider.api.ts";
 import { backoffDelay, iceGatheringComplete } from "./whep.ts";
 import { offerCandidateCount, watchDiagnostics } from "./whep-diagnostics.ts";
@@ -29,11 +29,14 @@ async function negotiate(conn: RTCPeerConnection, stale: () => boolean): Promise
 }
 
 /**
- * One WHEP receive session into `video`. Signalling goes through the Rust commands; the peer
+ * One WHEP receive session into `target`'s `<video>`. Signalling goes through the Rust commands; the peer
  * connection is recvonly and non-trickle: the offer waits for ICE gathering and carries every candidate. A `failed` connection, or one that stays `disconnected` past a short grace,
  * is rebuilt with backoff. Returns `stop`, which tears everything down.
  */
-export function startWhepSession(video: HTMLVideoElement, hooks: SessionHooks): () => void {
+export function startWhepSession(target: PictureTarget, hooks: SessionHooks): () => void {
+	// only a webview with WebRTC gets this receiver (`stream-engine.ts`), and it always has a `<video>`
+	if (target.kind !== "video") throw new Error("the webview's own receiver needs a <video>");
+	const { video } = target;
 	let stopped = false;
 	let attempt = 0;
 	let pc: RTCPeerConnection | null = null;

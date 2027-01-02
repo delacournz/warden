@@ -10,6 +10,8 @@ mod follow;
 mod host;
 mod ipc;
 mod launch;
+#[cfg(any(target_os = "linux", test))]
+mod native_view;
 mod place;
 mod provider;
 mod registry;
@@ -20,7 +22,6 @@ mod warden;
 
 use host::{Host, WindowOps, DASHBOARD_LABEL};
 use registry::{Registry, Viewer};
-use session::{emit, Event};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -32,12 +33,6 @@ use tauri_plugin_log::{Target, TargetKind};
 const IDLE_GRACE: Duration = Duration::from_secs(2);
 /// A freshly spawned host waits this long for its first relay.
 const STARTUP_GRACE: Duration = Duration::from_secs(10);
-
-/// Report a fatal startup error on the stdout contract and exit 1.
-fn fail(message: &str) -> ! {
-    emit(&Event::Error { message });
-    std::process::exit(1)
-}
 
 commands::command_set!(
     CORE_COMMANDS, core_handler;
@@ -63,6 +58,7 @@ commands::command_set!(
     DASHBOARD_COMMANDS, dashboard_handler;
     dashboard_commands::dashboard_status,
     dashboard_commands::dashboard_leases,
+    dashboard_commands::dashboard_places,
     dashboard_commands::dashboard_watch,
     dashboard_commands::dashboard_claim,
     dashboard_commands::dashboard_view,
@@ -111,6 +107,8 @@ impl WindowOps for TauriWindows {
             }
         }
         drop(placing);
+        #[cfg(target_os = "linux")]
+        native_view::attach(&window)?;
         viewer.session().started(&self.handle, viewer);
         Ok(())
     }
@@ -137,6 +135,10 @@ impl WindowOps for TauriWindows {
             let _ = window.unminimize();
             let _ = window.show();
             let _ = window.set_focus();
+            // `warden desktop` was run again, maybe by another warden: its record is the one to go by
+            if let Some(d) = self.handle.try_state::<Arc<dashboard::Dashboard>>() {
+                d.forget_cli();
+            }
             return Ok(());
         }
         WebviewWindowBuilder::new(
@@ -149,6 +151,8 @@ impl WindowOps for TauriWindows {
         .min_inner_size(720.0, 480.0)
         .center()
         .focused(true)
+        // the page rounds its corners (`index.html`), and behind them a webview is white
+        .background_color(tauri::window::Color(22, 22, 22, 255))
         .build()
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -202,6 +206,8 @@ fn run_host() {
     let core = core_handler();
     let warden = warden_handler();
     let dashboard_cmds = dashboard_handler();
+    #[cfg(target_os = "linux")]
+    let native_view_cmds = native_view::handler();
     let dashboard_state = Arc::new(dashboard::Dashboard::new());
     let builder = tauri::Builder::default()
         .plugin(
@@ -217,6 +223,8 @@ fn run_host() {
         .manage(registry.clone())
         .manage(dashboard_state);
     let builder = provider::install(builder);
+    #[cfg(target_os = "linux")]
+    let builder = native_view::install(builder);
 
     let app = builder
         .setup(move |app| {
@@ -245,6 +253,8 @@ fn run_host() {
             tools::on_window_event(window, event);
             if let WindowEvent::Destroyed = event {
                 aspect::forget(window.label());
+                #[cfg(target_os = "linux")]
+                native_view::forget(window);
                 if window.label() == DASHBOARD_LABEL {
                     if let Some(d) = window.app_handle().try_state::<Arc<dashboard::Dashboard>>() {
                         d.stop();
@@ -261,6 +271,10 @@ fn run_host() {
             }
         })
         .invoke_handler(move |invoke| {
+            #[cfg(target_os = "linux")]
+            if native_view::COMMANDS.contains(&invoke.message.command()) {
+                return native_view_cmds(invoke);
+            }
             if WARDEN_COMMANDS.contains(&invoke.message.command()) {
                 warden(invoke)
             } else if DASHBOARD_COMMANDS.contains(&invoke.message.command()) {
@@ -310,9 +324,6 @@ fn run_host() {
 /// (Dock, Finder, `--dashboard`) opens the dashboard; `--host` is internal, passed only when a relay
 /// or an app launch starts the host.
 pub fn run() {
-    if cfg!(target_os = "linux") {
-        fail("the Warden desktop app does not support Linux yet");
-    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match launch::mode(&args, launch::stdin_kind()) {
         launch::Mode::Host => run_host(),
@@ -344,6 +355,7 @@ mod tests {
             [
                 "dashboard_status",
                 "dashboard_leases",
+                "dashboard_places",
                 "dashboard_watch",
                 "dashboard_claim",
                 "dashboard_view",

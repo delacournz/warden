@@ -6,6 +6,11 @@ body {
 	background: transparent;
 }
 
+/* The app draws the picture under the page (Linux): `#root`'s startup background would cover it. */
+#root:has([data-picture-hole]) {
+	background-color: transparent;
+}
+
 @keyframes tap-ripple {
 	from {
 		opacity: 1;

@@ -1,0 +1,54 @@
+name: linux-app
+
+# The desktop app's Rust on Linux. Its video there (WebRTC peer, H.264 decoder, GTK surface: `native_view/`) compiles
+# on no other OS, so `bun run signoff` on a Mac never builds it. Not a `signoff` context and not required by branch
+# protection: a red run still has to be fixed before a merge.
+#
+# Runs a pull request's code, forks included, so it gets no secret and a read-only token. That is why it installs no
+# npm packages (the app's design system needs a registry token) and gives Tauri an empty page to embed.
+on:
+  pull_request:
+    paths:
+      - apps/desktop/src-tauri/**
+      - crates/**
+      - .github/workflows/linux-app.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-app:
+    # the release build's Ubuntu (release.yml `viewer`)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # v1 (stable toolchain)
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+
+      # libunwind-dev by name: the runner image has LLVM's, which apt does not replace for GStreamer's headers otherwise
+      - name: Install WebKitGTK and GStreamer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libunwind-dev
+
+      # users install this themselves (the app asks them to); the tests decode a recorded stream
+      - name: Install an H.264 decoder for the tests
+        run: sudo apt-get install -y gstreamer1.0-libav
+
+      - name: Empty page for Tauri to embed
+        run: mkdir -p apps/desktop/dist && echo '<!doctype html>' > apps/desktop/dist/index.html
+
+      - run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expectContract } from "../contracts/contracts.testing";
 import { type TestContext, testContext } from "../testing";
@@ -12,7 +13,7 @@ afterEach(() => {
 
 const DOWNLOADED = "/wh/viewer/1.2.0/Warden.app/Contents/MacOS/warden-viewer";
 
-function harness(argv: string[], opts: { os?: NodeJS.Platform; ensure?: "ok" | "fail" } = {}) {
+function harness(argv: string[], opts: { os?: NodeJS.Platform; ensure?: "ok" | "fail"; path?: string } = {}) {
 	const ctx = testContext(argv);
 	ctxs.push(ctx);
 	ctx.os = opts.os ?? "darwin";
@@ -23,8 +24,8 @@ function harness(argv: string[], opts: { os?: NodeJS.Platform; ensure?: "ok" | "
 		self: () => ["/bin/warden"],
 		ensure: async () =>
 			opts.ensure === "fail"
-				? { success: false, error: "warden view isn't available on linux yet" }
-				: { success: true, data: { path: DOWNLOADED, fresh: false } },
+				? { success: false, error: "the Warden desktop app isn't available on linux-arm64 yet" }
+				: { success: true, data: { path: opts.path ?? DOWNLOADED, fresh: false } },
 		copyApp: async (_ctx, from, to) => {
 			copies.push([from, to]);
 			return { success: true, data: undefined };
@@ -89,13 +90,75 @@ describe("warden desktop", () => {
 		expect(readDesktopRecord(h.ctx.env)?.installed?.version).toBe("1.2.0");
 	});
 
-	test("off macOS it is refused: under WSL the Windows app could not reach a Linux CLI", async () => {
-		for (const argv of [[], ["--install"]]) {
-			const h = harness(argv, { os: "linux" });
-			expect(await h.cmd.run(h.ctx)).toBe(1);
-			expect(h.ctx.stderr.join("\n")).toContain("warden desktop is macOS only for now");
-			expect(h.launched).toEqual([]);
-		}
+	const WINDOWS_EXE = "/mnt/c/Users/chris/AppData/Local/warden/viewer/1.2.0/warden-viewer.exe";
+
+	function wslHarness(argv: string[], interop = true) {
+		const h = harness(argv, { os: "linux", path: WINDOWS_EXE });
+		h.ctx.env.WSL_DISTRO_NAME = "Ubuntu-24.04";
+		h.ctx.env.PATH = "/usr/bin";
+		const profile = join(h.ctx.env.HOME ?? "", "mnt-c", "Users", "chris");
+		mkdirSync(profile, { recursive: true });
+		h.ctx.exec = async (cmd) => {
+			const line = cmd.join(" ");
+			if (!interop) return { exitCode: 127, stdout: "", stderr: "not found" };
+			if (line.startsWith("cmd.exe")) return { exitCode: 0, stdout: "C:\\Users\\chris\r\n", stderr: "" };
+			return { exitCode: 0, stdout: `${profile}\n`, stderr: "" };
+		};
+		return { ...h, profile };
+	}
+
+	test("under WSL the Windows app opens, and finds this CLI through a record in the Windows profile", async () => {
+		const h = wslHarness([]);
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(h.launched).toEqual([[WINDOWS_EXE, "--dashboard"]]);
+		expect(readDesktopRecord({ HOME: h.profile })).toEqual({
+			cli: ["/bin/warden"],
+			wardenHome: h.ctx.env.WARDEN_HOME ?? "",
+			version: "1.2.0",
+			env: { PATH: "/usr/bin" },
+			wsl: { distro: "Ubuntu-24.04", viewer: WINDOWS_EXE },
+		});
+		expect(readDesktopRecord(h.ctx.env)).toBeUndefined();
+	});
+
+	test("under WSL with no interop there is no Windows profile to write to: exit 1, nothing opens", async () => {
+		const h = wslHarness([], false);
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		expect(h.ctx.stderr.join("\n")).toContain("could not find your Windows user folder");
+		expect(h.launched).toEqual([]);
+	});
+
+	test("on Linux it opens the Linux app and waits for it to say it is up", async () => {
+		const h = harness([], { os: "linux", path: "/wh/viewer/1.2.0/warden-viewer" });
+		const ran: string[][] = [];
+		h.ctx.exec = async (cmd) => {
+			ran.push([...cmd]);
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(ran).toEqual([["/wh/viewer/1.2.0/warden-viewer", "--dashboard"]]);
+		expect(h.launched).toEqual([]);
+		expect(readDesktopRecord(h.ctx.env)?.wsl).toBeUndefined();
+	});
+
+	test("on Linux without WebKitGTK it says which package is missing", async () => {
+		const h = harness([], { os: "linux", path: "/wh/viewer/1.2.0/warden-viewer" });
+		h.ctx.exec = async () => ({
+			exitCode: 127,
+			stdout: "",
+			stderr: "error while loading shared libraries: libwebkit2gtk-4.1.so.0: cannot open shared object file",
+		});
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		const said = h.ctx.stderr.join("\n");
+		expect(said).toContain("libwebkit2gtk-4.1.so.0");
+		expect(said).toContain("libwebkit2gtk-4.1-0");
+	});
+
+	test("--install is macOS only", async () => {
+		const h = harness(["--install"], { os: "linux" });
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		expect(h.ctx.stderr.join("\n")).toContain("--install is macOS only");
+		expect(h.launched).toEqual([]);
 	});
 
 	test("no app build to run: exit 1 with why", async () => {
