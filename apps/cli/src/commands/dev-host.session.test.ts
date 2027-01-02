@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ExecResult } from "@delacour/warden-core/exec";
 import { putHost } from "@delacour/warden-core/hosts/registry";
 import { ok } from "@delacour/warden-types/result";
@@ -73,7 +75,7 @@ function fakeMetro(log: string, outputs: DevSpawnOutput[]): DevDeps {
 	};
 }
 
-function request(ctx: TestContext, json: boolean): HostDevRequest {
+function request(ctx: TestContext, json: boolean, showSecrets = false): HostDevRequest {
 	return {
 		host: "mac",
 		platform: "ios",
@@ -92,12 +94,23 @@ function request(ctx: TestContext, json: boolean): HostDevRequest {
 		} as HostDevRequest["project"],
 		app: {} as HostDevRequest["app"],
 		scheme: async () => ok("example"),
-		flags: { port: "8300:10", open: false, ...(json ? { json: true as const } : {}) },
+		flags: {
+			port: "8300:10",
+			open: false,
+			...(json ? { json: true as const } : {}),
+			...(showSecrets ? { showSecrets: true as const } : {}),
+		},
 	};
 }
 
 /** `devOnHost` with the host's side faked; `during` runs while the session is held. */
-async function session(ctx: TestContext, deps: DevDeps, during: () => Promise<void>, json = true): Promise<number> {
+async function session(
+	ctx: TestContext,
+	deps: DevDeps,
+	during: () => Promise<void>,
+	json = true,
+	showSecrets = false
+): Promise<number> {
 	const lease = hostLease(ctx);
 	const effects: Partial<HostDevDeps> = {
 		claim: async () => ok(lease),
@@ -110,7 +123,7 @@ async function session(ctx: TestContext, deps: DevDeps, during: () => Promise<vo
 			return { kind: "signal" };
 		},
 	};
-	return devOnHost(ctx, deps, request(ctx, json), effects);
+	return devOnHost(ctx, deps, request(ctx, json, showSecrets), effects);
 }
 
 describe("warden dev --host: the session", () => {
@@ -176,8 +189,37 @@ describe("warden dev --host: the session", () => {
 		const ctx = hostContext();
 		ctx.ui.interactive = true;
 		const outputs: DevSpawnOutput[] = [];
-		await session(ctx, fakeMetro(BUNDLE_OK, outputs), async () => {}, false);
+		await session(ctx, { ...fakeMetro(BUNDLE_OK, outputs), stdoutTty: true }, async () => {}, false);
 		expect(outputs).toEqual(["inherit"]);
+	});
+
+	test("what is passed on is masked and metro.log is not; --show-secrets passes it on as it is", async () => {
+		const secret = "LOG password=fake-0001";
+		const shown = async (json: boolean, showSecrets: boolean) => {
+			const ctx = hostContext();
+			ctx.ui.interactive = true;
+			const outputs: DevSpawnOutput[] = [];
+			const deps = { ...fakeMetro(`${secret}\n`, outputs), stdoutTty: false };
+			let recorded = "";
+			await session(
+				ctx,
+				deps,
+				async () => {
+					const sessions = listDevSessions(ctx.env);
+					const dir = sessions.success ? sessions.data[0]?.logDir : undefined;
+					recorded = readFileSync(join(dir ?? "", "metro.log"), "utf8");
+				},
+				json,
+				showSecrets
+			);
+			expect(recorded).toContain(secret);
+			const out = outputs[0];
+			if (typeof out !== "object" || out.kind !== "tee") throw new Error("not a tee");
+			return out.mask?.(secret);
+		};
+		expect(await shown(true, false)).toBe("LOG password=[redacted]");
+		expect(await shown(false, false)).toBe("LOG password=[redacted]");
+		expect(await shown(true, true)).toBeUndefined();
 	});
 
 	test("without a terminal, plain output is recorded and still goes to stdout", async () => {

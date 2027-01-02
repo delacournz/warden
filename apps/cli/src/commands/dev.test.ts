@@ -55,6 +55,7 @@ function harness(): Harness {
 		},
 		deps: {
 			pid: 777,
+			stdoutTty: true,
 			isPortFree: async () => true,
 			spawn: (cmd, env, cwd, stdout): MetroProc => {
 				h.spawned.push({ cmd, env, cwd, stdout });
@@ -676,10 +677,38 @@ describe("warden dev", () => {
 		expect(doc).toMatchObject({ udid: "U1", port: 8081, metroUrl: "http://127.0.0.1:8081" });
 		expectContract("warden.dev", doc, { name: "ready" });
 		expect([...doc.leaseIds].sort()).toEqual([...leaseIds].sort());
-		expect(h.spawned[0]?.stdout).toBe("stderr");
+		expect(h.spawned[0]?.stdout).toMatchObject({ kind: "tee", to: "stderr" });
 		expect(calls.some((cmd) => cmd.includes("launch"))).toBe(false);
 		h.finish(0);
 		expect(await running).toBe(0);
+	});
+
+	/** Where Metro's output goes for `argv` with stdout a terminal or not, and what a line with a credential becomes. */
+	async function metroOutput(argv: string[], stdoutTty: boolean) {
+		const c = setup(["ios", "--no-open", ...argv], []);
+		const h = harness();
+		h.deps.stdoutTty = stdoutTty;
+		const running = createDevCommand(h.deps).run(c);
+		await waitFor(() => h.spawned.length > 0);
+		h.finish(0);
+		await running;
+		const out = h.spawned[0]?.stdout;
+		if (typeof out !== "object" || out.kind !== "tee") return out;
+		return { to: out.to, line: out.mask?.("LOG password=fake-0001") };
+	}
+
+	test("Metro's output is masked where a program reads it, and a terminal stays Metro's own", async () => {
+		const line = "LOG password=[redacted]";
+		expect(await metroOutput(["--json"], false)).toEqual({ to: "stderr", line });
+		expect(await metroOutput(["--json"], true)).toEqual({ to: "stderr", line });
+		expect(await metroOutput(["--no-tui"], false)).toEqual({ to: "stdout", line });
+		expect(await metroOutput([], false)).toEqual({ to: "stdout", line });
+		expect(await metroOutput(["--no-tui"], true)).toBe("inherit");
+	});
+
+	test("--show-secrets hands Metro the stream itself, as it is", async () => {
+		expect(await metroOutput(["--json", "--show-secrets"], false)).toBe("stderr");
+		expect(await metroOutput(["--no-tui", "--show-secrets"], false)).toBe("inherit");
 	});
 
 	test("Metro runs the project's own expo bin directly (no bunx) when there is one", async () => {

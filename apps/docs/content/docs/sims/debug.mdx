@@ -54,6 +54,7 @@ warden ui network log --id 12 --show-secrets   # the real values, when you need 
 warden ui logs start --show-secrets            # without a broker: also record them unmasked
 ```
 
+- `warden dev` masks what it passes on from Metro, app logs included, with `--json` and whenever stdout is not a terminal (a pipe, a file, `--host` too). `warden dev --json --show-secrets` passes it on as it is. On a terminal, in the dashboard or with `--no-tui`, Metro's output is not masked.
 - `--show-secrets` is a CLI flag only; the MCP tools have no such option.
 - `console.jsonl` and `network.jsonl` are written masked (unless `logs start --show-secrets`), and masked again when read. `metro.log` holds what Metro printed.
 - Masking goes by patterns. A secret under an ordinary name, or the bare value of a logpoint, still shows, and `eval` / `app_eval` return what they were asked for.

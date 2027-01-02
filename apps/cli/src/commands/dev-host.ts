@@ -20,6 +20,7 @@ import type { HostDevDeps, HostDevEnd, HostDevReady } from "../hosts/dev";
 import { reportHostFailure } from "../hosts/remote";
 import { splitCommand } from "../lease-session";
 import { metroUrl, startMetro } from "../metro";
+import { loadMetroMask, stdoutIsTty } from "../metro-mask";
 import { heading, note, reportError, success, warn } from "../output";
 import type { EnsureOptions } from "./app";
 import type { DevDeps, DevSpawnOutput } from "./dev";
@@ -46,6 +47,8 @@ export type HostDevFlags = {
 	priority?: string;
 	open: boolean;
 	json?: true;
+	/** Metro's output as it is where it would be masked */
+	showSecrets?: true;
 };
 
 /** The `warden dev` flags a `--host` run can't honour yet, by name. */
@@ -159,18 +162,19 @@ export async function ensureDevAppOnHost(
 
 /**
  * The session in the dev-session registry, so `dev logs` and the MCP server find it: Metro and its log are here, the
- * device is the host's. Metro's output is recorded unless it has a person's terminal to itself: piped, Expo takes no
- * key commands.
+ * device is the host's. Metro's output is recorded (as it is) and passed on (credentials masked) unless it has a
+ * person's terminal to itself: piped, Expo takes no key commands.
  */
-function hostDevRecord(ctx: CommandContext, req: HostDevRequest, pid: number) {
+function hostDevRecord(ctx: CommandContext, deps: DevDeps, req: HostDevRequest, pid: number) {
 	const json = req.flags.json === true;
 	// the directory is named after the device lease, so what Metro prints is held until there is one
 	const log = openSessionLog(undefined, { now: ctx.now });
 	let recorded: string | undefined;
-	const output: DevSpawnOutput =
-		ctx.ui.interactive && !json
-			? "inherit"
-			: { kind: "tee", to: json ? "stderr" : "stdout", onData: (chunk) => log.metro(chunk) };
+	const output = async (): Promise<DevSpawnOutput> => {
+		if (ctx.ui.interactive && !json && stdoutIsTty(deps)) return "inherit";
+		const mask = req.flags.showSecrets === true ? {} : { mask: await loadMetroMask() };
+		return { kind: "tee", to: json ? "stderr" : "stdout", ...mask, onData: (chunk) => log.metro(chunk) };
+	};
 	return {
 		output,
 		ready: ({ lease, localPort }: HostDevReady): void => {
@@ -223,7 +227,7 @@ export function hostDevDeps(
 	const json = req.flags.json === true;
 	const store = ctx.store();
 	const pid = deps.pid ?? process.pid;
-	const record = hostDevRecord(ctx, req, pid);
+	const record = hostDevRecord(ctx, deps, req, pid);
 	let held: string[] = [];
 	return ok({
 		onSignal: deps.onSignal,
@@ -262,12 +266,13 @@ export function hostDevDeps(
 		},
 		startMetro: async (port) => {
 			const root = req.project.project.root;
+			const output = await record.output();
 			const r = await startMetro(
 				{
 					probe: deps.probe,
 					now: ctx.now,
 					sleep: deps.sleep,
-					spawn: (cmd, env, cwd) => deps.spawn(cmd, env, cwd, record.output),
+					spawn: (cmd, env, cwd) => deps.spawn(cmd, env, cwd, output),
 					...(deps.expoBin ? { expoBin: deps.expoBin } : {}),
 					...(deps.reactNativeBin ? { reactNativeBin: deps.reactNativeBin } : {}),
 					git: (dir) => readGitFactsSync(dir, { cache: ctx.git }),

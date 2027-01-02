@@ -87,7 +87,8 @@ import {
 	resolveExpoBin,
 	resolveNodeBin,
 } from "../metro";
-import { spawnTee } from "../metro-tee";
+import { loadMetroMask, stdoutIsTty } from "../metro-mask";
+import { safeWriter, spawnTee } from "../metro-tee";
 import { heading, note, reportError, warn } from "../output";
 import { projectContextFor } from "../project-context";
 import { providerFor } from "../providers";
@@ -112,13 +113,13 @@ export const DEV_READY_TIMEOUT = DEFAULT_METRO_READY_TIMEOUT;
 
 /**
  * Where Metro's output goes: the user's terminal, stderr (`--json`), a PTY whose raw bytes the ui renders, or pipes
- * passed on to stdout / stderr with a copy to `onData` (`--host`, which has no dashboard to record it).
+ * passed on to stdout / stderr, masked line by line with `mask`, with an unmasked copy to `onData` (`--host` records it).
  */
 export type DevSpawnOutput =
 	| "inherit"
 	| "stderr"
 	| { kind: "pty"; cols: number; rows: number; onData(chunk: Uint8Array): void }
-	| { kind: "tee"; to: "stdout" | "stderr"; onData(chunk: Uint8Array): void };
+	| { kind: "tee"; to: "stdout" | "stderr"; mask?: (text: string) => string; onData(chunk: Uint8Array): void };
 
 /** Side effects of `warden dev`, injectable for tests. */
 export type DevDeps = Omit<LeaseSessionDeps, "ensureApp"> & {
@@ -140,6 +141,8 @@ export type DevDeps = Omit<LeaseSessionDeps, "ensureApp"> & {
 	startBroker?: (options: BrokerOptions) => Promise<BrokerResult<Broker>>;
 	/** the address a physical iPhone reaches this Mac's Metro on (default: `devLanHost` over the live interfaces) */
 	lanHost?: () => string | undefined;
+	/** stdout is a terminal (default `process.stdout.isTTY`); `ctx.ui.interactive` is about stdin and stderr */
+	stdoutTty?: boolean;
 };
 
 /** The dashboard module; imported only on the TUI path so no other command pays for it (nor for xterm). */
@@ -163,6 +166,8 @@ type DevOpts = ClaimFlagValues & {
 	clean?: true;
 	/** `--json`: one line `{ udid, port, metroUrl, leaseIds, source }` on stdout once Metro is ready */
 	json?: true;
+	/** `--show-secrets`: Metro's output as it is where it would be masked (`--json`, stdout not a terminal) */
+	showSecrets?: true;
 	/** false = `--no-tui` */
 	tui?: boolean;
 	/** false = `--no-open` */
@@ -1224,8 +1229,18 @@ function earlyMetroEnv(ctx: CommandContext, port: number, deviceId: string | und
 }
 
 /**
+ * Where Metro prints without a dashboard. The app's logs come with it, so credentials are masked when a program reads
+ * them (`--json`, or stdout is not a terminal). A person's terminal goes to Metro itself: piped, Expo takes no keys.
+ */
+async function plainMetroOutput(deps: DevDeps, opts: DevOpts): Promise<DevSpawnOutput> {
+	const json = opts.json === true;
+	if (opts.showSecrets === true || (!json && stdoutIsTty(deps))) return json ? "stderr" : "inherit";
+	return { kind: "tee", to: json ? "stderr" : "stdout", mask: await loadMetroMask(), onData: () => {} };
+}
+
+/**
  * Spawn Metro the way the ui wants it: in a PTY it renders (handing the ui the terminal and its
- * exit), else on the terminal / stderr. Metro is gone when `exited` resolves, never because a key was sent.
+ * exit), else on `plain`. Metro is gone when `exited` resolves, never because a key was sent.
  */
 function spawnMetro(
 	ui: DevUi,
@@ -1233,10 +1248,10 @@ function spawnMetro(
 	cmd: string[],
 	env: Record<string, string | undefined>,
 	cwd: string,
-	json: boolean
+	plain: DevSpawnOutput
 ): MetroProc {
 	const mode = ui.metro;
-	if (mode.kind === "inherit") return deps.spawn(cmd, env, cwd, json ? "stderr" : "inherit");
+	if (mode.kind === "inherit") return deps.spawn(cmd, env, cwd, plain);
 	const { cols, rows } = mode.size();
 	const proc = deps.spawn(cmd, env, cwd, { kind: "pty", cols, rows, onData: (chunk) => mode.onData(chunk) });
 	if (proc.terminal) mode.attach(proc.terminal, proc.exited);
@@ -1250,11 +1265,11 @@ function earlyMetro(
 	opts: DevOpts,
 	project: Project,
 	readyTimeoutMs: number,
-	run: DevRun
+	run: DevRun,
+	plain: DevSpawnOutput
 ): EarlyMetro {
 	const projectRoot = project.root;
 	const ctx = ui.ctx;
-	const json = opts.json === true;
 	return {
 		start: (port, deviceId, extraArgs = []) => {
 			const base = splitCommand(ctx.argv).cmd;
@@ -1264,7 +1279,7 @@ function earlyMetro(
 					probe: deps.probe,
 					now: ctx.now,
 					sleep: deps.sleep,
-					spawn: (cmd, metroEnv, cwd) => spawnMetro(ui, deps, cmd, metroEnv, cwd, json),
+					spawn: (cmd, metroEnv, cwd) => spawnMetro(ui, deps, cmd, metroEnv, cwd, plain),
 					...(deps.expoBin ? { expoBin: deps.expoBin } : {}),
 					...(deps.reactNativeBin ? { reactNativeBin: deps.reactNativeBin } : {}),
 					git: (root) => readGitFactsSync(root, { cache: ctx.git }),
@@ -1587,13 +1602,14 @@ async function devWithUi(ui: DevUi, deps: DevDeps, prepared: Prepared, opts: Dev
 	};
 	const { owner, project, app } = prepared;
 	const platform = { data: prepared.platform };
+	const plain = ui.metro.kind === "inherit" ? await plainMetroOutput(deps, opts) : "inherit";
 	// only Android's deep link needs it, so it is read next to the claim + install, and never for iOS or --no-open
 	const scheme = lazyScheme(ctx, project, opts.scheme);
 	const schemeNeeded = needsScheme(opts, platform.data, project.project);
 	if (schemeNeeded) void scheme();
 
 	const run: DevRun = { aborted: { now: false }, launch: undefined, metroFailed: false };
-	const early = earlyMetro(ui, deps, opts, project.project, prepared.timeoutMs, run);
+	const early = earlyMetro(ui, deps, opts, project.project, prepared.timeoutMs, run, plain);
 	// the ui asking to quit ends the session as SIGINT does
 	ui.onQuit(() => {
 		run.aborted.now = true;
@@ -1692,6 +1708,10 @@ export function createDevCommand(deps: DevDeps): Command {
 					"plain output: Metro on this terminal, no dashboard (also WARDEN_TUI=0; --json and pipes are always plain)"
 				)
 				.option(
+					"--show-secrets",
+					"with --json or when stdout is not a terminal: print passwords, tokens and keys in Metro's output as they are (default: [redacted])"
+				)
+				.option(
 					"--no-shutdown",
 					"leave the simulator booted when dev ends (default: shut down the one dev leased, unless it was already running)"
 				)
@@ -1723,14 +1743,7 @@ export const defaultDevDeps: DevDeps = {
 	spawn(cmd, env, cwd, stdout) {
 		if (typeof stdout === "object" && stdout.kind === "tee") {
 			const out = stdout.to === "stderr" ? process.stderr : process.stdout;
-			return spawnTee(
-				cmd,
-				env,
-				cwd,
-				stdout.onData,
-				(chunk) => void out.write(chunk),
-				(chunk) => void process.stderr.write(chunk)
-			);
+			return spawnTee(cmd, env, cwd, stdout.onData, safeWriter(out), safeWriter(process.stderr), stdout.mask);
 		}
 		if (typeof stdout === "object") {
 			const { cols, rows, onData } = stdout;

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { spawnTee } from "./metro-tee";
+import { REDACTED, redactLines } from "@delacour/warden-e2e/devtools/redact";
+import { safeWriter, spawnTee } from "./metro-tee";
 
-const run = (script: string) => {
+const run = (script: string, mask?: (text: string) => string) => {
 	const shown: string[] = [];
 	const errors: string[] = [];
 	const seen: string[] = [];
@@ -12,7 +13,8 @@ const run = (script: string) => {
 		process.cwd(),
 		(chunk) => seen.push(decode(chunk)),
 		(chunk) => shown.push(decode(chunk)),
-		(chunk) => errors.push(decode(chunk))
+		(chunk) => errors.push(decode(chunk)),
+		mask
 	);
 	return { proc, shown, errors, seen };
 };
@@ -41,5 +43,60 @@ describe("spawnTee", () => {
 		const { proc } = run("setInterval(() => {}, 1000)");
 		proc.kill("SIGKILL");
 		expect(await proc.exited).not.toBe(0);
+	});
+
+	test("with a mask, a secret written in two chunks is masked on both streams and recorded as it came", async () => {
+		const { proc, shown, errors, seen } = run(
+			`for (const s of [process.stdout, process.stderr]) s.write("LOG password=fake-");
+			setTimeout(() => { for (const s of [process.stdout, process.stderr]) s.write("0001\\nlast token: fake-0002"); }, 600)`,
+			redactLines
+		);
+		expect(await proc.exited).toBe(0);
+		for (const text of [shown.join(""), errors.join("")])
+			expect(text).toBe(`LOG password=${REDACTED}\nlast token: ${REDACTED}`);
+		expect(seen.join("")).toContain("fake-");
+		expect(seen.join("")).toContain("token: fake-0002");
+	});
+
+	test("with a mask, a killed Metro's unfinished line still comes out before exited, and the code is its own", async () => {
+		const { proc, shown } = run(
+			'process.stdout.write("half a line"); setTimeout(() => process.exit(7), 50)',
+			redactLines
+		);
+		expect(await proc.exited).toBe(7);
+		expect(shown.join("")).toBe("half a line");
+	});
+});
+
+describe("safeWriter", () => {
+	test("a reader that went away stops the output, not the caller", () => {
+		let writes = 0;
+		const write = safeWriter({
+			on: () => undefined,
+			write: () => {
+				writes += 1;
+				throw new Error("EPIPE");
+			},
+		});
+		write(new Uint8Array([1]));
+		write(new Uint8Array([2]));
+		expect(writes).toBe(1);
+	});
+
+	test("an error event does the same", () => {
+		let fail: (error: Error) => void = () => undefined;
+		let writes = 0;
+		const write = safeWriter({
+			on: (_event, listener) => {
+				fail = listener;
+			},
+			write: () => {
+				writes += 1;
+			},
+		});
+		write(new Uint8Array([1]));
+		fail(new Error("EPIPE"));
+		write(new Uint8Array([2]));
+		expect(writes).toBe(1);
 	});
 });
