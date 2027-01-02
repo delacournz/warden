@@ -1,4 +1,4 @@
-import { docsRoute, encodeMarkdownUrl } from "./shared";
+import { docsRoute, encodeMarkdownUrl, pricingRoute, privacyRoute, termsRoute } from "./shared";
 
 /**
  * Docs pages that moved: old slug path → current slug path. Two restructures feed it: the 2026-10
@@ -55,6 +55,17 @@ const MOVED: Record<string, string> = {
 	contributing: "releases/contributing",
 };
 
+/** Where `path` moved to. Own keys only, so `/docs/toString` is an unknown page and not a crash. */
+function movedTo(path: string): string | undefined {
+	return Object.hasOwn(MOVED, path) ? MOVED[path] : undefined;
+}
+
+/** The pages outside the docs that `src/lib/page-markdown.ts` also renders as Markdown, and where. */
+const PAGE_TWINS: ReadonlyMap<string, string> = new Map([
+	["/", "/index.md"],
+	...[pricingRoute, privacyRoute, termsRoute].map((path) => [path, `${path}.md`] as const),
+]);
+
 /**
  * The slashless path (and query) for a URL with a trailing slash, or
  * `undefined` when there is none to strip. The server answers it with a
@@ -69,7 +80,7 @@ export function trailingSlashTarget(url: URL): string | undefined {
 
 /** The new slugs for a page that moved, or `undefined` when it never did. */
 export function redirectSlugs(slugs: readonly string[]): string[] | undefined {
-	const to = MOVED[slugs.join("/")];
+	const to = movedTo(slugs.join("/"));
 	if (to === undefined) return undefined;
 	return to.split("/").filter(Boolean);
 }
@@ -80,20 +91,25 @@ export function redirectSlugs(slugs: readonly string[]): string[] | undefined {
  */
 export function rewriteDocsLinks(text: string): string {
 	return text.replace(/\/docs\/([a-z0-9][a-z0-9/-]*[a-z0-9]|[a-z0-9])(?![a-z0-9/-])/g, (whole, path: string) => {
-		const to = MOVED[path];
+		const to = movedTo(path);
 		return to === undefined ? whole : `/docs/${to}`;
 	});
 }
 
 /**
- * The `.md` twin of a docs URL (query kept), for a client that prefers `text/markdown`. Relative like
+ * The `.md` twin of a page URL (query kept), for a client that prefers `text/markdown`, or `undefined` for a URL that
+ * has none. A moved docs page goes straight to its current twin, so the client follows one redirect. Relative like
  * {@link trailingSlashTarget}: behind Railway's proxy the request URL is `http://`, and an absolute one sent agents
  * through an extra http → https hop.
  */
-export function markdownTwinTarget(url: URL): string {
-	const slugs = url.pathname
-		.slice(docsRoute.length)
-		.split("/")
-		.filter((v) => v.length > 0);
-	return encodeMarkdownUrl(slugs) + url.search;
+export function markdownTwinTarget(url: URL): string | undefined {
+	const { pathname, search } = url;
+	if (pathname !== docsRoute && !pathname.startsWith(`${docsRoute}/`)) {
+		const twin = PAGE_TWINS.get(pathname);
+		return twin && twin + search;
+	}
+	if (pathname.endsWith(".md")) return undefined;
+
+	const slugs = pathname.slice(docsRoute.length).split("/").filter(Boolean);
+	return encodeMarkdownUrl(redirectSlugs(slugs) ?? slugs) + search;
 }

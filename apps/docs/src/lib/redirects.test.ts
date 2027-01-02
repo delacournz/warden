@@ -32,6 +32,12 @@ describe("redirectSlugs", () => {
 		expect(redirectSlugs(["reference", "cli"])).toBeUndefined();
 		expect(redirectSlugs(["e2e", "specs"])).toBeUndefined();
 	});
+
+	test("returns undefined for a name every object inherits", () => {
+		expect(redirectSlugs(["toString"])).toBeUndefined();
+		expect(redirectSlugs(["constructor"])).toBeUndefined();
+		expect(rewriteDocsLinks("/docs/constructor")).toBe("/docs/constructor");
+	});
 });
 
 describe("rewriteDocsLinks", () => {
@@ -62,9 +68,38 @@ describe("trailingSlashTarget", () => {
 });
 
 describe("markdownTwinTarget", () => {
+	const target = (path: string) => markdownTwinTarget(new URL(path, "http://warden.co.nz"));
+
 	test("points a docs URL at its .md twin as a relative URL, so a proxy's http origin never leaks", () => {
-		expect(markdownTwinTarget(new URL("http://warden.co.nz/docs/sims/ports?x=1"))).toBe("/docs/sims/ports.md?x=1");
-		expect(markdownTwinTarget(new URL("http://warden.co.nz/docs"))).toBe("/docs/index.md");
+		expect(target("/docs/sims/ports?x=1")).toBe("/docs/sims/ports.md?x=1");
+		expect(target("/docs/no-such-page")).toBe("/docs/no-such-page.md");
+	});
+
+	test("points a moved docs URL straight at its current twin, so it takes one redirect", () => {
+		expect(target("/docs")).toBe("/docs/getting-started.md");
+		expect(target("/docs?x=1")).toBe("/docs/getting-started.md?x=1");
+		expect(target("/docs/quickstart")).toBe("/docs/getting-started/quickstart.md");
+	});
+
+	test("points the landing, pricing, privacy and terms pages at their twins", () => {
+		expect(target("/")).toBe("/index.md");
+		expect(target("/pricing?x=1")).toBe("/pricing.md?x=1");
+		expect(target("/privacy")).toBe("/privacy.md");
+		expect(target("/terms")).toBe("/terms.md");
+	});
+
+	test("has no twin for a twin, a file, or a path that is not a page", () => {
+		for (const path of [
+			"/index.md",
+			"/docs/sims/ports.md",
+			"/llms.txt",
+			"/api/search",
+			"/docsy",
+			"/nope",
+			"/toString",
+		]) {
+			expect([path, target(path)]).toEqual([path, undefined]);
+		}
 	});
 });
 

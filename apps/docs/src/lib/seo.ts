@@ -115,12 +115,17 @@ export function docsHead({
 }
 
 /**
- * Headers for a docs page's `.md` twin. The `Link` header points search
+ * Headers for the `.md` twin of the page at `path`. The `Link` header points search
  * engines at the HTML page, so the twin never competes with it in results.
  */
-export function markdownHeaders(slugs: readonly string[]): { "Content-Type": string; Link: string } {
-	const { href } = canonicalLink([docsRoute, ...slugs].join("/"));
+export function markdownTwinHeaders(path: string): { "Content-Type": string; Link: string } {
+	const { href } = canonicalLink(path);
 	return { "Content-Type": "text/markdown; charset=utf-8", Link: `<${href}>; rel="canonical"` };
+}
+
+/** {@link markdownTwinHeaders} for the docs page with these slugs. */
+export function markdownHeaders(slugs: readonly string[]): { "Content-Type": string; Link: string } {
+	return markdownTwinHeaders([docsRoute, ...slugs].join("/"));
 }
 
 type SoftwareApplicationJsonLd = {
