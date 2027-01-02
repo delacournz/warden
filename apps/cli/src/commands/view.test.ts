@@ -64,7 +64,7 @@ function firstLineDoc(ctx: TestContext): unknown {
 	return JSON.parse(ctx.stdout.join("\n").split("\n")[0] ?? "");
 }
 
-type PageCall = { leaseId: string; watch: boolean; reason?: string };
+type PageCall = { leaseId: string; watch: boolean };
 
 type Live = "connect" | "fallback" | "no-viewer" | "crash" | "superseded" | "full" | "keep" | "shutdown";
 
@@ -89,7 +89,7 @@ function harness(argv: string[], live: Live, fresh = false) {
 			return `released ${l.id} here and ${l.resource.remoteLeaseId} on ${l.resource.host}`;
 		},
 		page: async (_c, l, o) => {
-			pages.push({ leaseId: l.id, watch: o.watch, ...(o.reason ? { reason: o.reason } : {}) });
+			pages.push({ leaseId: l.id, watch: o.watch });
 			return 0;
 		},
 		live: {
@@ -173,17 +173,13 @@ describe("warden view: live", () => {
 		expect(h.ctx.stderr.join("\n")).toContain(`lease ${h.lease.id} is kept`);
 	});
 
-	test("the hint says what Ctrl-C does; the screenshot page releases too (after a fallback or --browser)", async () => {
+	test("the hint says what Ctrl-C does; the screenshot page (--browser) releases too", async () => {
 		const live = harness([], "connect");
 		expect(await live.cmd.run(live.ctx)).toBe(0);
 		expect(live.ctx.stdout.join("\n")).toContain(
 			"that releases the lease and shuts the device down on the host; --no-shutdown leaves it running, --keep keeps both"
 		);
 		expect(live.shutdowns).toEqual([true]);
-
-		const fallback = harness([], "fallback");
-		expect(await fallback.cmd.run(fallback.ctx)).toBe(0);
-		expect(fallback.released).toEqual([fallback.lease.id]);
 
 		const browser = harness(["--browser"], "connect");
 		expect(await browser.cmd.run(browser.ctx)).toBe(0);
@@ -247,19 +243,30 @@ describe("warden view: live", () => {
 		expect(bad.runs).toEqual([]);
 	});
 
-	test("no connection: says why and what it tried, then the screenshot page with the reason", async () => {
+	test("no connection: exit 1 with why, what it tried and how to get the page; no browser opens, the lease is kept", async () => {
 		const h = harness([], "fallback");
-		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(await h.cmd.run(h.ctx)).toBe(1);
 		expect(h.ctx.stderr.join("\n")).toContain(
-			"no direct path to mac in 5 s (tried: LAN, tailnet and Cloudflare STUN); showing screenshots instead"
+			`no direct path to mac in 5 s (tried: LAN, tailnet and Cloudflare STUN); lease ${h.lease.id} is kept. Screenshots in a browser instead: warden view ${h.lease.id} --browser`
 		);
-		expect(h.pages).toEqual([{ leaseId: h.lease.id, watch: false, reason: "no direct path to mac in 5 s" }]);
+		expect(h.pages).toEqual([]);
+		expect(h.released).toEqual([]);
 	});
 
-	test("no viewer build here falls back too; --browser goes straight to the page", async () => {
+	test("the suggested --browser command repeats the flags that decide input and release", async () => {
+		const h = harness(["--keep", "--watch", "--no-shutdown"], "fallback");
+		expect(await h.cmd.run(h.ctx)).toBe(1);
+		expect(h.ctx.stderr.join("\n")).toContain(`warden view ${h.lease.id} --browser --watch --keep --no-shutdown`);
+	});
+
+	test("no viewer here: exit 1 saying so, no path was tried; only --browser opens the page", async () => {
 		const a = harness([], "no-viewer");
-		expect(await a.cmd.run(a.ctx)).toBe(0);
-		expect(a.pages[0]?.reason).toContain("no desktop viewer here");
+		expect(await a.cmd.run(a.ctx)).toBe(1);
+		const stderr = a.ctx.stderr.join("\n");
+		expect(stderr).toContain("no desktop viewer here (no viewer for linux)");
+		expect(stderr).toContain("--browser");
+		expect(stderr).not.toContain("tried:");
+		expect(a.pages).toEqual([]);
 		const b = harness(["--browser"], "connect");
 		expect(await b.cmd.run(b.ctx)).toBe(0);
 		expect(b.runs).toEqual([]);
@@ -371,7 +378,7 @@ describe("warden view: warden cloud TURN", () => {
 
 	test("auto logged in adds the cloud's TURN; the fallback names it", async () => {
 		const h = loggedIn([], "fallback");
-		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(await h.cmd.run(h.ctx)).toBe(1);
 		expect(h.runs[0]?.configLine).toContain("turn:turn.cloudflare.com");
 		expect(h.ctx.stderr.join("\n")).toContain("tried: LAN, tailnet, STUN and warden cloud TURN");
 		expect(h.ctx.stderr.join("\n")).not.toContain(FAKE_TURN_CREDENTIAL);
@@ -379,7 +386,7 @@ describe("warden view: warden cloud TURN", () => {
 
 	test("--ice turn's fallback says only the relay was tried", async () => {
 		const h = loggedIn(["--ice", "turn"], "fallback");
-		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(await h.cmd.run(h.ctx)).toBe(1);
 		const stderr = h.ctx.stderr.join("\n");
 		expect(stderr).toContain("tried: warden cloud TURN relay only");
 		expect(stderr).not.toContain("LAN, tailnet");
@@ -408,7 +415,7 @@ describe("warden view: warden cloud TURN", () => {
 		const h = tailscaleOnly([], "fallback");
 		h.ctx.env.WARDEN_STREAM_ICE = "turn";
 		h.ctx.env.WARDEN_STREAM_ICE_SERVERS = '[{"urls":"turn:turn.test","username":"u","credential":"c"}]';
-		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(await h.cmd.run(h.ctx)).toBe(1);
 		expect(h.runs[0]?.streamArgv.slice(-5)).toEqual(["__device-stream", "--lease", "R1", "--ice", "lan"]);
 		expect(h.runs[0]?.configLine).toBeUndefined();
 		expect(h.runs[0]?.firstLine.iceServers ?? []).toEqual([]);
@@ -489,11 +496,12 @@ describe("warden view: reconnect after the relay drops", () => {
 		expect(h.ctx.stderr.join("\n")).toContain("reconnecting");
 	});
 
-	test("a runner that stays away falls back to the page", async () => {
+	test("a runner that stays away: exit 1, no browser opens, the lease is kept", async () => {
 		const h = dropping([], [DROPPED], "gave_up");
-		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(await h.cmd.run(h.ctx)).toBe(1);
 		expect(h.runs).toHaveLength(1);
-		expect(h.pages).toEqual([h.lease.id]);
+		expect(h.pages).toEqual([]);
+		expect(h.released).toEqual([]);
 	});
 
 	test("Ctrl-C while waiting ends the view as it does while live; a lease that ends is exit 11", async () => {
@@ -513,17 +521,19 @@ describe("warden view: reconnect after the relay drops", () => {
 			{ ...DROPPED, relay: "session" },
 		] satisfies WardenSessionResult[]) {
 			const h = dropping([], [result]);
-			expect(await h.cmd.run(h.ctx)).toBe(0);
+			expect(await h.cmd.run(h.ctx)).toBe(1);
 			expect(h.waits()).toBe(0);
-			expect(h.pages).toEqual([h.lease.id]);
+			expect(h.pages).toEqual([]);
+			expect(h.released).toEqual([]);
 		}
 	});
 
 	test("a reopened stream that keeps failing to connect gives up after a few tries", async () => {
 		const h = dropping([], [DROPPED, { ...DROPPED, phases: {} }]);
-		expect(await h.cmd.run(h.ctx)).toBe(0);
+		expect(await h.cmd.run(h.ctx)).toBe(1);
 		expect(h.runs).toHaveLength(4);
-		expect(h.pages).toEqual([h.lease.id]);
+		expect(h.pages).toEqual([]);
+		expect(h.released).toEqual([]);
 	});
 
 	test("the reopened stream gets fresh TURN servers: the first ones last 10 minutes", async () => {

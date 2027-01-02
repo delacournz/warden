@@ -19,7 +19,7 @@ function setup(over: { created?: string[]; models?: GoldenModel[] } = {}) {
 		models: over.models ?? [model("iphone-17"), model("iphone-air", "iPhone Air")],
 		created: over.created ?? [],
 	};
-	const world = { paused: false, unreadable: false, logBroken: false, abandoned: 0 };
+	const world = { paused: false, updateReady: false, unreadable: false, logBroken: false, abandoned: 0 };
 	const builder = createGoldenBuilder({
 		inventory: async () => (world.unreadable ? err("simctl broke") : ok({ ...here, created: [...here.created] })),
 		build: (profile) => {
@@ -30,6 +30,7 @@ function setup(over: { created?: string[]; models?: GoldenModel[] } = {}) {
 			world.abandoned += 1;
 		},
 		paused: () => world.paused,
+		updateReady: () => world.updateReady,
 		sleep: () => new Promise((resolve) => naps.push(resolve)),
 		log: (line) => {
 			if (world.logBroken) throw new Error("disk full");
@@ -194,6 +195,26 @@ describe("golden builder", () => {
 		s.naps.shift()?.();
 		await flush();
 		expect(s.started).toEqual(["iphone-17"]);
+	});
+
+	test("an update that waits only for the builds goes before the next one, not after the whole queue", async () => {
+		const s = setup();
+		s.builder.connected(s.send);
+		s.builder.list();
+		s.builder.build("iphone-17");
+		s.builder.build("iphone-air");
+		s.world.updateReady = true;
+		await flush();
+		expect(s.states()).toEqual({ "iphone-17": "creating", "iphone-air": "waiting" });
+		await s.finish("iphone-17");
+		expect(s.builder.busy()).toBe(false);
+		expect(s.started).toEqual(["iphone-17"]);
+		expect(s.states()).toEqual({ "iphone-17": "created", "iphone-air": "waiting" });
+		// the install failed, say: the queue goes on
+		s.world.updateReady = false;
+		s.naps.shift()?.();
+		await flush();
+		expect(s.started).toEqual(["iphone-17", "iphone-air"]);
 	});
 
 	test("goldens that cannot be read: nothing is sent, and a build asked for fails", async () => {

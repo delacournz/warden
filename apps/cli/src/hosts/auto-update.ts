@@ -46,6 +46,8 @@ export type AutoUpdateDeps = {
 	apply: (install: SupportedInstall, version: string) => Promise<Result<void, SelfUpdateFailure>>;
 	/** true while anyone holds or waits for something on this Mac (`anyone`), or a member holds something (`members`) */
 	inUse: (who: "anyone" | "members") => boolean;
+	/** this process makes a golden simulator, which its restart would cut off */
+	building: () => boolean;
 	offHere: () => boolean;
 	read: () => UpdateRecord;
 	save: (record: UpdateRecord) => void;
@@ -80,6 +82,8 @@ export type AutoUpdater = {
 	claimed: () => void;
 	/** a new command may not start: the binary is being replaced */
 	installing: () => boolean;
+	/** a new version installs as soon as no golden simulator is being made: the next one waits for it */
+	ready: () => boolean;
 	/** no install or rollback is running: ending the process during one can leave half of a global install behind */
 	settled: () => Promise<void>;
 	stop: () => void;
@@ -196,7 +200,7 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 		d.hold(d.now() + INSTALL_HOLD_MS);
 		holding = true;
 		// asked again behind the hold: a claim may have come in since
-		if (inUse()) {
+		if (inUse() || d.building()) {
 			setHold(emptying());
 			return;
 		}
@@ -229,6 +233,18 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 		return now.state === "waiting" ? undefined : now;
 	};
 
+	const wanted = () => record.asked || auto === true;
+
+	/** A failed install is not tried again yet, unless a person asks. */
+	const backingOff = () => !record.asked && record.retryAt !== null && d.now() < record.retryAt;
+
+	/** What {@link decide} would install now if no golden simulator were being made. */
+	const installable = (): { how: SupportedInstall; version: string } | undefined => {
+		const version = newer();
+		if (settled() !== undefined || backingOff() || !wanted() || version === undefined || inUse()) return undefined;
+		return d.install.kind === "unsupported" ? undefined : { how: d.install, version };
+	};
+
 	/** Decide once, from what is known now. */
 	const decide = async () => {
 		const done = settled();
@@ -237,18 +253,14 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 			report(done.state, done.reason, { asked: false, waitingSince: null });
 			return;
 		}
-		if (!record.asked && record.retryAt !== null && d.now() < record.retryAt) {
+		if (backingOff()) {
 			tell();
 			return;
 		}
-		const wanted = record.asked || auto === true;
-		report("waiting", null, { waitingSince: wanted ? (record.waitingSince ?? d.now()) : null });
-		setHold(wanted && emptying());
-		const version = newer();
-		if (wanted && version !== undefined && d.install.kind !== "unsupported" && !inUse()) {
-			const how = d.install;
-			await whole(() => install(how, version));
-		}
+		report("waiting", null, { waitingSince: wanted() ? (record.waitingSince ?? d.now()) : null });
+		setHold(wanted() && emptying());
+		const next = installable();
+		if (next !== undefined && !d.building()) await whole(() => install(next.how, next.version));
 	};
 
 	let running: Promise<void> | undefined;
@@ -356,6 +368,15 @@ export function createAutoUpdater(d: AutoUpdateDeps): AutoUpdater {
 			void step();
 		},
 		installing: () => busy,
+		ready: () => {
+			try {
+				return !busy && installable() !== undefined;
+			} catch (e) {
+				// a store that cannot be read right now must not end the queue of builds that asks
+				d.log(`could not tell whether an update is ready: ${e instanceof Error ? e.message : String(e)}`);
+				return false;
+			}
+		},
 		settled: () => replacing,
 		stop: () => {
 			stopped = true;

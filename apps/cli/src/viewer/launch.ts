@@ -2,6 +2,7 @@
  * Starting the desktop viewer (`apps/desktop`) and speaking its stdio contract, whatever the session: the caller
  * builds the first stdin line, this module spawns the process, writes it and reads the events back.
  */
+import { err, ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
 
 /** How long a closed viewer gets to exit on its own before it is killed. */
@@ -151,8 +152,19 @@ export type LaunchedViewer =
 			writeLine: (line: string) => void;
 	  };
 
-/** Spawn the viewer (`ctx.spawn`, else `Bun.spawn`) and hand it its session's first line. */
-export function launchViewer(ctx: CommandContext, input: LaunchViewerInput): LaunchedViewer {
+/**
+ * Spawn the viewer (`ctx.spawn`, else `Bun.spawn`) and hand it its session's first line. A binary that cannot be
+ * started (missing, not executable) is an error.
+ */
+export function launchViewer(ctx: CommandContext, input: LaunchViewerInput): Result<LaunchedViewer> {
+	try {
+		return ok(startViewer(ctx, input));
+	} catch (error) {
+		return err(`the viewer could not open: ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
+function startViewer(ctx: CommandContext, input: LaunchViewerInput): LaunchedViewer {
 	const spawn = ctx.spawn ?? bunSpawnViewer;
 	const proc = spawn([input.binary], input.env ?? ctx.env, { detached: input.detach });
 	const events: ViewerEvent[] = [];

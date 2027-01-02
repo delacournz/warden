@@ -1,4 +1,5 @@
 import { Channel } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { call, type Platform } from "../../core/api/device.api.ts";
 
 /** The dashboard's commands (`src-tauri/src/dashboard/commands.rs`): each runs the `warden` CLI. */
@@ -25,5 +26,9 @@ export const startSession = (platform: Platform) => call<unknown>("dashboard_cla
  * `startSession` opened, so without it a view that ends with no answer would no longer release the lease.
  */
 export const viewSession = (leaseId: string, release: boolean) => call<void>("dashboard_view", { leaseId, release });
+
+/** Each `warden view` started here that could not show its device, with why: it opens no window. */
+export const onViewFailed = (say: (why: string) => void): Promise<UnlistenFn> =>
+	listen<string>("dashboard:view-failed", (e) => say(e.payload));
 
 export const releaseSession = (leaseId: string) => call<unknown>("dashboard_release", { leaseId });

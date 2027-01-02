@@ -31,12 +31,12 @@ export type Billing = {
 	billingUrl: string;
 	/** what a minute of a Warden Mac costs; left out by an older API */
 	macRatePerMinuteUsd?: number;
+	/** what a GB of a stopped Warden Mac's saved disk costs for a month; left out by an older API */
+	macStorageRatePerGbMonthUsd?: number;
 };
 
 /** The kinds this CLI names. `hosted_usage` = hosted devices used other than through warden; an older API calls it by its provider. */
-export type LedgerKind =
-	| Exclude<JsonReply<"listLedger", 200>["entries"][number]["kind"], "revyl_direct">
-	| "hosted_usage";
+export type LedgerKind = JsonReply<"listLedger", 200>["entries"][number]["kind"];
 
 /** One `GET /v1/billing/ledger` entry; a kind this CLI doesn't know reads as `other`. */
 export type LedgerEntry = { id: string; kind: LedgerKind | "other"; amountUsd: number; createdAt: string };

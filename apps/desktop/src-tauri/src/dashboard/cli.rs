@@ -132,6 +132,23 @@ pub fn parse_output(ok: bool, stdout: &[u8], stderr: &[u8]) -> Result<serde_json
     Err(ApiError::new("failed", last.trim()))
 }
 
+/// Why a `warden view` that ended could not show its device, from its exit code and stderr. `None`: its window
+/// closed (0), its lease ended (11) or a signal stopped it.
+pub fn view_failure(code: Option<i32>, stderr: &[u8]) -> Option<String> {
+    if matches!(code, None | Some(0) | Some(11)) {
+        return None;
+    }
+    let stderr = String::from_utf8_lossy(stderr);
+    let said = stderr
+        .lines()
+        .rev()
+        .find_map(|l| l.split_once("warden view: ").map(|(_, why)| why.trim()));
+    Some(
+        said.unwrap_or("the device window could not open")
+            .to_string(),
+    )
+}
+
 /// `$SHELL -lc 'command -v warden'`: a user who never ran `warden view` / `warden desktop`.
 fn login_shell_warden() -> Option<Cli> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
@@ -275,6 +292,22 @@ mod tests {
             parse_output(false, b"", b"warn\nwarden release: L-x is not a lease\n").unwrap_err();
         assert_eq!(e.message, "warden release: L-x is not a lease");
         assert_eq!(parse_output(true, b"", b"").unwrap_err().code, "CLI_OUTPUT");
+    }
+
+    #[test]
+    fn a_view_that_failed_says_why_and_one_that_closed_says_nothing() {
+        let stderr = "↓ downloading\n✗ warden view: no direct path to mac in 5 s\nlater note\n";
+        assert_eq!(
+            view_failure(Some(1), stderr.as_bytes()).as_deref(),
+            Some("no direct path to mac in 5 s")
+        );
+        assert_eq!(
+            view_failure(Some(1), b"").as_deref(),
+            Some("the device window could not open")
+        );
+        for ended in [Some(0), Some(11), None] {
+            assert_eq!(view_failure(ended, stderr.as_bytes()), None);
+        }
     }
 
     #[test]

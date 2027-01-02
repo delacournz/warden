@@ -32,7 +32,7 @@ What a runner can run depends on its system:
 | [Linux](#a-linux-machine) | no | yes |
 | [Windows, inside WSL2](#a-windows-machine) | no | yes |
 
-iOS simulators only run on macOS. An iOS claim on a Linux or Windows runner is refused with exit 7 (`this host runs Android emulators only: iOS simulators need a Mac`), and `--host auto` skips those runners for iOS. Live video (`warden view`) also needs a Mac with Apple silicon: on a Linux or Windows runner, `warden view` shows the [screenshot page](/docs/sims/hosts#drive-and-view-the-device) instead.
+iOS simulators only run on macOS. An iOS claim on a Linux or Windows runner is refused with exit 7 (`this host runs Android emulators only: iOS simulators need a Mac`), and `--host auto` skips those runners for iOS. Live video (`warden view`) also needs a Mac with Apple silicon: on a Linux or Windows runner, use `warden view --browser` for the [screenshot page](/docs/sims/hosts#drive-and-view-the-device) instead.
 
 - The tools for the platforms it serves: Xcode with simulator runtimes for iOS, the Android SDK and an emulator image for Android.
 - An organization, and an owner or admin to make the enrollment code. You, a member, need only `warden login`.
@@ -234,7 +234,7 @@ The runner's [capacity budget](/docs/sims/capacity) holds no claims in this vers
 
 ## Updates
 
-A runner keeps its own warden up to date. It looks for a new release a minute after it connects, about every six hours, and when a member claims a device (at most once an hour). It installs one when nobody is using the machine: no device held, no claim waiting, no command running. Then the service restarts, which takes the runner offline for a few seconds.
+A runner keeps its own warden up to date. It looks for a new release a minute after it connects, about every six hours, and when a member claims a device (at most once an hour). It installs one when nobody is using the machine: no device held, no claim waiting, no command running. A golden simulator being built is finished first, and the next one waits until the update is installed. Then the service restarts, which takes the runner offline for a few seconds.
 
 It never ends a running command or takes a device from someone. If the runner has been in use for 24 hours since the new version was found, members' new claims wait, with `this runner is about to update warden`, until the devices already held are released. A claim still waiting when the service restarts ends with an offline error: run it again.
 
@@ -310,7 +310,7 @@ If your tailnet limits who can reach what, add a grant for the runner. This one 
 ```
 
 - **TCP 47600** carries commands and app builds. If you set `WARDEN_DIRECT_PORT` on the Mac, use that port.
-- **UDP 49152-65535** carries live video. macOS picks a free port in that range for each stream; a Linux or Windows runner has no live video, so it needs only the TCP port. Without it commands work, but `warden view` falls back to screenshots.
+- **UDP 49152-65535** carries live video. macOS picks a free port in that range for each stream; a Linux or Windows runner has no live video, so it needs only the TCP port. Without it commands work, but `warden view` can't connect; `warden view --browser` still shows screenshots.
 
 Reaching the port is not enough to run anything: each connection also needs a ticket that the runner checks with the relay.
 
@@ -385,7 +385,7 @@ What a member sees on the laptop, and what an owner finds on the runner. A membe
 | `cannot reach the runner over Tailscale: …` (exit 12) | Nothing answered at the runner's tailnet address: it is on another tailnet, or access rules block the port | Allow your laptops the port in the message in your [tailnet's access rules](#keep-a-runner-on-your-tailnet) |
 | `the runner: it stopped answering before the command ended: try again` (exit 12) | The runner is set to Tailscale only and vanished while a command ran: the Mac went to sleep or lost its network. The laptop gives up after about two minutes without an answer. The command may have run | Check the Mac is awake and online, then run it again |
 | `the relay: this runner only accepts connections over Tailscale: update warden and join its tailnet` (exit 12) | The runner is set to Tailscale only and this laptop's warden is too old to dial it there | Update `warden` on this laptop, and connect Tailscale |
-| `warden view` shows screenshots on a Tailscale only runner while its commands work | Your tailnet's access rules let laptops reach the command port, but not the UDP ports live video uses | Allow [UDP too](#keep-a-runner-on-your-tailnet) |
+| `warden view` finds no direct path on a Tailscale only runner while its commands work | Your tailnet's access rules let laptops reach the command port, but not the UDP ports live video uses | Allow [UDP too](#keep-a-runner-on-your-tailnet) |
 | `the runner: Without a Pro or Team plan, only the first 3 self-hosted runners …` (exit 12; `the relay: …` for a runner on warden's relay) | Your organization has more than 3 runners without a Pro or Team plan, and this is not one of the 3 added first. Other commands and a claim already running go on | Use one of the first 3, remove a runner you do not need, or upgrade at the link in the message |
 | `the relay: Without a Pro or Team plan, self-hosted runners work over Tailscale only. …` (exit 12) | The runner uses warden's relay, which your organization's plan does not include, so no new claim starts. Other commands and a claim already running go on | [Make the runner Tailscale only](#a-runner-you-already-have), or upgrade at the link in the message, then claim again |
 | `the runner: the runner cannot take this connection now, try again shortly` (exit 12) | The runner is set to Tailscale only and turned the command away without a reason: warden's relay did not answer it in time, or `warden` on the runner is too old to pass the reason on | Try again; if it stays, update `warden` on the runner and look at its page in the web app |

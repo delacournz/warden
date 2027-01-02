@@ -100,9 +100,9 @@ Ctrl-C doesn't ask, and neither does the screenshot page. It stops viewing and r
 
 `--ice auto` (the default) also asks Cloudflare's public STUN server for your public address, so two machines on different networks can find each other, and while you are signed in it adds warden cloud's TURN servers as a fallback path; `--ice lan` makes no outside request. A runner set to Tailscale only always streams over your tailnet, with no outside request, and refuses `--ice turn`. You can also bring your own TURN server with `WARDEN_STREAM_ICE_SERVERS`.
 
-If no direct path connects within 5 seconds (15 seconds on a viewer's first launch after its download), there is no viewer for your OS, or the host is a Linux or Windows machine, `warden view` says why and opens the screenshot page instead: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
+If no direct path connects within 5 seconds (15 seconds on a viewer's first launch after its download), there is no viewer for your OS, or the host is a Linux or Windows machine, `warden view` says why, exits 1 and keeps the lease. It never opens a browser by itself. Run `warden view --browser` for the screenshot page: served on `127.0.0.1` behind a random link, with frames and input going through the same driver as `warden ui` (Esc is the home button).
 
-If warden's relay drops a live view, for example while it restarts, `warden view` keeps the lease, waits about 35 seconds (up to two minutes if the network gives no answer at all) for the runner to come back and opens the stream again in a new window. If the runner stays away, you get the screenshot page.
+If warden's relay drops a live view, for example while it restarts, `warden view` keeps the lease, waits about 35 seconds (up to two minutes if the network gives no answer at all) for the runner to come back and opens the stream again in a new window. If the runner stays away, the view ends with an error and the lease is kept.
 
 ### Run a suite on a host
 

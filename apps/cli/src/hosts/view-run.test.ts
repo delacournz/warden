@@ -158,13 +158,13 @@ describe("viewHost", () => {
 		expect(ctx.db.getLease(lease.id)).toBeDefined();
 	});
 
-	test("a local lease: titled without a host, JSON carries the fallback reason", async () => {
+	test("a local lease: titled without a host in the page and the JSON", async () => {
 		const { ctx, lease } = withLocalLease();
 		const f = fakeDriver();
 		const code = await viewHost(
 			ctx,
 			lease,
-			{ watch: false, json: true, reason: "no direct path to this Mac in 5 s" },
+			{ watch: false, json: true },
 			{
 				connect: async () => {
 					setTimeout(() => ctx.db.deleteLeases([lease.id]), 20);
@@ -175,7 +175,7 @@ describe("viewHost", () => {
 		);
 		expect(code).toBe(11);
 		const doc = JSON.parse(ctx.stdout.join("\n").split("\n")[0] ?? "");
-		expect(doc).toMatchObject({ leaseId: lease.id, mode: "browser", reason: "no direct path to this Mac in 5 s" });
+		expect(doc).toMatchObject({ leaseId: lease.id, mode: "browser" });
 		expect(doc.host).toBeUndefined();
 	});
 
