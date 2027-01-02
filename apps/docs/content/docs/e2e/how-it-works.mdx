@@ -40,7 +40,7 @@ A spec's id is its path under `specsDir` without the extension (`e2e/todos.e2e.t
 <Step>
 ### Lease N devices
 
-`--count N` (or the suite's `count`) claims N simulators or emulators from the machine-wide lease registry, queueing up to 30 minutes when none is free (`--no-wait` fails at once). warden never touches a device it did not create or lease ([Leases](/docs/sims/leases)).
+`--count N` (or the suite's `count`) claims N simulators or emulators from the machine-wide lease registry, queueing up to 30 minutes when none is free (`--no-wait` fails at once). warden never touches a device it did not create or lease ([Leases](/docs/sims/leases)). With `--host <name|auto|cloud>` the devices are claimed on another Mac instead (your organization's runner, a host you added, or a Warden Mac): the specs still run here, driven through the host's warden ([Run on another Mac](/docs/e2e/suites#run-on-another-mac)).
 </Step>
 <Step>
 ### Install the build
@@ -89,7 +89,8 @@ The failing test writes `failure.png`, `screen-at-failure.txt` and `trace.jsonl`
 
 ## Limits
 
-- iOS needs macOS and Xcode; Android needs the SDK. There is no Windows support.
+- iOS needs macOS and Xcode; Android needs the SDK, on the machine that owns the devices: this one, or the host with `--host`. There is no Windows support.
+- A host run takes a build with its JS embedded and has no Metro, `serve` or `setup` ([what it refuses](/docs/e2e/suites#run-on-another-mac)). Hosted devices rented from warden cloud (`claim android --remote`, or `claim ios --remote` when no runner or Warden Mac is to be had) are not used by `warden e2e`.
 - Specs read the accessibility tree, so a view must be `accessible` to be found by `testID`.
 - `@delacour/warden-e2e` and `warden` must be the same version; the preload exits 2 otherwise.
 

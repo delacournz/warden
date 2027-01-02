@@ -1,6 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { type MouseEvent, type ReactElement, useState } from "react";
-import { placementOfTarget, track } from "@/lib/analytics/track";
+import { placementOfTarget, track } from "@/lib/usage/track";
 
 /**
  * A shell command on one line with a copy button; the command is the label, so it is never truncated away.

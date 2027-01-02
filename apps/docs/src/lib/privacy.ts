@@ -45,7 +45,7 @@ const MAIL = `[${CONTACT}](mailto:${CONTACT})`;
 const HISTORY = `https://github.com/${gitConfig.user}/${gitConfig.repo}/commits/${gitConfig.branch}/apps/docs/src/lib/privacy.ts`;
 
 export const PRIVACY = {
-	updated: "2026-12-31",
+	updated: "2027-01-01",
 	controller: "Delacour Limited",
 	contact: CONTACT,
 	title: "Privacy policy",
@@ -118,7 +118,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 		id: "the-cli",
 		title: "The command-line tool",
 		body: [
-			"The `warden` CLI has no account and runs on your own Mac or CI runner. It sends anonymous usage data, on by default: the first time it would send anything it prints a notice saying so, and `warden telemetry` shows whether it is on. Turn it off with `warden telemetry disable`, or by setting `DO_NOT_TRACK=1`, `DELACOUR_TELEMETRY_DISABLED=1` or `WARDEN_TELEMETRY_DISABLED=1`; any of the three also overrides a choice to turn it on. [What it collects, field by field,](/docs/reference/cli#telemetry) is in the CLI reference, and `DELACOUR_TELEMETRY_DEBUG=1` prints a request instead of sending it.",
+			"The `warden` CLI needs no account for local use and runs on your own Mac or CI runner. It sends anonymous usage data, on by default: the first time it would send anything it prints a notice saying so, and `warden telemetry` shows whether it is on. Turn it off with `warden telemetry disable`, or by setting `DO_NOT_TRACK=1`, `DELACOUR_TELEMETRY_DISABLED=1` or `WARDEN_TELEMETRY_DISABLED=1`; any of the three also overrides a choice to turn it on. [What it collects, field by field,](/docs/reference/cli#telemetry) is in the CLI reference, and `DELACOUR_TELEMETRY_DEBUG=1` prints a request instead of sending it.",
 			"Besides that, the only requests it makes beyond your machine are the ones below, plus warden cloud's once you log in (next section).",
 		],
 		disclosures: [
@@ -135,7 +135,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 			{
 				what: "A version check and, if you update, a download: your IP address and the package requested",
 				to: "npm, `registry.npmjs.org`, or whichever registry your package manager uses",
-				why: "`warden update` asks the registry for the latest version and downloads it. The check runs only when you run the command, except on a Mac enrolled as an organization runner: its background service, when it can update itself, checks by itself (a minute after connecting, about every six hours, and when a member claims a device) and installs what it finds. `warden host auto-update off` on that Mac stops it.",
+				why: "`warden update` asks the registry for the latest version and downloads it. The check runs only when you run the command, except on a machine enrolled as an organization runner: its background service, when it can update itself, checks by itself (a minute after connecting, about every six hours, and when a member claims a device) and installs what it finds. `warden host auto-update off` on that machine stops it.",
 			},
 			{
 				what: "A download of the simulator helper or the device viewer: your IP address and the release asset requested",
@@ -166,8 +166,8 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 		id: "warden-cloud",
 		title: "warden cloud (hosted simulators)",
 		body: [
-			"warden cloud is optional. Nothing below happens until you run `warden login`. It runs hosted iOS simulators and Android emulators for your organization, through our own server, `api.warden.co.nz`, and a device provider, Revyl, that runs the devices for us. We create a Revyl workspace for each organization, owned by the person who created the organization, so its members can open Revyl's own dashboard from warden. Your Revyl account is governed by Revyl's terms and privacy policy.",
-			"A Mac your organization runs as a self-hosted runner sends nothing until someone runs `warden host enroll` on it with a code from the web app.",
+			"warden cloud is optional. Nothing below happens until you run `warden login`. It runs hosted iOS simulators and Android emulators for your organization, through our own server, `api.warden.co.nz`, and a device provider, Revyl, that runs the devices for us. Warden Macs, the hosted Macs, run with Revyl too. We create and own a Revyl workspace for each organization, and its members can open Revyl's own dashboard from warden. An organization on a paid plan can connect its own Revyl workspace instead. Your Revyl account is governed by Revyl's terms and privacy policy.",
+			"A machine your organization runs as a self-hosted runner sends nothing to warden cloud until someone runs `warden host enroll` on it with a code from the web app.",
 		],
 		disclosures: [
 			{
@@ -186,14 +186,19 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "To check that the address is yours when you log in.",
 			},
 			{
-				what: "When you top up credit: your Stripe customer id, the top-up amounts and whether each payment succeeded. Your card details go to Stripe and never to us",
-				to: "Stripe, which takes the payment through Stripe Checkout, and our own server, which keeps the customer id, amounts and status",
+				what: "When you top up credit or take a plan: your Stripe customer id, the amounts and whether each payment succeeded. Your card details go to Stripe and never to us",
+				to: "Stripe, which takes the payment through Stripe Checkout, and our own server, which keeps the amounts and status",
 				why: "To take payment, credit your balance and keep the records tax law requires. We never see or store a card number.",
 			},
 			{
-				what: "A machine identifier: an HMAC-SHA256 of your operating system's machine id, keyed with the string `warden-machine-v1`. The machine id is `IOPlatformUUID` on macOS, `MachineGuid` on Windows and `/etc/machine-id` on Linux. The raw identifier never leaves your machine",
+				what: "Your organization's identifier and name, its owner's email address, its plan and top-ups, and the credit its devices, Macs and relay traffic use",
+				to: "Autumn, our billing provider, through our own server",
+				why: "To sell plans and top-ups, hand the payment to Stripe and keep your credit balance.",
+			},
+			{
+				what: "A machine identifier: an HMAC-SHA256 of your operating system's machine id, keyed with the string `warden-machine-v1`. The machine id is `IOPlatformUUID` on macOS, `MachineGuid` on Windows and `/etc/machine-id` on Linux. The raw identifier never leaves your machine, and none is read when `CI` is set",
 				to: "Our own server, which hashes it again with a secret pepper before keeping it",
-				why: "Fraud prevention: one trial per person, and no trial on a machine already used for one. Our lawful basis is legitimate interest in preventing abuse. The hash cannot be turned back into the machine id.",
+				why: "Sent when you run `warden login`, with each hosted-device claim and when a claim asks for a Warden Mac. Fraud prevention: one trial per person, and no trial on a machine already used for one. Our lawful basis is legitimate interest in preventing abuse. The hash cannot be turned back into the machine id.",
 			},
 			{
 				what: "Billing emails: your email address and the message, such as a low balance warning, credits exhausted or a receipt",
@@ -201,7 +206,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "To tell you when your credit is running low or has run out, and to send receipts.",
 			},
 			{
-				what: "The app builds you install on a hosted device, what you do on it (taps, typing, screenshots, logs, the screen itself) and how long each device runs",
+				what: "The app builds you install on a hosted device or a Warden Mac, what you do on it (taps, typing, screenshots, logs, the screen itself) and how long each device runs",
 				to: "Revyl, which runs the hosted devices, through our server",
 				why: "To run the device and stream its screen to you. Each device stops when its lease ends or it sits idle. Revyl keeps session data for the period its own policy sets.",
 			},
@@ -211,14 +216,14 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 				why: "So a live view works across strict NAT and firewalls. WebRTC encrypts the stream end to end, so the relay passes it on without being able to read it. `warden view --ice lan` makes no such request, and logged out `warden view` never asks for TURN.",
 			},
 			{
-				what: "When you enroll a Mac as your organization's runner with `warden host enroll`: the one-time enrollment code, the warden version, the operating system and processor type (such as `darwin`, `arm64`), and the Mac's total memory and number of performance and efficiency cores. No name: an organization owner or admin names the runner in the web app. Nothing else about the Mac, its user or its files",
+				what: "When you enroll a Mac, a Linux machine or a WSL2 distro as your organization's runner with `warden host enroll`: the one-time enrollment code, the warden version, the operating system and processor type (such as `darwin`, `arm64`), and the machine's total memory and number of performance and efficiency cores. No name: an organization owner or admin names the runner in the web app. Nothing else about the machine, its user or its files",
 				to: "Our own server, hosted by Railway",
-				why: "To add the Mac to your organization and size how many devices it can run. The server answers with a host credential, saved on that Mac in `~/.warden/hosts/uplink.token`, readable by you only, and never printed. The code works once and expires after 15 minutes. `warden host unenroll` deletes the credential on the Mac; an organization admin removes the runner in the web app.",
+				why: "To add the machine to your organization and size how many devices it can run. The server answers with a host credential, saved on that machine in `~/.warden/hosts/uplink.token`, readable by you only, and never printed. The code works once and expires after 15 minutes. `warden host unenroll` deletes the credential on the machine; an organization admin removes the runner in the web app.",
 			},
 			{
-				what: "While an enrolled runner is connected (`warden host uplink`): one outbound connection from the Mac to the relay address it was enrolled with, authenticated with its host credential. When it connects it says the protocol version, the warden version, the operating system, the processor type and what it supports. Then it carries the commands your organization's members send to the runner and their output, and, when it changes, where the runner's own updates stand: a state, the newest version it found and a fixed reason code when an update failed",
+				what: "While an enrolled runner is connected (`warden host uplink`): one outbound connection from the machine to the relay address it was enrolled with, authenticated with its host credential. When it connects it says the protocol version, the warden version, the operating system, the processor type and what it supports. Then it carries the commands your organization's members send to the runner and their output, and, when it changes, where the runner's own updates stand: a state, the newest version it found and a fixed reason code when an update failed. When Tailscale is connected on the machine, it also sends the machine's Tailscale address and port. For a runner set to Tailscale only, the commands and their output go straight between the laptop and the runner instead, and the connection carries a one-time check of who is connecting, the command's name, how long it took, the bytes each way and its exit code",
 				to: "Our relay server, hosted by Railway",
-				why: "So members of your organization can use the runner's simulators and emulators without any inbound access to the Mac. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The relay sends back your organization's limits for the runner (device cap, memory and processor ceilings, exclusive use), which the Mac stores and applies to members' claims, and whether the runner may update itself. The Mac keeps the commands members ran, and who ran them, in `~/.warden/logs/host-activity.jsonl`, readable by its user only and never sent anywhere, so its owner can see them with `warden host logs`. A live view's video goes directly between machines (or through the TURN relay above), not through this connection; the screenshot page and `warden ui` calls do go through it.",
+				why: "So members of your organization can use the runner's simulators and emulators without opening it to the internet, and reach a Tailscale only runner at its address. The connection is kept up by a background service (`warden host service status`) until you run `warden host unenroll`. The relay sends back your organization's limits for the runner (device cap, memory and processor ceilings, exclusive use), which the machine stores and applies to members' claims, and whether the runner may update itself. The machine keeps the commands members ran, and who ran them, in `~/.warden/logs/host-activity.jsonl`, readable by its user only and never sent anywhere, so its owner can see them with `warden host logs`. A live view's video goes directly between machines (or through the TURN relay above), not through this connection; the screenshot page and `warden ui` calls do go through it.",
 			},
 			{
 				what: "Every 15 seconds (give or take 3) while an enrolled runner is connected, a status report of counts, states and device models only: `enforced`, `host` (`totalMemGb`, `perfCores`, `effCores`), `budget` (`memMb`, `cpu`, `maxUnits`), `usage` (`memMb`, `units`, `ios.booted`, `android.booted`), `pressure`, `blocked` (`ios`, `android`), `queue` (`depth`, `byReason`), `measured` (`memUsedPct`, `cpuUsedPct`), `activeOwners`, `memberDevices` and `devices` (for each running simulator or emulator: `platform`, `model`, `os`, `state`, and `held`, the kind of session holding it, since when and, when a member of your organization holds it through warden, their warden user id). Reports are kept for 7 days. From a Warden Mac's reports, each device a member held (platform, model, system version, when it started and ended, and the member) is also kept in your organization's session history. Only owners and admins of the organization, and that member, are shown which member holds or held a device. No user names, labels, paths, process ids, device ids or names, or lease ids",
@@ -232,11 +237,11 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 			},
 			{
 				what: "When you use your organization's runners from a laptop (`warden host ls`, `warden claim --host`, `warden host run`): your session token, to list the runners you can use, and for each command you run on one, your session token, your organization, a random identifier warden made for this laptop (kept in `~/.warden`, not the machine identifier above), the command with its arguments, and what the command reads and writes, such as an app build you install and the driver calls of `warden ui`",
-				to: "Our own server, for the list, and our relay server, which passes each command to the runner; both hosted by Railway",
+				to: "Our own server, for the list, and our relay server, which passes each command to the runner (a Tailscale only runner gets it straight from your laptop, with a short-lived ticket instead of your session token); both hosted by Railway",
 				why: "So the relay can check that you may use the runner and keep your leases apart from other members'. For each command it records who ran it, the command's name, how long it took and the bytes each way, which your organization's owners and admins see on the runner's page. It does not record the arguments or the data passed through.",
 			},
 			{
-				what: "Your organization's name and identifier, and the email address of each person who opens Revyl's dashboard: the organization's creator when the organization is set up, and any other member the first time they open it",
+				what: "Your organization's name and identifier, and the email address of each member who opens Revyl's dashboard, the first time they open it. If your organization connects its own Revyl workspace, its owner's email address",
 				to: "Revyl, which creates a Revyl account and workspace for your organization",
 				why: "So you can sign in to Revyl's dashboard and see your organization's devices there. Revyl emails these addresses for its own account messages, such as invitations and sign-in links. If you already have a Revyl account, you approve the connection in Revyl first. Leaving a warden organization does not remove you from its Revyl workspace: ask us and we will have Revyl remove you.",
 			},
@@ -247,7 +252,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 		title: "Who else handles it",
 		body: [
 			"The companies above process this information for us under their own terms. They are based in the United States, so it is processed there:",
-			"[Railway](https://railway.com/legal/privacy) for hosting the website, the telemetry server and warden cloud's server, [PostHog](https://posthog.com/privacy) for the website's visit counts and recordings and the CLI's usage data, [npm](https://docs.npmjs.com/policies/privacy) for the CLI's updates, [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) for the helper and viewer downloads and warden cloud sign-in, [Cloudflare](https://www.cloudflare.com/privacypolicy/) for the live view's STUN request and, with warden cloud, its TURN relay, and, for warden cloud only, [Revyl](https://revyl.ai/privacy) for the hosted devices, [Resend](https://resend.com/legal/privacy-policy) for sign-in and billing emails and [Stripe](https://stripe.com/privacy) for payments.",
+			"[Railway](https://railway.com/legal/privacy) for hosting the website, the telemetry server and warden cloud's server, [PostHog](https://posthog.com/privacy) for the website's visit counts and recordings and the CLI's usage data, [npm](https://docs.npmjs.com/policies/privacy) for the CLI's updates, [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) for the helper and viewer downloads and warden cloud sign-in, [Cloudflare](https://www.cloudflare.com/privacypolicy/) for the live view's STUN request and, with warden cloud, its TURN relay, and, for warden cloud only, [Revyl](https://revyl.ai/privacy) for the hosted devices, [Resend](https://resend.com/legal/privacy-policy) for sign-in and billing emails, [Autumn](https://useautumn.com/privacy) for plans and credit balances and [Stripe](https://stripe.com/privacy) for payments.",
 			"We do not sell or rent anything to anyone, and we do not share it with anyone else unless the law requires us to.",
 		],
 	},
@@ -263,7 +268,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
 		id: "how-long",
 		title: "How long it is kept",
 		body: [
-			"What stays on your device is there until you clear it. The CLI's usage events are kept on our server for 180 days, after which only daily totals remain, with no machine or project IDs in them. A warden cloud account is kept until you ask us to delete it, which also ends its hosted devices. An organization's session history, including which member held which device on a Warden Mac, has no end date: it is kept for as long as the organization is, and a session loses its member's name when that member's account is deleted. Railway, PostHog, npm, GitHub, Cloudflare, Stripe, Revyl and Resend keep what they receive for the periods their own policies set, linked above.",
+			"What stays on your device is there until you clear it. The CLI's usage events are kept on our server for 180 days, after which only daily totals remain, with no machine or project IDs in them. A warden cloud account is kept until you ask us to delete it, which also ends its hosted devices. An organization's session history, including which member held which device on a Warden Mac, has no end date: it is kept for as long as the organization is, and a session loses its member's name when that member's account is deleted. Railway, PostHog, npm, GitHub, Cloudflare, Stripe, Autumn, Revyl and Resend keep what they receive for the periods their own policies set, linked above.",
 		],
 	},
 	{

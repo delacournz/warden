@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: delacournz/warden/.github/actions/e2e@v0.16.0
+      - uses: delacournz/warden/.github/actions/e2e@v0.21.0
         with:
           suite: my-app
           args: --base origin/main
@@ -158,7 +158,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: delacournz/warden/.github/actions/e2e@v0.16.0
+      - uses: delacournz/warden/.github/actions/e2e@v0.21.0
         with:
           working-directory: apps/mobile
           suite: mobile
@@ -194,6 +194,8 @@ Pin the action to a commit SHA or release tag. In order, it:
 | `args` | none | extra `warden e2e` flags (`--all`, `--base origin/main`, `--specs a,b`) |
 | `app-path` | none | a simulator `.app` built earlier in the workflow, imported as the base |
 | `warden-version` | `latest` | release tag, or `none` when warden is already on `PATH` |
+| `warden-repo` | `delacournz/warden` | repo that publishes the warden releases |
+| `npm-token` | the job token (empty on a pull request from a fork) | exported as `NPM_TOKEN` for `install-command` |
 | `bun-version` | root `packageManager` | bun to install from npm when none is on `PATH`; `none` skips |
 | `install-command` | `bun install --frozen-lockfile` | empty skips; `install-working-directory` picks where it runs |
 | `github-token` | `github.token` | reads the job's start for the `job timing` line (needs `actions: read`); never passed to warden |
@@ -316,7 +318,7 @@ Build the `.app` with ad-hoc signing and pass it in. `CODE_SIGNING_ALLOWED=NO` l
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- \
             -derivedDataPath ios/build/dd build
-      - uses: delacournz/warden/.github/actions/e2e@v0.16.0
+      - uses: delacournz/warden/.github/actions/e2e@v0.21.0
         with:
           app-path: ios/build/dd/Build/Products/Release-iphonesimulator/App.app
 ```
@@ -375,7 +377,7 @@ jobs:
             echo "app-path=$(eas build:download --build-id "$id" --json | jq -r .path)" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: delacournz/warden/.github/actions/e2e@v0.16.0
+      - uses: delacournz/warden/.github/actions/e2e@v0.21.0
         with:
           suite: my-app
           args: --base origin/main
@@ -415,4 +417,4 @@ jobs:
 
 ## Headless and cleanup
 
-Simulators boot without a window. On a CI runner nothing else is open, so no flag is needed; `--headless` guarantees it when Simulator.app is running ([Headless](/docs/sims/headless)). Under `CI`, a passed gate shuts down the simulators and emulators warden created for the run, and a failed run leaves them booted. `--no-shutdown` keeps them up. A leftover `test.only` fails the run under `CI`.
+Simulators boot without a window. On a CI runner nothing else is open, so no flag is needed; `--headless` guarantees it when Simulator.app is running ([Headless](/docs/sims/headless)). Under `CI` the simulators and emulators warden created are left booted after the run, passed or failed, since the runner is thrown away; `shutdown: "always"` on the suite shuts them down after a pass. A leftover `test.only` fails the run under `CI`.

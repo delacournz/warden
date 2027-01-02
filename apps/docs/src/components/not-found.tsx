@@ -1,8 +1,8 @@
 import { Link, useLocation } from "@tanstack/react-router";
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 import { type ReactElement, useEffect } from "react";
-import { track } from "@/lib/analytics/track";
 import { baseOptions } from "@/lib/layout.shared";
+import { track } from "@/lib/usage/track";
 
 /**
  * The missing page in the display voice: a giant 404 in the heaviest, widest

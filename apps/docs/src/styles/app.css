@@ -623,3 +623,76 @@ figure.shiki {
 		background: var(--color-lamp);
 	}
 }
+
+/*
+ * Landing explainers (components/landing/explainer.tsx): HTML stages, so their motion is CSS. Only transform and
+ * opacity move. `data-paused` (the Pause button, reduced motion, and the server render before hydration) freezes the
+ * loops (packet, cursor) and drops the entrances (`landing-enter`) outright: a paused entrance would rest on its first,
+ * invisible frame. Without JS, prefers-reduced-motion drops them all.
+ */
+@keyframes landing-in {
+	from {
+		opacity: 0;
+		transform: translateY(-4px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+@keyframes landing-blink {
+	0%,
+	100% {
+		opacity: 0.2;
+	}
+	50% {
+		opacity: 1;
+	}
+}
+
+@keyframes landing-packet-x {
+	from {
+		transform: translateX(0);
+	}
+	to {
+		transform: translateX(calc(100% - 8px));
+	}
+}
+
+@keyframes landing-packet-y {
+	from {
+		transform: translateY(0);
+	}
+	to {
+		transform: translateY(calc(100% - 8px));
+	}
+}
+
+.landing-packet {
+	animation: landing-packet-y 1.4s linear infinite;
+}
+
+@media (min-width: 768px) {
+	.landing-packet {
+		animation-name: landing-packet-x;
+	}
+}
+
+.landing-enter {
+	animation: landing-in 0.35s ease-out;
+}
+
+.explainer[data-paused] * {
+	animation-play-state: paused !important;
+}
+
+.explainer[data-paused] .landing-enter {
+	animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.explainer * {
+		animation: none !important;
+	}
+}

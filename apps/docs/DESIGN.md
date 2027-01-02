@@ -1,6 +1,6 @@
 ---
 name: warden
-description: The familiar agent dev-tool landing in three voices: thick human words, squared technical accents that drop signal, thin machine mono; flat paper, one ink, one orange accent.
+description: The familiar agent dev-tool landing, told in numbered sections with HTML explainers, in three voices: thick human words, squared technical accents that drop signal, thin machine mono; flat paper, one ink, one orange accent.
 colors:
   ground: "#f5f4ef"
   surface: "#fdfcf9"
@@ -123,7 +123,7 @@ components:
 
 **Creative North Star: "Thick Human, Thin Machine"**
 
-The landing follows the familiar agent dev-tool frame: a centered hero with a pill, headline, one-sentence lede, install command and two buttons; the recorded run; a centered "Works with" row of agent marks; how it works as three numbered step cards (install, claim, drive and keep, each one command); the lease board (five agents on one Mac and what each holds); what you get as eight claim cards; what an agent does on its device as five alternating feature blocks (run, drive, debug, keep, run the suite: copy beside a working sample); device control as tabbed real-simulator clips; safe by default as four claim cards; the first prompt; use-case cards; FAQ; a closing install sheet. All copy is data in `src/lib/landing.data.ts`. What makes it warden's is three voices with fixed jobs, on flat paper with one ink and one orange. The human words are thick: Mona Sans at wdth 125 / wght 800 with tight tracking on every heading. The technical nouns and claim tails are squared off: Chakra Petch 600 in Foundry Orange, slimmer than the words around them, and in the hero they drop signal like a simulator screen. Whatever a machine prints is thin and rigid: JetBrains Mono 300 at 11-12.5px. The contrast between chunky human copy and thin technical type is the identity; neither voice borrows the other's weight.
+The landing follows the familiar agent dev-tool frame, told as numbered sections: a centered hero with a pill, headline, one-sentence lede, the stack strip (one CLI, four jobs, each its command), install command, two buttons and the lease flow explainer; 01 anywhere (a simulator on another Mac, the host-link explainer, its points and the remote rows); the Lazer logo row; a centered "Works with" row of agent marks; 02 claim (the lease board and six mechanism rows); 03 drive (the drive-loop explainer); 04 verify (tabbed real-simulator clips and a perf row); 05 keep (the record clip or the spec beside its points); 06 run in parallel (the measured race); 07 compare (the matrix, bench and gaps: the only place other tools are named); 08 its own reach (four mechanism rows); the first prompt; FAQ; a closing install sheet. All copy is data in `src/lib/landing.data.ts`. What makes it warden's is three voices with fixed jobs, on flat paper with one ink and one orange. The human words are thick: Mona Sans at wdth 125 / wght 800 with tight tracking on every heading. The technical nouns and claim tails are squared off: Chakra Petch 600 in Foundry Orange, slimmer than the words around them, and in the hero they drop signal like a simulator screen. Whatever a machine prints is thin and rigid: JetBrains Mono 300 at 11-12.5px. The contrast between chunky human copy and thin technical type is the identity; neither voice borrows the other's weight.
 
 The docs (Fumadocs) wear the same tokens so the chrome is one world. Docs pages are quiet prose on the same paper.
 
@@ -169,9 +169,10 @@ Warm paper and warm ink with a single saturated foundry orange. Dark mode keeps 
 **Character:** Three voices, each with one job. Mona Sans pushed to its full width and weight is the human: thick, wide, loud. Chakra Petch is the instrument: squared terminals and cut corners, set lighter than the words around it, so a technical noun reads as a part fitted into the sentence. JetBrains Mono at 300 is the machine: thin, rigid, fixed pitch; it prints what the terminal prints.
 
 ### Hierarchy
-- **Display** (Mona Sans, wdth 125, wght 800, -0.035em): hero H1 `clamp(2.6rem,6.4vw,5.4rem)` at 0.95; section H2 `clamp(2.2rem,4.6vw,3.6rem)` at 0.98; feature H3 1.9rem / 2.3rem; closing H2 `clamp(2.2rem,5vw,4rem)`; run-chart times 2.1rem; the 404. Every heading on the landing uses it.
+- **Display** (Mona Sans, wdth 125, wght 800, -0.035em): hero H1 `clamp(2.6rem,6.4vw,5.4rem)` at 0.95; section H2 `clamp(2.2rem,4.6vw,3.6rem)` at 0.98; closing H2 `clamp(2.2rem,5vw,4rem)`; race clocks 2.1rem; the 404. Every heading on the landing uses it.
 - **Accent** (Chakra Petch 600, 1.08em of its heading, +0.005em, line-height 0): the `accent-voice` utility. The hero's "agent" and "simulator.", each section H2's accent tail, the 404's "4". Always Foundry Orange. It runs 8% larger because it sets narrower and shorter than Mona Sans; line-height 0 keeps the larger size from opening the line.
-- **Card title** (wdth 120, wght 720, 1.25rem, -0.02em): lease and use-case card headings.
+- **Row title** (wdth 115, wght 680, 1.125rem, -0.015em): mechanism-row titles, each a link to its docs page.
+- **Section label** (JetBrains Mono 300, 12px, accent-text): `01 · anywhere` over each numbered H2. The numbers carry the page's story (anywhere, claim, drive, verify, keep, run in parallel, compare, reach), so they stay.
 - **Buttons / FAQ** (wdth 110-112, wght 520-600): CTA labels and FAQ questions (1.125rem).
 - **Body** (400, 1rem-1.25rem, 1.625, capped 42-68ch): ledes and feature points in Ink 2.
 - **Readout** (JetBrains Mono 300, 11px, tabular-nums): feature labels, command chips, captions, figcaption tabs, footer, "+hook" tags.
@@ -187,7 +188,7 @@ Headings in docs prose use Mona Sans wdth 112, -0.025em, balanced wrapping.
 
 ## Layout
 
-One container: `max-w-6xl`, 16px gutter (24px from `sm`), centered. Sections stack with 112px (144px from `sm`) above each and 48px between a centered heading block (max-w-3xl) and its content. The hero is centered (pill, H1 max-w-5xl, lede max-w-2xl, install max-w-xl, buttons). "Works with" is a 4-column grid on mobile, 8 in one row from `sm`. Feature blocks are two columns from `lg` (64px gap), copy and sample swapping sides on the middle block, stacked below. Card grids are 1 / 3 columns (lease) and 1 / 2 (use cases). The page closes on a Sheet with the closing H2, install and two buttons. Responsive behaviour is reflow, not reduction: every section keeps all content on mobile, with no horizontal page scroll (code samples scroll inside their sheet).
+One container: `max-w-6xl`, 16px gutter (24px from `sm`), centered. Sections stack with 112px (144px from `sm`) above each and 44px between a centered heading block (max-w-3xl) and its content. The hero is centered (pill, H1 max-w-5xl, lede max-w-2xl, stack strip max-w-4xl as 2x2 then 4 across from `md`, install max-w-xl, buttons, then the lease flow at full width). Explainers and the compare sheet take the full container; their points sit under them in two columns from `lg`. Mechanism rows are one column, two from `md`. "Works with" is a 4-column grid on mobile, 8 in one row from `sm`. The page closes on a Sheet with the closing H2, install and two buttons. Responsive behaviour is reflow, not reduction: every section keeps all content on mobile, with no horizontal page scroll (code samples and the matrix scroll inside their sheet).
 
 ## Elevation & Depth
 
@@ -213,17 +214,25 @@ A Sheet with hairline border and 6px radius holds `$ command` in 12.5px mono (th
 ### Code plate and copy block
 A Sheet figure with a mono 11px tab (file or tool name) divided by a hairline, then 12.5px mono code. The agent prompt uses the same figure with sans text and a copy button in the tab.
 
-### Feature block
-Mono orange-text label, Display H3, verb-first points as hairline rows, a mono underlined docs link; beside it a terminal or code sheet (three Fill dots, mono tab) or the run chart.
+### Stack strip
+Four hairline cells in one Sheet under the hero lede, 2x2 on mobile and 4 across from `md`, under a mono `one CLI · four jobs` label: the job (sans, wdth 112 wght 620), its command as a mono 12.5px Fill chip, one Ink 2 line. Each cell links to its docs page and takes Fill on hover. A plain sentence under it says how leasing works ("No daemon, and no account for your own Macs: …").
 
-### Card
-A Sheet with hairline border: a mono command chip on Fill, a card-title heading, one or two Ink 2 sentences (inline code as Fill chips), and a mono uppercase "Read more →" to its docs page at the foot. Grids: 4 columns from `lg` for claim sets, 3 for use cases.
+### Mechanism rows
+Hairline rows, one or two columns: the command as a mono 11.5px Fill chip on the left, the row title (a link to its docs page) and one or two Ink 2 sentences on the right. They replace the old card grids; no cards on the landing.
 
-### Step card
-A Card with a mono Orange Text number (`01`) in place of the chip and the step's command as a full-width Fill code line at the foot, prefixed `$`.
+### Explainer
+An HTML stage on a Sheet that shows how a mechanism works, played from a script of beats in `src/lib/landing.scripts.ts`: M1 lease flow (hero), M2 drive loop (03), M3 parallel race (06), M4 host link (01). A bar on top holds its own controls (mode pills, tabs) and a Pause/Play pill; a mono caption under a hairline says "Illustrative" unless the numbers are measured. Agent chips, the `warden.db` band, devices and terminals are DOM in the page's own tokens; wires are SVG paths measured from the laid-out boxes and re-measured on resize, with a 3.5px Orange dot running along each new one. Never video, canvas or GIF.
+
+**The Explainer Motion Rule.** Every explainer: has a Pause control and freezes every CSS animation inside it when paused (WCAG 2.2.2); pauses off screen; rests on its last frame under reduced motion and in the server render; animates only transform and opacity; is one `role="img"` whose label tells the whole sequence, with its controls outside it; types only commands the warden skill teaches (`landing.test.ts` checks the scripts' final frames and every command).
+
+### Compare sheet
+One Sheet table, the capability column pinned on the left (9.5em on a phone, 13em from `sm`), one column per tool with its name linked to its site, and warden's column last on Fill. Each cell is a drawn 14px mark (1.5 stroke: tick stated, half-filled ring stated with a limit, dot not found on its site, dash missing in warden) plus what the tool's own page says, linked to that page; every mark carries hidden text, so meaning never rests on a glyph or colour. A legend and the check date sit under a hairline. It scrolls sideways inside its sheet on mobile and takes keyboard focus to do so. Under it: the bench bars (warden Orange, others Ink, scaled by `transform`), the losses sentence in Ink, and the gaps as hairline rows.
+
+### Remote claims
+The remote claims (`claim ios --host auto`, `claim android --remote`, `host enroll`) are shipped like any other: three plain rows under the points, each naming its full command, a tick (or half tick) in the compare sheet linked to its docs page, no tag. A row says which path needs `warden login`, and what the path can't do yet (`warden ui` on a hosted device).
 
 ### Section heading accent
-A section H2 may end in its accent tail: the claim's last words ("for agents that don't wait.") in the Accent voice, Foundry Orange. One per section, never mid-sentence.
+A section H2 may end in its accent tail: the claim's last words ("around the app.") on its own balanced line in the Accent voice, Foundry Orange. One per section, never mid-sentence.
 
 ### Signal glitch
 The hero's two technical nouns, "agent" and "simulator.", drop signal on their own clocks, like a simulator screen hiccuping mid-frame. `GlitchWord` keeps the real word as one selectable node and lays two `aria-hidden` copies over it: a tear copy in the word's colour on a Paper band, and a paler chroma copy (accent mixed 40% toward Ink) offset the other way. Each burst is stepped `clip-path: inset()` slices and `translateX` in em in the last ~11% of the word's period (`--glitch-period`): "agent" every 5 s (~500 ms bursts), the `offset` word "simulator." every 6.8 s (~750 ms) from a 4 s head start, so it opens the page at ~2 s and "agent" follows at ~4.5 s (`--glitch-delay`). The two periods drift, so the bursts land apart, close together or now and then at once, never as a fixed turn-taking beat. Only transform and clip-path animate, and the glitch box's line-height (0.84) matches the accent size, so the h1 never reflows. Reduced motion: no animation, no layers, the clean word. Use it on the hero only.
@@ -234,11 +243,11 @@ Pill tabs (Fill when selected, mono 12px) over a 16:9 Sheet holding a recorded c
 ### Lease board
 A Sheet listing agents on one Mac, one hairline row each: agent (sans, wdth 112 wght 620) behind a lamp, worktree, device, Metro port and build (mono 12.5px, tabular). A leased row's lamp is a filled 8px Foundry Orange dot; a queued row is a hollow Ink 2 ring with the whole row in Ink 2. Mono column labels sit over the rows from `sm`; below it each row folds to agent and worktree over device, port and build. A mono caption says it is illustrative.
 
-### Run chart
-Two flat bars on one time axis, width proportional to seconds: serial in Ink, parallel in Orange, each labelled in a Display number with a mono caption naming the measurement and date.
-
 ### Demo video
-A recorded `warden batch` run in a 6px-rounded Sheet frame: muted loop autoplay, poster and controls under reduced motion, a mono caption carrying the exact figures.
+A recorded run in a 6px-rounded Sheet frame: muted loop autoplay, poster and controls under reduced motion, a mono caption carrying the exact figures. Docs pages only since the Dec 2026 landing rebuild.
+
+### Logo row
+"Used by engineers at" in mono 11px uppercase Ink 2 over the Lazer Technologies wordmark at 28px, 70% opacity, full on hover. Shown with written permission; no other logo without the same.
 
 ### Lists
 Agents are a centered row of 36px marks over mono names, +hook in accent-text under the two hooked agents (marks invert in dark); the FAQ is hairline `details` rows with a drawn plus that scales to a minus (200ms).
@@ -257,7 +266,7 @@ Fumadocs tokens are re-pointed at these colors. The docs use the Notebook layout
 - **Do** keep orange to large marks; use accent-text `#b8360a` for any small orange.
 - **Do** separate with 1px hairlines and one tonal step; keep every sheet at 6px radius.
 - **Do** set commands, ids and readouts in JetBrains Mono 300 at 11px / 12.5px with tabular-nums.
-- **Do** give every motion a reduced-motion state; the page has no authored entrance motion.
+- **Do** give every motion a reduced-motion state. The landing's motion is the hero glitch and the four explainers; no authored entrance motion on sections.
 - **Do** keep claims in captions exact and dated (37 specs, 5 simulators, 3m25s vs 13m55s, Oct 2026).
 
 ### Don't:
@@ -268,3 +277,5 @@ Fumadocs tokens are re-pointed at these colors. The docs use the Notebook layout
 - **Don't** glitch anything outside the hero's two accent words, or animate layout properties in a glitch.
 - **Don't** use Lease Green outside docs success states.
 - **Don't** let orange carry small text or meaning on its own.
+- **Don't** use card grids, a recorded video in the hero, or another tool's section titles and card order on the landing.
+- **Don't** name another tool outside 07 compare.

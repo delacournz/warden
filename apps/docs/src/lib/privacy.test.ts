@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { plainText } from "@/components/rich-text";
-import { AGENT_BUCKETS } from "./analytics/server";
 import { type Disclosure, PRIVACY, PRIVACY_SECTIONS } from "./privacy";
 import { siteUrl } from "./shared";
+import { AGENT_BUCKETS } from "./usage/server";
 
 /**
  * A privacy policy is a list of claims about code, and the code moves without
@@ -84,7 +84,7 @@ describe("the privacy policy's claims", () => {
 
 	/** Replay and heatmaps are on in the SDK options, so the policy has to say so; turn either off and this test is the reminder to edit it. */
 	test("discloses session recording and heatmaps while the options turn them on", () => {
-		const options = read("lib", "analytics", "posthog.ts");
+		const options = read("lib", "usage", "posthog.ts");
 
 		expect(options).toContain("session_recording:");
 		expect(options).not.toContain("disable_session_recording: true");
@@ -95,7 +95,7 @@ describe("the privacy policy's claims", () => {
 	});
 
 	test("says the site is cookieless until Accept, as the options are", () => {
-		const options = read("lib", "analytics", "posthog.ts");
+		const options = read("lib", "usage", "posthog.ts");
 
 		expect(options).toContain('cookieless_mode: "on_reject"');
 		expect(options).toContain("opt_out_capturing_by_default: true");
@@ -115,7 +115,7 @@ describe("the privacy policy's claims", () => {
 	 * the page, so a new event cannot ship without the policy naming it.
 	 */
 	test("words every browser event the site sends", () => {
-		const events = read("lib", "analytics", "events.ts");
+		const events = read("lib", "usage", "events.ts");
 		const declared = [...events.matchAll(/name: "([a-z-]+)"/g)].map((m) => m[1]);
 		const WORDS: Record<string, string> = {
 			outbound: "to other sites",
@@ -141,7 +141,7 @@ describe("the privacy policy's claims", () => {
 
 	/** No script runs for an agent reading `llms.txt`, so no banner can ask it; the policy has to say it happens. */
 	test("discloses the server's agent-fetch event and the user agent it carries", () => {
-		const server = read("lib", "analytics", "server.ts");
+		const server = read("lib", "usage", "server.ts");
 		const row = DISCLOSURES.find((disclosure) => disclosure.what.startsWith("When a program"));
 
 		expect(server).toContain('"agent-fetch"');
@@ -163,7 +163,7 @@ describe("the privacy policy's claims", () => {
 	});
 
 	test("the server's event reads the request's user agent and no other header", () => {
-		const server = read("lib", "analytics", "server.ts");
+		const server = read("lib", "usage", "server.ts");
 		const headersRead = [...server.matchAll(/headers\.get\("([^"]+)"\)/g)].map((match) => match[1]);
 
 		expect(headersRead).toEqual(["user-agent"]);
@@ -171,7 +171,7 @@ describe("the privacy policy's claims", () => {
 	});
 
 	test("says reads are counted only up to a cap, as the server caps them", () => {
-		const server = read("lib", "analytics", "server.ts");
+		const server = read("lib", "usage", "server.ts");
 		const row = DISCLOSURES.find((disclosure) => disclosure.what.startsWith("When a program"));
 
 		expect(server).toContain("createEventCap({ limit: 120, windowMs: 60_000 })");
@@ -332,6 +332,16 @@ describe("the privacy policy's warden cloud billing claims", () => {
 		expect(rows.some((row) => row.includes("Stripe customer id") && row.includes("Stripe"))).toBe(true);
 		expect(EVERYTHING).toContain("never to us");
 		expect(rows.some((row) => row.includes("low balance") && row.includes("Resend"))).toBe(true);
+	});
+
+	test("discloses the billing provider, the Mac host and a runner's Tailscale address", () => {
+		const processors = PRIVACY_SECTIONS.find((section) => section.id === "who-else")?.body.join(" ") ?? "";
+
+		expect(processors).toContain("Autumn");
+		expect(DISCLOSURES.some((row) => row.to.startsWith("Autumn") && row.what.includes("owner's email"))).toBe(true);
+		expect(EVERYTHING).toContain("Warden Macs, the hosted Macs, run with Revyl");
+		expect(readFileSync(join(REPO, "apps/cli/src/hosts/relay-protocol.ts"), "utf8")).toContain('t: "direct-ready"');
+		expect(EVERYTHING).toContain("Tailscale address and port");
 	});
 
 	test("lists Stripe, GitHub and Resend among the processors, with legitimate interest as the basis for the machine hash", () => {

@@ -1,8 +1,8 @@
 import { bytes, ms, pct, ratio } from "@delacour/warden-e2e-bench/src/report/format";
 import { createContext, type ReactElement, type ReactNode, use, useState } from "react";
-import { track } from "@/lib/analytics/track";
 import { cn } from "@/lib/cn";
 import { gitConfig, githubUrl } from "@/lib/shared";
+import { track } from "@/lib/usage/track";
 import { Legend, ResourceCharts, StepChart, SuiteChart } from "./bench-chart";
 import { type BenchSummary, cleanFrameworks, isOk, label, PLATFORM_LABEL, reportSlug, SUMMARIES } from "./bench-data";
 import { runLabel } from "./bench-order";

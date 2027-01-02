@@ -10,7 +10,7 @@ Install `warden` with one command, then let `warden install` wire your coding ag
 npm i -g @delacour/warden && warden install
 ```
 
-macOS and Linux on arm64 and x64 are supported. Windows has no native build, but you can use [WSL2 with a remote Mac](#windows-via-wsl2-and-a-remote-mac). iOS needs macOS with Xcode.
+macOS and Linux on arm64 and x64 are supported. Windows has no native build, but you can use [WSL2 with a remote Mac](#windows-via-wsl2-and-a-remote-mac). iOS simulators need macOS with Xcode; with no Mac, [claim a hosted device](/docs/sims/remote) or a [host's](/docs/sims/hosts).
 
 <Steps>
 <Step>
@@ -31,7 +31,7 @@ npx @delacour/warden install     # or: bunx @delacour/warden install
 
 This copies the binary to `~/.local/bin/warden` and wires the hooks. It only puts `warden` on your `PATH` if `~/.local/bin` is already on it, which macOS doesn't do by default. If `warden` isn't found afterwards, use the global install. To update a one-shot install, run `warden update`, which fetches it from npm, or re-run `npx @delacour/warden@latest install`.
 
-The package is a small node shim plus one prebuilt binary per platform (`@delacour/warden-{darwin,linux}-{arm64,x64}`, an optional dependency). macOS and Linux on arm64 and x64 are supported. On Windows, install the Linux build inside WSL2 (below).
+The package is a small node shim plus one prebuilt binary per platform (`@delacour/warden-{darwin,linux}-{arm64,x64}`, an optional dependency). On Windows, install the Linux build inside WSL2 (below).
 
 </Step>
 <Step>
@@ -62,6 +62,18 @@ warden doctor
 </Step>
 </Steps>
 
+## Hosted devices and the desktop app
+
+Local devices need no account. For a device somewhere else, log in once and claim with `--remote`: an iOS claim goes to your organization's runner or a [Warden Mac](/docs/sims/remote#warden-macs), else a hosted simulator, and an Android claim to a hosted emulator.
+
+```bash
+warden login
+warden claim ios --remote --json
+warden desktop --install    # macOS: the Warden app's dashboard, copied to ~/Applications
+```
+
+See [Remote devices](/docs/sims/remote).
+
 ## From source
 
 Only needed to work on warden itself or run an unreleased branch. From a checkout of the warden repo:
@@ -80,9 +92,9 @@ While working on warden itself, `bun run cli:link` points `~/.local/bin/warden` 
 
 ## Windows via WSL2 and a remote Mac
 
-warden has no native Windows build. From a Windows PC, you run the Linux build inside WSL2 and lease iOS simulators on a Mac somewhere else, and `warden view` opens the Windows desktop viewer. The PC can also be a runner that shares its Android emulators with your organization: see [A Windows machine](/docs/sims/hosts#a-windows-machine).
+warden has no native Windows build. From a Windows PC, you run the Linux build inside WSL2 and lease iOS simulators on a Mac somewhere else, and `warden view` opens the Windows desktop viewer. The PC can also be a runner that shares its Android emulators with your organization: see [A Windows machine](/docs/sims/runners#a-windows-machine).
 
-If your organization has a [runner](/docs/sims/hosts), signing in is the only setup:
+If your organization has a [runner](/docs/sims/runners), signing in is the only setup:
 
 ```bash
 # in WSL2 (Ubuntu), x64
@@ -92,7 +104,7 @@ warden claim ios                            # on your organization's least busy 
 warden view                                 # the Windows viewer, live over WebRTC
 ```
 
-With no runner yet, `warden claim ios` walks you through adding one. To use a Mac you reach over ssh (same LAN or tailnet) instead:
+With no runner yet, `warden claim ios` goes to a [Warden Mac](/docs/sims/remote#warden-macs). When your organization can't have one, a terminal offers to set up a runner, use a Mac you added over ssh or rent a hosted simulator. To use a Mac you reach over ssh (same LAN or tailnet) instead:
 
 ```bash
 # in WSL2 (Ubuntu), x64
@@ -109,7 +121,7 @@ warden view                                 # the Windows viewer, live over WebR
 - The first launch after a download gets 15 s to find a direct path to the Mac, because Windows may scan the new `.exe` or ask about the firewall. After that the limit is 5 s. With no path, `warden view` exits with an error; `warden view --browser` shows the screenshot page.
 - WSL on arm64 has no viewer build yet. `warden view --browser` shows the screenshot page.
 
-See [Hosts and runners](/docs/sims/hosts) for the host commands, and for using your organization's runners instead of ssh.
+See [Hosts](/docs/sims/hosts) for the host commands, and [Self-hosted runners](/docs/sims/runners) for using your organization's runners instead of ssh.
 
 ## Agent skill only
 
@@ -123,7 +135,7 @@ warden skill install --from github                 # delacournz/warden, updatabl
 warden skill install --project -a claude-code -y   # into the current project, one agent, no prompts
 ```
 
-The skill is a folder, `skills/warden/` (`SKILL.md` + `references/{ui,specs,suites,troubleshooting}.md`), embedded in the binary. `npx` is used when `bunx` isn't available; `--dry-run` prints the command.
+The skill is a folder, `skills/warden/` (`SKILL.md` + `references/*.md`), embedded in the binary. `npx` is used when `bunx` isn't available; `--dry-run` prints the command.
 
 ## In GitHub Actions
 

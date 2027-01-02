@@ -7,7 +7,7 @@ const EVERYTHING = plainText(JSON.stringify({ TERMS, TERMS_SECTIONS }));
 describe("terms", () => {
 	test("names the provider and the date", () => {
 		expect(TERMS.provider).toBe("Delacour Limited");
-		expect(TERMS.updated).toBe("2026-10-31");
+		expect(TERMS.updated).toBe("2027-01-01");
 		expect(Date.parse(TERMS.updated)).toBeLessThanOrEqual(Date.now());
 	});
 
@@ -17,7 +17,8 @@ describe("terms", () => {
 			"for business purposes",
 			"Consumer Guarantees Act 1993 does not apply, to the extent permitted by law",
 			"non-refundable",
-			"never expire",
+			"Credits you top up never expire",
+			"Credits included in a plan reset each month",
 			"cryptocurrency",
 			"one trial per person",
 			"chargeback",

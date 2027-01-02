@@ -11,7 +11,7 @@ import {
 	type SharedProps,
 } from "fumadocs-ui/components/dialog/search";
 import { type ComponentProps, type ReactElement, useEffect, useRef } from "react";
-import { track } from "@/lib/analytics/track";
+import { track } from "@/lib/usage/track";
 
 /** Fumadocs does not export its list item type; it is what `onSelect` receives. */
 type SelectHandler = NonNullable<ComponentProps<typeof SearchDialog>["onSelect"]>;
