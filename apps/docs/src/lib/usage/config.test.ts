@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { type AnalyticsConfig, analyticsConfig, isCountedHost } from "./config";
 
 const OFF: AnalyticsConfig = { posthog: { kind: "off" } };
@@ -69,5 +71,13 @@ describe("turbo passes the analytics env through to the build", () => {
 			tasks: { build: { env?: string[] } };
 		};
 		expect(turbo.tasks.build.env).toContain("VITE_*");
+	});
+});
+
+describe("source folders", () => {
+	test("no folder under src is named analytics: dev serves modules at their source path, and uBlock Origin's filters block `/analytics/events`, which stops the whole page hydrating", () => {
+		const src = join(import.meta.dir, "../..");
+		const dirs = readdirSync(src, { recursive: true, withFileTypes: true }).filter((entry) => entry.isDirectory());
+		expect(dirs.map((entry) => entry.name)).not.toContain("analytics");
 	});
 });

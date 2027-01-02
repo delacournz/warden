@@ -49,7 +49,7 @@ warden skill install --from github         # bunx skills@1.9.0 add delacournz/wa
 warden skill install --project -a claude-code -y   # into the current project, one agent, no prompts
 ```
 
-The skill is a folder, `skills/warden/` (`SKILL.md` + `references/{ui,specs,suites,troubleshooting}.md`), embedded in the binary. `npx` is used when `bunx` isn't available; `--dry-run` prints the command.
+The skill is a folder, `skills/warden/` (`SKILL.md` + `references/*.md`), embedded in the binary. `npx` is used when `bunx` isn't available; `--dry-run` prints the command.
 
 For source builds and one-shot installs, `~/.local/bin` must be on `PATH`. Set `WARDEN_HOME` to override `~/.warden`.
 
@@ -83,9 +83,9 @@ Never edit `version` by hand. `bun run release <version>` is a break-glass for w
 warden claim ios --json                          # lease 1 sim (reuse → boot → create), booted + ready
 warden claim android --profile pixel-10 --count 2
 warden claim ios --count 2 --wait 10m --ttl 1h --label e2e
-warden claim ios --priority high --no-wait       # no free device at --max → waits (default --wait 30m); --no-wait fails fast
+warden claim ios --max 2 --no-wait               # no free device at --max → waits (default --wait 30m); --no-wait fails fast
 warden capacity [--json]                         # host budget (RAM + perf cores), usage, what binds, says limits are not enforced (turned off in this version)
-warden queue [--json]                            # claims waiting for a device: position, priority, age
+warden queue [--json]                            # claims waiting on a shared runner's limits: position, priority, age
 warden release --mine [--label x] [--shutdown]   # or <leaseId…> | --udid X | --session S; --label = only --mine leases with that label; --shutdown = warden-created or self-booted sims
 warden release --all [--shutdown] [--json]        # every lease on the machine, whoever holds it: only for a machine with no other users (a runner at boot)
 warden release <leaseId> --bad [reason]          # release + quarantine the device (claims skip it); clear: warden sim unquarantine <udid>
@@ -103,8 +103,11 @@ warden sims prune [--dry-run|--yes]              # delete idle/orphaned/broken w
 warden sims delete [udids...|--suggested] [-y]   # multi-select → confirm → delete sims; stale/dead/duplicate ones pre-ticked (--dry-run)
 warden check --udid <udid>                       # exit 2 if another owner holds it
 warden heartbeat --mine
-warden gc [--idle 20m]                           # reclaim stale leases, shut down idle warden devices
+warden gc [--idle 20m]                           # reclaim stale leases, shut down idle warden devices, delete shut-down ephemeral iOS sims
 
+warden claim ios --host mac --json               # a device on another Mac (warden host add mac …) or an org runner; --host auto picks one, else a Warden Mac (paid)
+warden login && warden claim android --remote --json # a hosted device from warden cloud (paid); watch it with warden view
+# hosts, runners, hosted devices: https://warden.co.nz/docs/sims/hosts, https://warden.co.nz/docs/sims/runners
 warden port claim --from 8091 --span 20 --json
 warden port release --mine
 ```
@@ -125,7 +128,7 @@ A clean macOS runner needs no prior state: the `--profile` is created on claim (
 
 ### Fast new simulators: golden images
 
-A brand-new simulator's first boot (Apple logo + progress bar) takes 1–10 min, and about 80% of that is the one-time data migration. The salient e2e measurements (SAL-GOLDEN):
+A brand-new simulator's first boot (Apple logo + progress bar) takes 1–10 min, and about 80% of that is the one-time data migration. The e2e measurements:
 
 | Scenario | Time |
 |---|---|
@@ -139,7 +142,7 @@ So when `warden claim ios` needs a **new** pool device, it `simctl clone`s it fr
 - A claim that has to build the golden prints `building golden for <profile> … prewarm with: warden golden ensure --profile <profile>` on stderr first.
 - `warden clone <udid|name> [--name x]`: duplicate any **shut-down** sim, e.g. one you've set up by hand, into warden's pool. warden refuses a booted source rather than shutting it down.
 - Goldens are never allocated, adopted, booted by `gc` or counted in the pool, and `warden devices` labels them `golden`.
-- A pool device that already exists is always reused first; a second boot takes ~6.5 s.
+- A pool device that already exists is reused first; a second boot takes ~6.5 s. iOS sims warden creates are ephemeral by default (`simctl delete`d once shut down, so most claims clone a fresh one); `WARDEN_EPHEMERAL=0` keeps the persistent pool.
 
 ### Device health
 
@@ -255,16 +258,16 @@ With no config, warden detects a single project from `app.json` / `app.config.*`
 
 ### Driving a device (agents)
 
-Claim, then pass the device explicitly: `warden claim ios --json` → use the returned `udid` (Android: the serial) on every call. A bare agent claim lasts about 5 min and nothing refreshes it; only `warden dev` / `run` / `batch` / `e2e` or an explicit `warden heartbeat <leaseId>` hold a device longer. For exploration, run `warden dev ios --json` in the background (claims and holds a device + a Metro port, starts a Metro verified to serve this checkout, opens the dev client) and target the `udid` from its first stdout line. Subagents never call `release --mine`: use `release <leaseId>`, or claim with `--label x` and `release --mine --label x`. Look at and drive the device with `warden ui`, an agent CLI over the same driver the specs use: `warden ui open <bundleId> --udid <udid>` → `snapshot -i` (the screen as `@eN` lines) → `press @e3 --settle` / `fill id=email "…"` / `scroll down --until text=Done` → `wait id=todos-screen` / `is` / `get` → `close --release`. It checks the lease on every call (exit 2 on a foreign or missing one; `--claim` leases a device) and `--json` prints one `{ok, …}` document. Selectors: `id=… label=… text=… role=… value=… editable=… nth=…`. Guide: apps/docs `agents/ui`.
+Claim, then pass the device explicitly: `warden claim ios --json` → use the returned `udid` (Android: the serial) on every call. A bare agent claim lasts about 5 min and nothing refreshes it; only `warden dev` / `run` / `batch` / `e2e` or an explicit `warden heartbeat <leaseId>` hold a device longer. For exploration, run `warden dev ios --json` in the background (claims and holds a device + a Metro port, starts a Metro verified to serve this checkout, opens the dev client) and target the `udid` from its first stdout line. Subagents never call `release --mine`: use `release <leaseId>`, or claim with `--label x` and `release --mine --label x`. Look at and drive the device with `warden ui`, an agent CLI over the same driver the specs use: `warden ui open <bundleId> --udid <udid>` → `snapshot -i` (the screen as `@eN` lines) → `press @e3 --settle` / `fill id=email "…"` / `scroll down --until text=Done` → `wait id=todos-screen` / `is` / `get` → `close --release`. It checks the lease on every call (exit 2 on a foreign or missing one; `--claim` leases a device) and `--json` prints one `{ok, …}` document. Selectors: `id=… label=… text=… role=… value=… editable=… nth=…`. Guide: [apps/docs/content/docs/sims/ui.mdx](apps/docs/content/docs/sims/ui.mdx).
 
-To create an e2e spec, drive the journey between `warden ui record start <id>` and `warden ui record stop`: `record note|undo|status|cancel` shape it, `stop` writes `e2e/<id>.e2e.ts` and runs it once on the same device (`--no-verify` skips; `--helper <module#fn>` writes a reusable function instead). `snapshot -i` marks elements without a testID `[no-id]`; `fill --secure` reads `WARDEN_UI_SECRET_<NAME>`. Guide: apps/docs `guides/author-specs`.
+To create an e2e spec, drive the journey between `warden ui record start <id>` and `warden ui record stop`: `record note|undo|status|cancel` shape it, `stop` writes `e2e/<id>.e2e.ts` and runs it once on the same device (`--no-verify` skips; `--helper <module#fn>` writes a reusable function instead). `snapshot -i` marks elements without a testID `[no-id]`; `fill --secure` reads `WARDEN_UI_SECRET_<NAME>`. Guide: [apps/docs/content/docs/e2e/author-specs.mdx](apps/docs/content/docs/e2e/author-specs.mdx).
 
 ### Claude Code
 
 `warden install --claude` adds:
 
 - a **SessionEnd** hook, which **shuts down the session's sims** and releases its leases, so nothing is left running. Only sims warden created, or that the session booted itself (they were off when it first touched them), are shut down. A sim that was already running when the agent picked it up, such as your own Simulator.app one, is released but left on. On `/clear` (reason `clear`) sims keep running: the conversation restarts, the work usually continues, and the new session re-claims the sim with its next `warden claim`. Leases a still-running `warden e2e` / `batch` / `run` / `dev` holds are kept too; a run whose leases are released under it stops and says so.
-- **Sessions that die without SessionEnd** (killed or terminal closed): their leases go stale after their TTL (30 min; 5 min for a bare agent claim). `warden gc` then shuts those sims down under the same rule, but only 10+ min after the lease went stale and never while a non-Apple app is running on the sim. gc runs automatically in the background at most every 10 min, triggered by `claim`/`run` (`WARDEN_AUTO_GC=0` turns this off), as well as on demand.
+- **Sessions that die without SessionEnd** (killed or terminal closed): their leases go stale after their TTL (30 min; 5 min for a bare agent claim). `warden gc` then shuts those sims down under the same rule, but only 10+ min after the lease went stale and never while a non-Apple app is running on the sim. gc runs automatically in the background at most every 10 min, triggered by `claim` / `run` / `batch` / `dev` (`WARDEN_AUTO_GC=0` turns this off), as well as on demand.
 - the skill folder (`SKILL.md` + `references/`), written by warden itself to `~/.claude/skills/warden` (no other program runs; a link there to a shared `~/.agents/skills/warden` is kept and the files updated in it), and the rule `~/.claude/rules/warden.md`. `warden skill install` (other agents) runs the `skills` CLI at one pinned version. A leftover `~/.claude/rules/agent-device.md` or `argent.md` from the retired setup is reported but never deleted.
 
 It also removes the `PreToolUse` device-lease hook older versions installed (`warden hook pretool` stays a no-op, so an old config keeps working).
@@ -293,7 +296,7 @@ bun run typecheck
 bun run check       # biome
 ```
 
-See [AGENTS.md](AGENTS.md) and the plan in [docs/plans/wdn-warden-cli.md](docs/plans/wdn-warden-cli.md).
+See [AGENTS.md](AGENTS.md).
 
 ## License
 

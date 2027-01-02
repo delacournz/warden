@@ -1,6 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { type MouseEvent, type ReactElement, useState } from "react";
-import { placementOfTarget, track } from "@/lib/analytics/track";
+import { placementOfTarget, track } from "@/lib/usage/track";
 
 /**
  * A multi-line block to paste somewhere else (an agent prompt), on a flat sheet with a copy button in its tab.

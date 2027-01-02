@@ -33,7 +33,24 @@ With `--app`, warden first ensures the project's dev build is installed on each 
 warden run ios --count 2 --app --project apps/mobile -- bun run e2e
 ```
 
-`--no-eas` skips EAS downloads; `--no-build` refuses to build locally on a cache miss. By default the app is installed only when the device lacks this fingerprint's build (a different build is installed over the old one, keeping its data). `--install-mode clean` gives each run fresh app data without reinstalling an unchanged build (iOS: terminate, `defaults delete`, wipe the data and app-group containers, privacy reset; Android: `pm clear`); if the reset fails it falls back to a reinstall. `--install-mode reinstall` uninstalls the app (`xcrun simctl uninstall` / `adb uninstall`) and installs it every run. `--reset-keychain` (needs `--install-mode`) also resets the iOS simulator's whole keychain, which an uninstall does not clear either. In a preset or suite, `"app": { "installMode": "clean", "resetKeychain": true }` is the same as `--app --install-mode clean --reset-keychain`. `--clean` and `"app": { "clean": true }` are deprecated aliases of `reinstall`.
+`--kind dev|simulator|release` installs that build kind (the `simulator` build is Release with this worktree's JS repacked in seconds) and `--variant <name>` a `projects[].variants` build. `--no-eas` skips EAS downloads; `--no-build` refuses to build locally on a cache miss. By default the app is installed only when the device lacks this fingerprint's build (a different build is installed over the old one, keeping its data). `--install-mode clean` gives each run fresh app data without reinstalling an unchanged build (iOS: terminate, `defaults delete`, wipe the data and app-group containers, privacy reset; Android: `pm clear`); if the reset fails it falls back to a reinstall. `--install-mode reinstall` uninstalls the app (`xcrun simctl uninstall` / `adb uninstall`) and installs it every run. `--reset-keychain` (needs `--install-mode`) also resets the iOS simulator's whole keychain, which an uninstall does not clear either. In a preset or suite, `"app": { "installMode": "clean", "resetKeychain": true }` is the same as `--app --install-mode clean --reset-keychain`. `--clean` and `"app": { "clean": true }` are deprecated aliases of `reinstall`.
+
+## On a host or a phone
+
+`--host <name|auto|cloud>` claims the devices on a [warden host](/docs/sims/hosts) (an ssh host you added) or an [organization runner](/docs/sims/runners), and runs your command here against them; `auto` picks the least busy online runner (iOS: else a Warden Mac, a hosted Mac billed per minute) and `cloud` is always a Warden Mac. Both sides are released on exit, and Ctrl-C releases there too. Once the command (every job of a batch) succeeds, devices warden created are also shut down on the host, and an iOS simulator is then deleted; `--no-shutdown`, a failure, Ctrl-C or `CI` leaves them running. The command gets:
+
+| Variable | Value |
+|---|---|
+| `WARDEN_HOST` | the host's name |
+| `WARDEN_UDID` | the device (`run`: the first one; `batch`: this job's, also `{udid}`) |
+| `WARDEN_HOST_DRIVER` | the argv that serves that device's driver over ssh or the relay (`run`: the first device's) |
+| `WARDEN_HOST_DRIVER_<i>` | `run` only: the driver of the i-th device, beside `WARDEN_UDID_<i>` |
+| `WARDEN_HOST_LEASE` | the device's lease id on the host, which `device.perf` needs (`batch`, and `run` with one device) |
+| `WARDEN_HOST_LEASE_<i>` | `run` with several devices: the host lease id of the i-th device |
+
+With `--app`, the project's `simulator` build (or `--kind release`, or a `--variant`) is sent and installed on each host device first. A dev build needs Metro, which a host run has none of, and is refused (`--kind dev`, `--variant dev`). Anything that would run on this machine, or be dropped without a word, is refused before anything is claimed, as is the same setting in a batch preset: `--port` (a host's device cannot reach a port here; only `warden dev --host` forwards one, for Metro), `--serve` / `--serve-ready`, `--record`, `--physical` / `--serial` / `--udid`, `--adopt`, `--headless`, `--slim`, `--biometrics`, `--camera`, `--keychain-acl` on iOS, `--install-mode`, `--reset-keychain`, `--clean` and a preset's `reclaim`. A preset's `slim` and `headless` are the exception: they are not applied, a note says so and the run goes on. The claim waits on the host for a free device; its priority (`batch`: `low`) matters only while [capacity limits](/docs/sims/capacity) are on.
+
+On this machine, `--physical`, `--serial` and `--udid` claim connected phones instead of simulators ([Physical devices](/docs/sims/physical-devices)).
 
 ## Reading the env in a script
 
@@ -66,7 +83,7 @@ Each job gets the `warden run` variables plus:
 | `WARDEN_BATCH_DIR` | where `batch.json` and the logs go |
 | `WARDEN_PORT` | the first leased port (also `{port}` in the command, `--serve` and `--serve-ready`) |
 
-`--job-timeout 10m` kills a job that is still running after that long (its device is screenshotted first) and counts it as failed with exit 124, so one hung runner cannot stall the queue.
+`--keychain-acl` makes iOS Keychain items with access control prompt on read, like a phone, and sets `WARDEN_KEYCHAIN_ACL=1` for every job (`--no-keychain-acl` sets `0` even when the preset says `keychainAcl`). `--job-timeout 10m` kills a job that is still running after that long (its device is screenshotted first) and counts it as failed with exit 124, so one hung runner cannot stall the queue.
 
 `--serve` runs in its own process group with the full lease in its env; it is SIGTERMed (then SIGKILLed after 15 s) once the jobs are done. If it exits before `--serve-ready` passes, the batch fails without waiting out the timeout.
 

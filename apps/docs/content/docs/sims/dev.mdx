@@ -17,7 +17,7 @@ icon: Play
 warden dev                  # ios by default
 warden dev android          # an emulator
 warden dev ios -- --clear   # extra args go to `expo start`
-warden dev ios --json       # one line { udid, port, metroUrl, leaseIds } once Metro is ready
+warden dev ios --json       # one line { udid, port, metroUrl, leaseIds, source } once Metro is ready
 ```
 
 ## What it does
@@ -132,6 +132,21 @@ Guard rails:
 - `m` is refused when nothing records.
 - `x` is iOS only.
 
+## On a host
+
+`warden dev ios --host <name>` claims a device on another Mac, keeps Metro and the project here, sends the dev build there and makes Metro answer on that Mac's loopback. It works on a Mac you added over ssh and on your organization's [runners](/docs/sims/runners); `--host auto` picks a runner, or a [Warden Mac](/docs/sims/remote#warden-macs) when none is free, and `--host cloud` always takes a Warden Mac. Expo and bare React Native apps both work, except a bare app on an Android emulator of a runner, which needs ssh. Over ssh a bare Android app uses the host's port 8081, so one bare Android session fits on a host, and an earlier session whose connection dropped can hold the port until the host's ssh drops it. Setup, the forward and `dev logs` for a host session are in [Hosts](/docs/sims/hosts); runners are in [Runners](/docs/sims/runners).
+
+## From another shell
+
+The commands below act on a running session; with several, pick one with `--udid` (or its lease id).
+
+```bash
+warden dev status          # which extras (HUD, devtools) are on
+warden dev enable hud      # hud | perf | devtools | all
+warden dev disable devtools
+warden dev logs            # Metro's output, classified: see Debug the running app
+```
+
 ## Restart Metro from another shell
 
 A wedged or stale Metro does not need the whole session torn down. From any other terminal (or an agent):
@@ -204,9 +219,14 @@ A terminal under 60 columns or 16 rows shows `terminal too small` until it is re
 | `--hud` · `--hud-interval <duration>` | dashboard only: start with the perf HUD on (default off); HUD sampling interval (default `1s`, minimum `200ms`) |
 | `--devtools` | start the CDP devtools broker with the session (default off; `warden dev enable devtools` later) |
 | `--no-shutdown` | leave the simulator booted when dev ends (default: shut down the one dev booted) |
-| `--wait <duration>` · `--no-wait` · `--priority <p>` | boot-queue behaviour (default `--wait 30m`) |
+| `--wait <duration>` · `--no-wait` · `--priority <p>` | how long to wait for a free device (default `--wait 30m`); priority is used only while [capacity limits](/docs/sims/capacity) are on |
 | `--headless` · `--no-headless` | `--headless`: don't show the simulator and close its Simulator.app windows; the default shows it |
-| `--count <n>` · `--max <n>` · `--ttl <duration>` · `--label <label>` · `--adopt` | as for `warden claim` |
+| `--slim` · `--no-slim` | iOS: slim the simulator daemons (the default) or leave them running |
+| `--biometrics` · `--camera` | claim a device with a fingerprint / Face ID enrolled; Android: an emulator with a file-fed camera. As for `warden claim` |
+| `--keychain-acl` · `--no-keychain-acl` | iOS simulator: Keychain items with access control prompt for Face ID / passcode, like a phone (kept for the device); turn the shim off |
+| `--host <name\|auto\|cloud>` | run on a device of a [warden host](/docs/sims/hosts) or [runner](/docs/sims/runners), with Metro on this machine (see [On a host](#on-a-host)) |
+| `--max <n>` · `--ttl <duration>` · `--label <label>` · `--adopt` | as for `warden claim` |
+| `--json` | one JSON line once Metro is ready; plain output |
 
 ## Variants
 

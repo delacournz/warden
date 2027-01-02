@@ -95,14 +95,21 @@
 			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/e2e/native/idb-libraries/.warden-idb.json"]
 		},
 
-		// landing.test checks each claim's proof file (apps/cli/src, packages/core/src, skills/warden)
+		// landing.test checks each claim's proof file (apps/cli/src, packages/core/src, skills/warden) and the bench
+		// e2e package's pinned @e2e-dev/mobile version (packages/e2e-bench/package.json),
 		// and privacy.test reads the CLI's update hosts + package.json; bench-data.test reads docs/bench;
-		// analytics/config.test reads turbo.jsonc.
+		// usage/config.test reads turbo.jsonc.
 		"@delacour/warden-docs#test": {
 			"dependsOn": ["transit", "@delacour/warden#transit"],
 			"cache": true,
 			"outputs": [],
-			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/skills/**", "$TURBO_ROOT$/docs/bench/**", "$TURBO_ROOT$/turbo.jsonc"]
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/skills/**",
+				"$TURBO_ROOT$/docs/bench/**",
+				"$TURBO_ROOT$/packages/e2e-bench/package.json",
+				"$TURBO_ROOT$/turbo.jsonc"
+			]
 		},
 
 		// apps/example/demos/*.demo.ts import scripts/demo/demo.types, and tsc includes **/*.ts.

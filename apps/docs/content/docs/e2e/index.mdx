@@ -78,7 +78,7 @@ warden init --platform android --bundle-id com.example.app
 `init` installs nothing: it prints one install line per missing package, in your project's package manager (from the lockfile; bun without one). Run the `@delacour/warden-e2e` line as printed, e.g.:
 
 ```bash
-npm install -D @delacour/warden-e2e@0.16.0
+npm install -D @delacour/warden-e2e@0.21.0
 ```
 
 It is pinned to the version `warden --version` prints: the spec runner refuses any other. `init` also names `expo-dev-client` when it is missing; that one is for `warden dev`, not for `warden e2e`.
@@ -157,6 +157,14 @@ warden e2e --count 5
 ```
 
 `--count` leases that many devices and spreads the specs over them, one `bun test` process per device (the clip at the top is 37 specs on 5 simulators). Suite keys (`count`, `platform`, `app`, `metro` and the rest) are in [Suites](/docs/e2e/suites); one spec against a device you claimed yourself is [Run a spec by hand](/docs/e2e/specs#run-a-spec-by-hand).
+
+## Run on another Mac
+
+```bash
+warden e2e --host auto
+```
+
+`--host <name|auto>` runs the suite on another Mac's simulators or emulators: a runner of your organization, or a host you added with `warden host add`. The specs run here and the evidence lands here. See [Run on another Mac](/docs/e2e/suites#run-on-another-mac) for what it needs and refuses.
 
 ## Let your agent write specs
 

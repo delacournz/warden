@@ -3,9 +3,9 @@ import { type KeyboardEvent, type ReactElement, useId, useRef, useState } from "
 import { ExpandClip } from "@/components/landing/expand-clip";
 import { QuietVideo } from "@/components/quiet-video";
 import { RichText } from "@/components/rich-text";
-import { placementOfTarget, track } from "@/lib/analytics/track";
 import { cn } from "@/lib/cn";
 import type { Clip } from "@/lib/landing.data";
+import { placementOfTarget, track } from "@/lib/usage/track";
 import { useAutoplay, useReducedMotion } from "./demo-video";
 
 /**
@@ -84,51 +84,53 @@ export function ClipTabs({
 					</button>
 				))}
 			</div>
-			<figure aria-labelledby={`${id}-${clip.id}`} className="flex flex-col gap-3" id={`${id}-panel`} role="tabpanel">
-				<div className="overflow-hidden rounded-[var(--radius-group)] bg-surface" ref={media}>
-					{controls ? (
-						<video
-							aria-label={`${clip.title} Recorded on a leased simulator.`}
-							autoPlay={!reduced}
-							className="block aspect-video h-auto w-full"
-							controls={reduced}
-							key={clip.id}
-							loop
-							muted
-							playsInline
-							poster={`${clip.src}.jpg`}
-							preload="metadata"
-							ref={video}
-						>
-							<source src={`${clip.src}.mp4`} type="video/mp4" />
-						</video>
-					) : (
-						<QuietVideo
-							className="block aspect-video h-auto w-full"
-							key={clip.id}
-							label={`${clip.title} Recorded on a leased simulator.`}
-							src={clip.src}
-						/>
-					)}
-				</div>
-				<figcaption className="flex flex-col gap-x-6 gap-y-2 text-start text-ink-2 text-sm leading-relaxed sm:flex-row sm:items-baseline sm:justify-between">
-					<span className="max-w-[68ch]">
-						<RichText text={clip.caption} />
-					</span>
-					<span className="flex shrink-0 items-center gap-4">
-						<ExpandClip container={media} label={`${clip.title} Recorded on a leased simulator.`} src={clip.src} />
-						{readMore ? (
-							<Link
-								className="font-mono text-[11px] text-ink uppercase tracking-[0.12em] hover:text-accent-text"
-								params={{ _splat: clip.href }}
-								to="/docs/$"
+			<div aria-labelledby={`${id}-${clip.id}`} id={`${id}-panel`} role="tabpanel">
+				<figure className="flex flex-col gap-3">
+					<div className="overflow-hidden rounded-[var(--radius-group)] bg-surface" ref={media}>
+						{controls ? (
+							<video
+								aria-label={`${clip.title} Recorded on a leased simulator.`}
+								autoPlay={!reduced}
+								className="block aspect-video h-auto w-full"
+								controls={reduced}
+								key={clip.id}
+								loop
+								muted
+								playsInline
+								poster={`${clip.src}.jpg`}
+								preload="metadata"
+								ref={video}
 							>
-								Read more →
-							</Link>
-						) : null}
-					</span>
-				</figcaption>
-			</figure>
+								<source src={`${clip.src}.mp4`} type="video/mp4" />
+							</video>
+						) : (
+							<QuietVideo
+								className="block aspect-video h-auto w-full"
+								key={clip.id}
+								label={`${clip.title} Recorded on a leased simulator.`}
+								src={clip.src}
+							/>
+						)}
+					</div>
+					<figcaption className="flex flex-col gap-x-6 gap-y-2 text-start text-ink-2 text-sm leading-relaxed sm:flex-row sm:items-baseline sm:justify-between">
+						<span className="max-w-[68ch]">
+							<RichText text={clip.caption} />
+						</span>
+						<span className="flex shrink-0 items-center gap-4">
+							<ExpandClip container={media} label={`${clip.title} Recorded on a leased simulator.`} src={clip.src} />
+							{readMore ? (
+								<Link
+									className="font-mono text-[11px] text-ink uppercase tracking-[0.12em] hover:text-accent-text"
+									params={{ _splat: clip.href }}
+									to="/docs/$"
+								>
+									Read more →
+								</Link>
+							) : null}
+						</span>
+					</figcaption>
+				</figure>
+			</div>
 		</div>
 	);
 }

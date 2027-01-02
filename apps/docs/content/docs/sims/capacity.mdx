@@ -8,7 +8,7 @@ icon: Gauge
 Capacity limits are turned off in this version of warden, for every claim: local, over ssh and on an organization runner. `WARDEN_CAPACITY=on` is ignored. They stay off until the capacity model is fixed and improved.
 </Callout>
 
-warden puts no limit on how many sims and emulators boot: a claim boots what it asks for, even on a host with little RAM or CPU, and nothing queues on host specs. A runner's own [device cap and other limits](/docs/sims/hosts#limits-the-owner-sets) still apply. `warden capacity` and `warden queue` keep printing the numbers and say that limits are not enforced.
+warden puts no limit on how many sims and emulators boot: a claim boots what it asks for, even on a host with little RAM or CPU, and nothing queues on host specs. A runner's own [device cap and other limits](/docs/sims/runners#limits) still apply. `warden capacity` and `warden queue` keep printing the numbers and say that limits are not enforced.
 
 The rest of this page describes how the limits work when they are on: warden decides how many devices may run at once from the host's RAM and CPU, and a claim that needs a new boot while the host is full joins a priority queue and boots when a slot frees.
 
@@ -64,8 +64,8 @@ Default priorities by caller:
 | Caller | Priority |
 |---|---|
 | `warden ui open`, `warden dev` | `high` |
-| `warden claim`, `warden run`, `warden e2e` | `normal` |
-| `warden batch`, extra `e2e` batch workers | `low` |
+| `warden claim`, `warden run` | `normal` |
+| `warden batch`, `warden e2e` | `low` |
 
 `warden e2e` batch workers are elastic: the suite starts with the devices that fit and adds workers as slots free up, instead of waiting for all of them.
 
@@ -73,7 +73,7 @@ Default priorities by caller:
 
 ```bash
 warden capacity [--json]   # budget, usage, per-device cost, what binds, memory pressure
-warden queue [--json]      # waiting claims: position, effective priority, age, owner
+warden queue [--json]      # claims waiting on a runner's limits: position, effective priority, age, owner
 ```
 
 ## Flags and overrides
@@ -86,5 +86,7 @@ warden queue [--json]      # waiting claims: position, effective priority, age, 
 | `WARDEN_CAPACITY=on` | ignored in this version; enforces the capacity budget and boot queue when limits are available (`1` / `true` / `yes` also work) |
 | `WARDEN_CAPACITY_MAX=<n>` | hard cap on weighted cpu units |
 | `WARDEN_CAPACITY_HEADROOM_GB=<n>` | RAM held back instead of `max(8 GB, 25%)` (`0` in CI) |
+
+With limits on, `warden claim --host`, `run --host`, `batch --host` and `e2e --host` queue on the [host's](/docs/sims/hosts) own boot queue at the same priority as here. `warden --host <name> capacity` and `queue` show that host's budget and waiting claims. A physical phone costs no capacity and never queues for it.
 
 `--max` caps how many devices of one profile warden creates; with limits on it does not raise the capacity budget, so passing it never jumps the queue. `WARDEN_CAPACITY_MAX`, `WARDEN_CAPACITY_HEADROOM_GB` and `--priority` only matter with limits on. `--wait` also covers waiting for a leased-out device or a runner's cap.

@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type ReactElement, useEffect, useId, useRef, useState } from "react";
 import { CopyCommand } from "@/components/copy-command";
-import { placementOfTarget, track } from "@/lib/analytics/track";
 import { cn } from "@/lib/cn";
+import { placementOfTarget, track } from "@/lib/usage/track";
 
 const PACKAGE = "@delacour/warden";
 

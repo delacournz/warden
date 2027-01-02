@@ -47,6 +47,18 @@ import { Cloud, GitBranch, Workflow } from "lucide-react";
 <Card icon={<Workflow />} title="GitHub Actions + EAS" href="/docs/e2e/ci/github-actions#reuse-an-eas-build">Download the EAS build for the fingerprint, run on a GitHub runner.</Card>
 </Cards>
 
+## Run the specs on a runner Mac
+
+A CI job does not have to own the simulators. `warden e2e --host` runs the suite on a Mac of your organization's [runners](/docs/sims/runners) (or a [host](/docs/sims/hosts) you added over ssh): the job claims devices there, sends the build, runs the specs on the CI machine against the host's drivers and releases the devices. Sign in with a token instead of `warden login`:
+
+```yaml
+      - run: warden e2e my-app --base origin/main --host auto --report e2e-report.json
+        env:
+          WARDEN_TOKEN: ${{ secrets.WARDEN_TOKEN }}
+```
+
+`WARDEN_TOKEN` (and `WARDEN_API_URL` for another server) authenticates a job with no browser. `--host auto` picks the least busy online runner that can take the platform. The build is found or made on the machine running warden and sent to the host, so the suite needs `app`, and the host run takes the `simulator` or `release` build with its JS embedded: no dev client, no Metro, no `serve` or `setup`. The full list of what a host run refuses, and the evidence it leaves, is in [Run on another Mac](/docs/e2e/suites#run-on-another-mac). The e2e action's simulator preparation (dyld caches, golden) is for the runner's own devices and is not needed here.
+
 ## Headless and cleanup
 
-Simulators boot without a window, and under `CI` a passed run shuts down the simulators warden created while a failed run leaves them booted. See [Headless and cleanup](/docs/e2e/ci/github-actions#headless-and-cleanup).
+Simulators boot without a window. Under `CI` the simulators warden created are left booted after a run, passed or failed, since the runner is thrown away; `shutdown: "always"` on the suite shuts them down after a pass. See [Headless and cleanup](/docs/e2e/ci/github-actions#headless-and-cleanup).

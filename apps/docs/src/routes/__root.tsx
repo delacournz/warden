@@ -3,11 +3,11 @@ import { RootProvider } from "fumadocs-ui/provider/tanstack";
 import { useEffect } from "react";
 import { ConsentBanner } from "@/components/consent-banner";
 import { TrackedSearchDialog } from "@/components/search-dialog";
-import { startPosthog } from "@/lib/analytics/posthog";
-import { installClickTracking } from "@/lib/analytics/track";
 import { siteJsonLd, socialImageMeta, tagline } from "@/lib/seo";
 import { appDescription, appName, defaultOgImage, metaDescription } from "@/lib/shared";
 import { themeHeadScript } from "@/lib/theme";
+import { startPosthog } from "@/lib/usage/posthog";
+import { installClickTracking } from "@/lib/usage/track";
 import appCss from "@/styles/app.css?url";
 
 export const Route = createRootRoute({
@@ -63,7 +63,7 @@ function DirectionContract() {
  * Search is Fumadocs' own dialog rebuilt so the query can be counted, see
  * `search-dialog.tsx`, and one delegated listener counts outbound links,
  * downloads and code copies on every route. PostHog starts on mount, on the
- * client only; it has no tag in `<head>`, see `src/lib/analytics/posthog.ts`.
+ * client only; it has no tag in `<head>`, see `src/lib/usage/posthog.ts`.
  * The consent banner asks once whether it may set a cookie and record.
  */
 function RootComponent() {
