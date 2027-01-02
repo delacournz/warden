@@ -400,6 +400,19 @@ describe("credentials in captured output", () => {
 		await ask(s, "console.query");
 		expect(seen).toEqual(["login password=[redacted]", "Error: rejected [redacted]"]);
 	});
+
+	test("a code frame a processor adds is masked too, its colours included, unless showSecrets", async () => {
+		const s = await leaky();
+		// as Metro sends it: it always colours its code frames
+		const codeFrame = `> 1 | login()\n  2 | const password = \u001b[32m"${PASSWORD}"\u001b[39m;`;
+		s.broker.addLineProcessor((line) => (line.kind === "exception" ? { ...line, codeFrame } : line));
+		const frames = async (params?: object) => {
+			const { lines } = (await ask(s, "exceptions.query", params)) as { lines: { codeFrame?: string }[] };
+			return lines.map((line) => line.codeFrame);
+		};
+		expect(await frames()).toEqual(['> 1 | login()\n  2 | const password = "[redacted]";']);
+		expect(await frames({ showSecrets: true })).toEqual([codeFrame]);
+	});
 });
 
 describe("attach lifecycle", () => {

@@ -11,7 +11,7 @@ import type {
 } from "@delacour/warden-e2e/devtools/devtools.types";
 import { appendJsonl, writeJsonl } from "@delacour/warden-e2e/devtools/jsonl";
 import { attachNetwork, type NetworkCapture } from "@delacour/warden-e2e/devtools/network";
-import { redactConsoleLine, redactNetworkEntry } from "@delacour/warden-e2e/devtools/redact";
+import { redactConsoleLine, redactLines, redactNetworkEntry } from "@delacour/warden-e2e/devtools/redact";
 import { readRoute } from "@delacour/warden-e2e/devtools/route";
 import {
 	type ConnectDevtoolsOptions,
@@ -170,6 +170,10 @@ function maskOnce<T extends object>(redact: (row: T) => T): (row: T) => T {
 		return safe;
 	};
 }
+
+/** A processor adds the code frame after the line was masked: source text, where a credential can be written out. */
+const maskCodeFrame = (line: ConsoleLine): ConsoleLine =>
+	line.codeFrame === undefined ? line : { ...line, codeFrame: redactLines(line.codeFrame) };
 
 /** The `since` / `limit` / text filters shared by both console queries. */
 function newest<T>(rows: readonly T[], limit: number | undefined): T[] {
@@ -443,7 +447,8 @@ export async function startBroker(o: BrokerOptions): Promise<BrokerResult<Broker
 				(minimum === undefined || SEVERITY[line.level] >= minimum) &&
 				(grep === undefined || line.text.toLowerCase().includes(grep))
 		);
-		return { lines: await processLines(newest(matched, query.limit)), total: matched.length };
+		const processed = await processLines(newest(matched, query.limit));
+		return { lines: query.showSecrets === true ? processed : processed.map(maskCodeFrame), total: matched.length };
 	};
 
 	const status = (): BrokerStatus => ({
