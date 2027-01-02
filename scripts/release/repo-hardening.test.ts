@@ -37,12 +37,6 @@ function workflow(dir: string, file: string): Workflow {
 	return Bun.YAML.parse(readFileSync(join(dir, file), "utf8")) as Workflow;
 }
 
-function stepNamed(job: Job | undefined, name: string): Step {
-	const step = job?.steps.find((candidate) => candidate.name === name);
-	if (!step) throw new Error(`no step named ${name}`);
-	return step;
-}
-
 type Ran = { code: number; stdout: string; stderr: string };
 
 function bash(script: string, env: Record<string, string>): Ran {
