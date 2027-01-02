@@ -782,7 +782,7 @@ export const COMPARE = {
 		{ id: "api", text: "No HTTP API or Node lease client." },
 		{
 			id: "remote-ui",
-			text: "`warden ui`, `warden e2e` and `warden dev` don't drive a hosted device yet. On a Warden Mac, `ui` and `e2e` do.",
+			text: "`warden ui`, `warden e2e` and `warden dev` don't drive a hosted device yet. On a Warden Mac, all three do.",
 		},
 		{ id: "host-conditions", text: "`warden ui` conditions and devtools don't reach a host's device." },
 		{ id: "agentic", text: "No natural-language test steps or goal-driven exploration." },
