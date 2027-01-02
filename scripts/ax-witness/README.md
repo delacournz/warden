@@ -29,20 +29,18 @@ warden release <leaseId> --shutdown
   `runner never ready: <why>`; `--freeze` fails.
 - `--freeze`: 6 s baseline, SIGSTOP of the launched app and SpringBoard for `--freeze-seconds` (60), SIGCONT, 10 s
   recovery. This is an EMULATION of a silent AX service, not a real wedge: the processes AX would read are stopped.
-- `--observe`: no interference for `--seconds` (120). This is what CI hunts with.
+- `--observe`: no interference for `--seconds` (120). This is what `hunt.ts` runs.
 - Other flags: `--app <bundle id>`, `--interval <ms>`, `--min-streak <n>` (3), `--simd <path>`, `--out <dir>`,
   `--derived-data <dir>`, `--runner-ready-seconds <s>` (420).
 
-## Run on CI
+## Hunt on fresh simulators
 
-`gh workflow run ax-wedge-hunt --ref <branch> -f runner=<label> -f iterations=5 -f seconds=120` (inputs: `runner`
-default `xcode-27`, `xcode` developer dir or `.app`, `iterations`, `seconds`). The helper needs Xcode 27: `xcode-27`
-(GitHub's macOS 27 image) or `namespace-profile-mac-medium` (Namespace). Every wedge seen so far came from the Namespace
-runner; GitHub's `xcode-27` image has not wedged in 78 fresh boots, so hunt on Namespace. Each iteration creates a fresh
-simulator, runs `--observe`, deletes it. The artifact `ax-wedge-hunt` holds
-`iteration-N/{run.jsonl,summary.json,summary.txt,simd.log,runner.log}` and `hunt.json`; the job summary has one row per
-iteration and marks (FLAGGED) the ones where simd was silent for 3 or more reads in a row, or whose runner never got
-ready.
+`bun scripts/ax-witness/hunt.ts --iterations 5 --seconds 120 --out <dir>`, only on a throwaway Mac: it creates and deletes
+simulators without a lease. No workflow runs it. The helper needs Xcode 27 to build. Every wedge seen so far came from
+the Namespace runner (`namespace-profile-mac-medium`); GitHub's `xcode-27` image did not wedge in 78 fresh boots. Each
+iteration creates a fresh simulator, runs `--observe`, deletes it. `<dir>` holds
+`iteration-N/{run.jsonl,summary.json,summary.txt,simd.log,runner.log}` and `hunt.json`, which marks the iterations where
+simd was silent for 3 or more reads in a row, or whose runner never got ready.
 
 ## Read the result
 
