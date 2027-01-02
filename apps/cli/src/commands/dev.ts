@@ -97,7 +97,7 @@ import type { Spinner } from "../ui";
 import { currentBuild } from "../update/build-info";
 import { defaultAppDeps, type EnsureOptions, ensureAppFor, projectStart } from "./app";
 import { registerDevControl } from "./dev-control";
-import { registerDevLogs } from "./dev-logs";
+import { registerDevLogs } from "./dev-logs-register";
 import { type DevOverlay, diagnoseDev, offerDevSetup } from "./dev-setup";
 import type { DevActionHost, DevTaskHandle, DevUi } from "./dev-ui";
 import { plainDevUi } from "./dev-ui.plain";
