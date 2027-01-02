@@ -5,7 +5,7 @@ icon: BellRing
 simulatorOnly: true
 ---
 
-Two one-off events rather than states: nothing is held on the device afterwards.
+Use these to test notification handling and low-memory paths from a spec. They are one-off events rather than states: nothing is held on the device afterwards.
 
 ```ts
 await device.push({ aps: { alert: { title: "Order shipped" } } });
@@ -18,3 +18,8 @@ await device.memoryWarning();
 | `memoryWarning({ bundleId? })` | `E_UNSUPPORTED`: the `lowmemory` notification never reaches a UIKit app | `am send-trim-memory RUNNING_CRITICAL` to the running app |
 
 By hand with `warden ui push` and `warden ui memory-warning`: [Push and memory warnings on a simulator](/docs/sims/conditions/events).
+
+## Next
+
+- [Device conditions](/docs/e2e/conditions): every condition a spec can set.
+- [Push and memory warnings on a simulator](/docs/sims/conditions/events): per-platform behaviour and `warden ui`.

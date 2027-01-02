@@ -1,0 +1,84 @@
+---
+title: Glossary
+description: The words the warden docs use for devices, machines, builds and tests, each with one meaning.
+icon: BookOpen
+---
+
+Each term here has one meaning across the docs. Read [How warden works](/docs/getting-started/concepts) for how leases behave.
+
+## Devices and leases
+
+### Lease
+
+An exclusive claim on one device, TCP port or build lock. It ends when you release it or it goes stale.
+
+### Owner
+
+Who holds a lease: an agent session, a CI job or your shell.
+
+### Golden image
+
+A settled simulator that warden clones new simulators from. See [Golden images](/docs/sims/golden-images).
+
+### Hosted device
+
+An iOS simulator or Android emulator that warden cloud runs and bills, claimed with `--remote`. You watch and drive it with `warden view`. `warden ui`, `warden e2e` and `warden dev` cannot drive it yet.
+
+## Machines
+
+### Host
+
+Another machine running warden whose devices you claim with `--host`. There are three kinds: an ssh host, a runner and a Warden Mac. See [Hosts](/docs/sims/hosts).
+
+### Runner
+
+A machine enrolled in your organization that shares its devices. See [Runners](/docs/sims/runners).
+
+### Warden Mac
+
+A hosted Mac your organization's members share. An owner or admin adds a cloud runner once in the web app, then a claim starts it. A claim never creates one. It is billed while it runs. See [Warden Macs](/docs/sims/warden-macs).
+
+### Cloud runner
+
+What the web app calls a Warden Mac's runner.
+
+### warden cloud
+
+The account service behind `warden login`. It provides hosted devices, Warden Macs and the relay.
+
+### Relay
+
+warden's server that connects your computer to a runner with no inbound port. A Tailscale only runner is reached directly instead. See [Remote options](/docs/sims/remote-options).
+
+### Uplink
+
+The outbound connection a runner keeps to the relay (`warden host uplink`).
+
+## Builds and debugging
+
+### Repack
+
+Putting this worktree's JavaScript into a cached Release simulator build, so you skip a native build. See [App builds](/docs/sims/app-builds#build-kinds-and-repack).
+
+### CDP broker
+
+The one Chrome DevTools Protocol connection a `warden dev` session holds to your app, shared by `warden ui` and `warden mcp`. Also called the devtools broker. See [Debug the running app](/docs/sims/debug#the-devtools-broker).
+
+## Tests
+
+### Spec
+
+A `*.e2e.ts` file that drives your app and asserts on it. See [Write specs](/docs/e2e/specs).
+
+### Suite
+
+A named entry under `e2e` in `warden.config.ts` that says which specs run and on what. See [Suites](/docs/e2e/suites).
+
+### Leg
+
+One entry of a suite's `devices` list. Each leg claims its own devices and runs the selected specs. See [Device legs](/docs/e2e/suites#device-legs).
+
+## Next
+
+- [How warden works](/docs/getting-started/concepts)
+- [Claim & release devices](/docs/sims/leases)

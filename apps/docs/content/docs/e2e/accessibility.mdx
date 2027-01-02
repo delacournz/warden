@@ -9,7 +9,7 @@ icon: Accessibility
 
 `warden ui a11y audit --rule role-in-name` flags the bad variant's “Submit button”, `warden ui a11y audit --no-native` passes the good screen, and `warden ui a11y set --text-size accessibility-large --bold` grows the text.
 
-Specs and [`warden ui`](/docs/sims/ui) can audit a screen, show the order and wording a screen reader would use, read announcements and live-region changes, and set the OS accessibility settings an app reads (bold text, reduce motion, screen reader on: [Accessibility settings](/docs/e2e/conditions/accessibility)). Everything is scoped to the lease and undone on release.
+[Specs](/docs/getting-started/glossary#spec) and [`warden ui`](/docs/sims/ui) can audit a screen, show the order and wording a screen reader would use, read announcements and live-region changes, and set the OS accessibility settings an app reads (bold text, reduce motion, screen reader on: [Accessibility settings](/docs/e2e/conditions/accessibility)). Use them to test how your app behaves for people who rely on these features. Everything is scoped to the [lease](/docs/getting-started/glossary#lease) and undone on release.
 
 ## What works where
 
@@ -27,14 +27,14 @@ Wording and order from warden are a model of VoiceOver and TalkBack (`source: "s
 
 ## Display settings
 
-Set text size, bold text, contrast, reduce motion and the screen-reader flag from a spec (`device.a11y({ textSize: "accessibility-large", boldText: true })`, before `app.open()`) or with `warden ui a11y set`. Spec keys are in [Accessibility settings](/docs/e2e/conditions/accessibility); every flag, the per-platform behaviour and what is skipped are in [Accessibility settings for simulators](/docs/sims/conditions/accessibility); `warden ui a11y status` shows what is set and `warden ui a11y reset` clears it. Release puts every setting back.
+Set text size, bold text, contrast, reduce motion and the screen-reader flag from a spec (`device.a11y({ textSize: "accessibility-large", boldText: true })`, before `app.open()`) or with `warden ui a11y set`. Spec keys are in [Accessibility settings](/docs/e2e/conditions/accessibility). Every flag, the per-platform behaviour and what is skipped are in [Accessibility settings for simulators](/docs/sims/conditions/accessibility). `warden ui a11y status` shows what is set and `warden ui a11y reset` clears it. Release puts every setting back.
 
 ```bash
 warden ui a11y set --text-size accessibility-large --bold --reduce-motion
 warden ui a11y status
 ```
 
-On Android, apps see reduce motion off by default under warden (it zeroes animator scales while it drives and restores `transition_animation_scale` afterwards); set `reduceMotion: true` for the reduced path.
+On Android, apps see reduce motion off by default under warden (it zeroes animator scales while it drives and restores `transition_animation_scale` afterwards). Set `reduceMotion: true` for the reduced path.
 
 ## Screen readers
 
@@ -42,7 +42,7 @@ On Android, apps see reduce motion off by default under warden (it zeroes animat
 
 **Android** runs real TalkBack. It needs:
 
-- an emulator with a Google Play system image (TalkBack preinstalled; otherwise `E_UNSUPPORTED ... not installed`)
+- an emulator with a Google Play system image with TalkBack preinstalled. Without it you get `E_UNSUPPORTED ... not installed`
 - the `warden-uiad` server on (not `WARDEN_ANDROID_UIAD=0`: the `uiautomator dump` fallback unbinds TalkBack)
 - an unlocked screen. Warden emulators are unlocked at boot.
 
@@ -62,7 +62,7 @@ warden ui a11y focus next          # next | prev | activate | status
 warden ui a11y spoken              # then: cursor N, pass it as --since N
 ```
 
-`spoken` has `source: "talkback"` only when TalkBack's verbose log is on; otherwise it is composed from focus events (`simulated`).
+`spoken` has `source: "talkback"` only when TalkBack's verbose log is on. Otherwise it is composed from focus events (`simulated`).
 
 ## Reading order and speech (simulated)
 
@@ -102,14 +102,14 @@ An audit runs warden's rules on the snapshot, plus the platform's own audit unle
 | `duplicate-name` | warning | 2.4.6 | two controls announced the same |
 | `role-in-name` | warning | | name repeats its role word ("Save button") |
 | `hidden-focusable` | warning | | focusable but hidden, zero-size or off screen |
-| `text-clipped` | warning | 1.4.4 | truncated or overflowing text; runs from `accessibility-medium` up |
-| `native` | per engine | per engine | iOS: XCUITest `performAccessibilityAudit`; Android: ATF (contrast, touch target, labels) |
+| `text-clipped` | warning | 1.4.4 | truncated or overflowing text. Runs from `accessibility-medium` up |
+| `native` | per engine | per engine | iOS: XCUITest `performAccessibilityAudit`. Android: ATF (contrast, touch target, labels) |
 
-- The audit fails at `--min-severity` (default `error`); `warning` also counts warnings. The CLI exits 1 on a failure and still prints the issues.
+- The audit fails at `--min-severity` (default `error`). `warning` also counts warnings. The CLI exits 1 on a failure and still prints the issues.
 - `--ignore <rule[:identifier]>` suppresses a finding, `--rule <id>` limits the run, `--text-size` audits at that size.
-- A native engine that cannot run is `skipped` (a warning), never a failure. On iOS it needs the app running and the runner sources (a checkout, or the binary's embedded copy); the simulator build is unsigned and cached.
+- A native engine that cannot run is `skipped` (a warning), never a failure. On iOS it needs the app running and the runner sources (a checkout, or the binary's embedded copy). The simulator build is unsigned and cached.
 
-Set suite defaults with the `a11y` key; a suite's key replaces the top-level one per key:
+Set suite defaults with the `a11y` key. A suite's key replaces the top-level one per key:
 
 ```ts title="warden.config.ts"
 export default defineConfig({
@@ -134,11 +134,11 @@ const { announcements, cursor } = await device.announcements();
 warden ui a11y announcements [--since <cursor>]
 ```
 
-Announcements and live-region changes come back oldest first with a cursor. `toHaveAnnounced(text, { timeoutMs?, since? })` takes a string (contains) or a RegExp; `.not` waits the timeout for none.
+Announcements and live-region changes come back oldest first with a cursor. `toHaveAnnounced(text, { timeoutMs?, since? })` takes a string (contains) or a RegExp. `.not` waits the timeout for none.
 
 ## The injected library on iOS
 
-iOS hints, custom actions, reading order and announcements come from a library injected when the app launches. Without it `snapshot --a11y`, `audit`, `order` and `speak` still work on the plain tree and warn; `announcements` and `toHaveHint` fail `E_UNSUPPORTED`.
+iOS hints, custom actions, reading order and announcements come from a library injected when the app launches. Without it `snapshot --a11y`, `audit`, `order` and `speak` still work on the plain tree and warn. `announcements` and `toHaveHint` fail `E_UNSUPPORTED`.
 
 - By hand: `warden ui open <bundle> --a11y` (relaunches once, remembered per device), or `WARDEN_A11Y=1`.
 - Suites: `warden e2e --a11y`, or any suite with an `a11y` key (even `a11y: {}`). Other suites pay nothing. Android needs nothing.
@@ -161,9 +161,13 @@ iOS hints, custom actions, reading order and announcements come from a library i
 
 ## Limits
 
-- No VoiceOver in the simulator and no physical-device VoiceOver control; the iOS reader is a flag plus a model.
+- No VoiceOver in the simulator and no physical-device VoiceOver control. The iOS reader is a flag plus a model.
 - Speech and order are an approximation. Keep a manual pass with the real readers before release.
-- Physical devices refuse settings (`E_UNSUPPORTED`); warden never changes a phone's settings.
+- Physical devices refuse settings (`E_UNSUPPORTED`). warden never changes a phone's settings.
 - TalkBack mode needs a Play image, `warden-uiad` and an unlocked screen. Without one, `a11y set --screen-reader` fails with `E_UNSUPPORTED` and a hint naming the fix.
 
-See also [Write e2e specs](/docs/e2e/specs), [Suites](/docs/e2e/suites) and [Debugging](/docs/e2e/debugging).
+## Next
+
+- [Write specs](/docs/e2e/specs): locators, actions and matchers.
+- [Suites](/docs/e2e/suites): set suite defaults.
+- [Debugging](/docs/e2e/debugging): read the evidence of a failed run.

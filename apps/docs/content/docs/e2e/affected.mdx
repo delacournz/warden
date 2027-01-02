@@ -5,27 +5,35 @@ description: Run only the React Native E2E specs a change needs, picked from the
 icon: GitBranch
 ---
 
-`warden affected` works out which specs a branch needs and `warden e2e` runs just those, failing when a required one fails; use it on branches and in CI instead of running the whole suite. Flags, exit codes and shutdown behaviour: [Suites](/docs/e2e/suites#run-it).
+`warden affected` works out which [specs](/docs/getting-started/glossary#spec) a branch needs and `warden e2e` runs just those, failing when a required one fails. Use it on branches and in CI instead of running the whole [suite](/docs/getting-started/glossary#suite). Flags, exit codes and shutdown behaviour are in [Suites](/docs/e2e/suites#run-it).
+
+**Result:** a run of only the specs your branch needs, with an exit code you can gate on.
 
 ```bash
 warden affected mobile --base origin/main --explain   # what would run, and why
 warden e2e mobile --base origin/main --count 2        # run it: exit 0 = every required spec passed
 ```
 
-Specs stay in your repo's own `*.e2e.ts` files, written with [`@delacour/warden-e2e`](/docs/e2e/specs). The relative imports of a spec count as helpers; warden picks the specs, leases devices, runs them with `bun test` and reports.
+Specs stay in your repo's own `*.e2e.ts` files, written with [`@delacour/warden-e2e`](/docs/e2e/specs). The relative imports of a spec count as helpers. warden picks the specs, [leases](/docs/getting-started/glossary#lease) devices, runs them with `bun test` and reports.
+
+## Before you start
+
+| Requirement | What it is for |
+|---|---|
+| TypeScript 5.0 or later in the project | walks the import graph |
 
 ## How specs are picked
 
 1. **Changed files.** Everything that differs from `merge-base(<base>, HEAD)`: commits on the branch, staged and unstaged edits, untracked files, both sides of a rename. `--files a,b` skips git.
-2. **`runAll`.** A changed file matching one of the suite's `runAll` globs (lockfile, native project, bundler config: you list them, there are no defaults) selects every spec and skips the import walk. `ignore` globs drop a change before any step; `scope` keeps only matching changes.
+2. **`runAll`.** A changed file matching one of the suite's `runAll` globs (lockfile, native project, bundler config: you list them, there are no defaults) selects every spec and skips the import walk. `ignore` globs drop a change before any step. `scope` keeps only matching changes.
 3. **`paths`.** Globs on a spec select it when a changed file matches.
-4. **Import graph.** Each spec lists its `entries`: the screens or routes it drives. Warden follows their imports, resolved the way the TypeScript compiler does (each file's nearest `tsconfig.json`: `paths`, `baseUrl`, `extends`, `customConditions`; workspace packages followed to their source). A changed file anywhere in that graph selects the spec.
+4. **Import graph.** Each spec lists its `entries`: the screens or routes it drives. Warden follows their imports, resolved the way the TypeScript compiler does. It reads each file's nearest `tsconfig.json` (`paths`, `baseUrl`, `extends`, `customConditions`) and follows workspace packages to their source. A changed file anywhere in that graph selects the spec.
    - **Per platform.** React Native platform files resolve per platform (`x.ios.tsx` → `x.native.tsx` → `x.tsx`), so an `.android.tsx` change only selects Android specs.
    - **Runtime imports only.** `import type` / `export type` are dropped, as the bundler drops them.
    - **Router layouts.** With `routerRoot`, every `_layout` above an entry counts as an entry too (file-based routers render them around the route).
-   - **`maxDepth`** limits how many import hops from an entry still count. Apps with hub modules (a session context, a shared API client) otherwise reach almost everything from every screen; `3` is a good start.
-   - **Needs TypeScript 5.0 or later.** The graph is walked with a TypeScript compiler: warden's own when it runs from source, else (the compiled `warden` binary, which does not carry one) the analysed project's, found as `node_modules/typescript` from the config's directory upward (a package named `typescript` whose entry file is inside the package). Add `typescript` as a devDependency; without it (or with one older than 5.0) a run that needs the graph exits 1 and says so. `warden e2e --all` / `--specs` and runs with no changes do not need it. Yarn Plug'n'Play installs have no `node_modules`, so they are not supported (use `nodeLinker: node-modules`).
-5. **Spec files.** A changed spec selects itself; a changed helper (any other `.ts` file in the specs directory) selects every spec that imports it.
+   - **`maxDepth`** limits how many import hops from an entry still count. Apps with hub modules (a session context, a shared API client) otherwise reach almost everything from every screen. `3` is a good start.
+   - **Needs TypeScript 5.0 or later.** The graph is walked with a TypeScript compiler. From source, warden uses its own. The compiled `warden` binary does not carry one, so it uses the analysed project's. It is found as `node_modules/typescript` from the config's directory upward: a package named `typescript` whose entry file is inside the package. Add `typescript` as a devDependency. Without it (or with one older than 5.0) a run that needs the graph exits 1 and says so. `warden e2e --all` / `--specs` and runs with no changes do not need it. Yarn Plug'n'Play installs have no `node_modules`, so they are not supported (use `nodeLinker: node-modules`).
+5. **Spec files.** A changed spec selects itself. A changed helper (any other `.ts` file in the specs directory) selects every spec that imports it.
 6. **`always`** specs run every time, and so do specs with no `entries` / `paths` unless `unmapped` is `"skip"`.
 
 A spec runs on the platforms named in its config, else the `ios` / `android` token in its id (`store-ios-02-chats`), else both.
@@ -43,9 +51,9 @@ ios  2 of 11 spec(s)  (base origin/main, 3 changed file(s))
   reached no spec: src/modules/voice/voice-auth.ts
 ```
 
-"Reached no spec" lists changed files no spec covers: gaps in the map. `--strict` exits 3 when there are any; `unmatched: "run-all"` instead makes such a change select every spec.
+"Reached no spec" lists changed files no spec covers: gaps in the map. `--strict` exits 3 when there are any. `unmatched: "run-all"` instead makes such a change select every spec.
 
-Without `--platform` and a suite `platform`, `warden affected` covers both platforms (one id list, the union); `warden e2e` needs exactly one. With no `e2e` suites configured, every spec is selected (no git diff).
+Without `--platform` and a suite `platform`, `warden affected` covers both platforms (one id list, the union). `warden e2e` needs exactly one. With no `e2e` suites configured, every spec is selected (no git diff).
 
 ## Configuring a suite
 
@@ -75,7 +83,7 @@ export default defineConfig({
 });
 ```
 
-A spec's id is its path under `specsDir` without the extension. Keys in `specs` are ids or globs; a spec's exact key and every matching glob merge (`entries` / `paths` add up, the exact key's `required` / `platforms` / `maxDepth` win). All paths are relative to the config file. See the [field reference](/docs/reference/configuration#e2e).
+A spec's id is its path under `specsDir` without the extension. Keys in `specs` are ids or globs. A spec's exact key and every matching glob merge (`entries` / `paths` add up, the exact key's `required` / `platforms` / `maxDepth` win). All paths are relative to the config file. See the [field reference](/docs/reference/configuration#e2e).
 
 ## Running and gating
 
@@ -122,6 +130,12 @@ export default defineConfig({
 });
 ```
 
-The command gets `WARDEN_UDID`, `WARDEN_WORKER`, `WARDEN_PORT_<i>` / `WARDEN_PORTS`, `WARDEN_APP_PATH` / `WARDEN_APP_HASH` and the suite `env`, and runs in the suite's `project` root. Each device's output is `logs/setup-<worker>.log`, next to the job logs. A device whose setup exits non-zero is dropped from the pool (its specs go to the remaining devices); if none is left the run fails and names the setup logs. `e2e-report.json` records every device under `setup` (`worker`, `udid`, `ok`, `exitCode`, `log`).
+The command gets `WARDEN_UDID`, `WARDEN_WORKER`, `WARDEN_PORT_<i>` / `WARDEN_PORTS`, `WARDEN_APP_PATH` / `WARDEN_APP_HASH` and the suite `env`, and runs in the suite's `project` root. Each device's output is `logs/setup-<worker>.log`, next to the job logs. A device whose setup exits non-zero is dropped from the pool (its specs go to the remaining devices). If none is left the run fails and names the setup logs. `e2e-report.json` records every device under `setup` (`worker`, `udid`, `ok`, `exitCode`, `log`).
 
-iOS devices are slim by default: warden boots every simulator it creates with the unneeded simulator daemons already switched off ([`warden sim slim`](/docs/reference/cli#warden-sim-slim-udid)), which saves RAM and CPU when several simulators run together. `slim: false` (or `--no-slim`) leaves them running. `slim: { except: ["store", "web"], keep: ["com.apple.chronod"] }` keeps whole categories (ids from `warden sim profiles`) or single labels running for specs that need push, universal links and the like; see [what a slim simulator loses](/docs/reference/cli#what-a-slim-simulator-loses). A slim failure only warns; the device still runs specs. The result is recorded under `setup[].slim` in `e2e-report.json`. A suite that runs on both platforms keeps its `slim` setting: an Android run skips it with a note (`slim is iOS-only; skipped on android`) and never slims its emulators. Only a suite fixed to `platform: "android"` fails config validation with it.
+iOS devices are slim by default: warden boots every simulator it creates with the unneeded simulator daemons already switched off ([`warden sim slim`](/docs/reference/cli#warden-sim-slim-udid)), which saves RAM and CPU when several simulators run together. `slim: false` (or `--no-slim`) leaves them running. `slim: { except: ["store", "web"], keep: ["com.apple.chronod"] }` keeps whole categories (ids from `warden sim profiles`) or single labels running for specs that need push, universal links and the like. See [what a slim simulator loses](/docs/reference/cli#what-a-slim-simulator-loses). A slim failure only warns. The device still runs specs. The result is recorded under `setup[].slim` in `e2e-report.json`. A suite that runs on both platforms keeps its `slim` setting: an Android run skips it with a note (`slim is iOS-only; skipped on android`) and never slims its emulators. Only a suite fixed to `platform: "android"` fails config validation with it.
+
+## Next
+
+- [Suites](/docs/e2e/suites): every flag and key of a run.
+- [Run e2e in CI](/docs/e2e/ci): gate a pull request on the affected specs.
+- [Troubleshooting e2e](/docs/troubleshooting/e2e): fix a run that fails.

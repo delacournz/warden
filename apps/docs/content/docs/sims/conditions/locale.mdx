@@ -5,7 +5,9 @@ icon: Languages
 simulatorOnly: true
 ---
 
-`warden ui locale` and `warden ui timezone` change what the app formats dates, numbers and strings with.
+`warden ui locale` and `warden ui timezone` change what the app formats dates, numbers and strings with, so you can check translations and date formats.
+
+**Result:** the app runs in the language, region or timezone you chose.
 
 ```bash
 warden ui locale fr-FR
@@ -22,3 +24,8 @@ The locale is a BCP 47 tag (`fr-FR`), the timezone an IANA name (`Asia/Tokyo`). 
 |---|---|---|
 | Locale | applies to the app launched next (`-AppleLanguages` / `-AppleLocale`) | Android 13+ (API 33): per app, live |
 | Timezone | applies to the app launched next (`TZ`); the result has `appliesOnLaunch: true` | live and device-wide |
+
+## Next
+
+- [Locale and timezone in E2E tests](/docs/e2e/conditions/locale): the same from a spec or a suite.
+- [Device conditions](/docs/sims/conditions): every condition and what each platform supports.

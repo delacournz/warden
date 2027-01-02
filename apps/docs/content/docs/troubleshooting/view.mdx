@@ -1,0 +1,41 @@
+---
+title: Screens and the viewer
+description: Fix warden view errors, and snapshots or screen reader calls that fail.
+---
+
+Use this page when `warden view` exits with an error instead of a live stream, or reading the screen fails.
+
+## warden view
+
+| Message | Cause | Fix |
+|---|---|---|
+| `no direct path to <host> in 5 s (tried: …)` | No direct network path to the device's machine. A firewall may drop UDP. | Put both machines on one LAN or tailnet, or use `--ice auto`. `warden view <leaseId> --browser` shows screenshots meanwhile. |
+| `no desktop viewer here` | There is no viewer for this system, or its download failed. | Run `warden view` again, set `WARDEN_VIEWER_PATH` to a viewer binary, or use `warden view --browser`. |
+| `the viewer could not open: <reason>` | The desktop viewer did not start. | Read the reason, or use `warden view --browser`. |
+| `--ice turn needs warden login` | TURN servers come from warden cloud, or from you. | Run `warden login`, or use `--ice auto`. |
+| `clearing a field first is not supported here` | The live stream cannot clear a field. | Use `warden ui fill <target> <text>`. |
+| `only ENTER and BACKSPACE keys are supported` | The live stream takes only those keys. | Use `warden ui key <name>`. |
+| `watch only (warden view --watch)` | You opened the view as watch only. | Open it again without `--watch`. |
+
+The stream also needs the `warden-stream` helper, which ships for Apple silicon Macs. Run `warden doctor --fetch-helper` if `warden doctor` reports `stream-publisher`.
+
+## Reading the screen
+
+| Message or symptom | Cause | Fix |
+|---|---|---|
+| Every iOS `snapshot` ends in `E_TIMEOUT` | The accessibility service in the simulator answers too slowly, often on a loaded or small machine. | Run fewer simulators at once, and build the app before they boot. |
+| `E_TIMEOUT` with `ax_wedge_recovering` | The simulator's accessibility service stopped answering and warden is restarting it. | Retry. In `warden ui`, open the app again. |
+| `READ_DEGRADED: <locator> could not be confirmed` | warden could not prove the element is present or absent. | Fix the slow machine as above. Do not replace the assertion with a sleep. |
+| `another UiAutomation client holds <serial>` | Maestro or a test run owns the emulator's accessibility connection. | Stop it, or release the device. |
+| `TalkBack is off: turn it on with a11y({ screenReader: true }) first` | The screen reader is not on. | Run `warden ui a11y set --screen-reader`. |
+| `atf audit skipped: <reason>` or `xcuitest audit skipped: <reason>` | That audit source could not run. warden's own rules still ran. | Read the reason. Open the app first with `warden ui open`. |
+| `cannot get warden-atf: <error>` | The first Android audit downloads a file from GitHub. | Run once where GitHub is reachable, or set `WARDEN_ATF_JAR`. |
+
+## In your agent
+
+The installed skill carries the longer tables. Print one with `warden skill show --file references/troubleshooting-view.md`.
+
+## Next
+
+- [warden ui](/docs/sims/ui)
+- [Accessibility testing](/docs/e2e/accessibility)

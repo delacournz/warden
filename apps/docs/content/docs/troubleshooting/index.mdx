@@ -1,0 +1,38 @@
+---
+title: Find your problem
+description: Find the page that explains the message or symptom you have.
+---
+
+Start here when warden printed an error or did something you did not expect. Search these pages for the exact words warden printed.
+
+In a message, `<name>` or `<duration>` stands for a value that changes. With `--json`, a failure carries `error.code`. The [error reference](/docs/reference/errors) lists every code and exit code.
+
+## By symptom
+
+| What you see | Page |
+|---|---|
+| `warden doctor` fails, there is no helper, or an update is refused | [Install and builds](/docs/troubleshooting/install) |
+| A build, repack or app install fails | [Install and builds](/docs/troubleshooting/install) |
+| A claim fails, waits, or exits 5 to 11 | [Claims and leases](/docs/troubleshooting/claims) |
+| `out of credits` | [Claims and leases](/docs/troubleshooting/claims) |
+| `warden ui` says the device is not yours, or a ref is stale | [Driving a device](/docs/troubleshooting/driving) |
+| A tap is ignored, a sheet hides the app, or text is lost | [Driving a device](/docs/troubleshooting/driving) |
+| A real phone refuses, or a network, camera, biometrics or passkey control fails | [Phones and conditions](/docs/troubleshooting/devices) |
+| `warden view` exits with an error, or a snapshot or screen reader call fails | [Screens and the viewer](/docs/troubleshooting/view) |
+| `warden e2e`, `run` or `batch` refuses its flags or stops early | [Specs and suites](/docs/troubleshooting/e2e) |
+| `warden host`, `--host` or a Warden Mac fails | [Hosts and Warden Macs](/docs/troubleshooting/hosts) |
+
+## First checks
+
+1. Run `warden doctor`. Each failed check prints a hint when warden knows the fix.
+2. Run `warden ls` to see who holds which device.
+3. Run `warden queue` when a claim on a runner is waiting. It shows why. A claim on this machine does not queue while capacity limits are off.
+
+## In your agent
+
+The installed skill carries a longer symptom table. Print its index with `warden skill show --file references/troubleshooting.md`.
+
+## Next
+
+- [Error reference](/docs/reference/errors)
+- [Leases](/docs/sims/leases)

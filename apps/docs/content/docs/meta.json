@@ -1,4 +1,4 @@
 {
 	"title": "warden",
-	"pages": ["getting-started", "sims", "e2e", "reference", "releases"]
+	"pages": ["getting-started", "sims", "e2e", "reference", "troubleshooting", "releases"]
 }

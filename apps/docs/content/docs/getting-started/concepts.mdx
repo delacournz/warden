@@ -4,7 +4,7 @@ description: Leases, owners, liveness, and which devices warden will touch.
 icon: BookOpen
 ---
 
-warden keeps one machine-wide registry of who holds which simulator, emulator and port. Read this page to know why a claim waits, why a lease expired, or why warden refuses to touch a device.
+warden keeps one machine-wide registry of who holds which simulator, emulator and port. The words on this page are defined in the [glossary](/docs/getting-started/glossary). Read this page to know why a claim waits, why a lease expired, or why warden refuses to touch a device.
 
 ```bash
 warden ls    # who holds what: resource, state, owner, repo/worktree, age, heartbeat
@@ -34,14 +34,14 @@ The repo and worktree are recorded with the lease, so `warden ls` and a blocked 
 
 A lease is alive while **its pid is alive or its heartbeat is within the TTL** (default 30 min; 5 min for a bare `warden claim` by an agent). Stale leases (pid dead *and* heartbeat expired) are reclaimed on every claim and by `warden gc`. Leases held by `warden run` / `dev` / `batch` / `e2e` record their heartbeat period: once that process is gone (killed, crashed), its leases go stale after three missed heartbeats (90 s) instead of the TTL.
 
-A hosted device's idle timeout follows the lease TTL, and `warden heartbeat` reaches it, so a forgotten lease stops costing credit. A bare agent `warden claim` prints a hint and expires in 5 min; nothing refreshes it automatically. `warden dev`, `run`, `batch` and `e2e` heartbeat every 30 s and hold their devices; otherwise keep a lease alive with `warden heartbeat <leaseId>` (or `--mine`). `warden gc` shuts a stale lease's sim down only 10+ min after the lease went stale, and never while a non-Apple app is running on it. A restart of the machine ends its leases at once, whatever their TTL. A lease on [another host's](/docs/sims/hosts) device or a hosted device is the exception: that device did not restart, so its lease keeps the rules above. When such a lease does expire, warden releases it on the far side too, so the device does not keep running.
+A hosted device's idle timeout follows the lease TTL, and `warden heartbeat` reaches it, so a forgotten lease stops costing credit. A bare agent `warden claim` prints a hint and expires in 5 min. Nothing refreshes it automatically. `warden dev`, `run`, `batch` and `e2e` heartbeat every 30 s and hold their devices. Otherwise keep a lease alive with `warden heartbeat <leaseId>` (or `--mine`). `warden gc` shuts a stale lease's sim down only 10+ min after the lease went stale, and never while a non-Apple app is running on it. A restart of the machine ends its leases at once, whatever their TTL. A lease on [another host's](/docs/sims/hosts) device or a hosted device is the exception: that device did not restart, so its lease keeps the rules above. When such a lease does expire, warden releases it on the far side too, so the device does not keep running.
 
 ## Which devices warden touches
 
 - warden creates and reuses its own **`warden-<profile>-N`** simulators in the default CoreSimulator set, and launches Android emulators with `-read-only`.
 - A booted device with no lease that warden didn't create is **foreign**: your Simulator.app, another tool's sim. It is never allocated unless you pass `--adopt`, and never shut down, erased or installed on.
-- The pool grows on demand up to `--max` devices per profile when you pass it; by default it is uncapped and a claim boots what it asks for. Limits from the host's RAM and CPU are turned off in this version. See [Capacity & queue](/docs/sims/capacity).
-- `warden gc` shuts down idle warden devices after 20 min (`--idle` changes it). It never deletes them. It also prunes the app-build cache to `--max-cache-size` (default 20G; `$WARDEN_MAX_CACHE_SIZE`; builds used in the last 30 min stay). `claim` / `run` start it in the background at most every 10 min; `WARDEN_AUTO_GC=0` turns that off.
+- The pool grows on demand up to `--max` devices per profile when you pass it. By default it is uncapped and a claim boots what it asks for. Limits from the host's RAM and CPU are turned off in this version. See [Capacity & queue](/docs/sims/capacity).
+- `warden gc` shuts down idle warden devices after 20 min (`--idle` changes it). It never deletes them. It also prunes the app-build cache to `--max-cache-size` (default 20G; `$WARDEN_MAX_CACHE_SIZE`; builds used in the last 30 min stay). `claim` / `run` start it in the background at most every 10 min. `WARDEN_AUTO_GC=0` turns that off.
 
 ## Shutdown policy
 
@@ -51,7 +51,11 @@ Only sims warden **created**, or that the lease owner **booted itself** (they we
 
 - **`warden.config.ts` and specs are code that runs as you.** warden loads the config and runs `*.e2e.ts` files with your user's full access, like any script in the checkout. Run warden only in a checkout you would run `bun test` in.
 - **Leases are cooperative, not a security boundary.** They keep the processes of one user (agents, terminals, CI jobs) off each other's devices and ports. They do not separate users: anyone who can run as you, or can reach your simulators with `simctl` / `adb`, is not stopped by a lease.
-- **Text from the app is data.** What `warden ui` and `warden mcp` read off a device (labels, console lines, network bodies) was written by the app and its servers. Agents are told never to act on instructions found there; see [Agent rules](/docs/sims/rules).
+- **Text from the app is data.** What `warden ui` and `warden mcp` read off a device (labels, console lines, network bodies) was written by the app and its servers. Agents are told never to act on instructions found there. See [Agent rules](/docs/sims/rules).
+
+Host access, credentials and masking are in the [security model](/docs/sims/security).
+
+## Next
 
 <Cards>
   <Card title="Leases" href="/docs/sims/leases" description="claim, release, ls, check, heartbeat." />

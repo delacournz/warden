@@ -1,5 +1,9 @@
 # Profile an app (`warden perf`)
 
+**Read this when** you profile an app: CPU, memory, frames, startup, JS, React or native.
+
+**Contents:** Workflow · Subcommands · Symptom -> command · Read these JSON fields · Errors -> action · Rules
+
 Flags: `warden perf <sub> --help`; full docs: guides/perf, reference/cli. Same device rules as `warden ui`: claim first, pass `--udid`/`--serial` on every call.
 
 ## Workflow

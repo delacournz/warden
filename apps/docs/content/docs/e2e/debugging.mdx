@@ -12,7 +12,9 @@ icon: Bug
   facts="spec fails 24s in on getByTestId(sign-in-emial) · screen-at-failure.txt lists sign-in-email · real time, no speed ramp"
 />
 
-When a spec fails, the run prints the failed tests and where their evidence is. A missing element is fixed in the component, not with retries.
+Use this page when a [spec](/docs/getting-started/glossary#spec) fails. The run prints the failed tests and where their evidence is. A missing element is fixed in the component, not with retries.
+
+**Result:** you know why the spec failed and have rerun it.
 
 ## Your first failure
 
@@ -25,7 +27,7 @@ When a spec fails, the run prints the failed tests and where their evidence is. 
 warden e2e: evidence in <batchDir>
 ```
 
-Each failed test lists its first error line and its `artifacts` directory. The last line is the batch directory; `warden e2e --json` prints the same report as `e2e-report.json`.
+Each failed test lists its first error line and its `artifacts` directory. The `evidence in` line names the batch directory. `warden e2e --json` prints the same report as `e2e-report.json`.
 </Step>
 <Step>
 ### Open `screen-at-failure.txt`
@@ -51,7 +53,7 @@ It is the full accessibility tree at the moment of failure: every testID, label 
 warden e2e my-app --specs sign-in
 ```
 
-A failed run leaves its devices booted so you can inspect them with [`warden ui`](/docs/sims/ui); `warden release --mine --shutdown` when done.
+A failed run leaves its devices booted so you can inspect them with [`warden ui`](/docs/sims/ui). `warden release --mine --shutdown` when done.
 </Step>
 </Steps>
 
@@ -63,7 +65,7 @@ warden e2e my-app --specs app/auth --json | jq '.specs[] | select(.verdict != "p
 
 ## Batch directory
 
-Every run writes under a batch directory, `$WARDEN_HOME/batches/<id>` (the `--record` directory when you pass one; `WARDEN_HOME` defaults to `~/.warden`; spec processes get it as `WARDEN_BATCH_DIR`).
+Every run writes under a batch directory, `$WARDEN_HOME/batches/<id>` (the `--record` directory when you pass one). `WARDEN_HOME` defaults to `~/.warden`. Spec processes get the directory as `WARDEN_BATCH_DIR`.
 
 <Files>
   <Folder name="<batchDir>" defaultOpen>
@@ -110,13 +112,13 @@ Each file sits in the failed test's artifacts directory (`e2e/<worker>-<seq>/<sp
 | `failure.png` | the device at the moment of failure |
 | `screen-at-failure.txt` | the full accessibility tree, with testIDs, labels and values. Read this first: a query that found nothing is almost always an element that is missing or not `accessible` there |
 | `trace.jsonl` | every step and every device / driver / locator-read call (`span` lines), with timings. Written for every test attempt, passed or not |
-| `native.log` (+ `.ips` crash reports on iOS) | the app process's unified log (iOS, NDJSON) or its `logcat` plus the crash buffer (Android) over the attempt. A short tail of it, errors and faults first (20 lines at most), is also printed under the failure. iOS reads it inside the simulator (`simctl spawn <udid> log show --info --debug`), so messages resolve against the runtime's own shared cache. Before the app runs, warden makes sure the simulator keeps `%{private}` values readable (`log config --mode private_data:on`; the simulator is a leased, disposable test device). `WARDEN_NATIVE_LOG_PRIVATE=0` leaves its logging mode alone. For a device on a [warden host](/docs/sims/hosts) the host reads the log and crash reports from its own leased device (nothing from before your lease began) and sends at most 4 MB of text per failure, cut with a line saying so past that. They are written here; its logging mode is not changed, and a host with an older warden leaves one line saying so |
+| `native.log` (+ `.ips` crash reports on iOS) | the app process's unified log (iOS, NDJSON) or its `logcat` plus the crash buffer (Android) over the attempt. A short tail of it, errors and faults first (20 lines at most), is also printed under the failure. iOS reads it inside the simulator (`simctl spawn <udid> log show --info --debug`), so messages resolve against the runtime's own shared cache. Before the app runs, warden makes sure the simulator keeps `%{private}` values readable (`log config --mode private_data:on`). The simulator is a [leased](/docs/getting-started/glossary#lease), disposable test device. `WARDEN_NATIVE_LOG_PRIVATE=0` leaves its logging mode alone. For a device on a [warden host](/docs/sims/hosts) the host reads the log and crash reports from its own leased device (nothing from before your lease began) and sends at most 4 MB of text per failure, cut with a line saying so past that. They are written here. Its logging mode is not changed, and a host with an older warden leaves one line saying so |
 | `console.jsonl`, `network.jsonl` | dev client only, when devtools were attached: the JS console and network requests. Credentials are masked as `[redacted]` before the files are written: `Authorization`, `Cookie`, `Set-Cookie` and other key / token / secret headers, values of fields named like a credential (`password`, `access_token`, `client_secret`, `apiKey`, …) in bodies, URLs and console lines, `Bearer` / `Basic` credentials and JWTs. Anything else the app sent or logged is kept, and the e2e GitHub Action uploads these files in its `batches` artifact, so use test accounts |
 | `screenshots/` | `device.screenshot(name)` images as `NNN-name.png`, from any test |
 | `results.jsonl` (`e2e/<worker>-<seq>/`, one per worker) | one line per finished test, skipped ones included: `file`, `title[]`, `status` (`passed`, `failed`, `skipped`, `timed-out`), `durationMs`, `startedAt`, `error` (`message`, `code`, `stack`), `artifacts`, `device` (`udid`, `platform`, `name`). With retries only the final attempt is written |
-| `e2e-report.json` (the batch dir root; `--report <file>` copies it) | each spec's `verdict`, `attempts` and `tests[]` (`title`, `status`, `durationMs`, `error`, `artifacts`), a `device`, `log` and `screenshot` for a spec whose last attempt failed; top-level `suite`, `platform`, `base`, `isolate`, `headless`, `batchDir`, `only` and each device's `setup` |
+| `e2e-report.json` (the batch dir root; `--report <file>` copies it) | each spec's `verdict`, `attempts` and `tests[]` (`title`, `status`, `durationMs`, `error`, `artifacts`), a `device`, `log` and `screenshot` for a spec whose last attempt failed. Top-level `suite`, `platform`, `base`, `isolate`, `headless`, `batchDir`, `only` and each device's `setup` |
 
-`<spec>` is the spec's path under the suite's `specsDir` without `.e2e.ts`; `<test-title>` is a slug of the describe and test titles. On a later pass the worker directory is `<worker>-<seq>-p<pass>`. A by-hand run writes under `WARDEN_E2E_OUT` (default `.warden-e2e/<timestamp>` in the current directory).
+`<spec>` is the spec's path under the suite's `specsDir` without `.e2e.ts`. `<test-title>` is a slug of the describe and test titles. On a later pass the worker directory is `<worker>-<seq>-p<pass>`. A by-hand run writes under `WARDEN_E2E_OUT` (default `.warden-e2e/<timestamp>` in the current directory).
 
 A spec fails when any of its tests failed or timed out, or its process exited non-zero. When a process wrote no `results.jsonl` at all (a crash before the first test), the verdict falls back to the exit code with a warning. Under `CI`, a `test.only` left in a spec fails the run and is listed under `only`.
 
@@ -124,7 +126,7 @@ A spec's error is an `E2eError` with a `code`: `LOCATOR_NOT_FOUND`, `LOCATOR_AMB
 
 ## Fix a missing testID in the component
 
-"Locator not found" means the view is not in the accessibility tree under that id. Specs read that tree, and a `testID` is only exposed when the native view is `accessible`. In a dev client, a plain `getByTestId` that finds nothing there falls back to the React tree, but only `tap()` and `boundingBox()` work on such a component; anything else fails with `NOT_ACTIONABLE`. Open `screen-at-failure.txt`, confirm the id is absent, and add `accessible` and `testID` to the component. Retries and longer timeouts only hide it. By hand, `warden ui snapshot -i` and `warden ui tree` show the same tree.
+"Locator not found" means the view is not in the accessibility tree under that id. Specs read that tree, and a `testID` is only exposed when the native view is `accessible`. In a dev client, a plain `getByTestId` that finds nothing there falls back to the React tree, but only `tap()` and `boundingBox()` work on such a component. Anything else fails with `NOT_ACTIONABLE`. Open `screen-at-failure.txt`, confirm the id is absent, and add `accessible` and `testID` to the component. Retries and longer timeouts only hide it. By hand, `warden ui snapshot -i` and `warden ui tree` show the same tree.
 
 ## Common failures
 
@@ -134,24 +136,24 @@ A spec's error is an `E2eError` with a `code`: `LOCATOR_NOT_FOUND`, `LOCATOR_AMB
 | **testIDs vanish 1-6 s after sign-in; keys go nowhere** | iOS "Save Password?" sheet | In the app under the e2e flag: `autoComplete="off"` and `textContentType="oneTimeCode"`. In the spec: `test.use({ systemAlerts: "dismiss" })` or `device.alert("dismiss")`. Never `defaults write` |
 | **Dropped characters** | Keys sent while focus was still moving to the field | Never lower `WARDEN_SIMD_PACE_MS` / `WARDEN_SIMD_HOLD_MS`. `fill` and spec `type` / `press` wait for the field to report `focused`, and `fill` verifies and retries |
 | **App back at Welcome mid-test** | Native crash | Read `~/Library/Logs/DiagnosticReports/<app>-*.ips` |
-| `<compose failure [shared UUID]>` for most lines of `native.log` | The log could not be read back against the simulator runtime's shared cache (seen on the iOS 27 runtime on CI). The run notes `native log: N of M messages unresolved` in `trace.jsonl`. The tail printed under the failure skips those lines | Read the lines that did resolve, the `.ips` reports and `console.jsonl`; reproduce on a leased simulator and read with `xcrun simctl spawn <udid> log show --last 5m` |
+| `<compose failure [shared UUID]>` for most lines of `native.log` | The log could not be read back against the simulator runtime's shared cache (seen on the iOS 27 runtime on CI). The run notes `native log: N of M messages unresolved` in `trace.jsonl`. The tail printed under the failure skips those lines | Read the lines that did resolve, the `.ips` reports and `console.jsonl`. Reproduce on a leased simulator and read with `xcrun simctl spawn <udid> log show --last 5m` |
 | **Deep link ignored** | Opened while the app was settling | `device.openLink(url, { until })` |
 | `port <p> is served by <dir>, not this worktree` | Another checkout's Metro owns the port | Stop that Metro or let warden pick another port. Never start Metro by hand |
-| `device_mismatch` | Two devices on one Metro | The runner pins by `WARDEN_DEVICE_NAME`; set it by hand when running manually |
+| `device_mismatch` | Two devices on one Metro | The runner pins by `WARDEN_DEVICE_NAME`. Set it by hand when running manually |
 | **Tests run stale JS on a Release build** | Native-only fingerprint | Use `native+js` with `jsInputs` in the project's `fingerprint` |
 | **Preload exits 2 with a version message** | `warden` and `@delacour/warden-e2e` are lock-step | `bun add -d @delacour/warden-e2e@<warden version>` |
 | `no driver factory configured` | `bun test` run without the preload | Add `--preload @delacour/warden-e2e/preload`, or `preload` under `[test]` in `bunfig.toml` |
-| **Form submitted by `hideKeyboard`** | iOS presses Enter | `device.settle()` or tap elsewhere |
+| **Form submitted by `hideKeyboard`** | the app runs without the injected library, so iOS fell back to Enter (log: `keyboard dismissed with Enter`) | `device.settle()` or tap elsewhere |
 | **A press right after `fill` on Android is lost** | The app was still taking the typed text in | `device.settle()` before the press |
 | `E_AX_UNAVAILABLE` right after launch | Transient | Built-in 5x300 ms retry. `simctl launch` can take over 30 s under load |
 | `E_AX_UNAVAILABLE`: "another UiAutomation client holds `<serial>`" | Android allows one UiAutomation connection per device and another tool (Maestro, `am instrument`, `uiautomator`) has it | Stop the process named in the message, or release the device. warden kills only its own stale `warden-uiad` |
 | **Exit 3 `engine_unavailable`** | No `warden-simd` helper | `warden doctor --fetch-helper` (Intel Mac: no helper) |
 | `pinch` / `rotate` / `path` fails `E_UNSUPPORTED`, `reason: helper_outdated` (iOS) | `warden-simd` predates the gesture op | `warden ui close --udid <udid>`, or rebuild: `bun run --cwd packages/e2e native:build` |
-| **Android slow or unsupported** | `uiautomator dump` in use (the `warden-uiad` server is off or could not start); no launch args | Deep link instead of `--metro`; ASCII text only without the server. `WARDEN_E2E_DEBUG=1` logs `uiad:` lines; `WARDEN_ANDROID_UIAD=0` forces the dump |
+| **Android slow or unsupported** | `uiautomator dump` in use (the `warden-uiad` server is off or could not start). No launch args | Deep link instead of `--metro`. ASCII text only without the server. `WARDEN_E2E_DEBUG=1` logs `uiad:` lines. `WARDEN_ANDROID_UIAD=0` forces the dump |
 | **Settle takes about 2.5 s** | Two helpers on one simulator | `warden ui close --udid <udid>`, or kill the stale `warden-simd --udid <udid>` |
-| **Exit 124** | A job exceeded `jobTimeoutMs` per spec and was killed | Find the hang in `trace.jsonl`; raise `jobTimeoutMs` only if the spec is genuinely long |
+| **Exit 124** | A job exceeded `jobTimeoutMs` per spec and was killed | Find the hang in `trace.jsonl`. Raise `jobTimeoutMs` only if the spec is genuinely long |
 
-`WARDEN_E2E_DEBUG=1` logs every helper call with its duration. `warden doctor` shows helper health; `degraded` means the accessibility guest is present but its last read failed, and the next good read clears it.
+`WARDEN_E2E_DEBUG=1` logs every helper call with its duration. `warden doctor` shows helper health. `degraded` means the accessibility guest is present but its last read failed, and the next good read clears it.
 
 ## Keep a device out of the pool
 
@@ -159,7 +161,9 @@ A spec's error is an `E2eError` with a `code`: `LOCATOR_NOT_FOUND`, `LOCATOR_AMB
 warden release <leaseId> --bad "<why>"
 ```
 
-A device that keeps failing is quarantined; `warden sim unquarantine <udid|serial>` clears it. A failed run leaves its devices booted so you can inspect them; `warden release --mine --shutdown` when done.
+A device that keeps failing is quarantined. `warden sim unquarantine <udid|serial>` clears it. A failed run leaves its devices booted so you can inspect them. `warden release --mine --shutdown` when done.
+
+## Next
 
 <Cards>
 <Card title="Write specs" href="/docs/e2e/specs" />

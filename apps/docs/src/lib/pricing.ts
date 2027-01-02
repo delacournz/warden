@@ -36,8 +36,9 @@ export const PRICING_SECTIONS: readonly PricingSection[] = [
 		id: "warden-macs",
 		title: "$0.10 per Warden Mac minute",
 		body: [
-			"A Warden Mac is a hosted Mac your organization shares. It is billed per second while it runs, however many simulators are on it, and stops by itself once nobody uses it: after 2 minutes, unless you set another idle time.",
-			"The disk it keeps between runs costs $0.08 per GB a month.",
+			"A Warden Mac is a hosted Mac your organization shares. It is billed per second while it runs, boot and idle time included, however many simulators are on it. A start that never comes online is not charged.",
+			"It stops by itself once nobody uses it: after 2 minutes, unless an owner or admin sets another idle time (1 to 60 minutes). It then takes about 2 more minutes to stop, and you pay for that time too.",
+			"The disk it keeps between runs costs $0.08 per GB a month. A disk is deleted after 30 days without a start. Saved disks beyond your plan's Warden Mac limit are deleted too, oldest first.",
 		],
 	},
 	{
@@ -45,8 +46,10 @@ export const PRICING_SECTIONS: readonly PricingSection[] = [
 		title: "Plans",
 		body: [
 			"Free: $0 a month, 1 hosted device and 1 Warden Mac at once, paid from top-ups.",
-			"Pro: $29 a month with 120 device-minutes of credit, 3 hosted devices and 1 Warden Mac at once, and 25 GB of relay traffic for your own runners.",
-			"Team: $99 a month with 500 device-minutes of credit, 10 hosted devices and 4 Warden Macs at once, and 150 GB of relay traffic for your own runners.",
+			"Pro: $29 a month with 120 device-minutes of credit ($12), 3 hosted devices and 1 Warden Mac at once, and 25 GB of relay traffic for your own runners.",
+			"Team: $99 a month with 500 device-minutes of credit ($50), 10 hosted devices and 4 Warden Macs at once, and 150 GB of relay traffic for your own runners.",
+			"Hosted devices and Warden Macs share your organization's device slots, so you may not reach both limits at the same time.",
+			"Included credit is one balance. Hosted devices and Warden Macs draw from it, and so does relay traffic past your allowance.",
 			"Included credit and traffic reset each month and do not roll over. Past the included traffic, the relay costs $0.10 per GB from credit.",
 			"Your own runners have no per-minute charge. Without a plan you can add up to 3, reached over Tailscale; Pro and Team raise that to 50 and can reach them through our relay.",
 		],
@@ -65,6 +68,26 @@ export const PRICING_SECTIONS: readonly PricingSection[] = [
 		body: [
 			"Top up with $10, $20 or $50, or a custom amount from $10 to $500, through Stripe Checkout. A $20 top-up adds $20 of credit. An organization's first top-up of $15 or more adds $5 on top, once.",
 			"Credit you top up never expires. When your credit runs out, your hosted devices stop, with a warning about 2 minutes before.",
+		],
+	},
+	{
+		id: "example",
+		title: "A worked example",
+		body: [
+			"A Pro organization starts its month with $12 of included credit.",
+			"Its Warden Mac is on for 20 minutes, boot and idle time included: $2.00. A hosted emulator runs for 10 minutes: $2.00. $20 of the included credit is left, and it lapses at the end of the month.",
+			"With the default idle time, a Warden Mac stays on for about 4 minutes after its last simulator is released: 2 idle and about 2 to stop, or about $0.40.",
+		],
+	},
+	{
+		id: "billing-questions",
+		title: "Billing questions",
+		body: [
+			"Does credit expire? Credit you top up never expires. Plan credit resets each month. Trial credit has no cash value.",
+			"When is the balance low? When it covers less than 2 minutes for each running hosted device plus 5 minutes for each running Warden Mac. A hosted device's heartbeat warns you, and warden sends your organization one low-balance email.",
+			"What happens at zero? warden cloud stops your hosted devices and Warden Macs.",
+			"How much do you need to start a Warden Mac? 10 minutes of credit for each Warden Mac already running, plus 10 for the new one.",
+			"What suspends an account? A payment that is disputed or charged back takes that amount from your balance and stops your devices. Abuse, fraud or trial farming can close an account: see the terms.",
 		],
 	},
 	{

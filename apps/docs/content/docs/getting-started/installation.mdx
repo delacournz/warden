@@ -6,11 +6,45 @@ icon: Download
 
 Install `warden` with one command, then let `warden install` wire your coding agents. Use this page for one-shot installs, source builds, the skill alone, and CI.
 
+**Result:** `warden` is installed, your coding agents are wired and `warden doctor` has checked your setup.
+
 ```bash
 npm i -g @delacour/warden && warden install
 ```
 
-macOS and Linux on arm64 and x64 are supported. Windows has no native build, but you can use [WSL2 with a remote Mac](#windows-via-wsl2-and-a-remote-mac). iOS simulators need macOS with Xcode; with no Mac, [claim a hosted device](/docs/sims/remote) or a [host's](/docs/sims/hosts).
+warden has builds for macOS and Linux on arm64 and x64. Windows has no native build, but you can use [WSL2 with a remote Mac](#windows-via-wsl2-and-a-remote-mac). iOS simulators need macOS with Xcode. `warden ui` and `warden e2e` drive local iOS simulators on an Apple silicon Mac only. With no Apple silicon Mac, [claim on a Warden Mac or a hosted device](/docs/sims/remote) or on a [host](/docs/sims/hosts).
+
+## Before you start
+
+| Requirement | What for |
+|---|---|
+| Node 18 or newer, or Bun | installing and running the npm package |
+| Apple silicon Mac with Xcode and an iOS runtime | driving local iOS simulators |
+| Android SDK (`adb`, `emulator`) and at least one AVD | local Android emulators |
+| CocoaPods | local iOS builds of a React Native or Expo app |
+| Bun 1.3 or newer | `@delacour/warden-e2e` specs |
+| `jq` | the shell examples that read a udid from `--json` |
+
+The first claim of a simulator can take several minutes. A brand-new simulator has to finish its first boot.
+
+## Platform support
+
+What runs on the machine itself. A device on a [host](/docs/sims/hosts) or a Warden Mac runs there, whatever you type the command on.
+
+| | macOS arm64 | macOS x64 | Linux | WSL2 |
+|---|---|---|---|---|
+| Claim a local iOS simulator | yes | yes | no | no |
+| Drive a local iOS simulator (`warden ui`, `warden e2e`) | yes | no | no | no |
+| Local Android emulator | yes | yes | yes | yes |
+| `warden view` desktop viewer | yes | yes | no | x64 only |
+
+- On Linux and WSL2, `warden claim ios` goes to an organization runner or a Warden Mac.
+- Without the desktop viewer, `warden view --browser` shows a screenshot page.
+- Live video needs the machine that runs the device to be an Apple silicon Mac.
+- iPhones need a Mac with Xcode. Android phones connect over `adb`. See [Physical devices](/docs/sims/physical-devices).
+- WSL2 needs nested virtualization for emulators. See [A Windows machine](/docs/sims/runners#a-windows-machine).
+
+## Install
 
 <Steps>
 <Step>
@@ -44,9 +78,9 @@ warden install --claude   # force Claude Code only: skill + rule + SessionEnd ho
 warden install --codex    # force Codex only: hooks in $CODEX_HOME/hooks.json
 ```
 
-Every agent-config change shows a diff and asks first. `--yes` skips the prompt, `--dry-run` only prints, and a non-TTY without `--yes` skips. Merges are idempotent and keep all other config. See [Set up your agent](/docs/getting-started/agent-setup) for what gets installed.
+It writes the binary, the Claude Code skill and the rule. It shows a diff and asks before it edits `settings.json`, Codex `hooks.json` or your shell rc file. `--yes` skips the prompt and `--dry-run` only prints. Without a TTY and without `--yes`, those three edits are skipped. Merges are idempotent and keep all other config. See [Set up your agent](/docs/getting-started/agent-setup) for what gets installed.
 
-`warden install` also sets up tab completion for your shell (zsh, bash or fish, from `$SHELL`): `warden sims <tab>` lists `audit / prune / delete`, and in zsh further tabs cycle through them. The `.zshrc` / `.bashrc` line is shown and confirmed like the rest; `--no-completion` skips it. See [`warden completion`](/docs/reference/cli#warden-completion-zshbashfish).
+`warden install` also sets up tab completion for your shell (zsh, bash or fish, from `$SHELL`): `warden sims <tab>` lists `audit / prune / delete`, and in zsh further tabs cycle through them. The `.zshrc` / `.bashrc` line is shown and confirmed like the rest. `--no-completion` skips it. See [`warden completion`](/docs/reference/cli#warden-completion-zshbashfish).
 
 </Step>
 <Step>
@@ -57,14 +91,16 @@ Every agent-config change shows a diff and asks first. `--yes` skips the prompt,
 warden doctor
 ```
 
-`doctor` checks warden's home, the db, device tools (`xcrun simctl`, `adb`, `emulator`), how warden was installed (and how to upgrade it), `ccache` (for native iOS builds), the iOS simulator helper `warden-simd` (`warden doctor --fetch-helper` downloads it for this version when a standalone or self-updated binary has none), `PATH`, Claude/Codex hooks, skill and rule, and stale leases. Only a failing home or db makes it exit 1; everything else warns. `--json` for machines.
+`doctor` checks warden's home, the db, device tools (`xcrun simctl`, `adb`, `emulator`), how warden was installed (and how to upgrade it), `ccache` (for native iOS builds), the iOS simulator helper `warden-simd` (`warden doctor --fetch-helper` downloads it for this version when a standalone or self-updated binary has none), `PATH`, Claude/Codex hooks, skill and rule, and stale leases. Only a failing home or db makes it exit 1. Everything else warns. `--json` for machines.
+
+**Check:** in a terminal the report is grouped by area, such as Warden, iOS, Android and Agents. A healthy row starts with `✓`. A `!` row is a warning and names its fix. Only a failing home or db makes the command exit 1.
 
 </Step>
 </Steps>
 
 ## Hosted devices and the desktop app
 
-Local devices need no account. For a device somewhere else, log in once and claim with `--remote`: an iOS claim goes to your organization's runner or a [Warden Mac](/docs/sims/remote#warden-macs), else a hosted simulator, and an Android claim to a hosted emulator.
+Local devices need no account. For a device somewhere else, log in once and claim with `--remote`: an iOS claim goes to your organization's runner or a [Warden Mac](/docs/sims/warden-macs), else a hosted simulator, and an Android claim to a hosted emulator. A claim never creates a Warden Mac: an owner or admin adds a cloud runner once in the web app.
 
 ```bash
 warden login
@@ -84,7 +120,7 @@ bun run --cwd apps/cli install:global   # local build of this checkout → ~/.lo
 warden install
 ```
 
-No registry token is needed. The docs site's OpenTelemetry packages (`@delacournz/otel*`) live on GitHub Packages and are optional: without a `read:packages` `NPM_TOKEN`, `bun install` prints a `401` warning for them and carries on. Only the docs deploy uses them; the CLI never does.
+`bun install` needs a classic `read:packages` personal access token in `NPM_TOKEN`. The CLI depends on `@delacournz/cli-telemetry`, which is on GitHub Packages, so the install stops on a `401` without it. Installing warden from npm needs no token.
 
 `~/.local/bin` must be on `PATH`. Set `WARDEN_HOME` to override `~/.warden`. `warden update` rebuilds from the checkout.
 
@@ -104,7 +140,7 @@ warden claim ios                            # on your organization's least busy 
 warden view                                 # the Windows viewer, live over WebRTC
 ```
 
-With no runner yet, `warden claim ios` goes to a [Warden Mac](/docs/sims/remote#warden-macs). When your organization can't have one, a terminal offers to set up a runner, use a Mac you added over ssh or rent a hosted simulator. To use a Mac you reach over ssh (same LAN or tailnet) instead:
+With no runner of its own, `warden claim ios` goes to a [Warden Mac](/docs/sims/warden-macs), once an owner or admin has added a cloud runner in the web app. When your organization can't have one, a terminal offers to set up a runner, use a Mac you added over ssh or rent a hosted simulator. To use a Mac you reach over ssh (same LAN or tailnet) instead:
 
 ```bash
 # in WSL2 (Ubuntu), x64
@@ -116,7 +152,7 @@ warden view                                 # the Windows viewer, live over WebR
 ```
 
 - `warden host setup` downloads the Mac's binary on the PC. It uses `gh` when it is logged in, and otherwise the public GitHub release over HTTPS. Either way the binary is checked against the release's `checksums.txt`.
-- Under WSL on x64, `warden view` downloads `warden-viewer-win32-x64.tgz` once per version, checks it against `SHA256SUMS`, unpacks it to `%LOCALAPPDATA%\warden\viewer\<version>\` on the Windows drive and launches `warden-viewer.exe` through WSL interop. WSL is detected from `WSL_DISTRO_NAME` / `WSL_INTEROP` or a `microsoft` kernel. `WARDEN_VIEWER_PATH=/mnt/c/…/warden-viewer.exe` overrides the download. `WARDEN_VIEWER_URL` replaces the release as the place it downloads from (a mirror holding the tarball and `SHA256SUMS`): `https:`, `http://localhost` / `127.0.0.1`, or `file:`; anything else is refused.
+- Under WSL on x64, `warden view` downloads `warden-viewer-win32-x64.tgz` once per version, checks it against `SHA256SUMS`, unpacks it to `%LOCALAPPDATA%\warden\viewer\<version>\` on the Windows drive and launches `warden-viewer.exe` through WSL interop. WSL is detected from `WSL_DISTRO_NAME` / `WSL_INTEROP` or a `microsoft` kernel. `WARDEN_VIEWER_PATH=/mnt/c/…/warden-viewer.exe` overrides the download. `WARDEN_VIEWER_URL` replaces the release as the place it downloads from (a mirror holding the tarball and `SHA256SUMS`): `https:`, `http://localhost` / `127.0.0.1`, or `file:`. Anything else is refused.
 - The viewer tarball is unpacked only when it holds nothing but files, directories and symbolic links that stay inside it, all under its own root, and can be read through to its end. Files keep the modes they were packed with (less setuid, setgid and group / other write), so a signed `.app` keeps its execute bits.
 - The first launch after a download gets 15 s to find a direct path to the Mac, because Windows may scan the new `.exe` or ask about the firewall. After that the limit is 5 s. With no path, `warden view` exits with an error; `warden view --browser` shows the screenshot page.
 - WSL on arm64 has no viewer build yet. `warden view --browser` shows the screenshot page.
@@ -135,7 +171,7 @@ warden skill install --from github                 # delacournz/warden, updatabl
 warden skill install --project -a claude-code -y   # into the current project, one agent, no prompts
 ```
 
-The skill is a folder, `skills/warden/` (`SKILL.md` + `references/*.md`), embedded in the binary. `npx` is used when `bunx` isn't available; `--dry-run` prints the command.
+The skill is a folder, `skills/warden/` (`SKILL.md` + `references/*.md`), embedded in the binary. `npx` is used when `bunx` isn't available. `--dry-run` prints the command.
 
 ## In GitHub Actions
 
@@ -145,17 +181,32 @@ The repo is public at [github.com/delacournz/warden](https://github.com/delacour
 - run: npm i -g @delacour/warden
 ```
 
+A repo with `@delacour/warden-e2e` installed needs the same version of the CLI, because the spec preload refuses any other. Pin it:
+
+```yaml
+- run: npm i -g "@delacour/warden@$(node -p "require('./node_modules/@delacour/warden-e2e/package.json').version")"
+```
+
 Or download the release binary (checksum-verified, no Node needed):
 
 ```yaml
-- uses: delacournz/warden/.github/actions/install-warden@main   # optional: with: { version: v0.1.1 }
+- id: warden
+  run: echo "version=v$(node -p "require('./node_modules/@delacour/warden-e2e/package.json').version")" >> "$GITHUB_OUTPUT"
+- uses: delacournz/warden/.github/actions/install-warden@main
+  with:
+    version: ${{ steps.warden.outputs.version }}
 ```
 
-The action downloads `warden-<os>-<arch>` from the latest (or `version:`) release, checks `checksums.txt` and adds `warden` to `PATH`. `token` defaults to the workflow's own `github.token`, which can read the public releases; set it only for a private fork named by `repo`. Runner setup is in [GitHub Actions](/docs/e2e/ci/github-actions).
+Run both steps after your dependency install. A repo without `@delacour/warden-e2e` leaves out the `warden` step and `with:`.
 
-A clean macOS runner needs no setup beyond an installed iOS runtime: the profile's simulators are created on claim, cloned from a golden image built on first use (cache `~/Library/Developer/CoreSimulator/Devices` to skip that next time).
+The action downloads `warden-<os>-<arch>` from the latest (or `version:`) release, checks `checksums.txt` and adds `warden` to `PATH`. `token` defaults to the workflow's own `github.token`, which can read the public releases. Set it only for a private fork named by `repo`. Runner setup is in [GitHub Actions](/docs/e2e/ci/github-actions).
+
+A clean macOS runner needs no setup beyond an installed iOS runtime: `warden claim` creates the profile's simulators and clones them from a [golden image](/docs/sims/golden-images) it builds on first use (cache `~/Library/Developer/CoreSimulator/Devices` to skip that next time). A `warden e2e` suite does that only with `golden: true`. Without it, each new simulator is a fresh create and first boot.
+
+## Next
 
 <Cards>
   <Card title="Quickstart" href="/docs/getting-started/quickstart" />
   <Card title="Set up your agent" href="/docs/getting-started/agent-setup" />
+  <Card title="Glossary" href="/docs/getting-started/glossary" />
 </Cards>

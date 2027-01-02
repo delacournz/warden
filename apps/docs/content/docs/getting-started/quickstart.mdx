@@ -11,6 +11,31 @@ icon: Rocket
   src="/demos/dev/hero"
 />
 
+Use this page to install warden, set up an Expo app, have your agent verify a screen on a [leased](/docs/getting-started/glossary#lease) simulator and run the saved test.
+
+**Result:** an agent-verified screen and a passing e2e run.
+
+## Pick your app type
+
+| Your app | Start here |
+|---|---|
+| Expo (has an `expo` dependency) | this page |
+| Bare React Native (only `react-native`) | [Bare React Native](#bare-react-native) |
+| Native iOS (SwiftUI, Xcode) | [Native apps](/docs/sims/native-apps) |
+| Native Android or Flutter | [Native apps](/docs/sims/native-apps) |
+
+## Before you start
+
+| Requirement | What for |
+|---|---|
+| Apple silicon Mac with Xcode and an iOS runtime | driving iOS simulators |
+| Node 18 or newer, or Bun | installing warden |
+| Bun 1.3 or newer | running specs |
+| CocoaPods | the first local iOS build |
+| `jq` | reading the udid in the shell examples |
+
+For Android, install the Android SDK and create an AVD. See [platform support](/docs/getting-started/installation#platform-support).
+
 ## Set up with your agent
 
 Paste this into your coding agent. It installs warden, sets up the app, verifies a screen and runs the first test.
@@ -19,7 +44,7 @@ Paste this into your coding agent. It installs warden, sets up the app, verifies
   id="quickstart-setup"
   label="prompt"
   text={`Set up warden in this repo so you can drive the app on a simulator and keep what you check as e2e tests.
-1. Install it with bunx @delacour/warden install if bun is installed (check with command -v bun), otherwise npx @delacour/warden install. Show me the diff before you approve it. If warden is not found afterwards, add ~/.local/bin to PATH.
+1. Install warden with bunx @delacour/warden install if bun is installed (check with command -v bun), otherwise npx @delacour/warden install. Add --dry-run first and show me the diff. Only after I approve it, run it again with --yes and without --dry-run: without --yes a non-interactive install skips the settings, hook and shell file edits. If warden is not found afterwards, add ~/.local/bin to PATH.
 2. Run warden doctor and fix anything it reports.
 3. Run warden skill show, read it, and follow its rules from now on.
 4. In the Expo app, run warden init (add --bundle-id <id> if the app has none, --platform android for Android) and run every install command it prints.
@@ -31,7 +56,7 @@ Report what you installed, what you verified and the e2e result.`}
 
 ## Or set up manually
 
-This takes an Expo app from nothing to an agent-verified screen and a passing e2e run. You need macOS with Xcode and an iOS runtime installed.
+These steps take an Expo app from nothing to a passing e2e run.
 
 <Steps>
 <Step>
@@ -56,7 +81,7 @@ pnpm add -g @delacour/warden && warden install
 </Tab>
 </Tabs>
 
-`warden install` links `~/.local/bin/warden`, installs the agent skill and wires the SessionEnd hook for Claude Code and Codex. It shows a diff and asks first. More options: [Installation](/docs/getting-started/installation).
+`warden install` links `~/.local/bin/warden`, installs the agent skill and wires the SessionEnd hook for Claude Code and Codex. It shows a diff and asks before it edits your settings or shell rc file. More options: [Installation](/docs/getting-started/installation).
 
 </Step>
 <Step>
@@ -82,7 +107,7 @@ In the Expo app's directory:
 warden init --bundle-id com.example.app
 ```
 
-This writes the bundle id into `app.json`, a `warden.config.ts` and `e2e/smoke.e2e.ts`. For an Android suite add `--platform android`. It names the packages to install and installs nothing; run what it prints, which uses your project's package manager:
+This writes the bundle id into `app.json`, a `warden.config.ts` and `e2e/smoke.e2e.ts`. For an Android suite add `--platform android`. It names the packages to install and installs nothing. Run what it prints, which uses your project's package manager:
 
 ```bash
 npx expo install expo-dev-client
@@ -100,7 +125,7 @@ npm install -D @delacour/warden-e2e@<warden version>
 warden dev
 ```
 
-warden claims a simulator, installs the dev build cached for your native fingerprint, starts Metro on a leased port and opens the dev client. The first build is local; the same fingerprint in any other worktree is a cache hit. Ctrl-C releases the device and the port. See [`warden dev`](/docs/sims/dev).
+warden claims a simulator, installs the dev build cached for your native fingerprint, starts Metro on a leased port and opens the dev client. The first build is local. The same fingerprint in any other worktree is a cache hit. Ctrl-C releases the device and the port. See [`warden dev`](/docs/sims/dev).
 
 </Step>
 <Step>
@@ -109,16 +134,19 @@ warden claims a simulator, installs the dev build cached for your native fingerp
 
 Prompt your agent:
 
-> Use warden to open the app on a simulator and check that the home screen shows the todo input. Release the device when you are done.
+> Use warden to open the app on a simulator and tell me what the home screen shows. Release the device when you are done.
 
-It runs commands like these:
+It runs commands like these. The first `app ensure` builds a Release app, which takes minutes:
 
 ```bash
-warden claim ios --json                                  # lease; keep the udid
-warden ui open com.example.app --udid $UDID              # launch
-warden ui snapshot -i --udid $UDID                       # read the screen
-warden ui wait id=todo-input --udid $UDID                # verify, not a screenshot
-warden ui close --release --udid $UDID                   # release
+CLAIM=$(mktemp)
+warden claim ios --ttl 30m --json > "$CLAIM"   # lease
+UDID=$(jq -r '.leases[0].udid' "$CLAIM")
+warden app ensure ios --kind simulator --udid "$UDID"   # install the app
+warden ui open com.example.app --udid "$UDID"           # launch
+warden ui wait stable --udid "$UDID"                    # let the screen settle
+warden ui snapshot -i --udid "$UDID"                    # read the screen
+warden ui close --release --udid "$UDID"                # release
 ```
 
 If the agent does not know warden yet, see [Set up your agent](/docs/getting-started/agent-setup). The commands are explained in [warden ui](/docs/sims/ui).
@@ -136,6 +164,57 @@ warden e2e
 
 </Step>
 </Steps>
+
+## Bare React Native
+
+A bare app uses `warden dev` and `warden ui`. Skip `warden init`, which is for Expo apps. You do not need `expo-dev-client`.
+
+<Steps>
+<Step>
+
+### Install and check
+
+```bash
+npm i -g @delacour/warden && warden install
+warden doctor
+```
+
+**Check:** no `✗` rows.
+
+</Step>
+<Step>
+
+### Run the app
+
+In the app's directory:
+
+```bash
+warden dev ios        # or: warden dev android
+```
+
+warden reads the bundle id from `ios/*.xcodeproj` (`PRODUCT_BUNDLE_IDENTIFIER`) and `android/app/build.gradle` (`applicationId`). It claims a device, runs `react-native start` on a leased port and builds the app when no cached build matches. The local iOS build runs `pod install` first when the pods are out of date.
+
+**Check:** the app is open on the simulator and Metro is serving it.
+
+</Step>
+<Step>
+
+### Read the screen
+
+In a second terminal, take the udid from `warden ls`:
+
+```bash
+warden ui snapshot -i --udid <udid> --force
+```
+
+`--force` lets you drive a device another shell holds. An agent session does not need it.
+
+**Check:** `@eN` lines for what is on screen. More in [`warden dev`](/docs/sims/dev) and [warden ui](/docs/sims/ui).
+
+</Step>
+</Steps>
+
+## Next
 
 <Cards>
   <Card title="Agents drive devices" href="/docs/sims/agent-loop" description="The loop your agent follows." />

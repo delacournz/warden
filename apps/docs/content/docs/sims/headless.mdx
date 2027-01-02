@@ -4,13 +4,19 @@ description: How warden runs simulators without a window, and the --headless swi
 icon: EyeOff
 ---
 
-Headless mode keeps simulator windows closed during a run, even with Simulator.app open; use it when you don't want windows popping up or tiling over your screen.
+Headless mode keeps simulator windows closed during a run, even with Simulator.app open. Use it when you don't want windows popping up or tiling over your screen.
 
 ```bash
 warden e2e <suite> --headless
 ```
 
-A headless run shows no simulator window and never moves your own windows.
+**Result:** a run that shows no simulator window and never moves your own windows.
+
+## Before you start
+
+| Requirement | What it is for |
+|---|---|
+| Accessibility access for your terminal | closing Simulator.app windows. Without it you get a warning and the run continues |
 
 ## How headless e2e works
 
@@ -18,7 +24,7 @@ A headless run shows no simulator window and never moves your own windows.
 2. **Render.** The app draws into the device's own framebuffer. `simctl io screenshot` and the driver's accessibility snapshots read that, so screenshots and failure evidence need no window.
 3. **Drive.** `warden e2e` runs the specs with `bun test` and `@delacour/warden-e2e`, whose iOS driver talks to `warden-simd` ([iOS driver helper](/docs/reference/e2e-driver)). The helper sends touches and keys to the simulator through CoreSimulator and reads the accessibility tree through a guest that runs inside it, so no Simulator.app window is needed and there is no runner app to install on the sim. Links and installs go through `simctl`. Nothing touches a window.
 4. **Where windows come from.** If Simulator.app is already open, it attaches a window to every booted device, warden's included. Without `--headless`, every iOS claim then tiles those windows (`warden arrange`, off with `WARDEN_ARRANGE=0`). A reused sim that you already had open keeps its window.
-5. **Watching a run.** `open -a Simulator` (Xcode ≤ 26) attaches windows to the booted sims without touching leases; on Xcode 27 see [Device Hub](#xcode-27-device-hub). ⌘W closes a window. Quitting Simulator.app does not always keep the devices booted.
+5. **Watching a run.** `open -a Simulator` (Xcode ≤ 26) attaches windows to the booted sims without touching leases. On Xcode 27 see [Device Hub](#xcode-27-device-hub). ⌘W closes a window. Quitting Simulator.app does not always keep the devices booted.
 
 ## What `--headless` does
 
@@ -39,7 +45,7 @@ Closing windows uses System Events, so your terminal needs Accessibility access 
 Xcode 27 removed Simulator.app. Its viewer is **Device Hub** (`Xcode.app/Contents/Applications/DeviceHub.app`, bundle id `com.apple.dt.Devices`). Unlike Simulator.app it opens no window when a sim boots, so warden asks for them.
 
 - warden looks for the running viewer's process: `Simulator` first, then `DeviceHub`. It doesn't go by the Xcode version, so a Mac with Xcode 26 and 27 side by side still gets Simulator.app windows tiled or closed.
-- **Not headless, Device Hub already running:** every sim the claim booted gets its own Device Hub window (`open -g devices://device/open?id=<udid>`, your frontmost app stays in front), then the windows are tiled like Simulator.app's: name order, left to right, overlapping when the row is wider than the screen. Device Hub windows can't be resized either. Sims that were already running keep whatever window you gave them. `warden arrange` tiles on demand; `warden arrange --open <udid…>` also reopens those sims' windows.
+- **Not headless, Device Hub already running:** every sim the claim booted gets its own Device Hub window (`open -g devices://device/open?id=<udid>`, your frontmost app stays in front), then the windows are tiled like Simulator.app's: name order, left to right, overlapping when the row is wider than the screen. Device Hub windows can't be resized either. Sims that were already running keep whatever window you gave them. `warden arrange` tiles on demand. `warden arrange --open <udid…>` also reopens those sims' windows.
 - **Device Hub not running:** a claim never launches it (opening a `devices://` link would), so there are no windows, exactly as with Xcode 26 and Simulator.app closed. The one exception is `warden dev`, which exists to show the app: unless `--headless`, it opens its sim's window in front (`open devices://device/open?id=<udid>`), launching Device Hub when it is down, or Simulator.app on Xcode ≤ 26, and closes that window again when it shuts the sim down at the end (a Device Hub device page stays open otherwise).
 - **On a [runner](/docs/sims/runners):** commands that reach the machine through its background service never open, tile or close windows. Tiling and closing need Accessibility and Automation permission, and nobody is at the machine to answer the prompt. To watch a sim there, open Device Hub on the runner and pick it from the list.
 - **Headless:** warden opens no Device Hub window, never launches it and writes no `DetachOnWindowClose`. Device Hub opens none by itself, so there is nothing to close.
@@ -80,4 +86,8 @@ open "devices://device/open?id=<udid>"     # Xcode 27: Device Hub shows that sim
 
 A headless run closes Simulator.app windows only at claim time and before the first job. Windows you open later stay open until you close them (⌘W). On Xcode 27, look but don't touch (see [Device Hub](#xcode-27-device-hub)).
 
-More: [Run e2e suites](/docs/e2e/suites), [configuration](/docs/reference/configuration), [environment](/docs/reference/environment).
+## Next
+
+- [Run e2e suites](/docs/e2e/suites): where `headless` sits in a suite.
+- [Configuration](/docs/reference/configuration): every config key.
+- [Environment](/docs/reference/environment): every environment variable.

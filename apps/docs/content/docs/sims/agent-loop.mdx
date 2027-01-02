@@ -8,15 +8,24 @@ icon: Repeat
 
 `warden ui snapshot -i`, `fill`, `press` and `wait` sign in to the example app and add a todo on a leased simulator.
 
-An agent that works on a mobile app follows one loop: claim a device, look, act, verify, release. Use this page to see the loop end to end and to choose between `warden ui` and a spec.
+An agent that works on a mobile app follows one loop: claim a device, look, act, verify, release. A claim gives it a [lease](/docs/getting-started/glossary#lease), which is exclusive use of one device. Use this page to see the loop end to end and to choose between `warden ui` and a spec.
+
+Run this in your Expo or React Native app's directory. Change `com.example.app` to your bundle id. It uses `jq`. The claim writes to a file on purpose: some shells give a claim run inside `$(...)` to a throwaway subshell, and your next command is then refused. The first `app ensure` builds the app, which takes minutes.
 
 ```bash
-warden claim ios --json                       # claim: keep the udid
-warden ui snapshot -i --udid $UDID            # look: @eN lines
-warden ui press id=todo-add --settle --udid $UDID   # act: print what changed
-warden ui wait id=todos-screen --udid $UDID   # verify
-warden ui close --release --udid $UDID        # release
+CLAIM=$(mktemp)
+warden claim ios --ttl 30m --json > "$CLAIM"   # claim
+UDID=$(jq -r '.leases[0].udid' "$CLAIM")
+warden app ensure ios --kind simulator --udid "$UDID"   # install the app
+warden ui open com.example.app --udid "$UDID"           # launch
+warden ui snapshot -i --udid "$UDID"                    # look: @eN lines
+warden ui press @e1 --settle --udid "$UDID"             # act: print what changed
+warden ui wait stable --udid "$UDID"                    # wait for a quiet screen
+warden ui snapshot -i --udid "$UDID"                    # check the new screen
+warden ui close --release --udid "$UDID"                # release
 ```
+
+`@e1` is the first element of the snapshot. Pick the one you want. Then assert what you expect with `warden ui wait text "<text>"` or `warden ui is id=<testID> visible`. For an app that is not React Native, replace `app ensure` with [`warden app install`](/docs/sims/native-apps).
 
 ## The loop
 
@@ -25,7 +34,7 @@ warden ui close --release --udid $UDID        # release
 
 ### Claim
 
-Your agent runs `warden claim ios --json` (or `android`) and keeps the returned `udid` (Android: the serial). It passes that id on every later call. It never picks a device from `simctl list` or `adb devices`. If no device is free the claim waits (default `--wait 30m`); it does not retry in a loop.
+Your agent runs `warden claim ios --json` (or `android`) and keeps the returned `udid` (Android: the serial). It passes that id on every later call. `--ttl 30m` keeps the lease while a first build runs. It never picks a device from `simctl list` or `adb devices`. If no device is free the claim waits (default `--wait 30m`). It does not retry in a loop.
 
 </Step>
 <Step>
@@ -39,7 +48,7 @@ Your agent runs `warden claim ios --json` (or `android`) and keeps the returned 
 
 ### Act
 
-`press`, `fill`, `scroll` and `gesture` take a ref, a selector (`id=todo-add`) or coordinates. Selectors outlive screen changes; refs do not. `--settle` waits for a quiet screen and prints what changed.
+`press`, `fill`, `scroll` and `gesture` take a ref, a selector (`id=todo-add`) or coordinates. Selectors outlive screen changes. Refs do not. `--settle` waits for a quiet screen and prints what changed.
 
 </Step>
 <Step>
@@ -70,7 +79,9 @@ Both run on the same driver, so a selector that works in `warden ui` works in a 
 
 ## Safety
 
-`warden ui` checks the lease on every call, inside the process. A device another session leased exits 2 (`device_foreign`); a device nobody leased exits 2 unless you pass `--claim`. Nothing else intercepts `simctl` or `adb`, so the agent must claim first. The full rules are in [Agent rules](/docs/sims/rules).
+`warden ui` checks the lease on every call, inside the process. A device another session leased exits 2 (`device_foreign`). A device nobody leased exits 2 unless you pass `--claim`. Nothing else intercepts `simctl` or `adb`, so the agent must claim first. The full rules are in [Agent rules](/docs/sims/rules), and what a lease does not protect is in the [security model](/docs/sims/security).
+
+## Next
 
 <Cards>
   <Card title="warden ui" href="/docs/sims/ui" description="Every command, selector and exit code." />

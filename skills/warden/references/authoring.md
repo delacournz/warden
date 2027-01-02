@@ -1,5 +1,9 @@
 # Authoring specs: record a `warden ui` session into `*.e2e.ts`
 
+**Read this when** asked to create, write or record an e2e test for a journey.
+
+**Contents:** Procedure ("an e2e test for onboarding and sign in") · Several journeys · Secrets · Lints printed by `record stop` (and `record status`) · What is recorded · Good spec checklist · Worked example · Route capture (`specs.<id>` entries) · Helper routes · Shared options and launch · Why there are no tap retries · Errors (`record ...`, exit 1)
+
 Use when asked to "create / write / record an e2e test for X". You drive the app with `warden ui`; `warden ui record` turns the session into a `@delacour/warden-e2e` spec and runs it once on the same device. No intermediate file: the spec runner is the replay. Spec API: `specs.md`; driving: `ui.md`; running suites: `suites.md`.
 
 ## Procedure ("an e2e test for onboarding and sign in")

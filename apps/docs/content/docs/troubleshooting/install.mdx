@@ -1,0 +1,43 @@
+---
+title: Install and builds
+description: Fix helper, update, runtime, build and app install messages.
+---
+
+Use this page when warden cannot install itself, find a runtime, or build and install your app.
+
+## Helper, versions and updates
+
+| Message or code | Cause | Fix |
+|---|---|---|
+| `engine_unavailable` (exit 3) | There is no `warden-simd` helper, or it could not start. Intel Macs have no helper. | Run `warden doctor --fetch-helper`. On an Intel Mac no helper exists to fetch: use Android, or claim an iOS simulator from a [remote option](/docs/sims/remote-options). |
+| `checksum mismatch for <url>: this binary expects <sha>, got <sha>` | The downloaded helper is not the one this build was made with. `WARDEN_HELPER_URL` can point at another build. | Unset `WARDEN_HELPER_URL`, or point it at this version's release asset. |
+| `latest is <version>, which is older than the running <version>: pass --allow-downgrade to install it` | The latest release is older than the warden you run. | Run `warden update --allow-downgrade` if you want the older release. |
+| `warden e2e: @delacour/warden-e2e <version> does not match warden <version>, refusing to run` | The spec package and warden move together. | Install the version the message names with `bun add -d @delacour/warden-e2e@<version>`. |
+
+## Runtimes
+
+| Message | Cause | Fix |
+|---|---|---|
+| `no available iOS runtime matching <runtime>` | No installed iOS runtime fits the profile. | Install it in Xcode, under Settings, Components. Or pick another `--profile` or `--runtime`. |
+| `no AVD matches profile "<profile>"` | No Android Virtual Device fits the profile. | Install a system image with `sdkmanager` and create the AVD, or pick another `--profile`. |
+| `iOS runtime "<runtime>" is not installed (installed: <list>); install it in Xcode > Settings > Components, or pin an installed one` | A suite or `--runtime` pins a runtime you do not have. | Do what the message says. |
+| `<runtime> is listed by simctl list runtimes but refused new simulators` | CoreSimulator is not ready. This is seen on freshly booted CI images. | Run the job again. |
+
+## Builds and installs
+
+| Message | Cause | Fix |
+|---|---|---|
+| `local iOS build needs macOS: get the build from EAS, or build it on a Mac` | Nothing is cached, and iOS builds need macOS. | Configure EAS for the project, or run `warden app ensure` once on a Mac. |
+| `iOS repack needs macOS (plutil, codesign)` | A repack was tried off a Mac. | Use a Mac, or take the build from EAS. |
+| `repack: no entry file in <dir> (package.json "main" or index.js/ts)` | warden cannot find your app's entry file. | Set `main` in `package.json`. |
+| `hermesc was not found under <dir>/node_modules` | Dependencies are not installed in this worktree. | Install dependencies, then run `warden repack <platform>`. |
+| `needs a full build, since they are compiled into resources.arsc` | You added or renamed an Android resource since the base was built. | Nothing for this run. warden builds the `release` kind. |
+| `--kind and --variant can't be combined` | Each flag picks the whole build. | Drop one. |
+| `abi_mismatch: <apk> has native code for <abis> but the emulator <serial> runs <abis>` | The APK was built for another CPU. | Set `WARDEN_ANDROID_ABI` to `arm64-v8a` or `x86_64` and build again. |
+| `install failed: a differently-signed copy of <app> is installed on <device>` | The device has the app signed with another key. | Uninstall it yourself. |
+| `the simulator kind is not supported on a physical iPhone (a repack cannot be re-signed for a device yet): use --kind release (or dev)` | A simulator build cannot run on a phone. | Use `--kind release` or `--kind dev`. |
+
+## Next
+
+- [Installation](/docs/getting-started/installation)
+- [App builds](/docs/sims/app-builds)

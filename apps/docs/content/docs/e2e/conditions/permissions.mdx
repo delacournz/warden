@@ -16,7 +16,7 @@ Set permissions before `app.open()`: iOS terminates a running app whose permissi
 
 | Member | Does |
 |---|---|
-| `set({ location?, camera?, photos?, … }, { bundleId? })` | each `"granted" \| "denied" \| "unset"` (`unset` asks again). Returns `{ bundleId, applied, skipped }`; none applicable throws `E_UNSUPPORTED`. Default app: the suite's |
+| `set({ location?, camera?, photos?, … }, { bundleId? })` | each `"granted" \| "denied" \| "unset"` (`unset` asks again). Returns `{ bundleId, applied, skipped }`. None applicable throws `E_UNSUPPORTED`. Default app: the suite's |
 | `reset({ bundleId? })` | every name this test set back to the suite's value, else `"unset"` |
 
 Names: `location` `locationAlways` `camera` `photos` `photosAdd` `contacts` `contactsLimited` `notifications` `microphone` `calendar` `reminders` `motion` `mediaLibrary` `siri`. A name the platform or the app cannot take comes back in `skipped` ([which](/docs/sims/conditions/permissions#skipped-names)).
@@ -30,3 +30,8 @@ conditions: { permissions: { location: "denied", camera: "granted" } },
 Applied before the app launches, and put back after each spec.
 
 By hand with `warden ui permission`: [Permissions on a simulator](/docs/sims/conditions/permissions).
+
+## Next
+
+- [Device conditions](/docs/e2e/conditions): every condition a spec can set.
+- [Permissions on a simulator](/docs/sims/conditions/permissions): per-platform behaviour and `warden ui`.

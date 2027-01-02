@@ -13,6 +13,8 @@ icon: Play
 
 `warden dev` replaces `expo run:ios` in a worktree: it claims a device, installs the dev build cached for your native fingerprint, starts Metro on a leased port and opens the dev client. Use it whenever you or your agent need the app running.
 
+**Result:** your app runs on a [leased](/docs/getting-started/glossary#lease) device, with Metro on its own port.
+
 ```bash
 warden dev                  # ios by default
 warden dev android          # an emulator
@@ -31,7 +33,7 @@ warden dev ios --json       # one line { udid, port, metroUrl, leaseIds, source 
 
 Metro listens on `127.0.0.1` only (`expo start --localhost`, `react-native start --host 127.0.0.1`): a simulator reaches it directly and an Android device through `adb reverse`. To reach it from another machine or a phone on your network, pass a host yourself: `warden dev ios -- --lan` (or `--tunnel`, `--host <h>`).
 
-`warden dev` owns its Metro. A Metro left running by another worktree is refused, never attached to. It holds the device and the port until Metro exits; `q` or Ctrl-C in the dashboard (Ctrl-C in plain output), a kill or the terminal closing (SIGHUP) stops Metro and releases both. In the dashboard's interact mode Ctrl-C goes to Expo, which exits and ends the session. The simulator dev booted is shut down with the session and its Device Hub / Simulator.app window is closed, so nothing is left running or showing; one that was already booted when dev leased it, or one you passed with `--udid` / `--lease`, is left on. `--no-shutdown` keeps dev's own sim booted for the next run (a boot is 10-30 s). A hard kill (`kill -9`, a crashed terminal app) skips all of this; `warden gc` shuts the sim down once its lease has gone stale. The `--json` line is printed first, so an agent can read the `udid` and `metroUrl` and pass them to `warden ui open <bundleId> --metro <metroUrl>`.
+`warden dev` owns its Metro. A Metro left running by another worktree is refused, never attached to. It holds the device and the port until Metro exits. `q` or Ctrl-C in the dashboard (Ctrl-C in plain output), a kill or the terminal closing (SIGHUP) stops Metro and releases both. In the dashboard's interact mode Ctrl-C goes to Expo, which exits and ends the session. The simulator dev booted is shut down with the session and its Device Hub / Simulator.app window is closed, so nothing is left running or showing. One that was already booted when dev leased it, or one you passed with `--udid` / `--lease`, is left on. `--no-shutdown` keeps dev's own sim booted for the next run (a boot is 10-30 s). A hard kill (`kill -9`, a crashed terminal app) skips all of this. `warden gc` shuts the sim down once its lease has gone stale. The `--json` line is printed first, so an agent can read the `udid` and `metroUrl` and pass them to `warden ui open <bundleId> --metro <metroUrl>`.
 
 Metro gets `WARDEN_WORKTREE` (the checkout directory name) and `WARDEN_BRANCH` (absent on a detached HEAD) in its environment, so `app.config.ts` can name the dev server after the worktree. Native builds never see them, so the fingerprint is unchanged.
 
@@ -40,7 +42,7 @@ Metro gets `WARDEN_WORKTREE` (the checkout directory name) and `WARDEN_BRANCH` (
 Everything that can be wrong with the request or the app is found on the plain terminal, before a device is leased, anything is built or the dashboard takes the screen. A failure there is one line with the fix, never a dashboard that flashes and closes.
 
 - **No config needed.** `warden dev` runs with or without a `warden.config.ts`. Started at a monorepo root (nothing found upwards), it looks below it: the package.json `workspaces`, else `apps/*` and `packages/*`. One app there is used and named (`app apps/mobile (wallet)`). With several, a person picks one, and a pipe gets the list and `--project <dir>`.
-- **Expo or bare React Native.** Read from the app's package.json: `expo` means `expo start --dev-client` and the dev client. Only `react-native` means a bare app: the bundle ids come from `ios/*.xcodeproj` (`PRODUCT_BUNDLE_IDENTIFIER`) and `android/app/build.gradle` (`applicationId`), Metro is `react-native start` on the leased port, the default local build is `react-native build-ios` / `build-android`, and the app itself is relaunched against Metro (iOS: `-RCT_jsLocation 127.0.0.1:<port>`; Android: the device's 8081 reversed to the port). `projects[].framework` in a `warden.config.ts` overrides the guess. `warden e2e` stays Expo-only.
+- **Expo or bare React Native.** Read from the app's package.json: `expo` means `expo start --dev-client` and the dev client. Only `react-native` means a bare app: the bundle ids come from `ios/*.xcodeproj` (`PRODUCT_BUNDLE_IDENTIFIER`) and `android/app/build.gradle` (`applicationId`), Metro is `react-native start` on the leased port, the default local build is `react-native build-ios` / `build-android`, and the app itself is relaunched against Metro (iOS: `-RCT_jsLocation 127.0.0.1:<port>`; Android: the device's 8081 reversed to the port). `projects[].framework` in a `warden.config.ts` overrides the guess. `warden e2e` does not support a bare React Native app today. It runs Expo apps, and [native apps](/docs/sims/native-apps) through a build `variant`.
 - **The project.** The nearest `warden.config.ts`, else the app's `app.json`. An app whose config is code (`app.config.ts` / `.js` / `.mjs` / `.cjs`) with no bundle id in `app.json` is resolved the way Expo does it: `warden dev` runs `expo config --json --type public` in the app directory once and takes the bundle id, slug and scheme from the result. `--bundle-id` still overrides it, and a `warden.config.ts` skips the call.
 - **`expo-dev-client`.** Metro is started with `--dev-client`, so an Expo app has to list it. A bare app needs none.
 
@@ -57,7 +59,7 @@ When a failure happens after the dashboard opened (the claim, the build, Metro d
 
 On an interactive terminal `warden dev` draws a dashboard instead of printing lines. Tasks are listed on the left: claim device, show simulator, dev build, metro, dev client, session. Every key you press adds a row of its own (a screenshot, a reinstall). The right side shows the live output of the selected row. The metro row shows Metro's real terminal, so Expo's QR code and key menu look the same as outside warden. When the terminal is at least 100 columns wide a HUD box sits at the top right.
 
-- A running row spins and counts its time up; a finished one keeps how long it took. The session row is a green dot with the session's age.
+- A running row spins and counts its time up. A finished one keeps how long it took. The session row is a green dot with the session's age.
 - The selected row is a highlight bar while the list has focus, and a `›` marker once the log or Metro has it.
 - The first line of the right side names the row, its state (`running 12s`, `✓ done 1.3s`, `✗ failed`) and, in the log, how far it is scrolled up.
 - When a key's row finishes, the footer shows its outcome for 3 seconds (`✓ screenshot · …/shots/1.png`, `✗ reinstall · …`).
@@ -127,18 +129,18 @@ Guard rails:
 
 - Keys wait for the dev client: before it opens they report `not ready` in their row.
 - `R`, `x`, `M` and `c` run one at a time (with `warden dev restart-metro` too), and a key already running reports `still running`.
-- One perf session records per device. `R` and `x` are refused while one records, so the app is not killed under the recording; `p` stops it first. `p` while another process holds a session on the device reports that and names `warden perf stop`.
+- One perf session records per device. `R` and `x` are refused while one records, so the app is not killed under the recording. `p` stops it first. `p` while another process holds a session on the device reports that and names `warden perf stop`.
 - `g` is refused while the session still records. A session that reaches its cap stops itself and `g` shows its report.
 - `m` is refused when nothing records.
 - `x` is iOS only.
 
 ## On a host
 
-`warden dev ios --host <name>` claims a device on another Mac, keeps Metro and the project here, sends the dev build there and makes Metro answer on that Mac's loopback. It works on a Mac you added over ssh and on your organization's [runners](/docs/sims/runners); `--host auto` picks a runner, or a [Warden Mac](/docs/sims/remote#warden-macs) when none is free, and `--host cloud` always takes a Warden Mac. Expo and bare React Native apps both work, except a bare app on an Android emulator of a runner, which needs ssh. Over ssh a bare Android app uses the host's port 8081, so one bare Android session fits on a host, and an earlier session whose connection dropped can hold the port until the host's ssh drops it. Setup, the forward and `dev logs` for a host session are in [Hosts](/docs/sims/hosts); runners are in [Runners](/docs/sims/runners).
+`warden dev ios --host <name>` claims a device on another Mac, keeps Metro and the project here, sends the dev build there and makes Metro answer on that Mac's loopback. It works on a Mac you added over ssh and on your organization's [runners](/docs/sims/runners); `--host auto` picks a runner, or a [Warden Mac](/docs/sims/warden-macs) when none is free, and `--host cloud` always takes a Warden Mac. Expo and bare React Native apps both work, except a bare app on an Android emulator of a runner, which needs ssh. Over ssh a bare Android app uses the host's port 8081, so one bare Android session fits on a host, and an earlier session whose connection dropped can hold the port until the host's ssh drops it. Setup, the forward and `dev logs` for a host session are in [Hosts](/docs/sims/hosts); runners are in [Runners](/docs/sims/runners).
 
 ## From another shell
 
-The commands below act on a running session; with several, pick one with `--udid` (or its lease id).
+The commands below act on a running session. With several, pick one with `--udid` (or its lease id).
 
 ```bash
 warden dev status          # which extras (HUD, devtools) are on
@@ -189,7 +191,7 @@ Everything the dashboard shows is also written to `$WARDEN_HOME/dev/<leaseId>/`:
 - `--json`, or the session is not a plain interactive terminal (pipes, CI).
 - `--no-tui` or `WARDEN_TUI=0`.
 
-A terminal under 60 columns or 16 rows shows `terminal too small` until it is resized; the session keeps running. Agents should keep running `warden dev ios --json`: the dashboard is for people and never changes the `--json` output.
+A terminal under 60 columns or 16 rows shows `terminal too small` until it is resized. The session keeps running. Agents should keep running `warden dev ios --json`: the dashboard is for people and never changes the `--json` output.
 
 ## Why not `expo run:*`
 
@@ -205,28 +207,28 @@ A terminal under 60 columns or 16 rows shows `terminal too small` until it is re
 | Flag | Effect |
 |---|---|
 | `--profile <slug>` · `--runtime <runtime>` | device profile (`iphone-17`, `pixel-10`) and runtime (`latest`, `26.5`) |
-| `--udid <udid>` · `--lease <id>` | use this device instead of claiming one (also the default when this session already holds one device lease). A held sim that is shut down is booted and waited for first, but only under this session's own lease; a foreign one is never booted |
-| `--physical` | claim a connected phone instead of a simulator or emulator (a picker when several are ready); with `--udid <id>`, claim that phone. An iPhone gets the signed `dev` device build and its dev client is relaunched through `devicectl` at this Mac's LAN address (`REACT_NATIVE_PACKAGER_HOSTNAME` overrides it; phone and Mac share a network); an Android phone uses `adb reverse` over USB. A phone is never booted, shown, restarted or shut down. `--variant` and `--headless` are refused. See [Physical devices](/docs/sims/physical-devices) |
+| `--udid <udid>` · `--lease <id>` | use this device instead of claiming one (also the default when this session already holds one device lease). A held sim that is shut down is booted and waited for first, but only under this session's own lease. A foreign one is never booted |
+| `--physical` | claim a connected phone instead of a simulator or emulator (a picker when several are ready). With `--udid <id>`, claim that phone. An iPhone gets the signed `dev` device build and its dev client is relaunched through `devicectl` at this Mac's LAN address (`REACT_NATIVE_PACKAGER_HOSTNAME` overrides it; phone and Mac share a network). An Android phone uses `adb reverse` over USB. A phone is never booted, shown, restarted or shut down. `--variant` and `--headless` are refused. See [Physical devices](/docs/sims/physical-devices) |
 | `--port <from:span>` | Metro port range to lease from (default `8081:100`) |
-| `--project <dir>` · `--bundle-id <id>` | project directory (default cwd); override the bundle id / package |
+| `--project <dir>` · `--bundle-id <id>` | project directory (default cwd). Override the bundle id / package |
 | `--variant <name>` | `projects[].variants` build (default `dev` when the project has one) |
 | `--scheme <scheme>` | dev-client URL scheme (default `exp+<slug>`) |
 | `--ready-timeout <duration>` | wait this long for Metro (default `2m`) |
-| `--no-eas` · `--no-build` | skip EAS downloads; do not build locally on a cache miss |
-| `--install-mode clean\|reinstall` | `clean`: fresh app data each run without reinstalling an unchanged build; `reinstall`: uninstall + install each run. `--reset-keychain` also resets the simulator keychain |
+| `--no-eas` · `--no-build` | skip EAS downloads. Do not build locally on a cache miss |
+| `--install-mode clean\|reinstall` | `clean`: fresh app data each run without reinstalling an unchanged build. `reinstall`: uninstall + install each run. `--reset-keychain` also resets the simulator keychain |
 | `--no-open` | start Metro and take the leases only |
 | `--no-tui` | plain output: Metro on this terminal, no dashboard (also `WARDEN_TUI=0`; `--json` and pipes are always plain) |
-| `--hud` · `--hud-interval <duration>` | dashboard only: start with the perf HUD on (default off); HUD sampling interval (default `1s`, minimum `200ms`) |
+| `--hud` · `--hud-interval <duration>` | dashboard only: start with the perf HUD on (default off). HUD sampling interval (default `1s`, minimum `200ms`) |
 | `--devtools` | start the CDP devtools broker with the session (default off; `warden dev enable devtools` later) |
 | `--no-shutdown` | leave the simulator booted when dev ends (default: shut down the one dev booted) |
-| `--wait <duration>` · `--no-wait` · `--priority <p>` | how long to wait for a free device (default `--wait 30m`); priority is used only while [capacity limits](/docs/sims/capacity) are on |
-| `--headless` · `--no-headless` | `--headless`: don't show the simulator and close its Simulator.app windows; the default shows it |
+| `--wait <duration>` · `--no-wait` · `--priority <p>` | how long to wait for a free device (default `--wait 30m`). Priority is used only while [capacity limits](/docs/sims/capacity) are on |
+| `--headless` · `--no-headless` | `--headless`: don't show the simulator and close its Simulator.app windows. The default shows it |
 | `--slim` · `--no-slim` | iOS: slim the simulator daemons (the default) or leave them running |
 | `--biometrics` · `--camera` | claim a device with a fingerprint / Face ID enrolled; Android: an emulator with a file-fed camera. As for `warden claim` |
 | `--keychain-acl` · `--no-keychain-acl` | iOS simulator: Keychain items with access control prompt for Face ID / passcode, like a phone (kept for the device); turn the shim off |
 | `--host <name\|auto\|cloud>` | run on a device of a [warden host](/docs/sims/hosts) or [runner](/docs/sims/runners), with Metro on this machine (see [On a host](#on-a-host)) |
 | `--max <n>` · `--ttl <duration>` · `--label <label>` · `--adopt` | as for `warden claim` |
-| `--json` | one JSON line once Metro is ready; plain output |
+| `--json` | one JSON line once Metro is ready. Plain output |
 
 ## Variants
 
@@ -245,6 +247,8 @@ projects: [{
 ```
 
 `warden dev` picks `dev` when it exists. A variant's keys replace the project's own wholesale. Compiler caches, prebuilt React Native and the cache order are in [App builds](/docs/sims/app-builds).
+
+## Next
 
 <Cards>
   <Card title="warden ui" href="/docs/sims/ui" description="Drive the app once it is running." />

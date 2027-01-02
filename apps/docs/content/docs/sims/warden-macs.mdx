@@ -1,0 +1,194 @@
+---
+title: Warden Macs
+description: Claim iOS simulators on a hosted Mac your organization shares, billed by the minute while it runs.
+icon: Cloud
+---
+
+A **Warden Mac** is a hosted Mac that your organization's members share. A claim starts it, and it stops once nobody uses it. Use one when you need an iOS simulator and no Mac of your own can take the claim, for example on Linux. [Which remote option](/docs/sims/remote-options) compares it with your other choices.
+
+The web app calls the runner behind a Warden Mac a **cloud runner**. It is the same thing. The [glossary](/docs/getting-started/glossary) has the other terms.
+
+**Result:** a lease on an iOS simulator on a Warden Mac, driven from your machine, then released.
+
+## Before you start
+
+| Requirement | What it is for |
+|---|---|
+| A warden login and an organization | a Warden Mac belongs to an organization |
+| A cloud runner, added once by an owner or admin | a claim starts a Mac that is listed. It never adds one |
+| Prepaid credit | the Mac is billed while it runs: see [Cost](#cost) |
+| An app that builds for the simulator | `warden app ensure`, `e2e` and `run` send your build to the Mac |
+
+There is nothing to enroll or install on the Mac.
+
+## 1. Log in
+
+```bash
+warden login
+warden whoami
+```
+
+**Check:** `whoami` names your organization and shows a `balance` line.
+
+## 2. Add the cloud runner
+
+An owner or admin does this once, in the web app: open **Runners** and choose **Add cloud runner**. Give it a name, or leave it empty and warden picks the next free one, such as `warden-mac-1`. Set how long it may sit idle. Adding it starts nothing.
+
+Your plan sets how many you can add: 1 on Free and Pro, 4 on Team. A stopped one still counts.
+
+**Check:** `warden host ls` lists it in the table of runners.
+
+## 3. Claim a simulator
+
+<Callout type="warn">
+This starts a billed Mac when none is running.
+</Callout>
+
+```bash
+warden claim ios --host cloud --json
+```
+
+**Check:** the first claim that waits for a start says so, then shows each state:
+
+```text
+a Warden Mac is starting for your organization: it is billed per minute while it runs ($0.10/min) and stops when idle; its saved disk is billed at $0.08 per GB a month
+warden-mac-1: requested…
+```
+
+A start takes a few minutes. The claim then prints the lease, with the Mac in `host`:
+
+```json
+{ "leases": [{ "leaseId": "…", "host": "warden-mac-1", "remoteLeaseId": "…", "udid": "…", "name": "warden-iphone-1" }], "udids": ["…"] }
+```
+
+Three flags reach a Warden Mac, and they are not the same:
+
+| Claim | Where it goes |
+|---|---|
+| `--host cloud` | always a Warden Mac |
+| `--host auto` | your organization's own runner when one can take it, else a Warden Mac |
+| `--remote` | as `--host auto`, but leases a [hosted simulator](/docs/sims/remote#hosted-devices) when no Warden Mac is available, at a higher rate |
+
+With `--json`, `--remote` answers `udids` on a runner or Warden Mac, and `remoteIds` for a hosted simulator. A script that uses `--remote` must handle both.
+
+On Linux and in WSL2, a plain `warden claim ios` behaves as `--host auto`, and so does `warden ui open --claim`. On a Mac a plain `warden claim ios` stays on that Mac.
+
+## 4. Drive it
+
+```bash
+warden app ensure --lease <lease id> --json
+warden ui open com.example.app
+warden ui snapshot -i
+```
+
+The simulator is an ordinary [host device](/docs/sims/hosts#drive-and-view-the-device). `warden ui`, `warden view`, `warden e2e` and `warden heartbeat` work on it. To run a whole suite, use `warden e2e <suite> --host cloud`.
+
+**Check:** `ui snapshot -i` prints the app's screen tree.
+
+## 5. Release it
+
+```bash
+warden release <lease id>
+```
+
+Releasing frees the simulator. It does not stop the Mac at once: the Mac [stays on for its idle time](#cost).
+
+**Check:** `warden ls` no longer lists the lease.
+
+## How a claim starts a Mac
+
+- The claim shows `requested`, `creating` and `booting`, then claims.
+- It waits up to 10 minutes. `--wait <duration>` changes that. Claiming again waits for the same Mac.
+- `--no-wait` claims only on a Warden Mac that is already online. It never starts one.
+- When every Warden Mac is busy and no other can start, the claim queues on one: `every Warden Mac is busy: the claim queues on warden-mac-1`.
+- A Mac that is about to stop takes no new claims. With `--host auto`, `--host cloud` or `--remote`, warden gets another one, once.
+
+## Limits
+
+- iOS simulators only. A Warden Mac has no Android emulators.
+- `warden dev ios --host cloud` runs your [dev client](/docs/sims/hosts#run-a-dev-client-on-a-host) there with Metro on your machine. Save a file and the app on the Mac refreshes.
+- `warden e2e`, `run` and `batch` take at most 6 devices there. `warden claim --host` takes `--count` up to 8.
+- A [host run](/docs/sims/hosts#run-a-suite-on-a-host) refuses flags that need your own machine, such as Metro, ports or `--record`.
+- Warden Macs may not be available to your organization. The claim then says why.
+- A Mac that is being stopped gives the leases on it a deadline. They end there (`host_expired`). `warden heartbeat` warns when it is 10 minutes away or less.
+
+## Cost
+
+| What | Rate |
+|---|---|
+| A Warden Mac, per second while it runs | $0.10 a minute |
+| The disk it keeps between runs | $0.08 per GB a month |
+| For comparison, a hosted device | $0.10 a minute |
+
+- Boot time counts. A start that never comes online is not charged.
+- Idle time counts. After the last simulator is released, the Mac stays on for its idle timeout: 2 minutes by default, 1 to 60. It then takes about 2 more minutes to stop. At the default that is about $0.40 each time.
+- A stopped Mac costs only its disk, kept so the next start finds its simulators ready. You pay for what the Mac added to its disk, not the whole disk. The disk is deleted after 30 days without a start. Saved disks beyond your plan's Warden Mac limit are deleted too, oldest first.
+- To start a Mac you need 10 minutes of credit for each Warden Mac already running, plus 10 for the new one.
+- When your credit runs out, warden cloud stops the Mac.
+
+Plan credit covers Warden Macs too. [Pricing](/pricing) has the plans, top-ups and tax.
+
+## Stop, pause or delete it
+
+Only an owner or admin can do these, in the web app. A member can claim.
+
+| Action | What happens | Billing afterwards |
+|---|---|---|
+| **Stop Mac** | every device and command on it ends now, for everyone. The runner stays, and the next claim that needs a Mac starts it again | only the saved disk |
+| **Pause runner** | new claims and commands are refused. Held devices lose their leases within about 90 seconds. The Mac does not stop at once | the Mac until its idle timeout ends, then the disk |
+| **Delete runner** | the runner and its saved disk are deleted for good, with its simulators, apps and data | nothing further |
+
+## Simulators kept on the Mac
+
+An owner or admin can ask for a simulator model under **Simulators on Warden Macs** in the web app. It is set up once and kept, so a later run gets a copy instead of waiting for a first boot. Asking for one starts a Warden Mac if none is running, which is billed like any other time.
+
+## Paste this into your agent
+
+```text
+Use a Warden Mac (a hosted Mac, billed to my organization) for the iOS work in this task.
+
+Spend rules:
+- It costs $0.10 a minute while the Mac runs, including boot and idle time.
+- Run `warden whoami --json` and `warden host ls --json` first. Tell me the balance and whether a Warden Mac is online.
+- Ask me before a claim that can start a Mac, and wait for my yes.
+- Claim only with `warden claim ios --host cloud --json`. Never use `--remote`: it can lease a hosted simulator at $0.10 a minute.
+- Claim one device. Ask me before asking for more.
+- Never top up, change a plan or an idle timeout, or add, stop or delete a runner.
+
+Stop rules:
+- If a claim fails, quote the message and stop. Only a "still starting" message allows one more claim, to wait for the same Mac.
+- Release with `warden release <leaseId>` when the work is done, when it fails, and before you stop to wait for me.
+- Do not pass `--no-shutdown`.
+- When you finish, confirm the lease is gone with `warden ls`, and tell me the Mac stays on, and billed, for its idle timeout (2 minutes by default) plus about 2 minutes.
+```
+
+## Troubleshooting
+
+| Message | Cause | Fix |
+|---|---|---|
+| `This organization has no cloud runner you can use: an owner or admin can add or resume one under Runners` (exit 7) | none is added, or each is paused or closed to you | ask an owner or admin to [add or resume one](#2-add-the-cloud-runner) |
+| `no Warden Mac is available: using a hosted simulator` | you passed `--remote` and no Warden Mac could be had | release the hosted simulator if you did not want it, and claim with `--host cloud` |
+| `The organization has no credit: <link>` (exit 1) | too little credit to start or use a Mac | an owner or admin tops up at the link, or with `warden billing --top-up <amount>` |
+| `a Warden Mac is your organization's: …` (exit 15) | you are not logged in, or have no organization | `warden login`, then `warden org create` if you have none |
+| `this warden server has no Warden Macs` (exit 7) | the API you logged in to does not offer them | check `warden whoami` for the `api` line |
+| `warden-mac-1 did not start: …` (exit 7) | the start failed, with the server's reason | claim once more, then report the reason |
+| `warden-mac-1 is still starting (booting) after 10m: claim again to wait for the same Mac` (exit 7) | the wait ran out | claim again, or pass a longer `--wait` |
+| `no Warden Mac is online, and --no-wait starts none: claim again without it to start one` (exit 7) | `--no-wait` with no running Mac | claim without `--no-wait` |
+| `… is still starting (…) and --no-wait was given: claim again without it to wait for the same Mac` (exit 7) | `--no-wait` during a start | claim without `--no-wait` |
+| `this Warden Mac is stopping and takes no new claims: warden claim ios --host auto gets another` (exit 7) | you named a Mac that is about to stop | run the command it names |
+| `this Warden Mac is still starting: warden claim ios --host auto waits for it` (exit 7) | you named a Mac that is starting | run the command it names |
+| `this Warden Mac is not running: warden claim ios --host auto gets another` (exit 7) | you named a stopped Mac | run the command it names |
+| `this Warden Mac reports something this version does not know: update warden (warden update)` (exit 7) | your warden is older than the server | `warden update` |
+| `warden-mac-1 is paused by an organization admin` (exit 7) | an owner or admin paused it | ask them to resume it |
+| `--host cloud is a Warden Mac, which has no Android emulators` (exit 1) | an Android claim with `--host cloud` | use a local emulator, a runner, or `warden claim android --remote` |
+| `warden-mac-1: a Warden Mac has no Android emulators` (exit 7) | an Android claim that names a Warden Mac | as above |
+| `warden-mac-1: the hosted Mac's session ended; renew it or add another host` | the deadline of a stopped Mac has passed | claim again with `--host cloud` |
+| `--host does not support --port: the host's device can't reach a port on this machine (only warden dev --host forwards one, for Metro)` | `--port` on a host run | drop `--port` |
+| `the device is rotated: drive it in portrait (watching works either way); warden ui works in any orientation` | input from the `warden view` screenshot page on a rotated device | rotate it back, or use `warden ui` |
+| `--host can't run a dev build (it needs Metro, which a host run has none of): use --kind simulator (the default) or release, or a --variant that embeds its JS` | a dev build on a host run | build the `simulator` or `release` kind |
+
+## Next
+
+- [Which remote option](/docs/sims/remote-options)
+- [Run a suite on a host](/docs/sims/hosts#run-a-suite-on-a-host)
+- [Pricing](/pricing)

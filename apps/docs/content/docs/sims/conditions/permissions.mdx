@@ -7,13 +7,15 @@ simulatorOnly: true
 
 `warden ui permission` sets the app's privacy permissions directly, so you do not tap through a system prompt (iOS does not always raise one) and can reach the denied path on purpose.
 
+**Result:** the app has the permissions you chose before it asks.
+
 ```bash
 warden ui permission set location=granted camera=denied
 warden ui permission status
 warden ui permission reset
 ```
 
-`--app <bundle>` names the app; the default is the one `warden ui open` launched. Run `permission set` before `open`: iOS terminates a running app whose permission changes. Release puts the permissions back (iOS: privacy reset; Android: permissions reset). From a spec or a suite: [Permissions in E2E tests](/docs/e2e/conditions/permissions).
+`--app <bundle>` names the app. The default is the one `warden ui open` launched. Run `permission set` before `open`: iOS terminates a running app whose permission changes. Release puts the permissions back (iOS: privacy reset; Android: permissions reset). From a spec or a suite: [Permissions in E2E tests](/docs/e2e/conditions/permissions).
 
 Each takes `granted`, `denied` or `unset` (`unset` asks again). Names: `location` `locationAlways` `camera` `photos` `photosAdd` `contacts` `contactsLimited` `notifications` `microphone` `calendar` `reminders` `motion` `mediaLibrary` `siri`.
 
@@ -22,4 +24,9 @@ Each takes `granted`, `denied` or `unset` (`unset` asks again). Names: `location
 A name is skipped when the platform has no service for it or the app does not declare it.
 
 - **iOS:** `camera` and `notifications` have no `simctl privacy` service and are skipped.
-- **Android:** only the permissions the app's manifest declares apply; any other name is skipped with a warning.
+- **Android:** only the permissions the app's manifest declares apply. Any other name is skipped with a warning. `photosAdd`, `contactsLimited`, `reminders` and `siri` have no Android permission, so they are always skipped there.
+
+## Next
+
+- [Permissions in E2E tests](/docs/e2e/conditions/permissions): the same from a spec or a suite.
+- [Device conditions](/docs/sims/conditions): every condition and what each platform supports.

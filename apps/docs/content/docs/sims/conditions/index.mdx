@@ -73,7 +73,12 @@ Release, gc and the end of a spec put the device back:
 
 - network online, faults cleared, the shaping proxy, the flap scheduler and the route ticker stopped
 - the location cleared on iOS (Android keeps the last GPS fix: the emulator cannot unset one)
-- the clock real again; a still-running injected iOS app is reset to online and the real clock
+- the clock real again. A still-running injected iOS app is reset to online and the real clock
 - permissions reset, text size and contrast or font scale and bold back to defaults, the app locale cleared, the timezone back, the battery real, the keyboard back to `software`, the camera feed off, the passkey authenticator and its credentials removed (Android: the previous credential provider back)
 
 In a spec, the end of the test puts them back too, and each change is a `condition` line in `results.jsonl`.
+
+## Next
+
+- [warden ui](/docs/sims/ui): every verb and flag.
+- [Device conditions in E2E tests](/docs/e2e/conditions): keep a condition as a test.

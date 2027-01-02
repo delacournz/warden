@@ -9,19 +9,21 @@ icon: Clapperboard
 
 `warden ui record start signin-demo`, then `open --relaunch`, `press` and `fill` through onboarding and sign-in, then `warden ui record stop` writes `e2e/signin-demo.e2e.ts` and replays it once on the same simulator.
 
-Drive the app with [`warden ui`](/docs/sims/ui) between `record start` and `record stop`, and warden writes a `@delacour/warden-e2e` [spec](/docs/e2e/specs) and runs it once on the same leased device. No intermediate file, no replay engine: the spec runner is the replay.
+Record a spec when you would rather drive a flow than write it. Drive the app with [`warden ui`](/docs/sims/ui) between `record start` and `record stop`. warden then writes a `@delacour/warden-e2e` [spec](/docs/e2e/specs) and runs it once on the same [leased](/docs/getting-started/glossary#lease) device. There is no intermediate file and no replay engine: the spec runner is the replay.
+
+**Result:** a spec file that has passed once on the device you recorded it on.
 
 ## In five steps
 
 <Steps>
 <Step>
 
-`warden claim ios --json` (or `android`), then `warden ui record start <name>`.
+Run `warden claim ios --json` (or `android`), then `warden ui record start <name>`.
 
 </Step>
 <Step>
 
-`warden ui open <bundleId> --relaunch`, then `snapshot -i` to see the testIDs.
+Run `warden ui open <bundleId> --relaunch`, then `snapshot -i` to see the testIDs.
 
 </Step>
 <Step>
@@ -31,7 +33,7 @@ Drive the flow by `id=`: `press`, `fill`, `scroll`, with a `wait id=...` after e
 </Step>
 <Step>
 
-`warden ui record stop` writes the spec, lints it and replays it once. Fix what it reports (a missing testID, a wrong assumption) and stop again.
+Run `warden ui record stop`. It writes the spec, lints it and replays it once. Fix what it reports (a missing testID, a wrong assumption) and stop again.
 
 </Step>
 <Step>
@@ -74,13 +76,13 @@ warden ui close --release --udid $UDID
 ```
 
 1. **Start.** `record start <name>` names the recording and the spec: `<suite specsDir>/<name>.e2e.ts`, or `e2e/<name>.e2e.ts` with no suite in the config. It fails with `target_exists` when the file exists (`--overwrite` on `start` is remembered by `stop`). With several suites in the config pass `--suite <name>` here, also with `--to`: `record use` and the verify run on it.
-2. **Launch inside the recording.** `open <bundleId> --relaunch` after `record start` becomes `app.open({ wait: "quiet" })`, so the spec starts from a fresh app. An `open` before `record start` is not in the spec. The spec also gets `test.use({ launch: "none" })` so the runner does not launch the app a second time; see [Shared options and launch](#shared-options-and-launch).
+2. **Launch inside the recording.** `open <bundleId> --relaunch` after `record start` becomes `app.open({ wait: "quiet" })`, so the spec starts from a fresh app. An `open` before `record start` is not in the spec. The spec also gets `test.use({ launch: "none" })` so the runner does not launch the app a second time. See [Shared options and launch](#shared-options-and-launch).
 3. **Act on testIDs.** `snapshot -i`, then `press` / `fill` / `scroll` by `id=`. Selectors are stored, never `@eN` refs.
-4. **Wait after every navigation.** `wait id=<a testID only the new screen has>`. `wait`, `is` and `get` become `expect(...)`; a navigation followed by an action with no check is linted.
+4. **Wait after every navigation.** `wait id=<a testID only the new screen has>`. `wait`, `is` and `get` become `expect(...)`. A navigation followed by an action with no check is linted.
 5. **Note intent.** `record note "<text>"` becomes a comment above the next action.
-6. **Fix mistakes.** `record undo [n]` drops the last n steps (notes count); redo them. `--no-record` on any call keeps that call out of the recording.
+6. **Fix mistakes.** `record undo [n]` drops the last n steps (notes count). Redo them. `--no-record` on any call keeps that call out of the recording.
 7. **Stop.** `record stop` writes the spec, merges testIDs into `--ids <module>`, prints the lints and runs the spec once on this device. Evidence goes to `$WARDEN_HOME/ui/<udid>/verify/<ts>/` (`results.jsonl`, `spec.log`, `screen-at-failure.txt`).
-8. **Register it.** `stop` prints the `specs.<id>` entry to paste into `warden.config.ts` (text, and `result.config` with `--json`); warden never edits the config. See [Route capture](#route-capture).
+8. **Register it.** `stop` prints the `specs.<id>` entry to paste into `warden.config.ts` (text, and `result.config` with `--json`). warden never edits the config. See [Route capture](#route-capture).
 
 ## Missing testIDs
 
@@ -91,7 +93,7 @@ While a recording is active, `snapshot -i` marks interactive elements that have 
 # 1 interactive element marked [no-id]: add testID + accessible in the component, reload, `record undo` and redo
 ```
 
-Stop driving. Add `testID` and `accessible` to the component, reload, `record undo` back to before that step and redo it by `id=`. A text selector breaks with the copy; a coordinate breaks with the layout.
+Stop driving. Add `testID` and `accessible` to the component, reload, `record undo` back to before that step and redo it by `id=`. A text selector breaks with the copy. A coordinate breaks with the layout.
 
 ## Lints
 
@@ -99,15 +101,15 @@ Printed by `record stop` and `record status`.
 
 | Code | Level | Meaning |
 |---|---|---|
-| `coords_target` | error | a tap by coordinates, or `type`/`key` with no element; the spec has a `// FIXME` that throws |
+| `coords_target` | error | a tap by coordinates, or `type`/`key` with no element. The spec has a `// FIXME` that throws |
 | `text_only_selector` | warn | the element is found by label/text, not `id=` |
 | `ambiguous_selector` | warn | the selector matched several elements and is pinned by `nth=` |
 | `unverified_navigation` | warn | a navigation was followed by another action with no `wait` / `is` / `get` |
-| `empty_recording` | error | nothing but notes; `stop` fails |
+| `empty_recording` | error | nothing but notes. `stop` fails |
 
 ## When verify fails
 
-`record stop` exits 1 with `verify_failed` and keeps both the written file and the journal. Read `screen-at-failure.txt` from the printed evidence directory, then either fix the app (a testID, a state the spec assumed) or `record undo` and redo the steps, and `record stop` again; the file you wrote is replaced without `--overwrite`. `record cancel` drops the journal and leaves the file. `verify_unavailable` means the run could not start (no suite, or several: pass `--suite <name>`); fix it or use `--no-verify`.
+`record stop` exits 1 with `verify_failed` and keeps both the written file and the journal. Read `screen-at-failure.txt` from the printed evidence directory, then either fix the app (a testID, a state the spec assumed) or `record undo` and redo the steps, and `record stop` again. The file you wrote is replaced without `--overwrite`. `record cancel` drops the journal and leaves the file. `verify_unavailable` means the run could not start (no suite, or several: pass `--suite <name>`). Fix it or use `--no-verify`.
 
 ## Several journeys: helpers
 
@@ -132,7 +134,7 @@ warden ui wait id=sign-in-screen --udid $UDID
 warden ui record stop --udid $UDID
 ```
 
-`use` runs the helper once on this device through the same spec process `stop` verifies with. On a pass it records the call; on a failure (`use_failed`, evidence paths in `details.evidence`) nothing is recorded. The generated spec imports the helper relative to its final path and hands it the test's fixtures:
+`use` runs the helper once on this device through the same spec process `stop` verifies with. On a pass it records the call. On a failure (`use_failed`, evidence paths in `details.evidence`) nothing is recorded. The generated spec imports the helper relative to its final path and hands it the test's fixtures:
 
 ```ts
 import { onboarding } from "./helpers/flows";
@@ -173,12 +175,12 @@ While recording, warden reads the app's Expo Router route after each navigating 
 - Dev clients only. The route comes from the React DevTools hook through Metro. A Release build has no hook: `entries: []` and a hint to fill them by hand.
 - Set `routerRoot` (e.g. `src/app`) on the suite, or there is nothing to map routes to.
 - Capture stops after 3 failed reads in a row.
-- `record stop --json`: `result.config` is `{ id, suite?, snippet, entries, routes, unresolved, captured, hints }`, `null` for a helper. `unresolved` lists routes with no file under `routerRoot`; `captured: false` means no route was read.
-- warden never edits `warden.config.ts`; paste `snippet` yourself.
+- `record stop --json`: `result.config` is `{ id, suite?, snippet, entries, routes, unresolved, captured, hints }`, `null` for a helper. `unresolved` lists routes with no file under `routerRoot`. `captured: false` means no route was read.
+- warden never edits `warden.config.ts`. Paste `snippet` yourself.
 
 ## Secrets
 
-`fill --secure` never stores the text. Export `WARDEN_UI_SECRET_<NAME>` while recording and the spec reads `process.env.WARDEN_UI_SECRET_<NAME>` (throwing when unset); a typed value equal to such a variable is redacted the same way. Without the variable the step reads `WARDEN_UI_SECRET_SECURE_TEXT` and carries a note. Set the variable for `warden e2e` too (suite `env`). See [Environment](/docs/reference/environment).
+`fill --secure` never stores the text. Export `WARDEN_UI_SECRET_<NAME>` while recording and the spec reads `process.env.WARDEN_UI_SECRET_<NAME>` (throwing when unset). A typed value equal to such a variable is redacted the same way. Without the variable the step reads `WARDEN_UI_SECRET_SECURE_TEXT` and carries a note. Set the variable for `warden e2e` too (suite `env`). See [Environment](/docs/reference/environment).
 
 ## Options
 
@@ -193,8 +195,14 @@ While recording, warden reads the app's Expo Router route after each navigating 
 
 ## A good recorded spec
 
-- Every element by `id=`; no coordinates or text selectors.
-- A landmark `wait` after every navigation; the first step is `open --relaunch`.
+- Every element by `id=`. No coordinates or text selectors.
+- A landmark `wait` after every navigation. The first step is `open --relaunch`.
 - Asserts outcomes (`wait` / `is` / `get`), not just taps.
 - No sleeps, no FIXME, secrets from the environment, a `record note` per user-visible step.
 - Green under `warden e2e <suite> --specs <id>`, not only the verify run.
+
+## Next
+
+- [Write specs](/docs/e2e/specs): edit what was recorded.
+- [Suites](/docs/e2e/suites): register the spec and run it.
+- [Troubleshooting e2e](/docs/troubleshooting/e2e): fix a run that fails.

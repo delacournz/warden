@@ -5,11 +5,11 @@ description: Declare React Native and Expo E2E test suites in warden.config.ts, 
 icon: Layers
 ---
 
-A suite is a named entry under `e2e` in `warden.config.ts`: which specs, which app build, how many devices, whether warden runs Metro. You run it with `warden e2e <suite>`. `warden init` writes the first one:
+A [suite](/docs/getting-started/glossary#suite) is a named entry under `e2e` in `warden.config.ts`: which specs, which app build, how many devices, whether warden runs Metro. Use this page to look up a suite key or a `warden e2e` flag. You run a suite with `warden e2e <suite>`. `warden init` writes the first one:
 
 ```ts title="warden.config.ts"
 export default {
-  projects: [{ name: "my-app", bundleId: "com.example.app" }],
+  projects: [{ name: "my-app", bundleId: { ios: "com.example.app", android: "com.example.app" } }],
   e2e: {
     "my-app": {
       project: "my-app",
@@ -28,7 +28,7 @@ export default {
 |---|---|
 | `project` | the `projects[].name` whose root runs specs and whose app is installed |
 | `specsDir` | where the `*.e2e.ts(x)` specs are, searched recursively |
-| `platform` | `ios` or `android`; `warden init --platform android` writes it. Without it `warden e2e` needs `--platform` |
+| `platform` | `ios` or `android`. `warden init --platform android` writes it. Without it `warden e2e` needs `--platform` |
 | `isolate` | `"device"`: one `bun test` per device over its share of the specs. `"spec"`: one process per spec |
 | `count` | devices to claim (`--count N` overrides) |
 | `app` | `true` installs the project's app on every device first |
@@ -39,7 +39,7 @@ warden e2e my-app --all          # the repacked simulator build, no Metro
 warden e2e my-app --all --dev    # the dev client on a Metro warden starts (the suite's metro block)
 ```
 
-No device to pick, no port to export, no bundler to start first. warden claims the devices, installs the cached build, starts and verifies its own Metro with `--dev`, runs the specs and releases everything on exit (Ctrl-C included). The first run of a native fingerprint builds the app (minutes); later runs reuse the cache. How a run works end to end: [How it works](/docs/e2e/how-it-works).
+No device to pick, no port to export, no bundler to start first. warden [claims](/docs/getting-started/glossary#lease) the devices, installs the cached build, starts and verifies its own Metro with `--dev`, runs the specs and releases everything on exit (Ctrl-C included). The first run of a native fingerprint builds the app (minutes). Later runs reuse the cache. How a run works end to end: [How it works](/docs/e2e/how-it-works).
 
 ## iOS and Android
 
@@ -47,35 +47,87 @@ No device to pick, no port to export, no bundler to start first. warden claims t
 |---|---|---|
 | Set with | `platform: "ios"` or `--platform ios` | `platform: "android"` or `--platform android` |
 | Needs | macOS, Xcode, an iOS runtime | the Android SDK (emulator, platform-tools) |
-| Devices | simulators cloned from a golden image | emulators, always headless |
+| Devices | a fresh `simctl create` for each new simulator. `golden: true` clones from a [golden image](/docs/sims/golden-images) (default `false`) | emulators, always headless |
 | `runtime` | pins the iOS runtime | skipped with a note |
-| `slim` | on by default | skipped on a suite that runs both; a config error on `platform: "android"` |
-| Launch args | passed to the app (`metro.launchArgs`) | none; open a deep link instead |
+| `slim` | on by default | skipped on a suite that runs both. A config error on `platform: "android"` |
+| Launch args | passed to the app (`metro.launchArgs`) | none. Open a deep link instead |
 
-A suite with no `platform` can run on both; `warden e2e` then needs `--platform` each time. To test both platforms with the same specs, declare two suites (one `platform: "ios"`, one `"android"`) or run one suite with each flag. A spec can restrict itself to a platform ([Write specs](/docs/e2e/specs)). Devices of one platform with different profiles are [device legs](#device-legs).
+A suite with no `platform` can run on both. `warden e2e` then needs `--platform` each time. To test both platforms with the same specs, declare two suites (one `platform: "ios"`, one `"android"`) or run one suite with each flag. A spec can restrict itself to a platform ([Write specs](/docs/e2e/specs)). Devices of one platform with different profiles are [device legs](#device-legs).
 
 ## Build kinds
 
-`app: true` installs the `simulator` kind: a Release build with no JS bundle embedded, built once per native fingerprint and shared by every worktree. This worktree's JS is then bundled, Hermes-compiled and ad-hoc re-signed into a clone of it (a **repack**, seconds instead of a native rebuild), once per run before any device installs. Repacks are keyed by the JS content, so two worktrees with identical JS share one. Pass `--dev` (or `--kind dev`) for the dev client, `--kind release` for a build with the JS embedded at build time. A suite can pin one with `app: { kind }`; `app: { variant }` keeps the old variant build (back-compat). `metro` applies only with `--dev` unless the suite pins `app.kind: "dev"` or an `app.variant`. Its `env` still reaches a `simulator` / `release` run: the JS is bundled with it (`EXPO_PUBLIC_*` values are inlined at bundle time), so one suite points at the same fake backend with or without `--dev`.
+`app: true` installs the `simulator` kind: a Release build with no JS bundle embedded, built once per native fingerprint and shared by every worktree. This worktree's JS is then bundled, Hermes-compiled and ad-hoc re-signed into a clone of it (a [**repack**](/docs/getting-started/glossary#repack), seconds instead of a native rebuild), once per run before any device installs. Repacks are keyed by the JS content, so two worktrees with identical JS share one. Pass `--dev` (or `--kind dev`) for the dev client, `--kind release` for a build with the JS embedded at build time. A suite can pin one with `app: { kind }`. `app: { variant }` keeps the old variant build (back-compat). `metro` applies only with `--dev` unless the suite pins `app.kind: "dev"` or an `app.variant`. Its `env` still reaches a `simulator` / `release` run: the JS is bundled with it (`EXPO_PUBLIC_*` values are inlined at bundle time), so one suite points at the same fake backend with or without `--dev`.
 
 ## What a suite needs
 
-- `specsDir` (required): where the `*.e2e.ts(x)` specs are. Searched recursively; other `.ts` files there are helpers.
+- `specsDir` (required): where the `*.e2e.ts(x)` specs are. Searched recursively. Other `.ts` files there are helpers.
 - `spec`: how specs run. `bundleId` (default the project's), extra `launchArgs`, and `timeout` (default `2m`, per test), `actionTimeout` (`30s`), `assertionTimeout` (`5s`). Specs run in the suite's `project` root, else the config file's directory.
 - `project`: the `projects[].name` whose root runs specs and `serve`, and whose app is installed. Needed when the config has several projects and warden runs from the repo root.
-- `app`: `true` installs the project's app on every device first; `{ variant }` installs a `projects[].variants` build; `{ installMode: "clean" | "reinstall", resetKeychain }` resets the installed app first.
-- `metro: {}`: warden leases a port (from `8081:100`), starts `bunx expo start --dev-client --port <p> --localhost` in the project root with `CI=1` (Metro listens on `127.0.0.1` only; a bare React Native app gets `react-native start --host 127.0.0.1`), and calls it ready only once `/status` proves the port serves **this** checkout. Another worktree's Metro on the port stops the run with `port <p> is served by <dir>, not this worktree`. With a Metro suite, warden passes `--initialUrl <metro url>` as the first launch argument, so every `app.open()` lands on warden's bundler. Metro's log is `<batchDir>/metro.log`.
+- `app`: `true` installs the project's app on every device first. `{ variant }` installs a `projects[].variants` build. `{ installMode: "clean" | "reinstall", resetKeychain }` resets the installed app first.
+- `metro: {}`: warden leases a port (from `8081:100`), starts `bunx expo start --dev-client --port <p> --localhost` in the project root with `CI=1` (Metro listens on `127.0.0.1` only), and calls it ready only once `/status` proves the port serves **this** checkout. Another worktree's Metro on the port stops the run with `port <p> is served by <dir>, not this worktree`. The `metro` block runs Expo's dev server, so it is for Expo apps. With a Metro suite, warden passes `--initialUrl <metro url>` as the first launch argument, so every `app.open()` lands on warden's bundler. Metro's log is `<batchDir>/metro.log`.
 - `count`, `profile`: devices to claim and their profile.
-- `runtime`: the iOS runtime the devices boot on and whose golden they clone (`latest`, `iOS-26-5`, `26.5`); `--runtime` overrides it. See [Pin the iOS runtime](#pin-the-ios-runtime).
-- `isolate`: `"device"` (default): one `bun test` process per device runs its share of the specs, sharded round-robin by spec id. `"spec"`: one process per spec, devices share the specs dynamically; each spec starts fresh. `device` is not allowed with `passes` > 1, which defaults to `spec`.
+- `runtime`: the iOS runtime the devices boot on, and their golden's with `golden: true` (`latest`, `iOS-26-5`, `26.5`). `--runtime` overrides it. See [Pin the iOS runtime](#pin-the-ios-runtime).
+- `isolate`: `"device"` (default): one `bun test` process per device runs its share of the specs, sharded round-robin by spec id. `"spec"`: one process per spec, devices share the specs dynamically. Each spec starts fresh. `device` is not allowed with `passes` > 1, which defaults to `spec`.
 - `jobTimeoutMs` (default 600000): per spec. A spec process still going after that long for each spec it runs is screenshotted, killed (SIGTERM, SIGKILL 5 s later, whole process group) and counted failed (exit 124).
-- `retry`, `passes`: rerun a failed spec up to N times; require N consecutive green runs on the same device (`WARDEN_PASS` = 0, 1).
-- `serve` runs once per run: started before the first spec, stopped after the last. Every device, device leg, retry, `passes` repeat and shard talks to the same process, which is never restarted, so its in-memory state lives for the whole run. Specs must isolate their own state (for example a unique user per test); a fixed port also needs to be free before the run, because `serveReady` cannot tell a leftover process from yours.
-- `serve`, `serveReady`, `serveTimeout`, `ports`, `env`, `setup`, `slim`: a local API, per-device setup, simulator slimming (on by default) and spare ports; see [Affected e2e](/docs/e2e/affected#per-device-setup) and the [field reference](/docs/reference/configuration#e2e).
+- `retry`, `passes`: rerun a failed spec up to N times. Require N consecutive green runs on the same device (`WARDEN_PASS` = 0, 1).
+- `serve` runs once per run: started before the first spec, stopped after the last. Every device, device leg, retry, `passes` repeat and shard talks to the same process, which is never restarted, so its in-memory state lives for the whole run. Specs must isolate their own state (for example a unique user per test). A fixed port also needs to be free before the run, because `serveReady` cannot tell a leftover process from yours.
+- `serve`, `serveReady`, `serveTimeout`, `ports`, `env`, `setup`, `slim`: a local API, per-device setup, simulator slimming (on by default) and spare ports. See [Affected e2e](/docs/e2e/affected#per-device-setup) and the [field reference](/docs/reference/configuration#e2e).
+
+## All suite keys
+
+Every path and glob is relative to the config file. The [configuration reference](/docs/reference/configuration#e2e) has the top-level keys a suite overrides.
+
+| Key | Type | Default |
+|---|---|---|
+| `specsDir` | string (required) | none |
+| `project` | `projects[].name` | the config file's directory |
+| `platform` | `"ios"` \| `"android"` | none: pass `--platform` to `warden e2e` |
+| `spec` | `{ bundleId?, launchArgs?, timeout?, actionTimeout?, assertionTimeout? }` | the project's `bundleId`, `2m`, `30s`, `5s` |
+| `app` | `boolean` \| `{ kind?, variant?, installMode?, resetKeychain? }` | nothing installed |
+| `metro` | `{ enabled?, port?, launchArgs?, open?, env?, prewarm?, readyTimeout? }` | no Metro. Inside the block: `true`, `"8081:100"`, `[]`, `true`, none, `true`, `"2m"` |
+| `count` | integer | `1` |
+| `profile` | string | warden's default profile |
+| `devices` | list of `{ profile, count?, env?, default?, physical? }` | none. See [Device legs](#device-legs) |
+| `runtime` | string | not pinned |
+| `golden` | boolean | `false` |
+| `slim` | boolean \| `{ except?, keep? }` | top-level `slim`, else on |
+| `headless` | boolean | top-level `headless`, else `WARDEN_HEADLESS` |
+| `biometrics` | boolean | top-level `biometrics`, else `false` |
+| `keychainAcl` | boolean | top-level `keychainAcl`, else `false` |
+| `physical` | `true` \| `{ ids }` | simulators and emulators. Cannot be combined with `slim`, `headless`, `biometrics`, `keychainAcl`, `conditions` or `camera`. See [Physical devices](/docs/sims/physical-devices) |
+| `camera` | `{ back?, front? }` | none. See [Camera](/docs/e2e/conditions/camera) |
+| `conditions` | object | top-level `conditions`, replaced per area. See [Device conditions](/docs/e2e/conditions) |
+| `a11y` | `{ ignore?, minSeverity?, rules? }` | top-level `a11y`, replaced per key. See [Accessibility](/docs/e2e/accessibility) |
+| `perf` | `{ budgets? }` | top-level `perf`, replaced per budget. See [Perf](/docs/sims/perf) |
+| `isolate` | `"device"` \| `"spec"` | `"device"`, or `"spec"` when `passes` is above 1 |
+| `passes` | integer | `1` |
+| `retry` | integer | `0` |
+| `jobTimeoutMs` | integer, at least 1000 | `600000` |
+| `shutdown` | `"always"` \| `"idle"` | `"always"`. `"idle"` under CI |
+| `reclaim` | `"erase"` \| `"uninstall"` \| `"none"` | top-level `reclaim`, else `WARDEN_RECLAIM`, else `"none"` |
+| `warmDrivers` | boolean | `true` |
+| `setup` | shell command | none. See [Per-device setup](/docs/e2e/affected#per-device-setup) |
+| `serve` | shell command | none |
+| `serveReady` | `http://…` \| `tcp:PORT` \| `file:PATH` | none. Needs `serve` |
+| `serveTimeout` | duration | `10m`. Needs `serve` |
+| `ports` | list of `<from>[:<span>]` | none |
+| `env` | string map | none |
+| `base` | git ref | `"main"` |
+| `specs` | map of id or glob to `{ entries?, paths?, platforms?, maxDepth?, required? }` | `{}` |
+| `required` | boolean | `true` |
+| `include` / `exclude` | spec-id globs | `[]`: every spec, none excluded |
+| `runAll` / `ignore` / `scope` / `always` | globs (`always` takes spec ids too) | `[]` |
+| `maxDepth` | integer | unlimited |
+| `unmatched` | `"run-all"` \| `"skip"` | `"skip"` |
+| `unmapped` | `"run"` \| `"skip"` | `"run"` |
+| `routerRoot` | directory | none |
+| `tsconfig` | file | each file's nearest `tsconfig.json` |
+
+How the selection keys work: [Affected specs](/docs/e2e/affected).
 
 ## Device legs
 
-`devices` replaces `profile` / `count` with several legs, each claiming its own pool and running the selected specs concurrently with the others:
+`devices` replaces `profile` / `count` with several [legs](/docs/getting-started/glossary#leg), each claiming its own pool and running the selected specs concurrently with the others:
 
 ```ts
 devices: [
@@ -97,9 +149,9 @@ e2e: {
 }
 ```
 
-Devices and the golden they clone are matched on that runtime (`27.0`, `iOS-27-0` and `iOS 27.0` are the same). A runtime that is not installed fails the run before any device is claimed, listing the installed ones; warden never falls back to another runtime. `--runtime` on `warden e2e` overrides the suite, and `runtime` is skipped on an Android run.
+Devices, and the golden they clone with `golden: true`, are matched on that runtime (`27.0`, `iOS-27-0` and `iOS 27.0` are the same). A runtime that is not installed fails the run before any device is claimed, listing the installed ones. warden never falls back to another runtime. `--runtime` on `warden e2e` overrides the suite, and `runtime` is skipped on an Android run.
 
-The golden cache key names the archive the run uses, so a CI cache can key on it:
+With `golden: true`, the golden cache key names the archive the run uses, so a CI cache can key on it:
 
 ```bash
 warden golden key --profile iphone-17 --runtime 27.0
@@ -142,9 +194,9 @@ With one suite the name is optional. `warden e2e` is [`warden batch`](/docs/sims
 
 Exit 0: every required spec passed (or nothing was selected, in which case no device is claimed). Exit 1: a required spec failed, or setup failed. Exit 130: interrupted. `required: false` specs are reported but never fail the gate.
 
-With no `e2e` suites configured and none named, `warden e2e` runs every `e2e/*.e2e.ts` spec of the Expo app around the current directory on the dev client with warden's Metro (2 sims). `warden init` scaffolds it.
+With no `e2e` suites configured and none named, `warden e2e` runs every `e2e/*.e2e.ts` spec of the Expo app around the current directory on 2 iOS simulators. With a `dev` variant in the project, it installs that build and starts Metro. Without one, it installs the repacked simulator build and no Metro runs. `warden init` writes a similar suite into `warden.config.ts` so you can edit it.
 
-After a pass, devices warden created are shut down and their windows closed locally. Under `CI` (or `GITHUB_ACTIONS=true`) they are left booted, since the runner is thrown away; `shutdown: "always"` on the suite shuts them down there too. A failed run always leaves them booted. An iOS simulator that is shut down is also deleted ([ephemeral simulators](/docs/sims/leases#ephemeral-ios-simulators)). `shutdown: "idle"` on the suite keeps them booted after a local pass instead (the next run skips the 10-30 s boot; `warden gc` shuts them down after 20 min idle).
+After a pass, devices warden created are shut down and their windows closed locally. Under `CI` (or `GITHUB_ACTIONS=true`) they are left booted, since the runner is thrown away. `shutdown: "always"` on the suite shuts them down there too. A failed run always leaves them booted. An iOS simulator that is shut down is also deleted ([ephemeral simulators](/docs/sims/leases#ephemeral-ios-simulators)). `shutdown: "idle"` on the suite keeps them booted after a local pass instead (the next run skips the 10-30 s boot, and `warden gc` shuts them down after 20 min idle).
 
 ## Run on another Mac
 
@@ -153,16 +205,16 @@ warden e2e mobile --all --host mini     # a Mac you added with `warden host add`
 warden e2e mobile --all --host auto     # the least busy online runner of your organization
 ```
 
-`--host <name|auto|cloud>` runs the suite on another Mac's simulators or emulators. The specs still run on this machine, under this machine's bun and warden; each device's driver is served by the host's warden. In order, warden:
+`--host <name|auto|cloud>` runs the suite on another Mac's simulators or emulators. The specs still run on this machine, under this machine's bun and warden. Each device's driver is served by the host's warden. In order, warden:
 
 1. Selects the specs and refuses what a host run cannot do (below), before anything is claimed or built.
-2. Resolves the host: a host you added (`warden host add`), else an organization runner of exactly that name (recorded on first use), else with `auto` the best online runner for the platform. With no runner free, `auto` takes a Warden Mac (iOS only, a hosted Mac billed per minute), and `cloud` always does. A name nothing matches exits 15 (`HOST_UNKNOWN`); `auto` with no runner or Warden Mac that can take the device exits 7 (`NO_CAPACITY`). See [Hosts](/docs/sims/hosts) and [Self-hosted runners](/docs/sims/runners).
-3. Claims `--count` devices there (`--profile`, `--runtime`, `--max`, `--wait` and `--priority` pass on; the priority is the same as a local run, `low` for `e2e` unless you set it, and is used only while capacity limits are on). A relayed runner takes at most 6 devices per run.
+2. Resolves the host: a host you added (`warden host add`), else an organization runner of exactly that name (recorded on first use), else with `auto` the best online runner for the platform. With no runner free, `auto` takes a Warden Mac (iOS only, a hosted Mac billed per minute), and `cloud` always does. A name nothing matches exits 15 (`HOST_UNKNOWN`). `auto` with no runner or Warden Mac that can take the device exits 7 (`NO_CAPACITY`). See [Hosts](/docs/sims/hosts) and [Self-hosted runners](/docs/sims/runners).
+3. Claims `--count` devices there (`--profile`, `--runtime`, `--max`, `--wait` and `--priority` pass on). The priority is the same as a local run, `low` for `e2e` unless you set it, and is used only while capacity limits are on. A relayed runner takes at most 6 devices per run.
 4. Builds or finds the app on this machine (the cache, EAS or a local build, as for a local run), sends it to the host and installs it on each device. The suite needs `app` (or pass `--app`) for this.
 5. Runs one `bun test` per device on this machine. Each spec process gets `WARDEN_HOST`, `WARDEN_HOST_DRIVER` (the argv that serves that device's driver) and `WARDEN_HOST_LEASE` (its lease id on the host) beside the usual `WARDEN_UDID`, and `WARDEN_APP_PATH` is the app's path on the host.
 6. Writes the report here and releases the leases there and here, also on Ctrl-C. Devices are held with a heartbeat while the run goes. After a pass, devices warden created are shut down on the host as for a local run (not under `CI`, and not with `--no-shutdown`).
 
-Evidence is the same as a local run and is written on this machine under the batch dir ([Debugging](/docs/e2e/debugging#the-evidence-files)): `results.jsonl`, `e2e-report.json`, `failure.png`, `screen-at-failure.txt` and `trace.jsonl` come through the driver. A failing spec also leaves `native.log` and, on iOS, the `.ips` crash reports: the host reads them from its own leased device and sends at most 4 MB of text per failure (cut, with a line saying so, past that). It sends nothing from before your lease began. A host with an older warden leaves a one-line `native.log` saying it is too old to send it; the spec result is the same.
+Evidence is the same as a local run and is written on this machine under the batch dir ([Debugging](/docs/e2e/debugging#the-evidence-files)): `results.jsonl`, `e2e-report.json`, `failure.png`, `screen-at-failure.txt` and `trace.jsonl` come through the driver. A failing spec also leaves `native.log` and, on iOS, the `.ips` crash reports: the host reads them from its own leased device and sends at most 4 MB of text per failure (cut, with a line saying so, past that). It sends nothing from before your lease began. A host with an older warden leaves a one-line `native.log` saying it is too old to send it. The spec result is the same.
 
 What a host run does not do yet is refused with `--host does not support <what> yet` (exit 1), before a device is claimed:
 
@@ -203,10 +255,16 @@ warden e2e: took 2m52s — setup 1m24s · tests 1m26s · teardown 2s
 
 Setup is everything before the first spec (plan, claim, boot, build or install, warm-up), tests is the spec processes' window, and teardown is the report and shutting devices down.
 
-As soon as each device is leased, warden starts its iOS driver helper and takes one accessibility snapshot (`warmDrivers`, on by default) while the app installs and Metro builds, so the first spec does not pay the cold start. A sim whose accessibility service wedged on first use (it logs `Could not auto-register for pid status change`) gets backboardd restarted once and a fresh helper. `warmDrivers: false` or `--no-warm` turns it off; a failed warm-up (2 min limit) only warns.
+As soon as each device is leased, warden starts its iOS driver helper and takes one accessibility snapshot (`warmDrivers`, on by default) while the app installs and Metro builds, so the first spec does not pay the cold start. A sim whose accessibility service wedged on first use (it logs `Could not auto-register for pid status change`) gets backboardd restarted once and a fresh helper. `warmDrivers: false` or `--no-warm` turns it off. A failed warm-up (2 min limit) only warns.
 
 ## Don't
 
 - Start Metro yourself, or point a suite at a fixed port.
-- Export `WARDEN_UDID*` or port variables by hand for a suite; they exist only inside a run.
-- Hold devices with a bare `warden claim` for a test run. It lasts about 5 minutes; `warden e2e` holds its leases for as long as it runs.
+- Export `WARDEN_UDID*` or port variables by hand for a suite. They exist only inside a run.
+- Hold devices with a bare `warden claim` for a test run. It lasts about 5 minutes. `warden e2e` holds its leases for as long as it runs.
+
+## Next
+
+- [Affected specs](/docs/e2e/affected): run only what a change can break.
+- [Run e2e in CI](/docs/e2e/ci): run suites in your pipeline.
+- [Troubleshooting e2e](/docs/troubleshooting/e2e): fix a run that fails.

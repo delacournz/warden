@@ -5,7 +5,7 @@ icon: Camera
 simulatorOnly: true
 ---
 
-A spec or a suite feeds a file into the app's real camera API, so the app's own preview, photo capture, video recording and QR scanning run against a known picture. There is no app-side bypass.
+A [spec](/docs/getting-started/glossary#spec) or a [suite](/docs/getting-started/glossary#suite) feeds a file into the app's real camera API, so the app's own preview, photo capture, video recording and QR scanning run against a known picture. There is no app-side bypass.
 
 Accepted files: png, jpg, heic (image), mp4, mov (video). warden reads the leading bytes, not the extension. Anything else is `E_CAMERA_MEDIA`, and a missing file is `E_CAMERA_NOT_FOUND`.
 
@@ -24,7 +24,7 @@ test("scans the ticket", async ({ app, device, screen }) => {
 
 | Member | Does |
 |---|---|
-| `device.camera.set(path, { facing?, loop? })` | `path` is relative to the spec file. `facing`: `"back"` (default), `"front"` or `"both"`; the other facing keeps its feed. `loop` (video, default `true`). Returns `{ feeds, appliesOnLaunch?, appliesOnCameraOpen?, rebooted? }` |
+| `device.camera.set(path, { facing?, loop? })` | `path` is relative to the spec file. `facing`: `"back"` (default), `"front"` or `"both"`. The other facing keeps its feed. `loop` (video, default `true`). Returns `{ feeds, appliesOnLaunch?, appliesOnCameraOpen?, rebooted? }` |
 | `device.camera.clear(facing?)` | takes the feed off one facing, or both (default) |
 | `device.camera.status()` | `{ feeds }` the spec has in place |
 
@@ -50,3 +50,9 @@ Paths are relative to `warden.config.ts`. The feeds apply before each spec's fir
 - **Android:** keep a QR code in the left half of a 4:3 image, with a white margin: the emulator crops the image to the app's preview.
 
 What each platform serves, feeding a running app and `warden ui camera`: [Camera on a simulator](/docs/sims/conditions/camera). Errors and fixes are in [Debugging](/docs/e2e/debugging).
+
+## Next
+
+- [Device conditions](/docs/e2e/conditions): every condition a spec can set.
+- [Camera on a simulator](/docs/sims/conditions/camera): per-platform behaviour and `warden ui`.
+- [Troubleshooting e2e](/docs/troubleshooting/e2e): fix a run that fails.

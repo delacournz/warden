@@ -12,7 +12,7 @@ icon: FlaskConical
   facts="5/5 specs passed · 2 simulators · 55s wall time · shown at 1.3x speed"
 />
 
-An e2e test in warden is a `*.e2e.ts` file; `warden e2e <suite>` runs a suite of them across leased simulators or emulators and writes a report. Read this page for the model; [Suites](/docs/e2e/suites) has the config and [Your first test](/docs/e2e) the walkthrough.
+An e2e test in warden is a `*.e2e.ts` file, called a [spec](/docs/getting-started/glossary#spec). `warden e2e <suite>` runs a [suite](/docs/getting-started/glossary#suite) of them across [leased](/docs/getting-started/glossary#lease) simulators or emulators and writes a report. Read this page for the model. [Suites](/docs/e2e/suites) has the config and [Your first test](/docs/e2e) the walkthrough.
 
 ```bash
 warden e2e example-dev --all
@@ -40,7 +40,7 @@ A spec's id is its path under `specsDir` without the extension (`e2e/todos.e2e.t
 <Step>
 ### Lease N devices
 
-`--count N` (or the suite's `count`) claims N simulators or emulators from the machine-wide lease registry, queueing up to 30 minutes when none is free (`--no-wait` fails at once). warden never touches a device it did not create or lease ([Leases](/docs/sims/leases)). With `--host <name|auto|cloud>` the devices are claimed on another Mac instead (your organization's runner, a host you added, or a Warden Mac): the specs still run here, driven through the host's warden ([Run on another Mac](/docs/e2e/suites#run-on-another-mac)).
+`--count N` (or the suite's `count`) claims N simulators or emulators from the machine-wide lease registry, queueing up to 30 minutes when none is free (`--no-wait` fails at once). warden never touches a device it did not create or lease ([Leases](/docs/sims/leases)). With `--host <name|auto|cloud>` the devices are claimed on another Mac instead (your organization's [runner](/docs/getting-started/glossary#runner), a [host](/docs/getting-started/glossary#host) you added, or a [Warden Mac](/docs/getting-started/glossary#warden-mac)): the specs still run here, driven through the host's warden ([Run on another Mac](/docs/e2e/suites#run-on-another-mac)).
 </Step>
 <Step>
 ### Install the build
@@ -60,7 +60,7 @@ Each device gets one `bun test --preload @delacour/warden-e2e/preload` process o
 <Step>
 ### Report and release
 
-Every test appends a line to `results.jsonl`; warden folds them into `e2e-report.json`, prints the failed specs, and releases the leases (Ctrl-C included). Exit 0 if every required spec passed, 1 if one failed, 130 if interrupted.
+Every test appends a line to `results.jsonl`. warden folds them into `e2e-report.json`, prints the failed specs, and releases the leases (Ctrl-C included). Exit 0 if every required spec passed, 1 if one failed, 130 if interrupted.
 </Step>
 </Steps>
 
@@ -85,14 +85,17 @@ Your agent drives the app by hand with [`warden ui`](/docs/sims/ui) on a simulat
 
 ## When a spec fails
 
-The failing test writes `failure.png`, `screen-at-failure.txt` and `trace.jsonl`; a failed run leaves its devices booted. Retries, verdicts and the file layout: [Debugging](/docs/e2e/debugging).
+The failing test writes `failure.png`, `screen-at-failure.txt` and `trace.jsonl`. A failed run leaves its devices booted. Retries, verdicts and the file layout: [Debugging](/docs/e2e/debugging).
 
 ## Limits
 
-- iOS needs macOS and Xcode; Android needs the SDK, on the machine that owns the devices: this one, or the host with `--host`. There is no Windows support.
-- A host run takes a build with its JS embedded and has no Metro, `serve` or `setup` ([what it refuses](/docs/e2e/suites#run-on-another-mac)). Hosted devices rented from warden cloud (`claim android --remote`, or `claim ios --remote` when no runner or Warden Mac is to be had) are not used by `warden e2e`.
+- iOS needs macOS and Xcode. Android needs the SDK. Both are needed on the machine that owns the devices: this one, or the host with `--host`. There is no Windows support.
+- A host run takes a build with its JS embedded and has no Metro, `serve` or `setup` ([what it refuses](/docs/e2e/suites#run-on-another-mac)). [Hosted devices](/docs/getting-started/glossary#hosted-device) rented from warden cloud (`claim android --remote`, or `claim ios --remote` when no runner or Warden Mac is to be had) are not used by `warden e2e`.
+- A React Native app needs Expo. A [native app](/docs/sims/native-apps) runs through a build `variant`. A live spec run on a native app is not yet validated.
 - Specs read the accessibility tree, so a view must be `accessible` to be found by `testID`.
-- `@delacour/warden-e2e` and `warden` must be the same version; the preload exits 2 otherwise.
+- `@delacour/warden-e2e` and `warden` must be the same version. The preload exits 2 otherwise.
+
+## Next
 
 <Cards>
 <Card title="Your first test" href="/docs/e2e" />

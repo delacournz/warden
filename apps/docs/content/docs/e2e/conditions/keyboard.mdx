@@ -24,11 +24,11 @@ test("the footer stays above the keyboard", async ({ app, device, screen }) => {
 
 | Member | Does |
 |---|---|
-| `device.keyboard("software" \| "hardware" \| "toggle")` | sets the mode live; `toggle` flips the mode this spec has in place |
+| `device.keyboard("software" \| "hardware" \| "toggle")` | sets the mode live. `toggle` flips the mode this spec has in place |
 | `device.keyboardVisible()` | whether a keyboard is up now |
-| `expect(device).toHaveKeyboard({ timeout? })` | polls until a keyboard is up; `.not` until it is gone |
+| `expect(device).toHaveKeyboard({ timeout? })` | polls until a keyboard is up. `.not` until it is gone |
 
-`device.hideKeyboard()` dismisses a keyboard that is up: iOS resigns the first responder through the injected library (never Return, so no form is submitted; an app running without the library falls back to Enter), Android presses back.
+`device.hideKeyboard()` dismisses a keyboard that is up: iOS resigns the first responder through the injected library (never Return, so no form is submitted). An app running without the library falls back to Enter, Android presses back.
 
 On iOS, a tap on a target the keyboard covers first scrolls it into view or dismisses the keyboard, then taps. On Android, call `device.hideKeyboard()` first.
 
@@ -47,3 +47,8 @@ conditions: { keyboard: "hardware" },
 Applied at the start of each spec and put back when it ends. Values: `"software"` or `"hardware"`.
 
 How each platform switches it and `warden ui keyboard`: [Keyboard on a simulator](/docs/sims/conditions/keyboard).
+
+## Next
+
+- [Device conditions](/docs/e2e/conditions): every condition a spec can set.
+- [Keyboard on a simulator](/docs/sims/conditions/keyboard): per-platform behaviour and `warden ui`.

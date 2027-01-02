@@ -1,0 +1,62 @@
+---
+title: Claims and leases
+description: Fix claims that fail, wait, or lose their device.
+---
+
+Use this page when `warden claim`, or a command that claims for you, fails or waits. A [lease](/docs/getting-started/glossary) is your hold on one device, port or build.
+
+A waiting claim prints why. Do not retry it in a loop. Use `--no-wait` only when you want to fail at once.
+
+## Claim exit codes
+
+warden prints the message, then a hint.
+
+| Code and exit | Cause | Hint warden prints (the fix) | Notes |
+|---|---|---|---|
+| `NO_DEVICE` (5) | Every matching device is leased at `--max`. | `every matching device is leased at --max: wait (--wait 10m), raise --max, or release one (warden ls, warden release <leaseId>)` | |
+| `QUEUE_TIMEOUT` (6) | `--wait` ran out behind other claims. You only see this on a runner with limits: a claim on this machine does not queue while capacity limits are off. | `timed out behind higher-priority claims in the boot queue: wait longer (--wait 30m), raise --priority, or see warden queue` | |
+| `NO_CAPACITY` (7) | Nowhere has room for another device. | `the host has no room to boot another device: release idle leases (warden ls), shut down idle devices (warden gc), or see warden capacity` | With no runner to take the claim, see [Hosts and Warden Macs](/docs/troubleshooting/hosts). |
+| `REQUESTER_LIMIT` (8) | Your session holds its limit of claims. | `this owner already holds its limit of separate claims (WARDEN_MAX_PER_OWNER): release one with warden release <leaseId>` | |
+| `RUNTIME_MISSING` (9) | No installed runtime fits the profile. | `no installed runtime / system image matches the profile: install it (Xcode > Settings > Components, or sdkmanager), or pick another --profile` | |
+| `HEALTH_FAILED` (10) | Devices booted but failed their health check. | `devices kept failing their post-boot health probe and were quarantined: retry, or see warden devices / warden sim unquarantine` | |
+| `LEASE_LOST` (11) | Your lease was released, or its device died. | `another process released this run's lease (warden release, SessionEnd) or its device died: claim again` | |
+
+## Messages
+
+| Message | Cause | Fix |
+|---|---|---|
+| `all <n> warden-<profile> devices leased; max <n> — use --wait or --max` | Every device of the profile is leased. | Add `--wait 10m`, raise `--max`, or release a lease. |
+| `timed out in the boot queue at #<n> of <n>` | Your `--wait` ran out behind other claims on a runner with limits. | Wait longer, raise `--priority`, or run `warden queue`. |
+| `this owner already holds <n> separate <platform> claim(s) (limit <n>, WARDEN_MAX_PER_OWNER)` | Your session is at its limit. | Release the lease the message names, then claim again. |
+| `<n> device(s) failed the health probe, giving up` | Devices booted but did not respond, and were quarantined. | Retry. Then check `warden doctor` and `warden devices`. |
+| `died (<reason>) and could not be recovered after 3 reboot attempts` | A leased device stopped and did not come back. | Run again. Check host load and disk. |
+| `idempotency key <key> was used for a different request` | The key is held by leases with another platform, profile or count. | Use a new key, or release those leases. |
+| `an earlier claim with this key is still starting its devices; retry or use --wait` | The first claim with the key has not finished. | Add `--wait`, or retry later. |
+| `no free ready physical <platform> device` | No connected and authorized phone is free. | Connect one, or release its lease. Run `warden devices`. |
+| `several physical <platform> devices are available: <list>` | More than one phone qualifies and none was named. | Pass `--udid` or `--serial`. An agent asks you which one. |
+
+## Flags that do not combine
+
+| Message | Cause | Fix |
+|---|---|---|
+| `--host claims on a warden host; it can't be combined with --remote, --physical, --serial or --udid` | `--host` is its own kind of claim. | Keep `--host` or the other flag. |
+| `--remote leases a hosted device; it can't be combined with --physical, --serial or --udid` | `--remote` leases a device that is not yours to pick. | Keep `--remote` or the other flag. |
+| `--remote claims one device at a time (drop --count)` | A hosted claim takes one device. | Drop `--count`. |
+| `--view needs --remote or --host (a hosted device or a host's device)` | The device is on this machine. | A local simulator has its own window. Drop `--view`. |
+| `--host … --view stays in the viewer; drop --json (or claim with --json, then warden view <leaseId>)` | The viewer takes over the command. | Do what the message says. |
+| `--host … --view shows one device: drop --count` | The viewer shows one device. | Drop `--count`. |
+
+## Credit
+
+A hosted device and a Warden Mac draw on your organization's prepaid credit. See [pricing](/pricing).
+
+| Message | Cause | Fix |
+|---|---|---|
+| `remote claim failed: out of credits; top up <where>` | The balance is empty. | A person tops up with `warden billing --top-up`, then you claim again. |
+| `The organization has no credit` | The same, for a Warden Mac. | Top up at the link the message prints. |
+| `your free trial credit unlocks on the first claim from a machine you ran warden login on (not CI)` | The trial has not been unlocked. | Run `warden login` on your own machine and claim again, or top up. |
+
+## Next
+
+- [Leases](/docs/sims/leases)
+- [Capacity](/docs/sims/capacity)

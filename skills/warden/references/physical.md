@@ -1,5 +1,9 @@
 # Physical phones and tablets
 
+**Read this when** the device is a real phone or tablet.
+
+**Contents:** Pick and claim · What counts as usable · Allowlist · Never · iPhone specifics · warden dev on a phone · Android specifics · Privacy · Diagnose
+
 Real Android phones and iPhones/iPads are leased like sims, but only on request. Everything here is opt-in: a plain `warden claim` never takes one, even with `--adopt`.
 
 ## Pick and claim
@@ -85,4 +89,4 @@ Screenshots, snapshots, recordings and `results.jsonl` capture personal content 
 
 ## Diagnose
 
-`warden doctor` adds `ios-team`, `ios-devices`, `ios-runner` and `android-devices` rows only when a phone or a team exists. Error → fix table: `troubleshooting.md` rows 68–78 and the physical rows after them.
+`warden doctor` adds `ios-team`, `ios-devices`, `ios-runner` and `android-devices` rows only when a phone or a team exists. Error → fix table: `troubleshooting-physical.md` rows 68–78 and the physical rows after them.

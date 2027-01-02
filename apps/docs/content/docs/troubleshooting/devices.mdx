@@ -1,0 +1,71 @@
+---
+title: Phones and conditions
+description: Fix messages from real phones, and from network, camera, biometrics and passkey controls.
+---
+
+Use this page when a real phone refuses something, or a device condition does not take effect. For `device_unauthorized`, `device_offline` and `device_locked` from `warden ui`, see [Driving a device](/docs/troubleshooting/driving).
+
+## Claiming a phone
+
+| Message or code | Cause | Fix |
+|---|---|---|
+| `ambiguous_device` (exit 2): `several physical <platform> devices are available: …` | More than one phone is usable and you named none. | Pick one and pass `--udid <id>` or `--serial <id>`. An agent asks you which. |
+| `no free ready physical <platform> device` | No connected phone is free, or none of the allowed ones is. | Connect or release a phone. `warden devices` and `warden ls` show them. |
+| `cannot read the physical-device allowlist from warden.config: <error>` | `warden.config` does not load, so warden cannot trust the allowlist. | Fix the config error, or set `WARDEN_PHYSICAL_IDS`. |
+| `offline: … no answer within <n>s (not connected)` | The phone is asleep, off or out of reach. | Wake and unlock it, or connect the cable, then retry. |
+| `<name> is locked: unlock it to continue` | The phone was locked at claim time. | Unlock it. With `--no-wait` the claim fails at once. |
+
+## Installing and driving on a phone
+
+| Message or code | Cause | Fix |
+|---|---|---|
+| `has native code for <abi> but <serial> runs <abi>` (`abi_mismatch`) | The build targets another CPU. | Use the `dev` or `release` build kind on a phone. |
+| `a differently-signed copy of <id> is installed` | The phone holds the app signed with another key. | Uninstall it yourself. warden never does. |
+| `physical_protected: <id> was not installed by warden` | warden only removes or clears apps it installed on a phone. | Do it on the phone, or install the app through warden first. |
+| `ios_team_ambiguous` or `no_team` | Xcode has several signing teams, or none. | Set `WARDEN_IOS_TEAM_ID`, or `ios.teamId` in `warden.config.ts`. |
+| `device_not_in_profile` | The provisioning profile does not list the phone. | Check the phone is in your team's devices and Xcode can manage profiles. Then remove the device build with `warden builds rm`. |
+| `bundle_id_taken` | Another Apple team owns the bundle id. | Set `projects[].ios.device.bundleIdentifier` to an id your team owns. |
+| `runner_untrusted` | The phone does not trust the developer profile. | Trust it under Settings, General, VPN & Device Management. |
+| `the simulator kind is not supported on a physical iPhone` | A simulator build cannot be re-signed for a phone. | Use `--kind release` or `--kind dev`. |
+| `E_UNSUPPORTED` from `pinch` on an iPhone: `the XCUITest runner takes one finger` | A real iPhone takes single-finger gestures only. | Use `swipe` or `drag`, or run the check on a simulator. |
+| `runner busy: <op> has held XCUITest for <n> ms` | An earlier call on the phone has not returned. | Retry after a moment. `warden ui close` restarts the runner. |
+| A Google "Save password" sheet stalls a spec on Android | Password autofill covers the app. | Add `test.use({ systemAlerts: "dismiss" })`. |
+| `the iPhone runner changed` with `leased to another session` | warden or the runner sources changed while another session holds the phone. | Wait for that session to release it, then run again. |
+| `a physical device can't reach Metro on 127.0.0.1` | The Mac has no address the phone can reach. | Put both on one network, or set `REACT_NATIVE_PACKAGER_HOSTNAME`. |
+
+## Network, location and settings
+
+| Message or symptom | Cause | Fix |
+|---|---|---|
+| `E_NETWORK_RELAUNCH` | The iOS app runs without warden's network library. | Run `warden ui network set <condition> --relaunch`. |
+| `E_UNSUPPORTED` from a condition on a phone | Conditions need a simulator or emulator. warden never changes a phone's settings. | Claim a simulator or emulator. |
+| A `status` fault on an `https://` call resets the connection | The proxy does not decrypt TLS. | Use `reset`, `delay` or `blackhole`, or point a dev build at an `http://` mock. |
+| The location stays after `location clear` on Android | The emulator cannot unset a fix. | Set the point you want, or release the emulator. |
+| `permission set` skips `camera` or `notifications` on iOS | The simulator has no service for them. | Answer the system prompt with `warden ui`. |
+| HTTPS fails with an expired or not yet valid certificate after `clock advance` | The device clock is outside the certificate dates. | Run `warden ui clock reset`, then relaunch the app. |
+| The app still shows the old locale on iOS | The change applies to the app launched next. | Relaunch with `warden ui open <bundleId> --relaunch`. |
+| `the app did not load libwarden-inject.dylib within <n> ms` | The app did not load warden's library, often because it is not a simulator build. | Check the build, then run with `WARDEN_E2E_DEBUG=1`. |
+| `per-app locales need Android 13` | The emulator is older. | Claim an Android 13 or newer image. |
+| `memory-warning` is `E_UNSUPPORTED` on iOS | No mechanism reaches the app. | Use Simulator, Debug, Simulate Memory Warning. |
+
+## Biometrics, camera and passkeys
+
+| Message or code | Cause | Fix |
+|---|---|---|
+| `biometrics is not available on <device>` | A real sensor is never enrolled or matched. | Use a simulator or emulator. |
+| `Android fingerprint enrollment comes from the golden snapshot` | Android cannot enroll at run time. | Claim with `--biometrics`. |
+| `needs its enrolled snapshot, but none is available` | The Android biometrics golden is missing. | Run `warden golden ensure --platform android --profile <profile>+bio`. |
+| `camera media not found: <path>` (`E_CAMERA_NOT_FOUND`) | No file at that path. | Fix the path, or pass an absolute one. |
+| `unsupported camera media <path>` (`E_CAMERA_MEDIA`) | warden reads the file's first bytes, not its extension. | Convert it to png, jpg, heic, mp4 or mov. |
+| `is not a camera emulator` (`E_CAMERA_DEVICE`) | An emulator's camera source is fixed at launch. | Claim with `warden claim android --camera`. |
+| `E_PASSKEY_API` | Passkeys need Android 14 (API 34) or newer. | Claim a newer emulator. |
+| A passkey call fails on iOS with `appliesOnLaunch` | The app started without warden's library. | Run `warden ui open <bundleId> --relaunch`. |
+| A Keychain item behind Face ID is returned with no prompt | The simulator ignores the access control unless you ask warden to apply it. | Use `keychainAcl: true` on the suite, or `--keychain-acl`, with `biometrics: true`. |
+| `keychainAcl is on without biometrics` | No Face ID is enrolled, so the item reads as not found (`-25300`). | Set `biometrics: true` on the suite too. |
+| A `.biometryCurrentSet` item is gone after `biometrics reenroll` | Expected. A new enrollment invalidates it, as on a phone. | Write the item again after enrolling. |
+| `E_PASSKEY_STORE` | The device's test credential file does not parse. | Run `warden ui passkey clear`. |
+
+## Next
+
+- [Physical devices](/docs/sims/physical-devices)
+- [Device conditions](/docs/sims/conditions)

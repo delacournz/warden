@@ -160,7 +160,7 @@ artifacts/<fw>/rep-<n>/   native reporter output and resource samples
 
 ## Results
 
-The [framework comparison](/docs/e2e/bench/comparison) page charts the published runs: warm suite time, per-test medians, step latency, cold start, resources, residue and footprint. The full Markdown reports live in `docs/bench/` in the repo.
+The [framework comparison](/docs/e2e/bench/comparison) page charts the published runs. The one published run is iOS, measured 2026-10-25 at warden 0.3.1. It charts warm suite time, per-test medians, step latency, cold start, resources, residue and footprint. The full Markdown reports live in `docs/bench/` in the repo.
 
 To publish a run, write its slim summary into the docs site and commit the report next to it:
 
@@ -170,3 +170,8 @@ cp .bench/<run>/report.md docs/bench/<platform>-<date>.md
 ```
 
 The comparison page picks up every `*.json` in `apps/docs/content/docs/e2e/bench/data/`, with a platform and date selector when there is more than one. `bench run` and `bench report` also write `summary.json` next to `report.md`.
+
+## Next
+
+- [Framework comparison](/docs/e2e/bench/comparison): the published results.
+- [iOS run 2026-10-25 on EAS](/docs/e2e/bench/ios-2026-10-25): every artifact of that run.

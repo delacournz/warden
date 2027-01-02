@@ -1,0 +1,159 @@
+---
+title: Errors and exit codes
+description: Exit codes, and the claim and UI error codes, with cause and fix.
+icon: TriangleAlert
+---
+
+Look a failure up here by its `code` or its exit code. With `--json`, a failed run prints `{"ok":false,…,"error":{"code","message","hint"?}}` on stdout ([JSON output](/docs/reference/json)).
+
+**Branch on `code`, not on the message.** Messages and hints are for people and can change.
+
+One exception: a [lease](/docs/getting-started/glossary#lease) refusal from `warden app install` or `warden app ensure --artifact` has `code: "failed"`. Its message carries the lease code, for example `device_foreign: …`, and the exit code is 2.
+
+## Exit codes
+
+| Exit | Meaning | Fix |
+|---|---|---|
+| `0` | success | |
+| `1` | failed, or a usage error. Also `warden ui is` answering false, and a `warden e2e` gate with a failed required spec | read `error.code` and `message` |
+| `2` | a lease refusal: someone else's device, an ambiguous pick or a locked phone. Also `warden check` on another owner's device and `warden builds path` with no cached build | claim your own device, or pass `--udid` |
+| `3` | a tool is missing or an engine is unavailable. Also `warden affected --strict` with a changed file that reaches no spec | `warden doctor`, or add `entries` / `paths` to the spec |
+| `4` | a stale `@eN` ref | run `warden ui snapshot` again |
+| `5` to `11` | a [claim failed](#claim-codes) | per code |
+| `12` to `15` | a [host cannot be used](#claim-codes). `warden view` also exits 11 when the lease it watches ends | per code |
+| `30` to `34` | [`warden host bootstrap`](#host-bootstrap) failed | per status |
+| `75` | `warden host uplink` installed a newer warden and asks its service to restart it | nothing: the service starts the new version |
+| `124` | a job or spec passed its `--job-timeout` | raise the timeout, or read the job log |
+| `127` | `warden run` could not start your command. A batch job that could not start counts the same | check the command after `--` |
+| `129`, `143` | the `warden dev` dashboard ended on `SIGHUP` or `SIGTERM` | |
+| `130` | interrupted (Ctrl-C) | |
+
+`warden run` exits with your command's own exit code when it started. The `@delacour/warden-e2e` preload exits 2 when its version differs from the `warden` that started the run. Install the version the message names.
+
+## Claim codes
+
+A claim (`claim`, `run`, `batch`, `e2e`, `dev`, and `ui --claim`) fails with one of these.
+
+| `code` | Exit | Cause | Fix |
+|---|---|---|---|
+| `NO_DEVICE` | 5 | every matching device is leased at `--max` | `--wait 10m`, raise `--max`, or `warden release <leaseId>` |
+| `QUEUE_TIMEOUT` | 6 | timed out behind higher-priority claims in the boot queue | `--wait 30m`, raise `--priority`, see `warden queue` |
+| `NO_CAPACITY` | 7 | the host has no room to boot another device. `capacityReason` says why | release idle leases, `warden gc`, see `warden capacity`. For `no-runner`, see `warden host ls` |
+| `REQUESTER_LIMIT` | 8 | this owner holds its limit of separate claims (`WARDEN_MAX_PER_OWNER`) | `warden release <leaseId>` |
+| `RUNTIME_MISSING` | 9 | no installed runtime or system image matches the profile | install it (Xcode > Settings > Components, or `sdkmanager`), or pick another `--profile` |
+| `HEALTH_FAILED` | 10 | devices kept failing their post-boot health probe and were quarantined | retry, or see `warden devices` and `warden sim unquarantine` |
+| `LEASE_LOST` | 11 | another process released this run's lease, or its device died | claim again |
+| `HOST_UNREACHABLE` | 12 | ssh could not reach the host, or a runner is offline, paused or unreachable | `warden host doctor <name>` |
+| `HOST_AUTH` | 13 | the host refused this laptop's key or its host key changed. For a runner, your warden cloud session is missing or refused | `warden host setup <name>`, pin the new key with `warden host add <name> --host-key`, or `warden login` |
+| `HOST_VERSION_SKEW` | 14 | the host runs another warden version | `warden host setup <name>` |
+| `HOST_UNKNOWN` | 15 | no host by that name, or a runner you have no access to | `warden host ls`, then `warden host add <name> --ssh user@host` |
+
+`capacityReason` is `ram-budget`, `cpu-budget`, `memory-pressure`, `host-load` or `no-runner`. Capacity limits are off in this version, so a claim on this machine does not raise `QUEUE_TIMEOUT` or `ram-budget`.
+
+## General codes
+
+| `code` | Exit | Cause | Fix |
+|---|---|---|---|
+| `usage` | 1 | an unknown option or a missing argument | `warden <command> --help` |
+| `failed` | 1 | any other failure without a code of its own | read `message` |
+| `ambiguous_device` | 2 | several devices or `warden dev` sessions match. `details` lists them | pass `--udid` |
+| `device_locked` | 2 | a physical device stayed locked | unlock it and retry |
+
+## warden cloud codes
+
+| `code` | Exit | Cause | Fix |
+|---|---|---|---|
+| `credits_exhausted` | 1 | the organization has no credit. `billingUrl` is set when the API gave one | top up with `warden billing --top-up` |
+| `machine_required_for_trial` | 1 | the trial needs the request to come from an identified machine | follow the message |
+| `billing_role` | 1 | only an organization owner or admin can top up | ask one to run `warden billing --top-up` |
+
+## warden ui and warden perf codes
+
+These are in `error.code` of the [`warden ui` envelope](/docs/reference/json#the-warden-ui-envelope).
+
+### Lease codes (exit 2)
+
+| `code` | Cause | Fix |
+|---|---|---|
+| `device_foreign` | someone else holds the device, or you hold it from another terminal | claim your own, or `--force` to borrow your own |
+| `device_busy` | a live warden process (`e2e`, `batch`, `run`, `dev`) holds your lease on it | wait, or `--force` |
+| `device_not_leased` | nobody leases this device | `warden claim`, or add `--claim` |
+| `no_device_leased` | you hold no device | `warden claim ios --json`, or add `--claim` |
+| `lease_not_found` | `--lease` names no device lease | `warden ls` |
+| `device_unauthorized` | the phone has not allowed USB debugging for this computer | unlock it and accept the prompt |
+| `device_offline` | adb or CoreDevice cannot reach the phone | reconnect and unlock it |
+| `device_unknown` | `warden perf` was asked for a device warden does not know | use a device warden created or leased |
+
+### Engine codes (exit 3)
+
+| `code` | Cause | Fix |
+|---|---|---|
+| `engine_unavailable` | the driver cannot run here. `rn_too_old` and `devtools_backend_missing` from `perf react` arrive as this code, with `details.react` | `warden doctor` |
+| `devtools_unavailable` | no dev client, Metro or `warden dev` broker answers | start `warden dev`, or `warden dev enable devtools` |
+| `tool_missing` | `xctrace`, `trace_processor` or another tool is not installed | `warden perf doctor` |
+
+### Screen and wait codes (exit 1, `stale_ref` 4)
+
+| `code` | Cause | Fix |
+|---|---|---|
+| `stale_ref` (exit 4) | the `@eN` ref is no longer on screen | `warden ui snapshot`, then use the new ref |
+| `target_not_found` | a selector, `nth=` or network entry id matched nothing | `warden ui snapshot` or `warden ui network` |
+| `wait_target_absent` | `wait <selector>` timed out and the element was never in the tree | check the selector, raise `--timeout` |
+| `wait_target_hidden` | `wait <selector>` timed out with the element in the tree but not visible | scroll to it, or close what covers it |
+| `wait_target_present` | `wait absent <selector>` timed out with the element still visible | raise `--timeout`, or fix what should remove it |
+| `wait_text_absent` | `wait text "…"` timed out without the text | check the text, raise `--timeout` |
+| `wait_not_stable` | `wait stable` timed out while the screen kept changing | raise `--timeout`, or wait for an element |
+| `no_alert` | `alert accept` or `alert dismiss` with no alert showing | `warden ui alert get` |
+
+### Recording codes (exit 1)
+
+| `code` | Cause | Fix |
+|---|---|---|
+| `no_recording` | nothing is being recorded | `warden ui record start <name>` |
+| `recording_active` | a recording is already open | `record stop` or `record cancel` |
+| `target_exists` | the spec or helper already exists | pick another name, or `--overwrite` |
+| `empty_recording` | the recording has no steps | drive the app, or `record cancel` |
+| `verify_failed` | the written spec failed on the device | read `screen-at-failure.txt`, then `record undo` and `record stop` |
+| `verify_unavailable` | no suite config to verify with | pass `--suite <name>`, or `--no-verify` |
+| `helper_missing` | `record use` found no such module or export | pass `<path>#<fn>` |
+| `use_failed` | the helper failed on the device | read `screen-at-failure.txt` |
+
+### Perf codes (exit 1)
+
+| `code` | Cause | Fix |
+|---|---|---|
+| `session_active` | another session or React profile is running on the device | `warden perf stop`, or `--take-over` |
+| `session_not_found` | no running or matching session | `warden perf ls` |
+| `app_not_found` | no app to profile, or no launcher for it | pass `--app <id>` |
+| `unsupported` | the platform cannot do this | read `message` |
+| `not_profileable` | an Android app that is not debuggable or profileable. `release_build` from `perf react` arrives as this code | add `<profileable android:shell="true"/>`, or use a dev build |
+
+`warden ui` also reports `usage`, `failed` (exit 1), `ambiguous_device` and `device_locked` (exit 2), `credits_exhausted` and `machine_required_for_trial` (exit 1, from `--claim`), `interrupted` (exit 130), and the [claim codes](#claim-codes) with their own exit codes.
+
+## Host bootstrap
+
+`warden host bootstrap --json` reports `status`, not `error.code` ([schema](https://warden.co.nz/schemas/warden.host.bootstrap/1.json)).
+
+| `status` | Exit | Cause | Fix |
+|---|---|---|---|
+| `serving` | 0 | the runner is up | |
+| `failed` | 1 | not macOS, stdin is a terminal, or `WARDEN_API_URL` is missing or unusable | fix what the message names |
+| `code-refused` | 30 | no code on stdin, or the API refused it | use a new code |
+| `api-unavailable` | 31 | the API did not answer | run it again |
+| `relay-unavailable` | 32 | enrolled, but the relay did not answer | run it again |
+| `relay-refused` | 33 | the relay refused the new credential | use a new code |
+| `service-failed` | 34 | enrolled, but the LaunchAgent did not stay up | run it again |
+
+## Other messages with a code prefix
+
+| Prefix | Cause | Fix |
+|---|---|---|
+| `abi_mismatch:` | the APK has no native code for the device's ABI | build for the device's ABI (`WARDEN_ANDROID_ABI`) |
+| `ios_team_ambiguous` | several Apple developer teams in the keychain | set `ios.teamId` or `WARDEN_IOS_TEAM_ID` |
+
+The `warden mcp` tools have codes of their own: see [MCP tools](/docs/reference/mcp#errors).
+
+## Next
+
+- [Find your problem](/docs/troubleshooting)
+- [JSON output](/docs/reference/json)

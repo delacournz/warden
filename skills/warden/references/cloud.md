@@ -1,6 +1,12 @@
 # warden cloud (hosted devices, credits)
 
+**Read this when** you log in to warden cloud, lease a hosted device, check or buy credit, or a claim fails for lack of it.
+
+**Contents:** Account · Credits · Hosted devices · Errors
+
 Hosted iOS / Android devices you lease like a local sim. Local sims and emulators stay free; hosted ones draw down the organization's prepaid credit.
+
+Terms: **warden cloud** = the service. **hosted device** = one hosted simulator or emulator (`remoteId`). **Warden Mac** = a hosted Mac the organization shares (hosts.md "Warden Macs", [site](https://warden.co.nz/docs/sims/warden-macs)); a claim never creates one, an owner or admin adds a cloud runner once in the web app. To be sure of a Warden Mac use `--host cloud`.
 
 ## Account
 
@@ -29,14 +35,17 @@ Org (sent as `X-Warden-Organization`): lease > `WARDEN_ORG=<slug|id>` > link > t
 
 ## Credits
 
-- $0.10 per device-minute by default (`warden billing` shows the current rate), billed per second from start to stop (boot counts). Paid from credit: top-ups never expire, credit included in a plan resets each month.
-- Hosted devices your organization uses other than through warden are billed too: a nightly job debits that usage at the same rate, as `hosted_usage` in the ledger.
+- Hosted device: $0.10 per device-minute by default (`warden billing` shows the current rate), billed per second from start to stop (boot counts). Prepaid only.
+- Warden Mac: $0.10 per minute, billed per second while it runs, boot and idle time included (a start that never comes online is free). Idle timeout 2 min by default (1-60, owner / admin), then about 2 more minutes to stop, billed. Its saved disk: $0.08 per GB a month, deleted after 30 days without a start. Starting one needs 10 minutes of credit per running Mac plus one more.
+- Expiry: top-up credit never expires. Plan credit resets monthly, no rollover.
+- Plans: Free $0 (1 hosted device and 1 Warden Mac at once) · Pro $29 a month (120 device-minutes of credit = $12, 3 devices, 1 Mac, 25 GB relay) · Team $99 a month (500 = $50, 10 devices, 4 Macs, 150 GB relay). Relay past the allowance $0.10 per GB. Own runners: 3 without a plan (Tailscale only), 50 with Pro or Team.
+- Top-ups $10-$500. A first top-up of $15 or more adds $5, once.
 - Free trial: $2 per person, held until the first claim of a hosted device or a Warden Mac from a machine you ran `warden login` on (both send the machine hash). A machine that already had a trial gets none (paid credit still works).
-- At ~2 min left: heartbeats warn, the viewer shows a low-balance banner. At $0 warden cloud stops the device; the viewer shows "You've run out of credits" with **Top up**.
+- At ~2 min left: heartbeats warn, the viewer shows a low-balance banner. At $0 warden cloud stops hosted devices and Warden Macs; the viewer shows "You've run out of credits" with **Top up**.
 
 | Need | Command |
 |---|---|
-| balance, minutes left, trial, ledger | `warden billing [--limit <n>] [--json]` (default 10 entries, 1..100) → `{ billing, ledger: [{ id, kind, amountUsd, createdAt }] }`; kinds `grant` `grant_revoked` `topup` `topup_bonus` `subscription_grant` (plan credit) `usage` `hosted_usage` (hosted devices used other than through warden) `refund` `dispute` `adjust` (unknown → `other`) |
+| balance, minutes left, trial, ledger | `warden billing [--limit <n>] [--json]` (default 10 entries, 1..100) → `{ billing, ledger: [{ id, kind, amountUsd, createdAt }] }`; kinds `grant` `grant_revoked` `topup` `topup_bonus` `subscription_grant` (plan credit) `usage` `hosted_usage` (hosted-device use that did not go through warden) `refund` `dispute` `adjust` (unknown → `other`) |
 | buy credit | `warden billing --top-up <amount>` ($10–$500, whole cents) opens Stripe Checkout; no amount = pick $10 / $20 / $50 at a terminal (agents must pass one). `--no-browser` prints the link. `--json` → `{ amountUsd, checkoutUrl, opened }` (`opened: false` and the link only printed, here and in `warden login`, when it is not `https:` or `http:` to this machine). Owners and admins only |
 
 ## Hosted devices

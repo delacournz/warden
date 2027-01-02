@@ -23,10 +23,12 @@ function writeAll(dir: string): void {
 }
 
 describe("embedded skill folder", () => {
-	test("SKILL_PATHS lists the eleven files, all non-empty; SKILL.md has frontmatter", () => {
+	test("SKILL_PATHS lists every file, all non-empty; SKILL.md has frontmatter", () => {
 		expect([...SKILL_PATHS]).toEqual([
 			"SKILL.md",
 			"references/ui.md",
+			"references/commands.md",
+			"references/leases.md",
 			"references/a11y.md",
 			"references/perf.md",
 			"references/physical.md",
@@ -37,6 +39,16 @@ describe("embedded skill folder", () => {
 			"references/hosts.md",
 			"references/native.md",
 			"references/troubleshooting.md",
+			"references/troubleshooting-claims.md",
+			"references/troubleshooting-driving.md",
+			"references/troubleshooting-ax.md",
+			"references/troubleshooting-specs.md",
+			"references/troubleshooting-builds.md",
+			"references/troubleshooting-conditions.md",
+			"references/troubleshooting-physical.md",
+			"references/troubleshooting-hosts.md",
+			"references/troubleshooting-runners.md",
+			"references/troubleshooting-view.md",
 		]);
 		for (const p of SKILL_PATHS) expect(SKILL_FILES[p].trim().length).toBeGreaterThan(0);
 		expect(RULE_MD.trim().length).toBeGreaterThan(0);

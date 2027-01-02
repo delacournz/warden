@@ -43,7 +43,7 @@ export default defineConfig({
 |---|---|
 | suite / preset / top level | `keychainAcl: true` (or `false`) beside `biometrics`, same precedence: the suite or `batches.<preset>` beats the top level |
 | one run | `warden e2e --keychain-acl` / `--no-keychain-acl`, `warden batch --keychain-acl` |
-| spec env | `WARDEN_KEYCHAIN_ACL=1` / `0` (set by `warden e2e`; by hand with `bun test --preload`) |
+| spec env | `WARDEN_KEYCHAIN_ACL=1` / `0` (set by `warden e2e`, or by hand with `bun test --preload`) |
 | by hand | `warden ui open <bundle> --keychain-acl`, `warden dev --keychain-acl` ([Biometrics on a simulator](/docs/sims/conditions/biometrics#keychain-items-behind-face-id)) |
 
 `true` switches it on before a spec's first launch, `false` off, unset leaves the device as it is. It applies from the next launch: `app.open()` always relaunches through warden, so a spec needs nothing else. It stays on for the device until it is switched off or the lease ends: a release, or a lease that expired or was taken back, since the next claim of that simulator switches it off before handing it out. Pair it with `biometrics: true`: without an enrolled face a biometry-only item can only fail.
@@ -58,8 +58,8 @@ iOS simulators only: a physical iPhone or iPad enforces access control itself, a
 | Face ID sheet → `fail()` → Cancel | `errSecUserCanceled` (-128) | 0 and the data |
 | `kSecUseAuthenticationContext` with `interactionNotAllowed = true` | `errSecInteractionNotAllowed` (-25308), no sheet | 0 and the data |
 | `.biometryCurrentSet` / `.biometryAny` only, no face enrolled | `errSecItemNotFound` (-25300), no sheet | 0 and the data |
-| `.biometryCurrentSet` written before `reenroll()` | -25300 with no passcode path; with `.or .devicePasscode` the read falls back to Face ID or passcode: the simulator shows the Face ID sheet first and a match opens it (a phone would take only the passcode); with no face enrolled, the passcode sheet | 0 and the data |
-| `.or .devicePasscode`, no face enrolled | the passcode sheet; any code is accepted | 0 and the data |
+| `.biometryCurrentSet` written before `reenroll()` | -25300 with no passcode path. With `.or .devicePasscode` the read falls back to Face ID or passcode: the simulator shows the Face ID sheet first and a match opens it (a phone would take only the passcode). With `.or .devicePasscode` and no face enrolled, the passcode sheet | 0 and the data |
+| `.or .devicePasscode`, no face enrolled | the passcode sheet. Any code is accepted | 0 and the data |
 | a context the app already evaluated (`evaluatePolicy` succeeded) | 0 with no second sheet | 0 and the data |
 
 An item with no access control, or a read that asks only for attributes, is never touched.
@@ -94,20 +94,20 @@ test("a new face asks for the password again", async ({ device, screen }) => {
 });
 ```
 
-`reenroll()` returns `{ enrolled, modality, generation }`; `generation` is there only while the shim is on. Items written after it read normally. An item the app wrote while the shim was off counts from the first time the shim reads it: only a re-enrollment after that invalidates it. By hand: `warden ui biometrics reenroll`. Destructive for the items it invalidates, as on a phone: enroll before the app writes them when that is not the point of the test.
+`reenroll()` returns `{ enrolled, modality, generation }`. `generation` is there only while the shim is on. Items written after it read normally. An item the app wrote while the shim was off counts from the first time the shim reads it: only a re-enrollment after that invalidates it. By hand: `warden ui biometrics reenroll`. Destructive for the items it invalidates, as on a phone: enroll before the app writes them when that is not the point of the test.
 
 ## What it emulates, and what only a phone proves
 
-The shim emulates the prompt and the error codes; real enforcement is verified on a physical device. Never treat a green run as security verification.
+The shim emulates the prompt and the error codes. Real enforcement is verified on a physical device. Never treat a green run as security verification.
 
 | Behaviour | Simulator with the shim | Proven only on a phone |
 |---|---|---|
 | A read of an access-controlled item prompts | yes: the real system sheet, answered with `match()` / `fail()` | the Secure Enclave's own decision |
 | `match()` returns the data | yes | |
 | Cancel → -128, no UI allowed → -25308, no usable biometry for a biometry-only item → -25300 | yes: the codes a phone is expected to return, from the SDK headers | the exact codes per iOS version |
-| A face that does not match | the "Face Not Recognized" sheet stays up until Cancel or Try Face ID Again; Cancel → -128 | -25293, or the passcode keypad |
+| A face that does not match | the "Face Not Recognized" sheet stays up until Cancel or Try Face ID Again. Cancel → -128 | -25293, or the passcode keypad |
 | `.biometryCurrentSet` invalidated by an enrollment change | yes, through warden's enrollment generation (`reenroll()`) | a real change of the enrollment state |
-| `.or .devicePasscode` still readable after the change | yes, but the simulator shows the Face ID sheet first and a match opens it; the passcode sheet only with no face enrolled, and it accepts any code | only the passcode opens it, and only the right one |
+| `.or .devicePasscode` still readable after the change | yes, but the simulator shows the Face ID sheet first and a match opens it. The passcode sheet only with no face enrolled, and it accepts any code | only the passcode opens it, and only the right one |
 | Lockout after repeated failures | not reachable on a simulator | yes |
 | Passcode entry after a face that did not match | not reachable: the simulator's sheet never offers it | yes |
 | An `LAContext` forged to report success | not detectable: the shim trusts `evaluatePolicy` | bypass resistance |
@@ -123,7 +123,13 @@ The shim emulates the prompt and the error codes; real enforcement is verified o
 
 - Write the item after the app is installed and Face ID is enrolled (`biometrics: true` enrolls before install). Delete it at the start of a journey: simulator Keychain items survive a reinstall.
 - iOS can ask "Allow … to use Face ID?" before the first sheet of an install: `device.alert("accept")` answers it when it is there and returns `false` when it is not.
-- A presentation sent just as the sheet comes up can be dropped: send it again when nothing changed. After `fail()`, `match()` works straight from the "Face Not Recognized" sheet; after "Try Face ID Again" the sheet stays up on a simulator.
+- A presentation sent just as the sheet comes up can be dropped: send it again when nothing changed. After `fail()`, `match()` works straight from the "Face Not Recognized" sheet. After "Try Face ID Again" the sheet stays up on a simulator.
 - Run a negative control: the same spec in a suite with `keychainAcl: false` shows that the prompt comes from the shim, not from the app.
 
-The example app's Keychain screen (`warden-example://keychain`) and its `keychain-acl` and `keychain-acl-off` suites run the table above on a simulator, except the already-evaluated context and the passcode sheet's Cancel. Errors and fixes are in [Debugging](/docs/e2e/debugging); Face ID itself is [Biometrics](/docs/e2e/conditions/biometrics).
+The example app's Keychain screen (`warden-example://keychain`) and its `keychain-acl` and `keychain-acl-off` suites run the table above on a simulator, except the already-evaluated context and the passcode sheet's Cancel. Errors and fixes are in [Debugging](/docs/e2e/debugging). Face ID itself is [Biometrics](/docs/e2e/conditions/biometrics).
+
+## Next
+
+- [Biometrics](/docs/e2e/conditions/biometrics): enroll, match and fail Face ID.
+- [Biometrics on a simulator](/docs/sims/conditions/biometrics#keychain-items-behind-face-id): Keychain items by hand.
+- [Troubleshooting e2e](/docs/troubleshooting/e2e): fix a run that fails.

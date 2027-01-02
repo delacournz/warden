@@ -1,12 +1,19 @@
 # warden ui: drive a leased device by hand
 
+**Read this when** you drive or inspect a leased device with `warden ui`.
+
+**Contents:** Loop · Drive efficiently · Device resolution (in order) · Dev client · Global options (every subcommand) · Snapshot line and generations · Subcommands · Biometrics · Network, location and clock (`network`, `location`, `clock`) · Device settings (`permission`, `timezone`, `locale`, `a11y`, `battery`, `keyboard`, `memory-warning`, `push`) · Camera (`camera`) · Passkeys (`passkey`) · Selector grammar · Verify and failure codes · Devtools (dev client only, else exit 3 `devtools_unavailable`) · Exit codes and JSON envelope · Over MCP (`warden mcp`) · Android differences · View missing from the snapshot
+
 For exploring, reproducing a bug, or finding selectors. Checks that must keep passing belong in a spec (`specs.md`); to create one from a session use `warden ui record` (`authoring.md`). Every call is stateless on the command line; the last snapshot and Metro URL live under `$WARDEN_HOME/ui/<udid>/`.
 
 ## Loop
 
 ```bash
-warden claim ios --json                       # keep the returned udid (Android: serial)
-warden dev ios --json                         # dev client only, in background; already opens the dev client
+CLAIM=$(mktemp)                               # a file: inside $(…) some shells give the claim to a throwaway subshell
+warden claim ios --json > "$CLAIM"            # or android
+UDID=$(jq -r '.leases[0].udid' "$CLAIM")      # Android: the serial
+warden app ensure ios --kind simulator --udid $UDID   # install the app (Expo / React Native; else `app install <path>`)
+# dev client instead of app ensure: warden dev ios --json, in background; it opens the app itself
 warden ui open com.example.app --udid $UDID   # launch (dev client: attaches); --metro <url> if you run Metro yourself
 warden ui snapshot -i --udid $UDID            # @eN lines
 warden ui press @e3 --settle --udid $UDID     # act; --settle prints what changed
