@@ -13,6 +13,7 @@ import { goldenDeps, goldenEnabled } from "../golden-deps";
 import { note, plural, reportError } from "../output";
 import { currentBuild } from "../update/build-info";
 import { appendActivity, servedCommand } from "./activity-log";
+import type { AutoUpdater } from "./auto-update";
 import { thisMachine } from "./background-service";
 import { readEnrollment, validateRelayUrl } from "./enroll-store";
 import { createGoldenBuilder, type GoldenBuilder } from "./golden-builder";
@@ -116,7 +117,7 @@ async function releaseElsewhereInBackground(ctx: CommandContext): Promise<void> 
 /** Golden simulators need Xcode, so only a Mac builds them, and only while its claims clone from them. */
 export function uplinkGoldens(
 	ctx: CommandContext,
-	paused: () => boolean,
+	updater: Pick<AutoUpdater, "installing" | "ready">,
 	platform: NodeJS.Platform = process.platform
 ): GoldenBuilder | undefined {
 	if (platform !== "darwin" || !goldenEnabled(ctx.env)) return undefined;
@@ -137,7 +138,8 @@ export function uplinkGoldens(
 		abandon: async () => {
 			if (wip) await discard(deps(), wip);
 		},
-		paused,
+		paused: updater.installing,
+		updateReady: updater.ready,
 		sleep: Bun.sleep,
 		log: (line) => say(ctx, sanitizeLine(line)),
 	});
@@ -187,7 +189,7 @@ export async function uplinkHost(ctx: CommandContext, flags: UplinkFlags): Promi
 	if (port === undefined) {
 		say(ctx, `${DIRECT_PORT_ENV} is not a port from 1024 to 65535: using ${DIRECT_PORT}`);
 	}
-	goldens = uplinkGoldens(ctx, updater.installing);
+	goldens = uplinkGoldens(ctx, updater);
 	const options: UplinkOptions = {
 		...target.data,
 		env,

@@ -70,18 +70,18 @@ describe("uplinkTarget", () => {
 });
 
 describe("uplinkGoldens", () => {
-	const never = () => false;
+	const updater = { installing: () => false, ready: () => false };
 
 	test("a Mac builds goldens; Linux and Windows cannot", () => {
-		expect(uplinkGoldens(ctx(), never, "darwin")).toBeDefined();
-		expect(uplinkGoldens(ctx(), never, "linux")).toBeUndefined();
-		expect(uplinkGoldens(ctx(), never, "win32")).toBeUndefined();
+		expect(uplinkGoldens(ctx(), updater, "darwin")).toBeDefined();
+		expect(uplinkGoldens(ctx(), updater, "linux")).toBeUndefined();
+		expect(uplinkGoldens(ctx(), updater, "win32")).toBeUndefined();
 	});
 
 	test("not where claims do not use them", () => {
 		const c = ctx();
 		c.env.WARDEN_GOLDEN = "0";
-		expect(uplinkGoldens(c, never, "darwin")).toBeUndefined();
+		expect(uplinkGoldens(c, updater, "darwin")).toBeUndefined();
 	});
 });
 

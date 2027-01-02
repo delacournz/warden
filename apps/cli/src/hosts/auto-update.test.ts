@@ -35,6 +35,8 @@ function rig(o: { record?: Partial<UpdateRecord>; install?: SelfInstall; current
 		duringApply: (): void | Promise<void> => {},
 		anyone: false,
 		members: false,
+		building: false,
+		storeBroken: false,
 		commands: { claims: 0, others: 0 },
 		off: false,
 		record: { ...NO_RECORD, ...o.record } as UpdateRecord,
@@ -68,7 +70,11 @@ function rig(o: { record?: Partial<UpdateRecord>; install?: SelfInstall; current
 			return world.applyAnswer;
 		},
 		inUse: (who) => (who === "anyone" ? world.anyone || world.members : world.members),
-		offHere: () => world.off,
+		building: () => world.building,
+		offHere: () => {
+			if (world.storeBroken) throw new Error("database is locked");
+			return world.off;
+		},
 		read: () => world.record,
 		save: (record) => {
 			if (world.saveFails) throw new Error("disk full");
@@ -519,5 +525,78 @@ describe("a member's claim", () => {
 		r.updater.claimed();
 		await r.settle();
 		expect(r.world.checks).toBe(2);
+	});
+});
+
+describe("a runner that makes golden simulators", () => {
+	test("an update waits for the build, says it is ready, and installs once the build is over", async () => {
+		const r = rig();
+		r.world.building = true;
+		await r.up(true);
+		await r.pass(FIRST_CHECK_MS);
+		expect(r.world.applied).toEqual([]);
+		expect(r.updater.ready()).toBe(true);
+		r.world.building = false;
+		await r.pass(TICK_MS);
+		expect(r.world.applied).toEqual(["1.1.0"]);
+	});
+
+	test("a build that began behind the install's hold still stops the install", async () => {
+		const r = rig();
+		r.world.onHold = () => {
+			r.world.building = true;
+		};
+		await r.up(true);
+		await r.pass(FIRST_CHECK_MS);
+		expect(r.world.applied).toEqual([]);
+	});
+
+	test("not ready while someone uses the runner: builds need not wait for that", async () => {
+		const r = rig();
+		r.world.building = true;
+		r.world.anyone = true;
+		await r.up(true);
+		await r.pass(FIRST_CHECK_MS);
+		expect(r.updater.ready()).toBe(false);
+		// asked for, only members count
+		r.updater.updateNow();
+		await r.settle();
+		expect(r.updater.ready()).toBe(true);
+		r.world.members = true;
+		expect(r.updater.ready()).toBe(false);
+	});
+
+	test("never ready where nothing would be installed, or builds would wait for good", async () => {
+		const ready = async (auto: boolean, o: Parameters<typeof rig>[0], off = false) => {
+			const r = rig(o);
+			r.world.building = true;
+			r.world.off = off;
+			await r.up(auto);
+			await r.pass(FIRST_CHECK_MS);
+			return r.updater.ready();
+		};
+		expect(await ready(true, {})).toBe(true);
+		expect(await ready(false, {})).toBe(false);
+		expect(await ready(true, {}, true)).toBe(false);
+		expect(await ready(true, { current: "1.1.0" })).toBe(false);
+		expect(await ready(true, { install: { kind: "unsupported", reason: "install-kind" } })).toBe(false);
+	});
+
+	test("a store that cannot be read is no reason to stop building", async () => {
+		const r = rig();
+		r.world.building = true;
+		await r.up(true);
+		await r.pass(FIRST_CHECK_MS);
+		r.world.storeBroken = true;
+		expect(r.updater.ready()).toBe(false);
+	});
+
+	test("not ready while it waits to try a failed install again", async () => {
+		const r = rig();
+		r.world.applyAnswer = { success: false, error: { reason: "integrity", message: "bad checksum" } };
+		await r.up(true);
+		await r.pass(FIRST_CHECK_MS);
+		expect(r.world.applied).toHaveLength(1);
+		expect(r.updater.ready()).toBe(false);
 	});
 });
