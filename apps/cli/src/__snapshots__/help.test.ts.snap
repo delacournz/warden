@@ -427,6 +427,8 @@ Options:
   --kind <kinds>   comma list of
                    bundle_start,bundle_done,bundle_failed,hmr,error,warn,info
   --follow         keep printing new entries until interrupted
+  --show-secrets   print passwords, tokens and keys as they are (default:
+                   [redacted])
   --json           one JSON object per line
   -h, --help       display help for command
 
@@ -3936,6 +3938,8 @@ Arguments:
 Options:
   --since <when>         only entries from the last <dur> (30s, 5m, 2h) or after
                          an ISO time
+  --show-secrets         print passwords, tokens and keys as they are (default:
+                         [redacted])
   --bodies               with start: also record request and response bodies
   --level <level>        at least this level: debug | log | info | warn | error
   --grep <text>          only lines containing text (case-insensitive)
@@ -3998,6 +4002,8 @@ the app's uncaught exceptions
 Options:
   --since <when>         only entries from the last <dur> (30s, 5m, 2h) or after
                          an ISO time
+  --show-secrets         print passwords, tokens and keys as they are (default:
+                         [redacted])
   --limit <n>            at most the last n exceptions
   --udid <udid>          device udid (iOS) / serial (Android)
   --serial <serial>      Android serial
@@ -4192,6 +4198,8 @@ Arguments:
 Options:
   --since <when>  30s | 5m | 2h | ISO time
   --limit <n>     at most the last n hits (default 50)
+  --show-secrets  print passwords, tokens and keys as they are (default:
+                  [redacted])
   --udid <id>     which dev session (default: the only one)
   --json          print one JSON document
   -h, --help      display help for command
@@ -4249,6 +4257,8 @@ Options:
   --timeout <ms>         deadline in milliseconds (default 5000)
   --no-record            don't append this step to a running recording
   --json                 machine-readable output: one JSON document on stdout
+  --show-secrets         print passwords, tokens and keys as they are (default:
+                         [redacted])
   --include <parts>      headers,body
   --id <id>              one entry in full
   --grep <text>          only URLs containing text (case-insensitive)
@@ -5345,6 +5355,7 @@ Options:
   --logical-device-id <id>
   --app-id <id>
   --include-bodies
+  --show-secrets
   -h, --help                display help for command"
 `;
 

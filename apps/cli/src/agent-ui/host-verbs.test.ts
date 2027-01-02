@@ -236,6 +236,50 @@ describe("warden ui logs on a host's device", () => {
 		expect(out(json.ctx).result.lines).toEqual([`10:00:02.000 error ${message}`]);
 	});
 
+	describe("credentials in the device's log", () => {
+		const SECRETS = ["fake-password-0001", "fake-token-0002"];
+		const message = `sent {"password":"${SECRETS[0]}"} token: "${SECRETS[1]}" done`;
+		const logs = {
+			ios: `${JSON.stringify({ eventType: "logEvent", messageType: "Error", timestamp: "2026-12-25 10:00:02.000", eventMessage: message })}\n`,
+			android: `1798900000.000  10  10 E Demo: ${message}\n`,
+		};
+		const held = (text: string) => SECRETS.filter((secret) => text.includes(secret));
+
+		for (const platform of ["ios", "android"] as const) {
+			for (const json of [true, false]) {
+				test(`${platform}, json ${json}: masked in the lines and the file, real with --show-secrets`, async () => {
+					const { ctx } = hostContext(platform);
+					const data: DeviceLogReply = { log: logs[platform], reports: [], tail: [], problems: [] };
+					const driver = () => served(() => ({ success: true, data }));
+					const file = join(uiDir(ctx, "U1"), "native.log");
+					const base = { record: false as const, ...(json ? { json: true as const } : {}) };
+					expect(await uiLogs(ctx, depsWith(await driver()), [], base)).toBe(0);
+					const printed = ctx.stdout.join("\n");
+					expect(printed).toContain("[redacted]");
+					expect(printed).toContain("done");
+					expect(held(printed + readFileSync(file, "utf8"))).toEqual([]);
+					if (platform === "ios") expect(JSON.parse(readFileSync(file, "utf8")).messageType).toBe("Error");
+					ctx.stdout.length = 0;
+					expect(await uiLogs(ctx, depsWith(await driver()), [], { ...base, showSecrets: true })).toBe(0);
+					expect(held(ctx.stdout.join("\n"))).toEqual(SECRETS);
+					expect(readFileSync(file, "utf8")).toBe(logs[platform]);
+				});
+			}
+		}
+
+		test("--grep for a secret matches nothing unless it is shown", async () => {
+			const { ctx } = hostContext();
+			const data: DeviceLogReply = { log: logs.ios, reports: [], tail: [], problems: [] };
+			const driver = () => served(() => ({ success: true, data }));
+			const opts = { json: true as const, record: false as const, grep: SECRETS[0] ?? "" };
+			await uiLogs(ctx, depsWith(await driver()), [], opts);
+			expect(out(ctx).result.total).toBe(0);
+			ctx.stdout.length = 0;
+			await uiLogs(ctx, depsWith(await driver()), [], { ...opts, showSecrets: true });
+			expect(out(ctx).result.total).toBe(1);
+		});
+	});
+
 	test("without an open app it asks for the whole device; --since, --level error, --grep and n apply", async () => {
 		const { ctx } = hostContext();
 		const sent: Sent[] = [];

@@ -62,8 +62,8 @@ export type UiState = {
 	androidHost?: HelperRecord;
 	/** the physical iPhone's resident `warden __ios-runner-host`: same record as `helper`, the binary being warden itself */
 	iosRunner?: HelperRecord;
-	/** the running `logs start` collector (`warden ui-collect`): host pid, start time and (newer warden) its `--out` dir */
-	collector?: { pid: number; startedAt: number; out?: string };
+	/** the running `logs start` collector (`warden ui-collect`): host pid, start time and (newer warden) its `--out` dir; `showSecrets` = it writes credentials unmasked */
+	collector?: { pid: number; startedAt: number; out?: string; showSecrets?: true };
 	/** the running `video start` recorder: host pid, output file, and (Android) the file on the device */
 	video?: { pid: number; path: string; remote?: string; startedAt: number };
 	/** the device's active `warden perf` session: one per device, whoever owns the lease */
@@ -188,7 +188,14 @@ const stateSchema = z.object({
 	helper: helperRecordSchema.optional(),
 	androidHost: helperRecordSchema.optional(),
 	iosRunner: helperRecordSchema.optional(),
-	collector: z.object({ pid: z.number(), startedAt: z.number(), out: z.string().optional() }).optional(),
+	collector: z
+		.object({
+			pid: z.number(),
+			startedAt: z.number(),
+			out: z.string().optional(),
+			showSecrets: z.literal(true).optional(),
+		})
+		.optional(),
 	video: z
 		.object({ pid: z.number(), path: z.string(), remote: z.string().optional(), startedAt: z.number() })
 		.optional(),

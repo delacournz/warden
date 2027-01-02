@@ -115,8 +115,8 @@ export type BrokerContext = {
 export type MethodHandler = (params: unknown, context: BrokerContext) => Promise<BrokerResult<unknown>>;
 
 /**
- * Runs over console/exception lines on their way out of a query (symbolication). Raw lines stay in the ring and
- * the jsonl; the processed copy is what callers see. Return the line unchanged to pass.
+ * Runs over console/exception lines on their way out of a query (symbolication). The line is already
+ * masked unless the query asked for secrets; the ring and the jsonl keep theirs, the processed copy is what callers see. Return the line unchanged to pass.
  */
 export type LineProcessor = (line: ConsoleLine) => ConsoleLine | Promise<ConsoleLine>;
 

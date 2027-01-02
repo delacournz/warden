@@ -79,6 +79,8 @@ export type LogpointHitsQuery = {
 	since?: number;
 	/** the newest n hits (default 50) */
 	limit?: number;
+	/** values as the app logged them (default: credentials masked) */
+	showSecrets?: boolean;
 };
 
 /** The hits so far: the app's console lines carrying a logpoint tag, newest last. */
@@ -95,6 +97,7 @@ export async function logpointHits(
 			...(query.since === undefined ? {} : { since: query.since }),
 			kind: "console",
 			limit,
+			...(query.showSecrets === true ? { showSecrets: true } : {}),
 		},
 		deps
 	);
@@ -228,7 +231,7 @@ export function uiLogpointClear(
 /** `hits`' flags as a query: `--since` as epoch ms, `--limit` as a positive integer. */
 function hitsQuery(
 	id: string | undefined,
-	opts: { since?: string; limit?: string },
+	opts: { since?: string; limit?: string; showSecrets?: true },
 	now: number
 ): Result<LogpointHitsQuery, UiError> {
 	let since: number | undefined;
@@ -244,15 +247,16 @@ function hitsQuery(
 		...(id === undefined ? {} : { id }),
 		...(since === undefined ? {} : { since }),
 		...(opts.limit === undefined ? {} : { limit: Number(opts.limit) }),
+		...(opts.showSecrets === true ? { showSecrets: true } : {}),
 	});
 }
 
-/** `warden ui logpoint hits [<id>] [--since 30s] [--limit n]`. */
+/** `warden ui logpoint hits [<id>] [--since 30s] [--limit n] [--show-secrets]`. */
 export function uiLogpointHits(
 	ctx: CommandContext,
 	deps: BrokerClientDeps,
 	id: string | undefined,
-	opts: LogpointOptionValues & { since?: string; limit?: string }
+	opts: LogpointOptionValues & { since?: string; limit?: string; showSecrets?: true }
 ): Promise<number> {
 	return runLogpoint(ctx, deps, "logpoint hits", opts, async (target) => {
 		const query = hitsQuery(id, opts, ctx.now());
@@ -320,6 +324,7 @@ export function registerLogpoint(
 			.argument("[id]", "only this logpoint")
 			.option("--since <when>", "30s | 5m | 2h | ISO time")
 			.option("--limit <n>", "at most the last n hits (default 50)")
+			.option("--show-secrets", "print passwords, tokens and keys as they are (default: [redacted])")
 	).action(async (id, opts) => {
 		const { uiLogpointHits } = await import("./logpoint-cli");
 		done(await uiLogpointHits(ctx, deps, id, opts));

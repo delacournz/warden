@@ -11,6 +11,7 @@ import type {
 } from "@delacour/warden-e2e/devtools/devtools.types";
 import { appendJsonl, writeJsonl } from "@delacour/warden-e2e/devtools/jsonl";
 import { attachNetwork, type NetworkCapture } from "@delacour/warden-e2e/devtools/network";
+import { redactConsoleLine, redactNetworkEntry } from "@delacour/warden-e2e/devtools/redact";
 import { readRoute } from "@delacour/warden-e2e/devtools/route";
 import {
 	type ConnectDevtoolsOptions,
@@ -158,6 +159,18 @@ function badParams(method: string, message: string) {
 	return brokerErr("bad_request", `${method}: ${message}`);
 }
 
+/** `redact` computed once per row: a ring row is masked when it is captured and then read by every query. */
+function maskOnce<T extends object>(redact: (row: T) => T): (row: T) => T {
+	const masked = new WeakMap<T, T>();
+	return (row) => {
+		const known = masked.get(row);
+		if (known !== undefined) return known;
+		const safe = redact(row);
+		masked.set(row, safe);
+		return safe;
+	};
+}
+
 /** The `since` / `limit` / text filters shared by both console queries. */
 function newest<T>(rows: readonly T[], limit: number | undefined): T[] {
 	const n = limit ?? DEFAULT_LIMIT;
@@ -194,7 +207,8 @@ function unavailable(state: BrokerState): BrokerResult<never> {
 /**
  * Own the one CDP socket of a `warden dev` session. The broker attaches to the app through Metro, keeps the
  * console and network in ring buffers (and in `console.jsonl` / `network.jsonl`, same rows as `ui logs`), and
- * answers queries from other processes on a Unix socket (`callBroker`).
+ * answers queries from other processes on a Unix socket (`callBroker`). The buffers hold what the app wrote; the
+ * files, and every answer without `showSecrets`, have credentials masked.
  *
  * It never fails the dev session: with no page yet it retries with backoff (`connecting`). If Metro's proxy
  * allows one debugger per page and another one opens, it is closed with {@link NEW_DEBUGGER_TAG}; the broker
@@ -233,6 +247,9 @@ export async function startBroker(o: BrokerOptions): Promise<BrokerResult<Broker
 	const processors = new Set<LineProcessor>();
 	const attachHandlers = new Set<(session: DevtoolsSession) => void>();
 
+	const maskLine = maskOnce(redactConsoleLine);
+	const maskEntry = maskOnce(redactNetworkEntry);
+
 	const append = (path: string, row: unknown) => {
 		writes = writes
 			.then(() => appendJsonl(path, [row]))
@@ -244,7 +261,7 @@ export async function startBroker(o: BrokerOptions): Promise<BrokerResult<Broker
 		now,
 		sink: (line) => {
 			consoleTotal++;
-			append(consolePath, line);
+			append(consolePath, maskLine(line));
 		},
 	});
 
@@ -270,7 +287,7 @@ export async function startBroker(o: BrokerOptions): Promise<BrokerResult<Broker
 		const row: NetworkEntry = { ...entry, id: ++networkTotal };
 		networkRing.push(row);
 		if (networkRing.length > networkRingSize) networkRing = networkRing.slice(networkRing.length - networkRingSize);
-		append(networkPath, row);
+		append(networkPath, maskEntry(row));
 	};
 
 	const teardown = (current: Live) => {
@@ -406,11 +423,20 @@ export async function startBroker(o: BrokerOptions): Promise<BrokerResult<Broker
 
 	const queryLines = async (
 		lines: readonly ConsoleLine[],
-		query: { since?: number; level?: ConsoleLevel; grep?: string; limit?: number; kind?: ConsoleLine["kind"] }
+		query: {
+			since?: number;
+			level?: ConsoleLevel;
+			grep?: string;
+			limit?: number;
+			kind?: ConsoleLine["kind"];
+			showSecrets?: boolean;
+		}
 	) => {
 		const grep = query.grep?.toLowerCase();
 		const minimum = query.level === undefined ? undefined : SEVERITY[query.level];
-		const matched = lines.filter(
+		// masked first: a filter that saw the real text would tell a caller what the mask hides
+		const readable = query.showSecrets === true ? lines : lines.map(maskLine);
+		const matched = readable.filter(
 			(line) =>
 				(query.since === undefined || line.ts >= query.since) &&
 				(query.kind === undefined || line.kind === query.kind) &&
@@ -452,11 +478,12 @@ export async function startBroker(o: BrokerOptions): Promise<BrokerResult<Broker
 		async "network.query"(params) {
 			const parsed = networkQuerySchema.safeParse(params ?? {});
 			if (!parsed.success) return badParams("network.query", parsed.error.message);
-			const { since, urlGrep, status: wanted, limit } = parsed.data;
+			const { since, urlGrep, status: wanted, limit, showSecrets } = parsed.data;
 			// drain the page first so the newest requests are in; a yielded broker answers from what it has
 			await live?.network.entries({ id: 0 });
 			const grep = urlGrep?.toLowerCase();
-			const matched = networkRing.filter(
+			const readable = showSecrets === true ? networkRing : networkRing.map(maskEntry);
+			const matched = readable.filter(
 				(entry) =>
 					(since === undefined || entry.ts >= since) &&
 					(grep === undefined || entry.url.toLowerCase().includes(grep)) &&

@@ -6,6 +6,7 @@ import type { ConsoleLine, NetworkEntry } from "@delacour/warden-e2e/devtools/de
 import { ok } from "@delacour/warden-types/result";
 import type { UiDeps } from "../agent-ui/driver";
 import { uiDir } from "../agent-ui/paths";
+import { FAKE_SECRETS, leakyRows, secretsIn, startLeakyBroker } from "../dev-broker/broker.testing";
 import { brokerErr } from "../dev-broker/broker.types";
 import { type BrokerServer, serveBroker } from "../dev-broker/ipc";
 import { writeDevSession } from "../dev-session";
@@ -89,7 +90,7 @@ type Harness = {
 };
 
 /** A leased device; with `broker`, a live dev session whose broker stub answers. */
-async function harness(options: { broker: boolean }): Promise<Harness> {
+async function harness(options: { broker: boolean; leaky?: boolean }): Promise<Harness> {
 	const calls: { method: string; params: unknown }[] = [];
 	const c = testContext([], { now: () => NOW });
 	ctx = c;
@@ -106,6 +107,8 @@ async function harness(options: { broker: boolean }): Promise<Harness> {
 	if (options.broker) {
 		const dir = mkdtempSync(join(tmpdir(), "wbh-"));
 		cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+		const real = options.leaky === true ? await startLeakyBroker(NOW - 1000, join(home, "dev", "lease-1")) : undefined;
+		if (real) cleanup.push(real.close);
 		const served = await serveBroker(join(dir, "b.sock"), async (method, params) => {
 			if (method !== "status") calls.push({ method, params });
 			const answer = ANSWERS[method];
@@ -125,7 +128,7 @@ async function harness(options: { broker: boolean }): Promise<Harness> {
 			logDir: join(home, "dev", "lease-1"),
 			projectRoot: "/p",
 			startedAt: "2026-10-27T00:00:00.000Z",
-			brokerSocket: server.socketPath,
+			brokerSocket: real?.socketPath ?? server.socketPath,
 		});
 	}
 	const deps: UiDeps = { driver: async () => ok(null as never), sleep: async () => undefined };
@@ -250,5 +253,79 @@ describe("warden ui with a live dev session", () => {
 		const error = h.json().error as { code: string; hint: string };
 		expect(error.code).toBe("devtools_unavailable");
 		expect(error.hint).toBe("start `warden dev`");
+	});
+});
+
+/** Every verb that prints what the app logged or requested, with the secrets its rows hold. */
+const VERBS: { argv: string[]; holds: string[]; file: boolean }[] = [
+	{ argv: ["logs"], holds: [FAKE_SECRETS.password, FAKE_SECRETS.jwt], file: true },
+	{ argv: ["exceptions"], holds: [FAKE_SECRETS.jwt], file: true },
+	{ argv: ["network", "log", "--include", "headers,body"], holds: Object.values(FAKE_SECRETS), file: true },
+	{ argv: ["network", "log", "--id", "1"], holds: Object.values(FAKE_SECRETS), file: true },
+	{ argv: ["network", "--include", "headers,body"], holds: Object.values(FAKE_SECRETS), file: true },
+	{ argv: ["logpoint", "hits"], holds: [FAKE_SECRETS.password], file: false },
+];
+
+const MASKED_AT_WRITE = "masked when written; restart with `ui logs start --show-secrets`";
+
+for (const source of ["broker", "file"] as const) {
+	describe(`credentials in what the ${source} holds`, () => {
+		/** A real broker that captured them, or the files an older collector wrote with them in. */
+		async function leaky(): Promise<Harness> {
+			const h = await harness({ broker: source === "broker", leaky: true });
+			if (source === "file") {
+				const { lines, entry: request } = leakyRows(NOW - 1000);
+				const dir = uiDir(h.c, UDID);
+				mkdirSync(dir, { recursive: true });
+				writeFileSync(join(dir, "console.jsonl"), `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+				writeFileSync(join(dir, "network.jsonl"), `${JSON.stringify(request)}\n`);
+			}
+			return h;
+		}
+
+		for (const { argv, holds } of VERBS.filter((verb) => source === "broker" || verb.file)) {
+			for (const format of [[], ["--json"]]) {
+				test(`${[...argv, ...format].join(" ")}: masked, and real with --show-secrets`, async () => {
+					const h = await leaky();
+					expect(await h.run(...argv, ...format)).toBe(0);
+					const masked = h.c.stdout.join("\n");
+					expect(secretsIn(masked + h.c.stderr.join("\n"))).toEqual([]);
+					expect(masked).toContain("[redacted]");
+					expect(await h.run(...argv, ...format, "--show-secrets")).toBe(0);
+					const shown = h.c.stdout.join("\n");
+					expect(secretsIn(shown).sort()).toEqual([...holds].sort());
+					expect(shown + h.c.stderr.join("\n")).not.toContain(MASKED_AT_WRITE);
+				});
+			}
+		}
+
+		test("--grep for a secret matches nothing unless it is shown", async () => {
+			const h = await leaky();
+			for (const verb of [["logs"], ["network", "log"]]) {
+				const grep = [...verb, "--grep", FAKE_SECRETS.password, "--json"];
+				expect(await h.run(...grep)).toBe(0);
+				expect((h.json().result as { total: number }).total).toBe(0);
+				expect(await h.run(...grep, "--show-secrets")).toBe(0);
+				expect((h.json().result as { total: number }).total).toBeGreaterThan(0);
+			}
+		});
+	});
+}
+
+describe("--show-secrets on files written masked", () => {
+	test("says the values are not in the file, for lines and requests", async () => {
+		const h = await harness({ broker: false });
+		const dir = uiDir(h.c, UDID);
+		mkdirSync(dir, { recursive: true });
+		const line: ConsoleLine = { ts: NOW, level: "log", kind: "console", text: "password=[redacted]" };
+		writeFileSync(join(dir, "console.jsonl"), `${JSON.stringify(line)}\n`);
+		const request = { ...entry(1, "https://a.test/x", 200), requestHeaders: { authorization: "[redacted]" } };
+		writeFileSync(join(dir, "network.jsonl"), `${JSON.stringify(request)}\n`);
+		for (const verb of [["logs"], ["network", "log"], ["network", "log", "--id", "1"]]) {
+			expect(await h.run(...verb, "--json")).toBe(0);
+			expect(h.json().warnings ?? []).toEqual([]);
+			expect(await h.run(...verb, "--json", "--show-secrets")).toBe(0);
+			expect(h.json().warnings).toEqual([MASKED_AT_WRITE]);
+		}
 	});
 });

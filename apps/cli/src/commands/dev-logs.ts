@@ -26,6 +26,7 @@ export type DevLogsOpts = {
 	grep?: string;
 	kind?: string;
 	follow?: boolean;
+	showSecrets?: boolean;
 	json?: boolean;
 };
 
@@ -125,6 +126,7 @@ function parseLogsOpts(opts: DevLogsOpts, now: number): Result<ParsedLogsOpts, M
 			...(sinceMs === undefined ? {} : { sinceMs }),
 			...(opts.grep === undefined ? {} : { grep: opts.grep }),
 			...(kinds === undefined ? {} : { kinds }),
+			...(opts.showSecrets === true ? { showSecrets: true } : {}),
 		},
 		...(tail === undefined ? {} : { tail }),
 	});
@@ -210,6 +212,7 @@ export function registerDevLogs(
 		.option("--grep <regexp>", "entries whose text matches (case-insensitive)")
 		.option("--kind <kinds>", "comma list of bundle_start,bundle_done,bundle_failed,hmr,error,warn,info")
 		.option("--follow", "keep printing new entries until interrupted")
+		.option("--show-secrets", "print passwords, tokens and keys as they are (default: [redacted])")
 		.option("--json", "one JSON object per line")
 		.action(async (opts) => done(await devLogs(ctx, opts, deps)));
 }

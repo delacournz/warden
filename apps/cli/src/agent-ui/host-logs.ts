@@ -9,6 +9,7 @@ import {
 } from "@delacour/warden-e2e/devtools/device-log";
 import { NATIVE_LOG } from "@delacour/warden-e2e/devtools/native-log";
 import { logLines, shortenLine } from "@delacour/warden-e2e/devtools/native-log-tail";
+import { redactLines } from "@delacour/warden-e2e/devtools/redact";
 import type { Driver } from "@delacour/warden-e2e/driver/driver.types";
 import { ok, type Result } from "@delacour/warden-types/result";
 import type { CommandContext } from "../context";
@@ -26,7 +27,8 @@ import { readState } from "./state";
 /**
  * `warden ui logs` on a host's device: there is no console collector there, so it reads the device's own log
  * (`nativeLog.window`, the last `--since`, default 5 minutes) for the app `ui open` recorded, else the whole device,
- * and writes it to `$WARDEN_HOME/ui/<udid>/native.log` with any crash reports.
+ * and writes it to `$WARDEN_HOME/ui/<udid>/native.log` with any crash reports. Credentials in
+ * the log are masked in both unless `--show-secrets`.
  */
 
 const DEFAULT_WINDOW_MS = 5 * 60_000;
@@ -41,6 +43,7 @@ export type HostLogsOptions = {
 	limit?: string;
 	metro?: string;
 	bodies?: true;
+	showSecrets?: true;
 };
 
 type HostLogsQuery = { lastMs: number; limit: number; level?: "error"; grep?: string };
@@ -128,6 +131,32 @@ async function readAppWindow(
 	return whole.success ? ok({ reply: whole.data, missing: app }) : whole;
 }
 
+/** Every string inside `value` masked; the rest as it is. */
+function redactStrings(value: unknown): unknown {
+	if (typeof value === "string") return redactLines(value);
+	if (Array.isArray(value)) return value.map(redactStrings);
+	if (value === null || typeof value !== "object") return value;
+	return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, redactStrings(inner)]));
+}
+
+/**
+ * One line of a device's log masked. iOS writes one JSON object a line: its strings are masked unescaped and put back,
+ * so the line still parses. A line with nothing to mask keeps its bytes.
+ */
+function redactLogLine(line: string): string {
+	if (line.startsWith("{")) {
+		try {
+			const event: unknown = JSON.parse(line);
+			const before = JSON.stringify(event);
+			const after = JSON.stringify(redactStrings(event));
+			return before === after ? line : after;
+		} catch {
+			// a cut line: masked as plain text
+		}
+	}
+	return redactLines(line);
+}
+
 /** What the caller should know beside the lines. */
 function logWarnings(problems: readonly string[], log: string, missing: string | undefined): string[] {
 	return [
@@ -165,7 +194,11 @@ export async function hostLogs(
 		readState(ctx, device.udid).app
 	);
 	if (!read.success) return read;
-	const { reply, app, missing } = read.data;
+	const { reply: raw, app, missing } = read.data;
+	const reply: DeviceLogReply =
+		raw.log === undefined || opts.showSecrets === true
+			? raw
+			: { ...raw, log: raw.log.split("\n").map(redactLogLine).join("\n") };
 	const dir = uiDir(ctx, device.udid);
 	const written = writeDeviceLog(dir, reply);
 	const { log } = reply;

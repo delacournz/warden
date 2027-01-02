@@ -4,6 +4,7 @@ import { ok, type Result } from "@delacour/warden-types/result";
 import type { DevtoolsResult, Fetch, Sleep } from "./devtools.types";
 import { openDevtoolsFacet } from "./facet";
 import { appendJsonl, writeJsonl } from "./jsonl";
+import { redactConsoleLine, redactNetworkEntry } from "./redact";
 import type { DevtoolsDevice } from "./session";
 
 const DEFAULT_IDLE_MS = 60_000;
@@ -25,6 +26,8 @@ export type CollectorOptions = {
 	signal?: AbortSignal;
 	log?: (line: string) => void;
 	includeBodies?: boolean;
+	/** write credentials as they are (default: masked, `redact.ts`) */
+	showSecrets?: boolean;
 };
 
 export type CollectorEnd = { reason: "idle" | "aborted" | "lost" };
@@ -40,7 +43,7 @@ const timerSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, m
 
 /**
  * The process side of `warden ui logs start`: attach console and network capture to the running app and append
- * what they see to `<out>/console.jsonl` and `<out>/network.jsonl`, until the app has been quiet for `idleMs`
+ * what they see to `<out>/console.jsonl` and `<out>/network.jsonl`, credentials masked unless `showSecrets`, until the app has been quiet for `idleMs`
  * (between one and two windows after the last activity), the signal aborts, or the app is gone for good.
  */
 export async function startCollector(o: CollectorOptions): Promise<DevtoolsResult<Collector>> {
@@ -72,8 +75,8 @@ export async function startCollector(o: CollectorOptions): Promise<DevtoolsResul
 		log: o.log,
 		sleep,
 		includeBodies: o.includeBodies,
-		consoleSink: (line) => append(consolePath, line),
-		networkSink: (entry) => append(networkPath, entry),
+		consoleSink: (line) => append(consolePath, o.showSecrets === true ? line : redactConsoleLine(line)),
+		networkSink: (entry) => append(networkPath, o.showSecrets === true ? entry : redactNetworkEntry(entry)),
 	});
 	if (!opened.success) return opened;
 	const facet = opened.data;
@@ -114,18 +117,21 @@ export type CollectorArgs = {
 	idleMs: number;
 	device: DevtoolsDevice;
 	includeBodies: boolean;
+	showSecrets: boolean;
 };
 
 const VALUE_FLAGS = ["--metro", "--out", "--idle-ms", "--device-name", "--logical-device-id", "--app-id"] as const;
 
-/** Splits argv into value flags and the `--include-bodies` switch; unknown flags and missing values are errors. */
-function scanCollectorFlags(argv: readonly string[]): Result<{ values: Map<string, string>; includeBodies: boolean }> {
+const SWITCHES = ["--include-bodies", "--show-secrets"] as const;
+
+/** Splits argv into value flags and switches; unknown flags and missing values are errors. */
+function scanCollectorFlags(argv: readonly string[]): Result<{ values: Map<string, string>; switches: Set<string> }> {
 	const values = new Map<string, string>();
-	let includeBodies = false;
+	const switches = new Set<string>();
 	for (let i = 0; i < argv.length; i++) {
 		const flag = argv[i] ?? "";
-		if (flag === "--include-bodies") {
-			includeBodies = true;
+		if ((SWITCHES as readonly string[]).includes(flag)) {
+			switches.add(flag);
 			continue;
 		}
 		if (!(VALUE_FLAGS as readonly string[]).includes(flag))
@@ -135,7 +141,7 @@ function scanCollectorFlags(argv: readonly string[]): Result<{ values: Map<strin
 		values.set(flag, value);
 		i++;
 	}
-	return ok({ values, includeBodies });
+	return ok({ values, switches });
 }
 
 /** The device filter named by `--device-name`, `--logical-device-id` and `--app-id`. */
@@ -150,11 +156,11 @@ function deviceOf(values: ReadonlyMap<string, string>): DevtoolsDevice {
 	return device;
 }
 
-/** `--metro <url> --out <dir> [--idle-ms n] [--device-name s] [--logical-device-id s] [--app-id s] [--include-bodies]` */
+/** `--metro <url> --out <dir> [--idle-ms n] [--device-name s] [--logical-device-id s] [--app-id s] [--include-bodies] [--show-secrets]` */
 export function parseCollectorArgv(argv: readonly string[]): Result<CollectorArgs> {
 	const scanned = scanCollectorFlags(argv);
 	if (!scanned.success) return scanned;
-	const { values, includeBodies } = scanned.data;
+	const { values, switches } = scanned.data;
 	const metroUrl = values.get("--metro");
 	const out = values.get("--out");
 	if (!metroUrl) return { success: false, error: "--metro <url> is required" };
@@ -163,7 +169,14 @@ export function parseCollectorArgv(argv: readonly string[]): Result<CollectorArg
 	const idleMs = idleText === undefined ? DEFAULT_IDLE_MS : Number(idleText);
 	if (!Number.isInteger(idleMs) || idleMs <= 0)
 		return { success: false, error: "--idle-ms must be a positive whole number" };
-	return ok({ metroUrl, out, idleMs, device: deviceOf(values), includeBodies });
+	return ok({
+		metroUrl,
+		out,
+		idleMs,
+		device: deviceOf(values),
+		includeBodies: switches.has("--include-bodies"),
+		showSecrets: switches.has("--show-secrets"),
+	});
 }
 
 export type RunCollectorDeps = {

@@ -190,6 +190,7 @@ describe("parseCollectorArgv", () => {
 				"--app-id",
 				"com.a",
 				"--include-bodies",
+				"--show-secrets",
 			])
 		).toEqual({
 			success: true,
@@ -199,6 +200,7 @@ describe("parseCollectorArgv", () => {
 				idleMs: 5000,
 				device: { deviceName: "iPhone A", logicalDeviceId: "L1", appId: "com.a" },
 				includeBodies: true,
+				showSecrets: true,
 			},
 		});
 	});
@@ -206,6 +208,7 @@ describe("parseCollectorArgv", () => {
 	test("idle defaults to 60 s; --metro and --out are required; junk is rejected", () => {
 		const minimal = parseCollectorArgv(["--metro", "http://m:1", "--out", "o"]);
 		expect(minimal.success && minimal.data.idleMs).toBe(60_000);
+		expect(minimal.success && minimal.data.showSecrets).toBe(false);
 		expect(parseCollectorArgv(["--out", "o"]).success).toBe(false);
 		expect(parseCollectorArgv(["--metro", "http://m:1"]).success).toBe(false);
 		expect(parseCollectorArgv(["--metro", "http://m:1", "--out", "o", "--idle-ms", "soon"]).success).toBe(false);
