@@ -9,7 +9,7 @@
 #
 # Both stages are pinned by digest (the tag before the `@` is for the reader; the digest is what is
 # pulled). Dependabot's docker updates move tag and digest together (.github/dependabot.yml).
-FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS build
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS build
 WORKDIR /repo
 COPY . .
 # The classic `read:packages` PAT bunfig.toml installs `@delacournz/*` with. Railway passes a
@@ -43,7 +43,7 @@ RUN OTEL=node_modules/@delacournz/otel-start && mkdir -p /vendor/node_modules \
 	fi \
 	&& bun build apps/docs/src/server/otel-preload.ts --target bun --outfile /vendor/otel-preload.js
 
-FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d
 WORKDIR /app
 COPY --from=build --chown=bun:bun /vendor/node_modules ./node_modules
 COPY --from=build --chown=bun:bun /vendor/otel-preload.js ./otel-preload.js

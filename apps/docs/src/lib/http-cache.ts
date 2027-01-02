@@ -61,9 +61,11 @@ function securityHeaders(analyticsOrigin: string | null) {
 export function routeRulesFor(env: { VITE_POSTHOG_HOST?: string }) {
 	return {
 		"/**": { headers: securityHeaders(httpsOrigin(env.VITE_POSTHOG_HOST)) },
-		"/": { headers: { "Cache-Control": pageCache } },
+		"/": { headers: { "Cache-Control": pageCache, Vary: "Accept" } },
 		"/docs/**": { headers: { "Cache-Control": pageCache, Vary: "Accept" } },
-		"/privacy": { headers: { "Cache-Control": pageCache } },
+		"/privacy": { headers: { "Cache-Control": pageCache, Vary: "Accept" } },
+		"/pricing": { headers: { Vary: "Accept" } },
+		"/terms": { headers: { Vary: "Accept" } },
 		"/llms.txt": { headers: { "Cache-Control": pageCache, "X-Robots-Tag": "noindex" } },
 		"/llms-full.txt": { headers: { "Cache-Control": pageCache, "X-Robots-Tag": "noindex" } },
 		"/robots.txt": { headers: { "Cache-Control": staticCache } },

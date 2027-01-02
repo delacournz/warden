@@ -160,8 +160,10 @@ describe("hostRobotsTag", () => {
 	});
 });
 
-describe("docs pages vary on Accept", () => {
+describe("pages with a Markdown twin vary on Accept", () => {
 	test("the edge never hands a cached HTML page to a client asking for Markdown", () => {
-		expect(routeRules["/docs/**"].headers.Vary).toBe("Accept");
+		for (const path of ["/", "/docs/**", "/pricing", "/privacy", "/terms"] as const) {
+			expect([path, routeRules[path].headers.Vary]).toEqual([path, "Accept"]);
+		}
 	});
 });

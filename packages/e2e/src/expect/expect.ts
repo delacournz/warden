@@ -82,7 +82,8 @@ function softMatchers<T extends object>(target: T, sink: SoftSink): T {
 	});
 }
 
-const NOT_STATIC = new Set<string | symbol>(["length", "name", "prototype"]);
+/** Keys of bun's `expect` that are not forwarded: a function's own, and `soft` (bun has its own since 1.5), defined below. */
+const NOT_FORWARDED = new Set<string | symbol>(["length", "name", "prototype", "soft"]);
 
 export function createExpect(deps: ExpectDeps): E2eExpect {
 	const call = (actual?: unknown, message?: string): unknown => {
@@ -106,7 +107,7 @@ export function createExpect(deps: ExpectDeps): E2eExpect {
 
 	// bun's statics (`any`, `extend`, `not`, ...) are forwarded live, functions bound to bun's own `expect`
 	for (const key of Reflect.ownKeys(bunExpect)) {
-		if (NOT_STATIC.has(key)) continue;
+		if (NOT_FORWARDED.has(key)) continue;
 		Object.defineProperty(call, key, {
 			enumerable: true,
 			get() {

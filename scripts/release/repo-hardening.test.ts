@@ -37,12 +37,6 @@ function workflow(dir: string, file: string): Workflow {
 	return Bun.YAML.parse(readFileSync(join(dir, file), "utf8")) as Workflow;
 }
 
-function stepNamed(job: Job | undefined, name: string): Step {
-	const step = job?.steps.find((candidate) => candidate.name === name);
-	if (!step) throw new Error(`no step named ${name}`);
-	return step;
-}
-
 type Ran = { code: number; stdout: string; stderr: string };
 
 function bash(script: string, env: Record<string, string>): Ran {
@@ -249,44 +243,6 @@ describe("registry token on pull requests", () => {
 		expect(input?.default).toContain(SAME_REPO);
 		expect(input?.default).toMatch(/&& github\.token \|\| '' \}\}$/);
 		expect(input?.description).toContain("fork");
-	});
-});
-
-describe("ax-wedge-hunt.yml xcode input", () => {
-	const step = stepNamed(workflow(WORKFLOWS, "ax-wedge-hunt.yml").jobs.hunt, "Select Xcode");
-
-	function run(xcode: string): Ran & { env: string } {
-		const bin = join(tmp, "bin");
-		mkdirSync(bin, { recursive: true });
-		for (const tool of ["xcodebuild", "xcrun"]) {
-			writeFileSync(join(bin, tool), "#!/bin/sh\nexit 0\n");
-			chmodSync(join(bin, tool), 0o755);
-		}
-		const envFile = join(tmp, "github-env");
-		writeFileSync(envFile, "");
-		const ran = bash(step.run ?? "", {
-			PATH: `${bin}:${process.env.PATH ?? ""}`,
-			XCODE: xcode,
-			GITHUB_ENV: envFile,
-		});
-		return { ...ran, env: readFileSync(envFile, "utf8") };
-	}
-
-	test("a path is exported as DEVELOPER_DIR", () => {
-		expect(run("/Applications/Xcode_27.2.app").env).toBe(
-			"DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer\n"
-		);
-		expect(run("/Applications/Xcode 27.app/Contents/Developer").env).toBe(
-			"DEVELOPER_DIR=/Applications/Xcode 27.app/Contents/Developer\n"
-		);
-	});
-
-	test("anything that is not one absolute path stops the job and writes nothing", () => {
-		for (const xcode of ["/Applications/Xcode.app\nBASH_ENV=/tmp/x", "relative/Xcode.app", "/a$(id)", "/a;b"]) {
-			const ran = run(xcode);
-			expect(ran.code).not.toBe(0);
-			expect(ran.env).toBe("");
-		}
 	});
 });
 

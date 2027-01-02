@@ -2,18 +2,13 @@ import { redirect } from "@tanstack/react-router";
 import { createCsrfMiddleware, createMiddleware, createStart } from "@tanstack/react-start";
 import { isMarkdownPreferred } from "fumadocs-core/negotiation";
 import { markdownTwinTarget, trailingSlashTarget } from "@/lib/redirects";
-import { docsRoute } from "@/lib/shared";
 import { source } from "@/lib/source";
 import { reportAgentFetch } from "@/lib/usage/server";
 
-/** An agent asking for `Accept: text/markdown` on a docs URL is redirected to that page's `.md` twin. */
+/** An agent asking for `Accept: text/markdown` on a page is redirected to that page's `.md` twin. */
 const llmMiddleware = createMiddleware().server(({ next, request }) => {
-	const url = new URL(request.url);
-
-	if (url.pathname.startsWith(docsRoute) && !url.pathname.endsWith(".md") && isMarkdownPreferred(request)) {
-		throw redirect({ href: markdownTwinTarget(url), headers: { Vary: "Accept" } });
-	}
-
+	const target = markdownTwinTarget(new URL(request.url));
+	if (target && isMarkdownPreferred(request)) throw redirect({ href: target, headers: { Vary: "Accept" } });
 	return next();
 });
 
