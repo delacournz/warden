@@ -187,8 +187,31 @@ describe("ensureViewer", () => {
 	test("an OS without a viewer build is an error", async () => {
 		ctx = testContext([]);
 		ctx.os = "linux";
-		const r = await ensureViewer(ctx, { version: "0.0.1", fetch: async () => new Response("", { status: 404 }) });
-		expect(r.success).toBe(false);
+		const r = await ensureViewer(ctx, {
+			version: "0.0.1",
+			arch: "arm64",
+			fetch: () => Promise.reject(new Error("asked")),
+		});
+		expect(!r.success && r.error).toContain("isn't available on linux-arm64 yet");
+	});
+
+	test("Linux x64: no display downloads nothing; a missing WebKitGTK is named", async () => {
+		ctx = testContext([]);
+		ctx.os = "linux";
+		const deps = { version: "0.0.1", arch: "x64", channel: "release" as const };
+		const headless = await ensureViewer(ctx, { ...deps, fetch: () => Promise.reject(new Error("asked")) });
+		expect(!headless.success && headless.error).toContain("no display here");
+
+		ctx.env.DISPLAY = ":0";
+		const exe = join(ctx.env.WARDEN_HOME ?? "", "viewer", "0.0.1", "warden-viewer");
+		mkdirSync(join(exe, ".."), { recursive: true });
+		writeFileSync(exe, "x");
+		ctx.exec = fakeExec([[`ldd ${exe}`, { stdout: "\tlibwebkit2gtk-4.1.so.0 => not found\n" }]]);
+		const bare = await ensureViewer(ctx, deps);
+		expect(!bare.success && bare.error).toContain("libwebkit2gtk-4.1-0");
+
+		ctx.exec = fakeExec([[`ldd ${exe}`, { stdout: "\tlibc.so.6 => /lib/libc.so.6 (0x1)\n" }]]);
+		expect(await ensureViewer(ctx, deps)).toEqual({ success: true, data: { path: exe, fresh: false } });
 	});
 
 	test.skipIf(process.arch !== "x64")(

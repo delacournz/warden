@@ -76,45 +76,100 @@ async function placeApp(
 }
 
 /**
+ * Start the app's dashboard. On Linux its launcher is waited for (it exits once the window is up), because a
+ * distro without WebKitGTK cannot load the app at all and a detached start would hide that.
+ */
+async function open(ctx: CommandContext, deps: DesktopDeps, binary: string, waited: boolean): AsyncResult<void> {
+	const cmd = [binary, "--dashboard"];
+	if (!waited) {
+		(deps.launch ?? spawnDetached)(cmd);
+		return { success: true, data: undefined };
+	}
+	const r = await ctx.exec(cmd, { timeoutMs: 60_000 });
+	if (r.exitCode === 0) return { success: true, data: undefined };
+	const why = r.stderr.trim() || `it exited ${r.exitCode}`;
+	const { libraryHint } = await import("../viewer/linux-ready");
+	return { success: false, error: `the Warden app could not open: ${why}${libraryHint(why)}` };
+}
+
+/**
+ * Where the record goes and what it says about WSL. Under WSL the app is the Windows one, which reads the Windows
+ * user folder and reaches this CLI through `wsl.exe`.
+ */
+async function recordPlace(
+	ctx: CommandContext,
+	binary: string,
+	wsl: boolean
+): AsyncResult<{ env: Readonly<Record<string, string | undefined>>; wsl?: DesktopRecord["wsl"] }> {
+	if (!wsl) return { success: true, data: { env: ctx.env } };
+	const distro = ctx.env.WSL_DISTRO_NAME;
+	const { wslWindowsFolder } = await import("../viewer/ensure");
+	const profile = await wslWindowsFolder(ctx, "USERPROFILE");
+	if (!distro || profile === undefined) {
+		const error =
+			"could not find your Windows user folder from WSL: run warden desktop in a normal WSL shell, with Windows interop on (/etc/wsl.conf [interop] enabled=true)";
+		return { success: false, error };
+	}
+	return { success: true, data: { env: { HOME: profile }, wsl: { distro, viewer: binary } } };
+}
+
+/**
  * `warden desktop`: open the Warden app's dashboard (sessions on this machine, start / view / release them).
  * `--install` (macOS) copies `Warden.app` into `~/Applications` so Spotlight, Launchpad and the Dock open it; an
  * installed copy from an older warden is refreshed here. Either way `~/.warden/desktop.json` records how the app
- * reaches this CLI.
+ * reaches this CLI. Under WSL it is the Windows app, and that record is in the Windows user folder.
  */
 async function desktop(ctx: CommandContext, deps: DesktopDeps, opts: DesktopOpts): Promise<number> {
+	const fail = (error: string): number => {
+		reportError(ctx, "desktop", error);
+		return 1;
+	};
 	const platform = ctx.os ?? process.platform;
-	// Under WSL the Windows app would read the Windows %USERPROFILE%, not this record, and could not run a Linux CLI.
-	if (platform !== "darwin") {
-		reportError(ctx, "desktop", "warden desktop is macOS only for now (warden view still works under WSL)");
-		return 1;
-	}
+	if (opts.install && platform !== "darwin") return fail("--install is macOS only: run warden desktop without it");
+	const wsl = platform === "linux" && (await import("../viewer/ensure")).underWsl(ctx);
 	const ensured = await (deps.ensure ?? defaultEnsure)(ctx);
-	if (!ensured.success) {
-		reportError(ctx, "desktop", ensured.error);
+	if (!ensured.success) return fail(ensured.error);
+	return openApp(ctx, deps, opts, { wsl, waited: platform === "linux" && !wsl, ensured: ensured.data });
+}
+
+/** Place the app, record how it reaches this CLI, open it and say so. */
+async function openApp(
+	ctx: CommandContext,
+	deps: DesktopDeps,
+	opts: DesktopOpts,
+	app: { wsl: boolean; waited: boolean; ensured: ViewerBinary }
+): Promise<number> {
+	const fail = (error: string): number => {
+		reportError(ctx, "desktop", error);
 		return 1;
-	}
+	};
 	const version = deps.version ?? currentBuild().version;
-	const placed = await placeApp(ctx, deps, ensured.data.path, ensured.data.version ?? version, opts.install === true);
-	if (!placed.success) {
-		reportError(ctx, "desktop", placed.error);
-		return 1;
-	}
+	const placed = await placeApp(ctx, deps, app.ensured.path, app.ensured.version ?? version, opts.install === true);
+	if (!placed.success) return fail(placed.error);
 	const { binary, installed } = placed.data;
 
-	writeDesktopRecord(ctx.env, {
+	const place = await recordPlace(ctx, binary, app.wsl);
+	if (!place.success) return fail(place.error);
+	writeDesktopRecord(place.data.env, {
 		cli: (deps.self ?? (() => selfCommand()))(),
 		wardenHome: wardenHome(ctx.env),
 		version,
 		env: toolEnv(ctx.env),
 		...(installed ? { installed } : {}),
+		...(place.data.wsl ? { wsl: place.data.wsl } : {}),
 	});
-	(deps.launch ?? spawnDetached)([binary, "--dashboard"]);
-	const app = appBundleOf(binary) ?? binary;
+	const opened = await open(ctx, deps, binary, app.waited);
+	if (!opened.success) return fail(opened.error);
+	const path = appBundleOf(binary) ?? binary;
 	emit(
 		ctx,
 		opts.json === true,
-		{ schemaVersion: SCHEMA_VERSIONS["warden.desktop"], app, installed: installed !== undefined } satisfies DesktopJson,
-		installed ? `installed ${app}; opened the Warden dashboard` : "opened the Warden dashboard"
+		{
+			schemaVersion: SCHEMA_VERSIONS["warden.desktop"],
+			app: path,
+			installed: installed !== undefined,
+		} satisfies DesktopJson,
+		installed ? `installed ${path}; opened the Warden dashboard` : "opened the Warden dashboard"
 	);
 	return 0;
 }
@@ -126,7 +181,7 @@ export function createDesktopCommand(deps: DesktopDeps = {}) {
 		summary: "open the Warden desktop app's dashboard: every device session here, start / view / release them",
 		register: (cmd, ctx, done) => {
 			cmd
-				.option("--install", "copy Warden.app into ~/Applications (Spotlight, Dock) and open it")
+				.option("--install", "macOS: copy Warden.app into ~/Applications (Spotlight, Dock) and open it")
 				.option("--json", "machine-readable output")
 				.action(async (opts) => done(await desktop(ctx, deps, opts)));
 		},

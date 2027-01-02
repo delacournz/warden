@@ -2,9 +2,9 @@
 /**
  * Packs a built viewer into the release asset `warden fetchViewer` downloads (see apps/cli/src/npm/viewer.ts):
  *   dist-assets/warden-viewer-<target>.tgz
- * with `Warden.app/` (macOS) or `warden-viewer.exe` (Windows) at the archive root. Prints the sha256.
+ * with `Warden.app/` (macOS) or `warden-viewer.exe` (Windows) or `warden-viewer` (Linux) at the archive root. Prints the sha256.
  *
- *   bun scripts/pack-asset.ts <darwin-arm64|darwin-x64|win32-x64> [--profile release|debug]
+ *   bun scripts/pack-asset.ts <darwin-arm64|darwin-x64|win32-x64|linux-x64> [--profile release|debug]
  *
  * tar does the packing: it keeps the exec bit and the .app's symlinks, which a JS tar would not.
  */
@@ -12,17 +12,19 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-export const VIEWER_TARGETS = ["darwin-arm64", "darwin-x64", "win32-x64"] as const;
+export const VIEWER_TARGETS = ["darwin-arm64", "darwin-x64", "win32-x64", "linux-x64"] as const;
 export type ViewerTarget = (typeof VIEWER_TARGETS)[number];
 
 const TRIPLES: Record<ViewerTarget, string> = {
 	"darwin-arm64": "aarch64-apple-darwin",
 	"darwin-x64": "x86_64-apple-darwin",
 	"win32-x64": "x86_64-pc-windows-msvc",
+	"linux-x64": "x86_64-unknown-linux-gnu",
 };
 
 const MAC_APP = "Warden.app";
 const WIN_EXE = "warden-viewer.exe";
+const LINUX_EXE = "warden-viewer";
 
 export function isViewerTarget(value: string): value is ViewerTarget {
 	return VIEWER_TARGETS.some((target) => target === value);
@@ -38,12 +40,13 @@ export function assetName(target: ViewerTarget): string {
 
 /** The single entry at the archive root. */
 export function stagedEntry(target: ViewerTarget): string {
-	return target.startsWith("darwin-") ? MAC_APP : WIN_EXE;
+	if (target.startsWith("darwin-")) return MAC_APP;
+	return target === "linux-x64" ? LINUX_EXE : WIN_EXE;
 }
 
 /** Built output paths relative to `apps/desktop`, best first: a `--target` build nests under the triple. */
 export function bundleCandidates(target: ViewerTarget, profile: string): string[] {
-	const tail = target.startsWith("darwin-") ? `bundle/macos/${MAC_APP}` : WIN_EXE;
+	const tail = target.startsWith("darwin-") ? `bundle/macos/${MAC_APP}` : stagedEntry(target);
 	return [`src-tauri/target/${rustTriple(target)}/${profile}/${tail}`, `src-tauri/target/${profile}/${tail}`];
 }
 

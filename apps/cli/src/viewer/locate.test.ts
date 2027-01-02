@@ -131,24 +131,30 @@ describe("locateViewer / fetchViewer", () => {
 		expect(locateViewer({ ...target, env: {}, wardenHome })).toBeUndefined();
 	});
 
-	test("windows asks for the .exe layout; linux is an honest not-yet", async () => {
+	test("linux x64 fetches its own build; an OS with none says so and asks for nothing", async () => {
 		expect(VIEWER_BINARY["win32-x64"]).toBe("warden-viewer.exe");
-		const asked: string[] = [];
+		const wardenHome = home();
+		const input = { ...target, platform: "linux", arch: "x64", env: {}, wardenHome };
 		const linux = await fetchViewer({
-			...target,
-			platform: "linux",
-			arch: "x64",
-			env: {},
-			wardenHome: home(),
+			...input,
+			fetch: serve({
+				[`${base("0.4.0")}/SHA256SUMS`]: `${sha(TGZ)}  ${viewerAsset("linux-x64")}\n`,
+				[`${base("0.4.0")}/${viewerAsset("linux-x64")}`]: TGZ,
+			}),
+			extract,
+		});
+		expect(linux.success && linux.data.binary).toBe(join(viewerHomeDir(wardenHome, "0.4.0"), "warden-viewer"));
+		const asked: string[] = [];
+		const arm = await fetchViewer({
+			...input,
+			arch: "arm64",
 			fetch: async (url) => {
 				asked.push(url);
 				return new Response("");
 			},
 			extract,
 		});
-		expect(!linux.success && linux.error).toBe(
-			"warden view isn't available on linux yet (viewer builds: darwin-arm64, darwin-x64, win32-x64; under WSL2 on x64 warden uses the Windows viewer)"
-		);
+		expect(!arm.success && arm.error).toContain("isn't available on linux-arm64 yet");
 		expect(asked).toEqual([]);
 	});
 

@@ -127,8 +127,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The desktop viewer `warden view` downloads on first use (apps/desktop, Tauri). Not an npm package: three
-  # tarballs (darwin-arm64, darwin-x64, win32-x64) that publish attaches to the GitHub Release and lists in
+  # The desktop viewer `warden view` downloads on first use (apps/desktop, Tauri). Not an npm package: four
+  # tarballs (darwin-arm64, darwin-x64, win32-x64, linux-x64) that publish attaches to the GitHub Release and lists in
   # SHA256SUMS next to the warden-simd helper. Runs beside `build`; publish needs both.
   #
   # `environment: release` is where the signing secrets live. Everything signing-related is optional: with the
@@ -164,6 +164,9 @@ jobs:
           - target: win32-x64
             triple: x86_64-pc-windows-msvc
             runner: windows-latest
+          - target: linux-x64
+            triple: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
     defaults:
       run:
         shell: bash
@@ -175,7 +178,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: runner.os == 'Windows'
+        if: runner.os != 'macOS'
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -201,6 +204,14 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri -> target
           key: ${{ matrix.triple }}
+
+      # Tauri's build dependencies, and nasm: without it OpenH264 builds without its assembly, too slow for live
+      # video, and says nothing. An older Ubuntu than the other jobs: the binary runs on its glibc and newer.
+      - name: Install WebKitGTK and nasm (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev nasm
 
       # apps/desktop depends on `@delacournz/apogee` (GitHub Packages): NPM_READ_TOKEN when set, else the job
       # token (`packages: read`; the package grants this repo Actions read access).
@@ -279,8 +290,8 @@ jobs:
           xcrun stapler validate "$app"
 
       # A bare exe: no installer bundle.
-      - name: Build (Windows)
-        if: runner.os == 'Windows'
+      - name: Build (Windows, Linux)
+        if: runner.os != 'macOS'
         run: bun run --cwd apps/desktop tauri:build -- --target ${{ matrix.triple }} --no-bundle
 
       - name: Sign (Windows Authenticode)
@@ -337,7 +348,7 @@ jobs:
       # Merge, never overwrite: dist/SHA256SUMS already lists the warden-simd helper. A rerun replaces a viewer line.
       - name: List viewer assets in SHA256SUMS
         run: |
-          for target in darwin-arm64 darwin-x64 win32-x64; do
+          for target in darwin-arm64 darwin-x64 win32-x64 linux-x64; do
             asset="warden-viewer-$target.tgz"
             [ -f "viewer-assets/$asset" ] || { echo "missing $asset" >&2; exit 1; }
             grep -v "  $asset\$" dist/SHA256SUMS > dist/SHA256SUMS.tmp || true

@@ -42,6 +42,16 @@ warden-rtc = { path = "../../../crates/warden-rtc" }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Linux's webview has no WebRTC: the app receives, decodes and draws the picture itself (src/native_view/).
+[target.'cfg(target_os = "linux")'.dependencies]
+# The publisher's ICE setup and, in tests, the publisher.
+warden-stream = { path = "../../../crates/warden-stream" }
+# Builds Cisco's OpenH264 from source; on x86 it needs `nasm`, without which it silently decodes several times slower.
+openh264 = "=0.9.10"
+yuv = "0.8"
+# The version Tauri links.
+gtk = "0.18"
+
 # Native resize hooks that keep the window at the device aspect (src/aspect_*.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

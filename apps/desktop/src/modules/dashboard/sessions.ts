@@ -10,11 +10,16 @@ export type Owner =
 	| { kind: "ci"; runId: string }
 	| { kind: "host"; machineId: string; user: string };
 
+/** Who this app is to the CLI: its pid, or a session id where the CLI runs in WSL and cannot see that pid. */
+export type AppOwner = { pid: number; session: string | null };
+
 /** One device lease as the dashboard shows it. */
 export type Session = {
 	id: string;
 	platform: Platform;
 	device: string;
+	/** a hosted device in warden's cloud (`warden claim --remote`), billed while it runs */
+	hosted?: true;
 	/** a warden host's name for `warden claim --host` leases; absent = this machine */
 	host?: string;
 	owner: string;
@@ -77,13 +82,18 @@ function parseOwner(v: unknown): Owner | undefined {
 	}
 }
 
+function isApp(owner: Owner, app: AppOwner): boolean {
+	if (owner.kind === "agent") return app.session !== null && owner.sessionId === app.session;
+	return owner.kind === "user" && app.session === null && owner.pid === app.pid;
+}
+
 /** Who holds a lease, in a few words. */
-export function ownerLabel(owner: Owner, appPid: number): string {
+export function ownerLabel(owner: Owner, app: AppOwner): string {
+	if (isApp(owner, app)) return "this app";
 	switch (owner.kind) {
 		case "agent":
 			return `agent ${owner.sessionId.slice(0, 8)}${owner.repo ? ` · ${owner.repo}` : ""}`;
 		case "user":
-			if (owner.pid === appPid) return "this app";
 			return owner.tty ? `terminal ${owner.tty.replace(/^\/dev\//, "")}` : `terminal (pid ${owner.pid})`;
 		case "ci":
 			return `CI run ${owner.runId}`;
@@ -92,11 +102,13 @@ export function ownerLabel(owner: Owner, appPid: number): string {
 	}
 }
 
-function parseSession(v: unknown, appPid: number, now: number): Session | undefined {
+const DEVICE_KINDS: readonly unknown[] = ["device", "host-device", "remote-device"];
+
+function parseSession(v: unknown, app: AppOwner, now: number): Session | undefined {
 	if (!isObj(v) || !isObj(v.resource)) return undefined;
 	const id = str(v.id);
 	const r = v.resource;
-	if (id === undefined || (r.kind !== "device" && r.kind !== "host-device")) return undefined;
+	if (id === undefined || !DEVICE_KINDS.includes(r.kind)) return undefined;
 	const platform = platformOf(r.platform);
 	const device = str(r.name);
 	const owner = parseOwner(v.owner);
@@ -108,8 +120,9 @@ function parseSession(v: unknown, appPid: number, now: number): Session | undefi
 		platform,
 		device,
 		...(host ? { host } : {}),
-		owner: ownerLabel(owner, appPid),
-		mine: owner.kind === "user" && owner.pid === appPid,
+		...(r.kind === "remote-device" ? { hosted: true as const } : {}),
+		owner: ownerLabel(owner, app),
+		mine: isApp(owner, app),
 		alive: v.state === "alive",
 		...(label ? { label } : {}),
 		ageMs: Math.max(0, now - (num(v.acquiredAt) ?? now)),
@@ -117,10 +130,10 @@ function parseSession(v: unknown, appPid: number, now: number): Session | undefi
 }
 
 /** `warden ls --json` → device sessions, newest first. Ports and builds are not sessions. */
-export function parseSessions(doc: unknown, appPid: number, now: number): Session[] {
+export function parseSessions(doc: unknown, app: AppOwner, now: number): Session[] {
 	if (!isObj(doc) || !Array.isArray(doc.leases)) return [];
 	return doc.leases
-		.map((l) => parseSession(l, appPid, now))
+		.map((l) => parseSession(l, app, now))
 		.filter((s): s is Session => s !== undefined)
 		.sort((a, b) => a.ageMs - b.ageMs);
 }

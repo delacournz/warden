@@ -11,9 +11,10 @@ import { join } from "node:path";
 const ROOT = join(import.meta.dir, "..", "..");
 const WORKFLOWS = join(ROOT, ".github", "workflows");
 
-type Trigger = { branches?: string[]; tags?: string[] } | null;
+type Trigger = { branches?: string[]; tags?: string[]; paths?: string[] } | null;
 type Workflow = {
 	on: Record<string, Trigger>;
+	permissions?: Record<string, string>;
 	concurrency?: { group: string; "cancel-in-progress": boolean };
 };
 
@@ -31,6 +32,22 @@ describe("workflow triggers", () => {
 			expect(workflow.on.push?.tags).toBeUndefined();
 		});
 	}
+
+	test("linux-app.yml runs on pull requests that touch the app's Rust, with no secret and a read-only token", async () => {
+		const { text, workflow } = await load("linux-app.yml");
+		expect(Object.keys(workflow.on)).toEqual(["pull_request"]);
+		expect(workflow.on.pull_request?.paths).toEqual([
+			"apps/desktop/src-tauri/**",
+			"crates/**",
+			".github/workflows/linux-app.yml",
+		]);
+		expect(workflow.permissions).toEqual({ contents: "read" });
+		expect(text).not.toContain("secrets.");
+		expect(text).toContain("persist-credentials: false");
+		// the packages the shipped build installs, so a missing one shows here and not at a release
+		const packages = (yml: string) => /apt-get install -y (.+)/.exec(yml)?.[1];
+		expect(packages(text)).toBe(packages((await load("release.yml")).text));
+	});
 
 	test("release.yml runs on v* tags only, never an alpha prerelease tag (v*-*)", async () => {
 		const { workflow } = await load("release.yml");
@@ -306,7 +323,11 @@ describe("alpha.yml viewer", () => {
 		expect(names.indexOf("Publish GitHub prerelease")).toBeGreaterThan(sums);
 		const release = publish?.steps.find((step) => step.name === "Publish GitHub prerelease");
 		expect(release?.run).toContain("viewer-assets/warden-viewer-*.tgz");
-		expect(runs(publish)).toContain("for target in darwin-arm64 darwin-x64 win32-x64");
+		expect(runs(publish)).toContain("for target in darwin-arm64 darwin-x64 win32-x64 linux-x64");
+	});
+
+	test("the Linux viewer is built with nasm: without it its video decoder is silently slow", async () => {
+		for (const file of ["alpha.yml", "release.yml"]) expect(runs((await jobsOf(file)).viewer)).toContain(" nasm");
 	});
 });
 

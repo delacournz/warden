@@ -207,12 +207,25 @@ List leases: resource, state, owner, repo/worktree, age, heartbeat.
 
 ### `warden desktop`
 
-Opens the dashboard of the **Warden** desktop app (the same app `warden view` opens): every device lease on this machine, live, whoever took it. A claim or release in any terminal or agent shows up within a second; a host lease, or one that ends without its release being logged, within 10 seconds. macOS only for now. **New iOS / Android session** claims a device and opens its window; closing that window asks to keep the device running or shut it down. **View** opens any lease's window, and **Release** runs `warden release <id>`, asking first when the dashboard didn't take that lease. On macOS, opening `Warden.app` from Finder, Spotlight or the Dock with no device window up opens the dashboard too.
+Opens the dashboard of the **Warden** desktop app (the same app `warden view` opens): every device lease on this machine, live, whoever took it. A claim or release in any terminal or agent shows up within a second; a host lease, or one that ends without its release being logged, within 10 seconds. It runs on macOS, Windows (from WSL2) and Linux x64. **New iOS / Android session** asks where the device should run, claims it there and opens its window; closing that window asks to keep the device running or shut it down. **View** opens any lease's window, and **Release** runs `warden release <id>`, asking first when the dashboard didn't take that lease. On macOS, opening `Warden.app` from Finder, Spotlight or the Dock with no device window up opens the dashboard too.
 
-- `--install`: copies `Warden.app` into `~/Applications`, so Spotlight, Launchpad and the Dock can open it. `warden view` then uses that copy while it is from the same warden version, and `warden desktop` refreshes it after an update.
+New session asks where to run the device:
+
+| Choice | Same as | |
+|---|---|---|
+| This Mac / PC / computer | `warden claim ios\|android` | iOS only on a Mac. On Windows an Android emulator runs in WSL |
+| Any free runner | `--host auto` | shown when two or more can take it. For iOS it starts a Warden Mac when none is free |
+| a self-hosted runner | `--host <name>` | hosts you added and your organization's runners; one that cannot take the device says why |
+| Warden Mac | `--host cloud` | iOS, billed per minute, can take a few minutes to start |
+| Hosted emulator | `--remote` | Android, billed per minute |
+
+- On Windows, run `warden desktop` in a WSL2 shell. It opens the Windows app, which runs this warden through `wsl.exe`.
+- On Linux the app needs WebKitGTK 4.1 (Debian / Ubuntu `libwebkit2gtk-4.1-0`, Fedora `webkit2gtk4.1`). Device windows play live video as on a Mac, without screen recording. There is no build for Linux on arm64 yet.
+- Live video is sent by the Mac a device is on. For an Android emulator on your own Linux or Windows PC, View opens the screenshot page in your browser (`warden view --browser`) instead.
+- `--install` (macOS only): copies `Warden.app` into `~/Applications`, so Spotlight, Launchpad and the Dock can open it. `warden view` then uses that copy while it is from the same warden version, and `warden desktop` refreshes it after an update.
 - `--json`: `{ "schemaVersion": 1, "app": "<path>", "installed": boolean }` ([`warden.desktop`](/schemas/warden.desktop/1.json)).
 
-The app finds the CLI through `~/.warden/desktop.json` (always under `$HOME/.warden`, whatever `WARDEN_HOME` is), which `warden desktop` writes (and `warden view` too, when the file is missing or names a warden that is gone): how to run warden, its `WARDEN_HOME` and the `PATH` / Android SDK variables it needs. Without that file the app looks for `warden` on your login shell's `PATH`.
+The app finds the CLI through `~/.warden/desktop.json` (always under `$HOME/.warden`, whatever `WARDEN_HOME` is; under WSL `%USERPROFILE%\.warden\desktop.json`, with the distro's name), which `warden desktop` writes (and `warden view` too, when the file is missing or names a warden that is gone): how to run warden, its `WARDEN_HOME` and the `PATH` / Android SDK variables it needs. Without that file the app looks for `warden` on your login shell's `PATH`.
 
 ### `warden devices [platform]` (alias `list`)
 

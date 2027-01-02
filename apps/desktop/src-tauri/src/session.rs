@@ -9,7 +9,6 @@
 use crate::registry::Viewer;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
-use std::io::Write;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -187,13 +186,6 @@ pub enum Event<'a> {
 
 pub fn event_line(event: &Event) -> String {
     serde_json::to_string(event).unwrap_or_else(|_| "{\"event\":\"error\"}".into())
-}
-
-/// One JSON line on stdout. The contract allows nothing else there.
-pub fn emit(event: &Event) {
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{}", event_line(event));
-    let _ = out.flush();
 }
 
 /// A fake session kind (`"kind":"test"`) so the core's tests never depend on a real kind.

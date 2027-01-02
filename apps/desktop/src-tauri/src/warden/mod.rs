@@ -1,10 +1,10 @@
 //! The `warden` session kind: a self-hosted device streamed by `warden __device-stream`.
 //!
-//! The webview is the WebRTC peer. Rust only relays signalling: later stdin lines (the publisher's
+//! The webview is the WebRTC peer (on Linux it asks `native_view::peer` to be it). Rust only relays signalling: later stdin lines (the publisher's
 //! `offer`, `candidate`, `end-of-candidates`, `state`, `stats`, and `__device-stream`'s own `screen`,
 //! `stays-running`, `shutdown-deletes`, `input-error` and `screenshot`) go to the window, and the window's `answer`, `candidate`, `end-of-candidates`
 //! and `close` come back out as `{"event":"signal","data":…}` for the CLI to pipe to the publisher.
-//! No token, no API, no media in Rust.
+//! No token and no API here, and no media outside `native_view`.
 
 pub mod commands;
 

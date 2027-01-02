@@ -5761,7 +5761,8 @@ open the Warden desktop app's dashboard: every device session here, start / view
 / release them
 
 Options:
-  --install   copy Warden.app into ~/Applications (Spotlight, Dock) and open it
+  --install   macOS: copy Warden.app into ~/Applications (Spotlight, Dock) and
+              open it
   --json      machine-readable output
   -h, --help  display help for command"
 `;

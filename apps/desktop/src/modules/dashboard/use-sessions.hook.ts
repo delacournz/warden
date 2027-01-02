@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DeviceError } from "../../core/api/device.api.ts";
 import { dashboardStatus, listLeases, watchEvents } from "./dashboard.api.ts";
-import { isWatchEnded, parseSessions, type Session } from "./sessions.ts";
+import type { Os } from "./places.ts";
+import { type AppOwner, isWatchEnded, parseSessions, type Session } from "./sessions.ts";
 
 /** Debounce for a burst of events (a claim writes requested, queued, granted). */
 const REFRESH_DEBOUNCE_MS = 250;
@@ -12,9 +13,9 @@ const POLL_MS = 10_000;
 
 export type SessionsState =
 	| { kind: "loading" }
-	| { kind: "no-cli" }
+	| { kind: "no-cli"; os: Os }
 	| { kind: "error"; message: string }
-	| { kind: "ready"; sessions: Session[] };
+	| { kind: "ready"; sessions: Session[]; os: Os };
 
 /**
  * Every device lease on this machine, live: `warden ls --json` on start, again after each `warden events --follow`
@@ -23,16 +24,17 @@ export type SessionsState =
  */
 export function useSessions(): { state: SessionsState; refresh: () => void } {
 	const [state, setState] = useState<SessionsState>({ kind: "loading" });
-	const pid = useRef<number | null>(null);
+	const app = useRef<(AppOwner & { os: Os }) | null>(null);
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const load = useCallback(async () => {
-		if (pid.current === null) return;
+		const me = app.current;
+		if (me === null) return;
 		try {
 			const doc = await listLeases();
-			setState({ kind: "ready", sessions: parseSessions(doc, pid.current, Date.now()) });
+			setState({ kind: "ready", sessions: parseSessions(doc, me, Date.now()), os: me.os });
 		} catch (e) {
-			if (e instanceof DeviceError && e.code === "CLI_MISSING") setState({ kind: "no-cli" });
+			if (e instanceof DeviceError && e.code === "CLI_MISSING") setState({ kind: "no-cli", os: me.os });
 			else setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
 		}
 	}, []);
@@ -65,9 +67,9 @@ export function useSessions(): { state: SessionsState; refresh: () => void } {
 			dashboardStatus().then(
 				(status) => {
 					if (cancelled || subscribed) return;
-					pid.current = status.pid;
+					app.current = status;
 					if (!status.found) {
-						setState({ kind: "no-cli" });
+						setState({ kind: "no-cli", os: status.os });
 						return;
 					}
 					subscribed = true;

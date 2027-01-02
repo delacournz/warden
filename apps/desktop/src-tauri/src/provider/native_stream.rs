@@ -1,6 +1,6 @@
 //! The native stream path: WebRTC received in Rust (webrtc-rs), H264 reassembled per RTP
 //! timestamp (`h264.rs`), and each access unit re-published to the webview over a loopback peer
-//! connection (`local_publish.rs`) that plays in a `<video>`. WebKit's own receiver never assembles
+//! connection (`local_publish.rs`) that plays in a `<video>`, or on Linux decoded here (`native_view`). WebKit's own receiver never assembles
 //! a frame of Revyl's stream (it splits SPS/PPS into a separate same-timestamp frame), so WebKit
 //! never talks to Revyl directly. Signalling is the same non-trickle WHEP POST as the webview path;
 //! connection state goes to the webview on a Tauri `Channel`.
@@ -23,6 +23,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
+#[cfg(target_os = "linux")]
+use tauri::Manager;
 use tauri::State;
 use warden_rtc::codec;
 use warden_rtc::h264::Assembler;
@@ -126,81 +128,81 @@ impl PeerConnectionEventHandler for Handler {
     }
 
     async fn on_track(&self, track: Arc<dyn TrackRemote>) {
-        let Some(&media_ssrc) = track.ssrcs().await.first() else {
-            return;
-        };
-        let outlet = self.outlet.clone();
-        tauri::async_runtime::spawn(async move {
-            let started = Instant::now();
-            let mut reorder = Reorder::new(REORDER_WAIT_MS, REORDER_CAPACITY);
-            let mut assembler = Assembler::new();
-            let mut last_pli: Option<Instant> = None;
-            let mut stats = Stats::default();
-            let mut last_report = Instant::now();
-            let mut dropped_before = 0;
-            let mut tick = tokio::time::interval(REORDER_TICK);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                let now_ms = || started.elapsed().as_millis() as u64;
-                let ordered = tokio::select! {
-                    event = track.poll() => match event {
-                        Some(TrackRemoteEvent::OnRtpPacket(packet)) => reorder.push(
-                            Packet {
-                                seq: packet.header.sequence_number,
-                                timestamp: packet.header.timestamp,
-                                payload: packet.payload.to_vec(),
-                            },
-                            now_ms(),
-                        ),
-                        Some(_) => continue,
-                        None => break,
+        tauri::async_runtime::spawn(receive(track, self.outlet.clone()));
+    }
+}
+
+/// Put `track`'s packets back in order and into access units for `outlet`, asking for a keyframe on loss, until the
+/// track ends.
+pub async fn receive(track: Arc<dyn TrackRemote>, outlet: Arc<Outlet>) {
+    let Some(&media_ssrc) = track.ssrcs().await.first() else {
+        return;
+    };
+    let started = Instant::now();
+    let mut reorder = Reorder::new(REORDER_WAIT_MS, REORDER_CAPACITY);
+    let mut assembler = Assembler::new();
+    let mut last_pli: Option<Instant> = None;
+    let mut stats = Stats::default();
+    let mut last_report = Instant::now();
+    let mut dropped_before = 0;
+    let mut tick = tokio::time::interval(REORDER_TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        let now_ms = || started.elapsed().as_millis() as u64;
+        let ordered = tokio::select! {
+            event = track.poll() => match event {
+                Some(TrackRemoteEvent::OnRtpPacket(packet)) => reorder.push(
+                    Packet {
+                        seq: packet.header.sequence_number,
+                        timestamp: packet.header.timestamp,
+                        payload: packet.payload.to_vec(),
                     },
-                    _ = tick.tick() => reorder.poll(now_ms()),
-                };
-                let mut want_key = false;
-                let force_key = outlet.take_keyframe_request();
-                let publisher = outlet.publisher();
-                for p in ordered {
-                    let pushed = assembler.push(p.seq, p.timestamp, &p.payload);
-                    want_key |= pushed.request_keyframe;
-                    for unit in pushed.units {
-                        stats.units += 1;
-                        stats.keys += u64::from(unit.key);
-                        stats.bytes += unit.data.len() as u64;
-                        if let Some(publisher) = &publisher {
-                            publisher.write(unit.timestamp, &unit.data).await;
-                        }
-                    }
-                }
-                if force_key || (want_key && last_pli.is_none_or(|t| t.elapsed() >= PLI_EVERY)) {
-                    last_pli = Some(Instant::now());
-                    stats.plis += 1;
-                    let pli = PictureLossIndication {
-                        sender_ssrc: 0,
-                        media_ssrc,
-                    };
-                    if let Err(e) = track.write_rtcp(vec![Box::new(pli)]).await {
-                        log::warn!("native stream: PLI failed: {e}");
-                    }
-                }
-                if last_report.elapsed() >= STATS_EVERY {
-                    let secs = STATS_EVERY.as_secs();
-                    log::info!(
-                        "native stream: {} frames ({} key, {} fps, {} KB/s), {} dropped, {} PLIs, gap wait {} ms in the last {secs}s",
-                        stats.units,
-                        stats.keys,
-                        stats.units / secs,
-                        stats.bytes / 1024 / secs,
-                        assembler.dropped() - dropped_before,
-                        stats.plis,
-                        reorder.effective_wait_ms(),
-                    );
-                    dropped_before = assembler.dropped();
-                    stats = Stats::default();
-                    last_report = Instant::now();
-                }
+                    now_ms(),
+                ),
+                Some(_) => continue,
+                None => break,
+            },
+            _ = tick.tick() => reorder.poll(now_ms()),
+        };
+        let mut want_key = false;
+        let force_key = outlet.take_keyframe_request();
+        for p in ordered {
+            let pushed = assembler.push(p.seq, p.timestamp, &p.payload);
+            want_key |= pushed.request_keyframe;
+            for unit in pushed.units {
+                stats.units += 1;
+                stats.keys += u64::from(unit.key);
+                stats.bytes += unit.data.len() as u64;
+                outlet.write(unit).await;
             }
-        });
+        }
+        if force_key || (want_key && last_pli.is_none_or(|t| t.elapsed() >= PLI_EVERY)) {
+            last_pli = Some(Instant::now());
+            stats.plis += 1;
+            let pli = PictureLossIndication {
+                sender_ssrc: 0,
+                media_ssrc,
+            };
+            if let Err(e) = track.write_rtcp(vec![Box::new(pli)]).await {
+                log::warn!("native stream: PLI failed: {e}");
+            }
+        }
+        if last_report.elapsed() >= STATS_EVERY {
+            let secs = STATS_EVERY.as_secs();
+            log::info!(
+                "native stream: {} frames ({} key, {} fps, {} KB/s), {} dropped, {} PLIs, gap wait {} ms in the last {secs}s",
+                stats.units,
+                stats.keys,
+                stats.units / secs,
+                stats.bytes / 1024 / secs,
+                assembler.dropped() - dropped_before,
+                stats.plis,
+                reorder.effective_wait_ms(),
+            );
+            dropped_before = assembler.dropped();
+            stats = Stats::default();
+            last_report = Instant::now();
+        }
     }
 }
 
@@ -234,12 +236,18 @@ pub async fn native_stream_start(
     let interceptors = register_default_interceptors(InterceptorRegistry::new(), &mut engine)
         .map_err(rtc_error)?;
     let (gathered, mut gathered_rx) = rt_channel::<()>(1);
+    let outlet = streams.outlet(&label);
+    #[cfg(target_os = "linux")]
+    window
+        .state::<Arc<crate::native_view::Screens>>()
+        .feed(&label, &outlet)?;
     let handler = Arc::new(Handler {
         channel,
         gathered,
-        outlet: streams.outlet(&label),
+        outlet,
     });
-    let pc = PeerConnectionBuilder::new()
+    #[allow(unused_mut)]
+    let mut builder = PeerConnectionBuilder::new()
         .with_configuration(
             RTCConfigurationBuilder::new()
                 .with_ice_servers(ice_servers)
@@ -253,10 +261,12 @@ pub async fn native_stream_start(
         )
         .with_interceptor_registry(interceptors)
         .with_handler(handler.clone() as Arc<dyn PeerConnectionEventHandler>)
-        .with_udp_addrs(vec!["0.0.0.0:0".to_owned()])
-        .build()
-        .await
-        .map_err(rtc_error)?;
+        .with_udp_addrs(vec!["0.0.0.0:0".to_owned()]);
+    #[cfg(target_os = "linux")]
+    if let Some(runtime) = crate::native_view::sockets::roomy() {
+        builder = builder.with_runtime(runtime);
+    }
+    let pc = builder.build().await.map_err(rtc_error)?;
     let pc: Arc<dyn PeerConnection> = Arc::new(pc);
     streams.replace(&label, Some(pc.clone()));
 

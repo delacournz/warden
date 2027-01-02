@@ -678,9 +678,9 @@ describe("warden view: hosted (provider kind)", () => {
 
 	test("without a build for this OS (and no override) it says so and starts nothing", async () => {
 		const { c, viewer } = setup([], { env: { WARDEN_VIEWER_PATH: "" } });
-		c.os = "linux";
+		c.os = "freebsd";
 		expect(await viewCommand.run(c)).toBe(1);
-		expect(c.stderr.join("\n")).toContain("warden view isn't available on linux yet");
+		expect(c.stderr.join("\n")).toContain("the Warden desktop app isn't available on freebsd");
 		expect(viewer.spawns).toEqual([]);
 	});
 });

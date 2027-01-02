@@ -10,6 +10,7 @@ import {
 	putHost,
 } from "@delacour/warden-core/hosts/registry";
 import { wardenHome } from "@delacour/warden-core/store";
+import type { Platform } from "@delacour/warden-core/types";
 import { err, ok, type Result } from "@delacour/warden-types/result";
 import { defineCommand } from "../command";
 import type { CommandContext } from "../context";
@@ -17,7 +18,7 @@ import { sanitizeLine } from "../dev-tui/ansi";
 import { emitDoctor, hostRow, whileChecking } from "../doctor-report";
 import type { AttachFlags } from "../hosts/attach-run";
 import type { BootstrapDeps } from "../hosts/bootstrap";
-import { AUTO_HOST, CLOUD_HOST, type RelayPin } from "../hosts/cloud";
+import { AUTO_HOST, CLOUD_HOST, type RelayPin, unusableWhy } from "../hosts/cloud";
 import { directTarget } from "../hosts/direct-dial";
 import { dropTicket, lastDirectUrl } from "../hosts/direct-tickets";
 import { type HostCheck, warning as hostWarning } from "../hosts/doctor-check";
@@ -43,6 +44,7 @@ import { formatSshTarget, hostKnownHosts, parseSshTarget } from "../hosts/ssh";
 import { tailnetPath } from "../hosts/tailscale";
 import { emit, note, reportError, success, table, warn } from "../output";
 import { reportClaimFailure } from "../physical-lock";
+import type { RelayHost } from "../remote/api.types";
 import type { AuthPin } from "../remote/context";
 import { currentBuild } from "../update/build-info";
 import { SSHD_STREAM_FORWARD } from "./doctor-sshd";
@@ -223,9 +225,25 @@ function hostRows(hosts: readonly HostRecord[]): string[][] {
 
 /**
  * A runner in `host ls --json`: no address, no credential; `local` = the local host record that dials it. `relayed`
- * false = over Tailscale only.
+ * false = over Tailscale only. `managed` = a Warden Mac (`--host cloud`). `unusable` = why a claim of that platform
+ * cannot go there now, by platform; a platform it can take is left out.
  */
-type RunnerRow = { id: string; name: string; status: string; relayed: boolean; version: string | null; local?: string };
+type RunnerRow = {
+	id: string;
+	name: string;
+	status: string;
+	relayed: boolean;
+	version: string | null;
+	managed: boolean;
+	unusable: Partial<Record<Platform, string>>;
+	local?: string;
+};
+
+function unusableFor(r: RelayHost): RunnerRow["unusable"] {
+	const ios = unusableWhy(r, "ios");
+	const android = r.provider === "managed" ? "has no Android emulators" : unusableWhy(r, "android");
+	return { ...(ios !== undefined ? { ios } : {}), ...(android !== undefined ? { android } : {}) };
+}
 
 const RUNNERS_TIMEOUT_MS = 5000;
 
@@ -255,6 +273,8 @@ async function orgRunners(
 			status: r.status,
 			relayed: r.network !== "tailnet",
 			version: r.version ?? null,
+			managed: r.provider === "managed",
+			unusable: unusableFor(r),
 			...(local !== undefined ? { local } : {}),
 		};
 	});

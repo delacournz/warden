@@ -5,8 +5,9 @@ import type { LiveInput } from "../../interaction/device-actions.ts";
 import type { Size } from "../../interaction/geometry.ts";
 import { type Answers, createAnswers } from "../../tools/answers.ts";
 import type { OnShutDown } from "../close-copy.ts";
+import { createNativePeer } from "../native/native-peer.ts";
 import type { SessionArgs, SessionUi } from "../session-ui.ts";
-import type { SessionHooks, StartSession } from "../stream-session.ts";
+import { onShowing, type SessionHooks, type StartSession } from "../stream-session.ts";
 import { useClosePrompt } from "../use-close-prompt.tsx";
 import { useDeviceStream } from "../use-device-stream.ts";
 import { createWardenDevice } from "./device.ts";
@@ -111,7 +112,8 @@ function onLine(line: Inbound, cb: Callbacks) {
 
 /**
  * The `warden` kind's session: the webview answers `warden-stream`'s offer (signalling relayed by Rust from the CLI's
- * `__device-stream`), plays the track into the window's `<video>`, and sends input frames on the publisher's data
+ * `__device-stream`), plays the track into the window's `<video>` (on Linux the app is the peer and draws the video
+ * itself: `native/native-peer.ts`), and sends input frames on the publisher's data
  * channels. The status tooltip in the titlebar shows the publisher's `stats` with this window's decoded frame rate. Closing the window asks
  * whether to keep the device running or shut it down; the CLI acts on the answer.
  */
@@ -157,18 +159,18 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 	};
 
 	const start: StartSession = useCallback(
-		(video, hooks) => {
+		(target, hooks) => {
+			const video = target.kind === "video" ? target.video : null;
 			let stopped = false;
 			let sample: { framesDecoded: number; timestamp: number } | undefined;
 			const early: Inbound[] = [];
 			live.video = video;
 			hooks.onStatus("connecting");
 			const cb = (): Callbacks => ({ hooks, live, ...callbacks.current });
-			const onPlaying = () => {
+			const stopListening = onShowing(target, () => {
 				hooks.onError(null);
 				hooks.onStatus("streaming");
-			};
-			video.addEventListener("playing", onPlaying);
+			});
 			const poll = setInterval(async () => {
 				const report = await live.peer?.getStats().catch(() => undefined);
 				report?.forEach((s: unknown) => {
@@ -195,7 +197,9 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 						live.peer = createWardenPeer({
 							iceServers,
 							send: (line) => void signal(line).catch(() => undefined),
+							...(video ? {} : { createPeer: createNativePeer }),
 							onTrack: (stream) => {
+								if (!video) return;
 								video.srcObject = stream;
 								void video.play().catch(() => undefined);
 							},
@@ -211,11 +215,11 @@ export function useWardenSession({ info, showNotice }: SessionArgs<ViewerInfo>):
 				stopped = true;
 				clearTimeout(begin);
 				clearInterval(poll);
-				video.removeEventListener("playing", onPlaying);
+				stopListening();
 				callbacks.current.screenshots.cancel();
 				live.peer?.close();
 				live.peer = null;
-				video.srcObject = null;
+				if (video) video.srcObject = null;
 				callbacks.current.setLiveReady(false);
 			};
 		},

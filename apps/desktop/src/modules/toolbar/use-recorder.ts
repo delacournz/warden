@@ -22,6 +22,8 @@ type Args = {
 	stream: () => { stream: MediaStream; owned: boolean } | null;
 	save?: (bytes: Uint8Array, name: string) => Promise<string | null>;
 	onNotice: (text: string) => void;
+	/** why this window can't record, whatever the webview and session support */
+	blocked?: string;
 };
 
 type Running = { recorder: MediaRecorder; chunks: Blob[]; format: RecordingFormat; owned: MediaStream | null };
@@ -36,16 +38,15 @@ function supportedFormat(): RecordingFormat | null {
  * a device on this Mac or on a remote host, and records exactly what the viewer shows. Stopping asks where to save
  * (the session's `save`). Closing the window mid-recording drops it.
  */
-export function useRecorder({ deviceId, stream, save, onNotice }: Args): Recorder {
+export function useRecorder({ deviceId, stream, save, onNotice, blocked }: Args): Recorder {
 	const [state, setState] = useState<RecorderState>({ kind: "idle" });
 	const [now, setNow] = useState(() => Date.now());
 	const running = useRef<Running | null>(null);
 	const format = supportedFormat();
-	const unsupported = !save
-		? "This session can't save recordings."
-		: format
-			? null
-			: "Recording isn't supported by this system's web view.";
+	const unsupported =
+		blocked ??
+		(save ? null : "This session can't save recordings.") ??
+		(format ? null : "Recording isn't supported by this system's web view.");
 
 	useEffect(() => {
 		if (state.kind !== "recording") return;
