@@ -329,7 +329,7 @@ describe("alpha.yml viewer", () => {
 	test("the Linux viewer calls the system's H.264 decoder: none is built in or installed for its build", async () => {
 		for (const file of ["alpha.yml", "release.yml"]) {
 			const run = runs((await jobsOf(file)).viewer);
-			expect(run).toContain(" libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev");
+			expect(run).toContain(" libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libunwind-dev");
 			expect(run).not.toContain("gstreamer1.0-libav");
 		}
 		const manifest = await Bun.file(join(WORKFLOWS, "../../apps/desktop/src-tauri/Cargo.toml")).text();

@@ -38,10 +38,11 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri -> target
 
+      # libunwind-dev by name: the runner image has LLVM's, which apt does not replace for GStreamer's headers otherwise
       - name: Install WebKitGTK and GStreamer
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libunwind-dev
 
       # users install this themselves (the app asks them to); the tests decode a recorded stream
       - name: Install an H.264 decoder for the tests
