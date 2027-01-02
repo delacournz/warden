@@ -1,5 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { DEVICE_CONTROL, FAQ, LANDING, ON_THE_DEVICE, SAFE_BY_DEFAULT, USE_CASES, WHAT_YOU_GET } from "./landing.data";
+import {
+	ANYWHERE,
+	CLAIM,
+	COMPARE,
+	DRIVE,
+	FAQ,
+	HERO,
+	KEEP,
+	LANDING,
+	MARK_LABEL,
+	PARALLEL,
+	REACH,
+	VERIFY,
+	WORKS_WITH,
+} from "./landing.data";
 import { pageMarkdown } from "./page-markdown";
 import { PRICING, PRICING_SECTIONS } from "./pricing";
 import { PRIVACY, PRIVACY_SECTIONS } from "./privacy";
@@ -72,18 +86,47 @@ describe("pageMarkdown", () => {
 		for (const { q, a } of FAQ.items) expect(text).toContain(`### ${q}\n\n${absolute(a)}`);
 	});
 
-	test("the landing carries every card, feature and clip with its docs page", async () => {
+	test("the landing carries every claim with its command and docs page", async () => {
 		const text = await render("index");
-		const cards = [...WHAT_YOU_GET.cards, ...SAFE_BY_DEFAULT.cards, ...USE_CASES.cards];
 		const items = [
-			...cards.map(({ body, href }) => ({ copy: [body], href })),
-			...ON_THE_DEVICE.features.map(({ points, link }) => ({ copy: points, href: link.to })),
-			...DEVICE_CONTROL.clips.map(({ caption, href }) => ({ copy: [caption], href })),
+			...HERO.stack.map(({ command, line, href }) => ({ copy: [line, `\`${command}\``], href })),
+			...[...CLAIM.rows, VERIFY.perf, ...REACH.rows].map(({ title, command, body, href }) => ({
+				copy: [`### ${title}`, `\`${command}\``, body],
+				href,
+			})),
+			...ANYWHERE.remote.map((claim) => ({ copy: [claim.text], href: claim.href })),
+			...VERIFY.clips.map(({ title, caption, href }) => ({ copy: [`### ${title}`, caption], href })),
+			...[ANYWHERE, DRIVE, KEEP, PARALLEL].map(({ points, link }) => ({ copy: points, href: link.to })),
 		];
 		for (const { copy, href } of items) {
 			for (const line of copy) expect(text).toContain(line);
 			expect(text).toContain(`](${siteUrl}/docs/${href}.md)`);
 		}
+		for (const { name } of WORKS_WITH.agents) expect(text).toContain(name);
+		for (const sample of [DRIVE.sample, DRIVE.mcp, KEEP.sample]) expect(text).toContain(sample);
+		for (const note of [ANYWHERE.limits, PARALLEL.caption]) expect(text).toContain(note);
+	});
+
+	test("the comparison keeps each tool's own words and links them", async () => {
+		const text = await render("index");
+		const lines = text.split("\n");
+		for (const row of COMPARE.rows) {
+			const line = lines.find((candidate) => candidate.startsWith(`| ${row.capability} |`)) ?? "";
+			expect(line.match(/ \| /g)).toHaveLength(COMPARE.tools.length + 1);
+			for (const { id } of COMPARE.tools) {
+				const cell = row.cells[id];
+				expect(line).toContain(cell.kind === "stated" ? `[${cell.text}](${cell.url})` : MARK_LABEL["not-stated"]);
+			}
+			expect(line).toContain(row.warden.text);
+			if (row.warden.mark === "missing") expect(line).toContain(MARK_LABEL.missing);
+		}
+	});
+
+	test("the comparison keeps warden's gaps and the benchmark's losses", async () => {
+		const text = await render("index");
+		for (const gap of COMPARE.gaps) expect(text).toContain(`- ${gap.text}`);
+		for (const bar of COMPARE.bench.bars) expect(text).toContain(`| ${bar.tool} | ${bar.seconds} s | ${bar.note} |`);
+		for (const copy of [COMPARE.bench.caption, COMPARE.bench.losses, COMPARE.footnote]) expect(text).toContain(copy);
 	});
 
 	test("no page leaves a root-relative link or an unrendered value", async () => {

@@ -517,6 +517,14 @@ export type WardenCell =
 	| { mark: "has" | "partial"; text: string; href: string; proof: LiveProof }
 	| { mark: "missing"; text: string; gap: string };
 
+/** What each mark in the comparison means, in words: the page's hidden text and the Markdown twin's. */
+export const MARK_LABEL = {
+	has: "stated",
+	partial: "stated, with a limit",
+	"not-stated": "not found on its site",
+	missing: "missing",
+} as const;
+
 export type ToolId = "simlock" | "router" | "agentDevice" | "argent" | "e2e";
 
 export type MatrixRow = { capability: string; cells: Record<ToolId, ToolCell>; warden: WardenCell };
@@ -778,6 +786,7 @@ export const COMPARE = {
 			warden: { mark: "missing", text: "iOS and Android only", gap: "platforms" },
 		},
 	] satisfies readonly MatrixRow[],
+	gapsTitle: "Where warden falls short",
 	gaps: [
 		{ id: "api", text: "No HTTP API or Node lease client." },
 		{

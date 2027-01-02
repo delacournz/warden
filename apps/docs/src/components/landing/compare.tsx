@@ -1,16 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { RichText } from "@/components/rich-text";
-import { COMPARE, type ToolCell, type WardenCell } from "@/lib/landing.data";
+import { COMPARE, MARK_LABEL, type ToolCell, type WardenCell } from "@/lib/landing.data";
 
-type MarkKind = "has" | "partial" | "not-stated" | "missing";
-
-const MARK_LABEL: Record<MarkKind, string> = {
-	has: "stated",
-	partial: "stated, with a limit",
-	"not-stated": "not found on its site",
-	missing: "missing",
-};
+type MarkKind = keyof typeof MARK_LABEL;
 
 /** A region that scrolls sideways must take keyboard focus so it can be scrolled without a mouse (WCAG 2.1.1). */
 const SCROLL_REGION = { tabIndex: 0 } as const;
@@ -118,7 +111,7 @@ export function Compare(): ReactElement {
 				</figure>
 
 				<div className="flex flex-col gap-4 rounded-[var(--radius-group)] border border-hairline bg-surface p-5">
-					<h3 className="text-ink [font-variation-settings:'wdth'_112,'wght'_620]">Where warden falls short</h3>
+					<h3 className="text-ink [font-variation-settings:'wdth'_112,'wght'_620]">{COMPARE.gapsTitle}</h3>
 					<ul className="flex flex-col border-hairline border-t">
 						{COMPARE.gaps.map((gap) => (
 							<li className="border-hairline border-b py-2 text-ink-2 text-sm leading-relaxed" key={gap.id}>
